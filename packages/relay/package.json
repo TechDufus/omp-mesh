@@ -1,0 +1,8 @@
+{
+	"name": "@omp-mesh/relay",
+	"private": true,
+	"type": "module",
+	"dependencies": {
+		"@omp-mesh/protocol": "workspace:*"
+	}
+}

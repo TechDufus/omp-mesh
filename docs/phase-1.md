@@ -1,6 +1,6 @@
 # Phase 1: how it works
 
-Status: **proposed**, not built. Goals and tests: [roadmap](roadmap.md). Background: [architecture](architecture.md), [isolation](isolation.md). Rewritten after four independent reviews ([security](research/07-review-security.md), [native fit](research/08-review-native-fit.md), [delivery](research/09-review-delivery.md), [cross-team](research/10-review-cross-team.md)) and [probes 18 to 25](../spikes/native-refs/README.md).
+Status: **agreed**, being built. Goals and tests: [roadmap](roadmap.md). Background: [architecture](architecture.md), [isolation](isolation.md). Rewritten after four independent reviews ([security](research/07-review-security.md), [native fit](research/08-review-native-fit.md), [delivery](research/09-review-delivery.md), [cross-team](research/10-review-cross-team.md)) and [probes 18 to 25](../spikes/native-refs/README.md).
 
 ## What you do
 

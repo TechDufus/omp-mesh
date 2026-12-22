@@ -1,0 +1,46 @@
+export const PROTO = 1;
+
+export const MINUTE = 60_000;
+export const HOUR = 60 * MINUTE;
+export const DAY = 24 * HOUR;
+
+/** Largest frame either side accepts, in bytes of JSON text. */
+export const MAX_FRAME_BYTES = 64 * 1024;
+/** Largest message body, in UTF-8 bytes. */
+export const MAX_BODY_BYTES = 32 * 1024;
+/** Most held text that enters a conversation with one prompt. */
+export const MAX_HELD_BYTES = 64 * 1024;
+
+export const HEARTBEAT_MS = 15_000;
+/** A connection that stayed silent this long is dead, for either side. */
+export const LEASE_MS = 45_000;
+/** How long a lost connection still counts as online. */
+export const GRACE_MS = MINUTE;
+/** After the relay starts, nobody counts as offline for this long: their connections are on the way back. */
+export const RELAY_WARMUP_MS = 90_000;
+
+export const MESSAGE_TTL_MS = DAY;
+/** An offered message not taken in this time goes to another conversation. */
+export const OFFER_MS = 10_000;
+/** How long after its expiry a granted message may still be settled. */
+export const SETTLE_MS = HOUR;
+/** Whoever got a message may write back to that conversation this long. */
+export const REPLY_RIGHT_MS = DAY;
+/** A send without an answer is repeated under the same id this long, then only queried. */
+export const RETRY_MS = 2 * MINUTE;
+export const CODE_TTL_MS = 10 * MINUTE;
+export const RETENTION_MS = 30 * DAY;
+
+/** D19: model runs one person may cause, and all people together, for one recipient. */
+export const RUNS_PER_SENDER = 6;
+export const RUNS_PER_SENDER_WINDOW_MS = 10 * MINUTE;
+export const RUNS_TOTAL = 30;
+export const RUNS_TOTAL_WINDOW_MS = HOUR;
+/** Replies between agents without a person in between. */
+export const MAX_HOPS = 4;
+/** An older message waits for the person instead of starting a run. */
+export const MAX_RUN_AGE_MS = 10 * MINUTE;
+
+/** Unanswered `anyone@…` questions one conversation may have. */
+export const OPEN_ANYONE_PER_PROJECT = 1;
+export const OPEN_ANYONE_TOTAL = 3;
