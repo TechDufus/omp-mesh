@@ -1,10 +1,13 @@
 /** The one socket to a relay. Nothing here is awaited by an omp event handler. */
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import {
 	BadFrame,
 	type ClientFrame,
 	CLOSE,
 	type EnrollCode,
+	exportKey,
 	generateKey,
+	importKey,
 	LEASE_MS,
 	newNonce,
 	PROTO,
@@ -16,27 +19,30 @@ import {
 	verifyStatement,
 	vouchMac,
 } from "@omp-mesh/protocol";
-import { RelayStore } from "./config";
+import { RelayStore, writePrivate } from "./config";
 
 const HANDSHAKE_MS = 10_000;
 const MAX_BACKOFF_MS = 30_000;
 
 type Challenge = RelayFrameOf<"challenge">;
 
+/** The relay speaks no version this plugin does; trying again changes nothing. */
+class WrongVersion extends Error {}
+
 /** Opens a socket and has the relay prove its key; nothing about this machine is said before that. */
 function dial(url: string, relayKey: string, code?: string): Promise<{ socket: WebSocket; clientNonce: string; challenge: Challenge }> {
 	const { promise, resolve, reject } = Promise.withResolvers<{ socket: WebSocket; clientNonce: string; challenge: Challenge }>();
 	const clientNonce = newNonce();
 	const socket = new WebSocket(`${url}/v1/connect`);
-	const fail = (why: string) => {
+	const fail = (why: string | Error) => {
 		clearTimeout(timer);
-		reject(new Error(why));
+		reject(typeof why === "string" ? new Error(why) : why);
 		socket.close();
 	};
 	const timer = setTimeout(() => fail("the relay did not answer"), HANDSHAKE_MS);
 	socket.onopen = () => socket.send(JSON.stringify({ t: "hi", proto: PROTO, nonce: clientNonce, code } satisfies ClientFrame));
 	socket.onerror = () => fail("the relay is not reachable");
-	socket.onclose = event => fail(event.code === CLOSE.version ? "the relay needs another version of omp-mesh" : "the relay closed the connection");
+	socket.onclose = event => fail(event.code === CLOSE.version ? new WrongVersion("the relay needs another version of omp-mesh") : "the relay closed the connection");
 	socket.onmessage = event => {
 		try {
 			const challenge = parseRelayFrame(String(event.data));
@@ -84,13 +90,22 @@ export async function join(root: string, code: EnrollCode, hostname: string, agr
 	if (!(await agree(owners))) return undefined;
 	// A new connection: the person may have thought longer than the relay waits.
 	const { socket, clientNonce, challenge } = await dial(code.url, code.relayKey, code.id);
-	const key = generateKey();
+	// Kept until the relay has answered: a second try with another key would look like somebody else using the code.
+	const pending = `${root}/joining-${code.id}.key`;
+	const key = existsSync(pending) ? importKey(readFileSync(pending, "utf8")) : generateKey();
+	mkdirSync(root, { recursive: true, mode: 0o700 });
+	writePrivate(pending, exportKey(key));
 	const name = toName(hostname) ?? "device";
 	const sig = signStatement(key, ["enroll", code.relayKey, clientNonce, challenge.nonce, code.id, code.secret, key.publicKey, name]);
 	const vouch = code.vouch && vouchMac(code.vouch.secret, code.relayKey, key.publicKey);
 	const frames = await exchange(socket, { t: "enroll", code: code.id, secret: code.secret, key: key.publicKey, name, vouch, sig });
 	const enrolled = frames.find(frame => frame.t === "enrolled");
-	if (!enrolled) throw new Error("the relay refused the code. It works once and for ten minutes; get a new one");
+	if (!enrolled) {
+		if (frames.length === 0) throw new Error("the connection was lost. Paste the same code again");
+		rmSync(pending, { force: true });
+		throw new Error("the relay refused the code. It works once and for ten minutes; get a new one");
+	}
+	rmSync(pending, { force: true });
 	const store = RelayStore.create(
 		root,
 		{
@@ -127,6 +142,8 @@ export interface LinkEvents {
 	hello(): { agentKey: string; projects: string[]; opened: boolean };
 	frame(frame: RelayFrame): void;
 	state(state: LinkState): void;
+	/** Handling a frame failed. An error in a socket callback would end omp, so it stops here. */
+	failed(error: unknown): void;
 }
 
 export class Link {
@@ -137,6 +154,7 @@ export class Link {
 	#socket: WebSocket | undefined;
 	#state: LinkState = "connecting";
 	#timer: Timer | undefined;
+	#dialing = false;
 	#attempt = 0;
 	#heard = 0;
 	#ticked = 0;
@@ -168,7 +186,7 @@ export class Link {
 		const slept = this.#ticked > 0 && now - this.#ticked > LEASE_MS;
 		this.#ticked = now;
 		if (this.#state === "up" && (slept || now - this.#heard > LEASE_MS)) this.#lost();
-		else if (slept && this.#state === "down") this.#retry(0);
+		else if (slept && this.#state === "down" && !this.#dialing) this.#retry(0);
 	}
 
 	/** A person typed here: this omp takes the conversation back from another one that has it open. */
@@ -188,6 +206,8 @@ export class Link {
 	}
 
 	async #connect(): Promise<void> {
+		if (this.#dialing || this.#socket || this.#stopped) return;
+		this.#dialing = true;
 		const { url, key, device } = this.#store.settings;
 		try {
 			const { socket, clientNonce, challenge } = await dial(url, key);
@@ -197,10 +217,16 @@ export class Link {
 			this.#socket = socket;
 			this.#heard = Date.now();
 			socket.onmessage = event => this.#receive(String(event.data));
-			socket.onclose = event => this.#closed(event.code);
+			socket.onclose = event => {
+				if (this.#socket === socket) this.#closed(event.code);
+			};
 			socket.send(JSON.stringify({ t: "hello", device, instance: this.#instance, agent_key: agentKey, projects, opened, sig } satisfies ClientFrame));
-		} catch {
-			if (!this.#stopped) this.#retry();
+			this.#dialing = false;
+		} catch (error) {
+			this.#dialing = false;
+			if (this.#stopped) return;
+			if (error instanceof WrongVersion) this.#set("version");
+			else this.#retry();
 		}
 	}
 
@@ -214,12 +240,16 @@ export class Link {
 			if (error instanceof BadFrame) return;
 			throw error;
 		}
-		if (frame.t === "welcome") {
-			this.#attempt = 0;
-			this.#set("up");
+		try {
+			if (frame.t === "welcome") {
+				this.#attempt = 0;
+				this.#set("up");
+			}
+			if (frame.t === "drain") return this.#lost(frame.retry_after_ms);
+			this.#events.frame(frame);
+		} catch (error) {
+			this.#events.failed(error);
 		}
-		if (frame.t === "drain") return this.#lost(frame.retry_after_ms);
-		this.#events.frame(frame);
 	}
 
 	#closed(code: number): void {

@@ -40,10 +40,12 @@ import { issueOf, receiptText, refusedText, type Roster, rosterLine, sentText } 
 
 /** How long a send waits for the relay to say that it stored the message. */
 const ACCEPT_MS = 5_000;
+/** How long a new conversation waits to hear of projects added since; every tool call and prompt waits with it. */
+const REFRESH_MS = 2_000;
 const ENTRY = "omp-mesh";
 
 /** What the plugin writes into the conversation itself, so that a resumed or copied one still knows it. */
-type Note = { record: SessionRecord } | { asked: string; to: string } | { answered: string };
+type Note = { record: SessionRecord } | { asked: string; to: string; by: string } | { answered: string };
 
 interface Sending {
 	envelope: SendEnvelope;
@@ -87,10 +89,15 @@ export class Mesh {
 
 	/** Open questions of this conversation: message id to the address it went to. */
 	readonly #asked = new Map<string, string>();
+	/** Those of them that wait for the other person. */
+	readonly #held = new Set<string>();
 	/** Messages in this conversation that expect an answer: sender to message id. */
 	readonly #owed = new Map<string, Envelope>();
 	readonly #sending = new Map<string, Sending>();
 	readonly #sent = new Map<string, { to: string; text: string }>();
+	#asking = false;
+	/** Said once that something failed; saying it every time would bury the session. */
+	#troubled = false;
 	#facts: string[] = [];
 	#told = "";
 	#typedAt: number | undefined;
@@ -141,8 +148,8 @@ export class Mesh {
 		this.#sessionId = ctx.sessionManager.getSessionId();
 		if (unused) this.sessions.forget(this.#sessionId);
 		this.#ready = this.#bind(ctx, turn, unused).catch(error => {
-			// Without knowing what the conversation may do, it does nothing.
-			this.#record = { relay: null, held: { kind: "unknown", what: "omp-mesh could not start" } };
+			// Without knowing what the conversation may do, it does nothing, and every guard stays up.
+			this.#record = { relay: this.sessions.get(this.#sessionId)?.relay ?? null, mesh: true, held: { kind: "unknown", what: "omp-mesh could not start" } };
 			this.notice(`omp-mesh is off here: ${error instanceof Error ? error.message : "it could not start"}`, "warning");
 		});
 	}
@@ -167,13 +174,14 @@ export class Mesh {
 
 	/** Closes everything of the conversation, before anything of the next one exists. */
 	#leave(farewell: "bye" | "retire"): void {
-		void this.#inbound?.close();
+		this.#inbound?.close();
 		this.#link?.stop(farewell);
 		this.#standIns.clear();
 		for (const sending of this.#sending.values()) sending.settle("silent");
 		this.#sending.clear();
 		this.#sent.clear();
 		this.#asked.clear();
+		this.#held.clear();
 		this.#owed.clear();
 		this.#peers.clear();
 		this.#devices = [];
@@ -197,14 +205,26 @@ export class Mesh {
 		this.locals.withdraw();
 	}
 
+	/** Forgets the relay. The conversation still holds what it heard there, so its guards stay as they were. */
+	leaveRelay(): void {
+		const store = this.#store;
+		const record = this.#record;
+		this.#turn++;
+		this.#leave("retire");
+		this.#record = record;
+		store?.forget();
+		this.#showStatus();
+	}
+
 	async #bind(ctx: ExtensionContext, turn: number, unused: boolean): Promise<void> {
 		const { sessionManager } = ctx;
 		const entries = sessionManager.getEntries();
 		const notes = entries.flatMap(entry => (entry.type === "custom" && entry.customType === ENTRY ? [entry.data as Note] : []));
 		const noted = notes.findLast((note): note is { record: SessionRecord } => "record" in note)?.record;
 		for (const note of notes) {
-			if ("asked" in note) this.#asked.set(note.asked, note.to);
-			else if ("answered" in note) this.#asked.delete(note.answered);
+			// A copy of the conversation did not ask what the original did: the relay would not know it.
+			if ("asked" in note && note.by === this.#sessionId) this.#asked.set(note.asked, note.to);
+			if ("answered" in note) this.#asked.delete(note.answered);
 		}
 		const stores = RelayStore.all(this.#root, key => this.notice(`omp-mesh: the settings of relay ${key.slice(0, 8)} are damaged; join it again with /mesh connect.`, "warning"));
 		const cwd = sessionManager.getCwd();
@@ -212,13 +232,15 @@ export class Mesh {
 		if (turn !== this.#turn) return;
 		this.#checkout = checkout;
 
-		let record = inheritedRecord({
-			sessionId: this.#sessionId,
-			parentSession: sessionManager.getHeader()?.parentSession,
-			own: this.sessions.get(this.#sessionId) ?? (unused ? undefined : noted),
-			sessions: this.sessions,
-			hasHistory: entries.some(entry => entry.type === "message"),
-		});
+		const parentSession = sessionManager.getHeader()?.parentSession;
+		const own = this.sessions.get(this.#sessionId) ?? (unused ? undefined : noted);
+		const past = { sessionId: this.#sessionId, parentSession, sessions: this.sessions, hasHistory: entries.some(entry => entry.type === "message") };
+		let record = inheritedRecord({ ...past, own });
+		if (record && own && parentSession) {
+			// A copy can be older than what is known about the original by now.
+			const parent = inheritedRecord(past);
+			record = { ...record, held: record.held ?? parent?.held, mesh: record.mesh || parent?.mesh };
+		}
 		if (!record && stores.length > 0) {
 			record = await this.#decide(cwd, checkout, stores, turn);
 			if (turn !== this.#turn) return;
@@ -238,7 +260,7 @@ export class Mesh {
 			const { owners } = store.settings;
 			const repos = store.scope().repos;
 			if (!checkout?.repos.some(repo => owners.includes(ownerOf(repo)) && !Object.hasOwn(repos, repo))) continue;
-			await refreshCatalog(store).catch(() => {});
+			await Promise.race([refreshCatalog(store).catch(() => {}), Bun.sleep(REFRESH_MS)]);
 		}
 		const relays = stores.map(store => store.scope());
 		const env = this.#env();
@@ -286,7 +308,10 @@ export class Mesh {
 		return (!settings.profile || settings.profile === env.profile) && (!settings.daemonDir || settings.daemonDir === env.daemonDir);
 	}
 
-	#save(): void {
+	/** `released`: the person just lifted the hold; otherwise one that another thread found stays. */
+	#save(released = false): void {
+		const found = released ? undefined : this.sessions.get(this.#sessionId)?.held;
+		if (found && !this.#record.held) this.#record = { ...this.#record, held: found };
 		this.sessions.set(this.#sessionId, this.#record);
 		this.#note({ record: this.#record });
 	}
@@ -300,12 +325,13 @@ export class Mesh {
 	}
 
 	holdScope(cwd: string): HoldScope | undefined {
-		if (!this.#store) return undefined;
+		if (!this.#record.relay) return undefined;
 		const file = this.#ctx?.sessionManager.getSessionFile();
 		return {
 			cwd,
-			repos: this.#store.scope().repos,
-			allowed: [...(this.#record.allowed ?? []), ...(this.#store.settings.allowed ?? [])],
+			// Without the relay's settings nothing is known to belong to it, so everything private holds.
+			repos: this.#store?.scope().repos ?? {},
+			allowed: [...(this.#record.allowed ?? []), ...(this.#store?.settings.allowed ?? [])],
 			publicRepos: this.publicRepos,
 			ownRoots: file ? [file, file.replace(/\.jsonl$/, "")] : [],
 			transcriptAllowed: id => {
@@ -335,34 +361,53 @@ export class Mesh {
 		this.#showStatus();
 	}
 
-	/** Lets text of a held conversation out only when the person has seen it. */
-	async release(to: string, text: string): Promise<boolean> {
+	/**
+	 * Lets text of a held conversation out only when the person has seen it. `ctx` is the one of the event handler that
+	 * asks, if it is one: omp stops the handler's clock only for dialogs opened through it.
+	 */
+	async release(to: string, text: string, ctx = this.#ctx): Promise<boolean> {
 		this.#heed();
 		const { held } = this.#record;
 		if (!held) return true;
 		const why = `This conversation ${HOLD_WORDS[held.kind]}: ${held.what}`;
 		const store = this.#store;
-		if (held.kind !== "repository" || !store || !this.#ctx?.hasUI) return (await this.#confirm(`Send this to ${to}?`, `${why}\n\n${text}`)) === true;
+		const turn = this.#turn;
+		if (held.kind !== "repository" || !store || !ctx?.hasUI) return (await this.#confirm(`Send this to ${to}?`, `${why}\n\n${text}`, ctx)) === true;
 		const [once, always, no] = ["Send it", `Send it, and stop asking about ${held.what} on this relay`, "Do not send it"];
-		const answer = await this.#ctx.ui.select(`Send this to ${to}? ${why}\n\n${text}`, [once, always, no]);
+		const answer = await ctx.ui.select(`Send this to ${to}? ${why}\n\n${text}`, [once, always, no]);
 		if (answer === always) {
 			store.update(now => ({ allowed: [...new Set([...(now.allowed ?? []), held.what])] }));
-			this.#record = { ...this.#record, held: undefined };
-			this.#save();
-			this.#publishLocal();
-			this.#showStatus();
+			// Something else may have been read, or another conversation opened, while the question was on screen.
+			const same = turn === this.#turn && this.#record.held === held && this.sessions.get(this.#sessionId)?.held?.what === held.what;
+			if (same) {
+				this.#record = { ...this.#record, held: undefined };
+				this.#save(true);
+				this.#publishLocal();
+				this.#showStatus();
+			}
 		}
 		return answer === once || answer === always;
 	}
 
-	async confirmGate(what: string, call: string): Promise<boolean> {
-		return (await this.#confirm(`This ${what}. Allow it?`, `A message from the mesh is part of this conversation.\n\n${call}`)) === true;
+	async confirmGate(what: string, call: string, ctx: ExtensionContext): Promise<boolean> {
+		return (await this.#confirm(`This ${what}. Allow it?`, `A message from the mesh is part of this conversation.\n\n${call}`, ctx)) === true;
 	}
 
 	/** Undefined when there is nobody to ask. */
-	async #confirm(title: string, message: string): Promise<boolean | undefined> {
-		if (!this.#ctx?.hasUI) return undefined;
-		return this.#ctx.ui.confirm(title, message);
+	async #confirm(title: string, message: string, ctx = this.#ctx): Promise<boolean | undefined> {
+		if (!ctx?.hasUI) return undefined;
+		return ctx.ui.confirm(title, message);
+	}
+
+	/** Work nobody waits for. An error nobody catches would end omp. */
+	#later(work: Promise<unknown> | undefined): void {
+		work?.catch(error => this.#failed(error));
+	}
+
+	#failed(error: unknown): void {
+		if (this.#troubled) return;
+		this.#troubled = true;
+		this.notice(`omp-mesh had a problem and may miss messages here: ${error instanceof Error ? error.message : "unknown"}`, "warning");
 	}
 
 	notice(text: string, type: "info" | "warning" = "info"): void {
@@ -384,9 +429,10 @@ export class Mesh {
 			state: state => {
 				if (turn === this.#turn) this.#linkChanged(state);
 			},
+			failed: error => this.#failed(error),
 		});
 		this.#link = link;
-		this.#inbound = new Inbound(this.#inboundHost(store, link), journal);
+		this.#inbound = new Inbound(this.#inboundHost(store, link, turn), journal);
 		link.start();
 	}
 
@@ -418,7 +464,7 @@ export class Mesh {
 				break;
 			case "devices":
 				this.#devices = frame.devices;
-				for (const about of this.#store?.learnDevices(frame.devices) ?? []) this.#link?.send({ t: "certify", ...(this.#store as RelayStore).certify(about) });
+				this.#learnDevices(frame.devices);
 				break;
 			case "catalog":
 				this.#store?.setCatalog(frame.payload, frame.sig);
@@ -458,11 +504,20 @@ export class Mesh {
 		}
 	}
 
+	#learnDevices(devices: MeshDevice[]): void {
+		const store = this.#store;
+		if (!store) return;
+		const { certify, added } = store.learnDevices(devices);
+		for (const about of certify) this.#link?.send({ t: "certify", ...store.certify(about) });
+		// If the person did not add it, someone has one of their machines or codes.
+		if (added.length > 0) this.notice(`omp-mesh: ${added.join(", ")} can now act as you on this relay. Not you? Have whoever runs the relay remove it.`, "warning");
+	}
+
 	/** Every fifteen seconds, and whenever something others can see changed. */
 	heartbeat(): void {
 		this.#link?.check();
-		void this.#inbound?.settle();
-		void this.#look();
+		this.#later(this.#inbound?.settle());
+		this.#later(this.#look());
 	}
 
 	/** The folder can change without an event, and the branch always does. */
@@ -487,6 +542,7 @@ export class Mesh {
 	}
 
 	#publishStatus(): void {
+		this.#heed();
 		const state = mainSession()?.isStreaming ? "busy" : "idle";
 		const typed_ago_s = this.#typedAt === undefined ? undefined : Math.floor((Date.now() - this.#typedAt) / 1000);
 		const branch = this.#checkout?.branch;
@@ -521,7 +577,7 @@ export class Mesh {
 		for (const { name } of this.#store?.catalog.projects ?? []) addresses.add(`${ANYONE}@${name}`);
 		if (this.#address) addresses.delete(this.#address);
 		this.#standIns.keep(addresses);
-		for (const [id, to] of this.#asked) if (!this.#sending.has(id)) this.#standIns.expect(to, this.#online(to) ? "soon" : "later");
+		for (const [id, to] of this.#asked) if (!this.#sending.has(id)) this.#standIns.expect(to, this.#online(to) && !this.#held.has(id) ? "soon" : "later");
 		this.#showStatus();
 	}
 
@@ -578,7 +634,7 @@ export class Mesh {
 		if (question) this.#owed.delete(to);
 		else {
 			this.#asked.set(state.id, to);
-			this.#note({ asked: state.id, to });
+			this.#note({ asked: state.id, to, by: this.#sessionId });
 			this.#standIns.expect(to, state.state !== "held" && this.#online(to) ? "soon" : "later");
 		}
 		this.#sent.set(to, { to, text: sentText(to, state.state, this.#online(to)) });
@@ -644,8 +700,10 @@ export class Mesh {
 		const to = this.#asked.get(id);
 		if (!to) return;
 		const text = receiptText(to, state, reason);
-		if (state === "held") this.#standIns.expect(to, "later");
-		else if (text) this.#close(id);
+		if (state === "held") {
+			this.#held.add(id);
+			this.#standIns.expect(to, "later");
+		} else if (text) this.#close(id);
 		if (text && !this.#facts.includes(text)) this.#facts.push(text);
 	}
 
@@ -653,11 +711,12 @@ export class Mesh {
 		const to = this.#asked.get(id);
 		if (!to) return;
 		this.#asked.delete(id);
+		this.#held.delete(id);
 		this.#note({ answered: id });
 		if (![...this.#asked.values()].includes(to)) this.#standIns.expect(to, "none");
 	}
 
-	#inboundHost(store: RelayStore, link: Link): InboundHost {
+	#inboundHost(store: RelayStore, link: Link, turn: number): InboundHost {
 		const mesh = this;
 		const sessionManager = this.#ctx?.sessionManager;
 		const { key, member } = store.settings;
@@ -676,6 +735,7 @@ export class Mesh {
 			send: frame => link.send(frame),
 			asked: id => this.#asked.get(id),
 			silent: () => {
+				if (turn !== this.#turn) return "waiting";
 				this.#heed();
 				if (this.#record.held) return "held_conversation";
 				return this.#ctx?.runEphemeralTurn && this.#ctx.model ? undefined : "waiting";
@@ -705,25 +765,43 @@ export class Mesh {
 				return ids;
 			},
 			persist: async () => sessionManager?.ensureOnDisk(),
-			sideTurn: async promptText => {
-				if (!this.#ctx?.runEphemeralTurn) throw new Error("no side turns in this omp");
-				return (await this.#ctx.runEphemeralTurn({ promptText, tools: false })).replyText;
+			sideTurn: async (promptText, signal) => {
+				if (turn !== this.#turn || !this.#ctx?.runEphemeralTurn) throw new Error("no side turns here");
+				return (await this.#ctx.runEphemeralTurn({ promptText, tools: false, signal })).replyText;
 			},
 			reply: async (question, text) => {
+				if (turn !== this.#turn) throw new Error("another conversation is open");
 				await this.#deliver({ id: crypto.randomUUID(), kind: "message", to: question.sender.address, project: question.sender.project, body: text, reply_to: question.id, hops: question.hops + 1 }, true);
 			},
-			entered: envelope => {
-				this.#cause = envelope.hops;
+			entered: (envelope, prompted) => {
+				// What came along with a prompt did not cause what follows; the person did.
+				if (!prompted) this.#cause = envelope.hops;
 				if (envelope.kind === "message") {
 					if (envelope.reply_to && this.#asked.has(envelope.reply_to)) this.#close(envelope.reply_to);
 					else this.#owed.set(envelope.sender.address, envelope);
 				}
-				if (this.#record.mesh) return;
+				if (this.#record.mesh || turn !== this.#turn) return;
 				this.#record = { ...this.#record, mesh: true };
 				this.#save();
 			},
 			notice: text => this.notice(text),
 		};
+	}
+
+	/** Someone is at this omp, so this is where to ask about owners the relay named since the machine joined. */
+	async #askOwners(): Promise<void> {
+		const store = this.#store;
+		if (!store || !this.#ctx?.hasUI || this.#asking) return;
+		const owners = store.newOwners();
+		if (owners.length === 0) return;
+		this.#asking = true;
+		try {
+			const yes = await this.#confirm(`${new URL(store.settings.url).hostname} now also covers ${owners.join(", ")}`, "Connect when you work in the repositories it lists there? If not, this machine stays silent in them.");
+			if (yes === undefined) return;
+			store.update(now => (yes ? { owners: [...now.owners, ...owners] } : { declined: [...(now.declined ?? []), ...owners] }));
+		} finally {
+			this.#asking = false;
+		}
 	}
 
 	/** A person typed a prompt. */
@@ -736,6 +814,7 @@ export class Mesh {
 		this.#publishStatus();
 		await taken;
 		this.#showStatus();
+		void this.#askOwners().catch(() => {});
 	}
 
 	/** Something happened that may have shown, or dropped, a message omp had accepted. */

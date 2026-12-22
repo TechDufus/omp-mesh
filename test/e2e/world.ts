@@ -8,8 +8,8 @@ import { leftovers, type Omp, type StartOptions, startOmp, until } from "../harn
 const REPO = join(import.meta.dir, "../..");
 const PLUGIN = join(REPO, "packages/plugin/dist/index.js");
 /** `bun test` puts `node_modules/.bin` first, which would hide the installed omp. */
-const PATH = (process.env.PATH ?? "").split(":").filter(dir => !dir.includes("node_modules")).join(":");
-const OMP = process.env.OMP_BIN ?? Bun.which("omp", { PATH }) ?? "omp";
+export const PATH = (process.env.PATH ?? "").split(":").filter(dir => !dir.includes("node_modules")).join(":");
+export const OMP = process.env.OMP_BIN ?? Bun.which("omp", { PATH }) ?? "omp";
 
 export const WEB_APP = "git@github.com:acme/web-app.git";
 

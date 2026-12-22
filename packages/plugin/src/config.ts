@@ -12,6 +12,8 @@ export interface RelaySettings {
 	deviceName: string;
 	/** Repository owners the person accepted for this relay. */
 	owners: string[];
+	/** Owners the relay named later that the person did not want. */
+	declined?: string[];
 	/** Checkouts that belong only partly to this relay, and what the person said about them. */
 	checkouts: Record<string, boolean>;
 	/** Repositories the person said may be read by conversations of this relay. */
@@ -47,10 +49,10 @@ export class RelayStore {
 	static create(root: string, settings: RelaySettings, key: KeyPair): RelayStore {
 		const dir = join(root, "relays", settings.key);
 		mkdirSync(dir, { recursive: true, mode: 0o700 });
+		// Written whole: what an earlier membership left there belongs to a key that is gone.
 		writePrivate(join(dir, "device.key"), exportKey(key));
-		const store = new RelayStore(dir, settings, key, { version: 0, projects: [] });
-		store.update({});
-		return store;
+		writePrivate(join(dir, "relay.json"), JSON.stringify(settings, null, "\t"));
+		return new RelayStore(dir, settings, key, { version: 0, projects: [] });
 	}
 
 	/** Every relay this machine joined. A damaged folder is reported and left out: that relay is then simply not there. */
@@ -99,27 +101,30 @@ export class RelayStore {
 	/** Changes settings on top of what another omp may have written since. */
 	update(change: Partial<RelaySettings> | ((now: RelaySettings) => Partial<RelaySettings>)): void {
 		const file = join(this.#dir, "relay.json");
-		try {
-			this.#settings = JSON.parse(readFileSync(file, "utf8"));
-		} catch {
-			// First write.
-		}
+		// Throws when another omp left the relay meanwhile: there is nothing to change any more.
+		this.#settings = JSON.parse(readFileSync(file, "utf8"));
 		this.#settings = { ...this.#settings, ...(typeof change === "function" ? change(this.#settings) : change) };
 		writePrivate(file, JSON.stringify(this.#settings, null, "\t"));
 	}
 
-	/** Takes a list of projects from the relay; false when the relay did not sign it. */
+	/** Takes a list of projects from the relay; false when the relay did not sign it, or signed something else. */
 	setCatalog(payload: string, sig: string): boolean {
 		if (!verifyStatement(this.#settings.key, ["catalog", this.#settings.key, payload], sig)) return false;
-		this.#catalog = parseCatalog(payload);
+		try {
+			this.#catalog = parseCatalog(payload);
+		} catch {
+			return false;
+		}
 		writePrivate(join(this.#dir, "catalog.json"), JSON.stringify({ payload, sig }));
 		return true;
 	}
 
-	/** Owners the relay lists repositories of that the person has not accepted. */
+	/** Owners the relay lists repositories of that the person was not asked about, here or in another omp. */
 	newOwners(): string[] {
-		const owners = new Set(this.#catalog.projects.flatMap(project => project.remotes.map(ownerOf)));
-		return [...owners].filter(owner => !this.#settings.owners.includes(owner)).sort();
+		this.update({});
+		const { owners, declined = [] } = this.#settings;
+		const named = new Set(this.#catalog.projects.flatMap(project => project.remotes.map(ownerOf)));
+		return [...named].filter(owner => !owners.includes(owner) && !declined.includes(owner)).sort();
 	}
 
 	scope(): RelayScope {
@@ -136,9 +141,10 @@ export class RelayStore {
 
 	/**
 	 * Learns the person's own devices from what the relay passes on, trusting none of it: a key counts when a trusted key
-	 * signed for it, or when it proves the secret of a code made here. Returns the keys this device should now sign for.
+	 * signed for it, or when it proves the secret of a code made here. Returns the keys this device should now sign for,
+	 * and the names of machines that count as the person's from now on.
 	 */
-	learnDevices(devices: MeshDevice[]): string[] {
+	learnDevices(devices: MeshDevice[]): { certify: string[]; added: string[] } {
 		const { key: relay, member, minted } = this.#settings;
 		const trusted = new Set([...this.#settings.trusted, this.#key.publicKey]);
 		const vouched: string[] = [];
@@ -160,6 +166,7 @@ export class RelayStore {
 		}
 		// Whoever joined with a code signs back for the device that made it, so that later devices can follow either way.
 		const own = this.#key.publicKey;
+		const added = devices.filter(({ key }) => key !== own && trusted.has(key) && !this.#settings.trusted.includes(key)).map(({ name }) => name);
 		const unsigned = devices.filter(({ key, certs }) => key !== own && this.#settings.trusted.includes(key) && !certs.some(cert => cert.by === own));
 		if (trusted.size > this.#settings.trusted.length || used.length > 0) {
 			this.update(now => ({
@@ -167,7 +174,7 @@ export class RelayStore {
 				minted: Object.fromEntries(Object.entries(now.minted).filter(([code]) => !used.includes(code))),
 			}));
 		}
-		return [...new Set([...vouched, ...unsigned.map(({ key }) => key)])];
+		return { certify: [...new Set([...vouched, ...unsigned.map(({ key }) => key)])], added };
 	}
 
 	certify(about: string): { about: string; sig: string } {

@@ -63,7 +63,7 @@ function guard(pi: ExtensionAPI, mesh: Mesh): void {
 		if (!Bun.isMainThread) mesh.follow();
 		await mesh.ready;
 		const input: Record<string, unknown> = { ...event.input };
-		const refused = await localRefusal(mesh, event.toolName, input);
+		const refused = await localRefusal(mesh, event.toolName, input, ctx);
 		if (refused) return { block: true, reason: refused };
 		const scope = mesh.holdScope(ctx.cwd);
 		if (scope) {
@@ -72,7 +72,7 @@ function guard(pi: ExtensionAPI, mesh: Mesh): void {
 		}
 		if (mesh.record.mesh) {
 			const what = gateReason(event.toolName, input);
-			if (what && !(await mesh.confirmGate(what, describe(event.toolName, input)))) {
+			if (what && !(await mesh.confirmGate(what, describe(event.toolName, input), ctx))) {
 				return { block: true, reason: `This ${what}. A message from the mesh is part of this conversation, so its person has to allow it, and did not.` };
 			}
 		}
@@ -108,7 +108,7 @@ function withJson(text: string, more: object[]): string | undefined {
 }
 
 /** Keeps sessions of different relays from passing text to each other through omp's local messages. */
-async function localRefusal(mesh: Mesh, toolName: string, input: Record<string, unknown>): Promise<string | undefined> {
+async function localRefusal(mesh: Mesh, toolName: string, input: Record<string, unknown>, ctx: ExtensionContext): Promise<string | undefined> {
 	const targets = localTargets(toolName, input);
 	if (!targets) return undefined;
 	const own = mesh.record;
@@ -118,7 +118,7 @@ async function localRefusal(mesh: Mesh, toolName: string, input: Record<string, 
 		const relay = mesh.locals.get(pid)?.relay ?? null;
 		if (relay !== own.relay) return `omp-mesh: session ${pid} does not belong to the same relay as this one, so they do not message each other.`;
 	}
-	if (own.held && targets.pids.length > 0 && !(await mesh.release(targets.pids.map(pid => `the local session ${pid}`).join(", "), describe(toolName, input)))) {
+	if (own.held && targets.pids.length > 0 && !(await mesh.release(targets.pids.map(pid => `the local session ${pid}`).join(", "), describe(toolName, input), ctx))) {
 		return "omp-mesh: this conversation has read something from outside its relay, and its person did not approve the message.";
 	}
 	return undefined;

@@ -41,11 +41,14 @@ async function connect(pi: ExtensionAPI, mesh: Mesh, text: string, ctx: Extensio
 	if (!store) return;
 	if (known) ctx.ui.notify("This machine had joined before; the new membership replaces the old one.");
 	const { member, deviceName } = store.settings;
-	ctx.ui.notify(`Joined as ${member} on ${deviceName}. It starts with your next conversation in a project repository: open omp there, or /new.`);
 	// A conversation nobody has used yet has nothing to protect: it can start on the mesh right away.
-	if (!ctx.sessionManager.getEntries().some(entry => entry.type === "message")) {
-		mesh.bind(pi, ctx, { unused: true });
+	const unused = !ctx.sessionManager.getEntries().some(entry => entry.type === "message");
+	if (unused) {
+		mesh.bind(pi, ctx, { unused });
+		await mesh.ready;
 	}
+	const next = mesh.store ? "This conversation is connected; from now on omp connects by itself." : "omp connects by itself in the next conversation you start in one of its repositories.";
+	ctx.ui.notify(`Joined as ${member} on ${deviceName}. ${next}`);
 }
 
 async function leave(mesh: Mesh, ctx: ExtensionCommandContext): Promise<void> {
@@ -53,8 +56,7 @@ async function leave(mesh: Mesh, ctx: ExtensionCommandContext): Promise<void> {
 	if (!store) throw new Error("this conversation has no relay to leave. Open omp in one of its repositories first");
 	const { hostname: name } = new URL(store.settings.url);
 	if (!(await ctx.ui.confirm(`Leave ${name}?`, "This machine forgets the relay and its key. Joining again needs a new code."))) return;
-	mesh.close("retire");
-	store.forget();
+	mesh.leaveRelay();
 	ctx.ui.notify(`Left ${name}. Whoever runs the relay can also remove this machine there.`);
 }
 
@@ -68,7 +70,7 @@ function describe(mesh: Mesh): string {
 	if (mesh.waiting) lines.push(`${mesh.waiting} message(s) wait for your next prompt.`);
 	const roster = mesh.roster();
 	for (const { project, peers } of roster?.joined ?? []) {
-		lines.push("", project);
+		lines.push("", peers.length ? project : `${project}: nobody else here yet`);
 		for (const peer of peers) {
 			lines.push(`  ${peer.member}${peer.conversations.length ? "" : "  not there"}`);
 			for (const { address, state, branch, issue } of peer.conversations) lines.push(`    ${address}  ${state}${branch ? `  ${branch}` : ""}${issue ? `  #${issue.number}` : ""}`);

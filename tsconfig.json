@@ -6,7 +6,8 @@
 		"types": ["bun"],
 		"strict": true,
 		"noEmit": true,
-		"skipLibCheck": true
+		"skipLibCheck": true,
+		"resolveJsonModule": true
 	},
 	"include": ["packages/*/src", "packages/*/test", "packages/*/*.ts", "test"]
 }

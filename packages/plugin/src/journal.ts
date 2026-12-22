@@ -43,15 +43,15 @@ export class Journal {
 	}
 
 	/**
-	 * What can be said about a message whose connection was lost: `mine` when this omp took it, `busy` when another
-	 * running omp did, otherwise whether the session file holds it.
+	 * What can be said about a message whose connection was lost: `busy` when another running omp has it, otherwise
+	 * whether the session it was given to holds it. This omp itself knows what it still has; what it does not know of
+	 * belonged to a conversation it has left.
 	 */
-	verdict(id: string): "mine" | "busy" | "recorded" | "answered" | "refused" | "released" {
+	verdict(id: string): "busy" | "recorded" | "answered" | "refused" | "released" {
 		const entry = this.get(id);
 		if (!entry) return "released";
 		if (entry.done) return entry.done;
-		if (entry.pid === process.pid && entry.started === (processStart(process.pid) ?? "")) return "mine";
-		if (processStart(entry.pid) === entry.started) return "busy";
+		if (entry.pid !== process.pid && processStart(entry.pid) === entry.started) return "busy";
 		if (!entry.handed) return "released";
 		return entry.sessionFile && fileHolds(entry.sessionFile, id) ? "recorded" : "released";
 	}

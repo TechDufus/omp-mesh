@@ -218,6 +218,62 @@ describe("lifecycle", () => {
 	}, 90_000);
 });
 
+describe("quiet hours", () => {
+	test("a connection on which nothing happens stays up", async () => {
+		const marks = [desktop.frames.length, laptop.frames.length];
+		await Bun.sleep(50_000);
+		for (const [n, omp] of [desktop, laptop].entries()) {
+			const states = omp.frames.slice(marks[n]).filter(frame => frame.type === "extension_ui_request" && frame.method === "setStatus");
+			expect(JSON.stringify(states)).not.toContain("reconnecting");
+		}
+	}, 60_000);
+});
+
+describe("leaving a relay", () => {
+	test("does not disturb another omp of the machine, and keeps the push gate", async () => {
+		const other = await world.relay("third");
+		await other.admin("project", "add", "attic", "git@github.com:alice/attic.git");
+		await other.admin("member", "add", "alice", "--project", "attic");
+		const dir = await world.checkout("desktop", "attic", "git@github.com:alice/attic.git");
+		const one = await world.omp("desktop", dir);
+		await command(one, `/mesh connect ${await other.invite("alice")}`);
+		const oneAddress = await connected(one);
+		const two = await world.omp("desktop", dir);
+		await connected(two);
+		await write(two, oneAddress, "JUST-NEWS about the attic");
+		await until("it waits", async () => ((await command(one, "/mesh")).includes("wait for your next prompt") ? true : undefined));
+		await one.turn([], "go on\n").done();
+		await command(one, "/mesh leave");
+		await other.admin("project", "add", "shed", "git@github.com:alice/shed.git");
+		expect((await two.tool("bash", { command: "echo alive" })).text).toContain("alive");
+		const turn = one.turn([["bash", { command: "git push" }]]);
+		const ask = await one.frame("the question", turn.mark, frame => frame.type === "extension_ui_request" && frame.method === "confirm");
+		one.send({ type: "extension_ui_response", id: ask.id, confirmed: false });
+		await turn.done();
+		await one.close();
+		await two.close();
+	}, 60_000);
+});
+
+describe("the relay grows", () => {
+	test("a new repository of a known owner works by itself; a new owner asks once", async () => {
+		await relay.admin("project", "add", "docs", "git@github.com:acme/docs.git");
+		await relay.admin("project", "add", "tools", "git@github.com:acme-labs/tools.git");
+		await relay.admin("member", "add", "alice", "--project", "docs", "--project", "tools");
+		const docs = await world.omp("desktop", await world.checkout("desktop", "docs", "git@github.com:acme/docs.git"));
+		await connected(docs);
+		const turn = docs.turn([], "hello\n");
+		const ask = await docs.frame("the question", turn.mark, frame => frame.type === "extension_ui_request" && frame.method === "confirm");
+		expect(String(ask.title)).toContain("github.com/acme-labs");
+		docs.send({ type: "extension_ui_response", id: ask.id, confirmed: true });
+		await turn.done();
+		await docs.close();
+		const tools = await world.omp("desktop", await world.checkout("desktop", "tools", "git@github.com:acme-labs/tools.git"));
+		await connected(tools);
+		await tools.close();
+	}, 60_000);
+});
+
 describe("two relays", () => {
 	test("each session talks to its own relay only, and an unrelated repository to none", async () => {
 		const other = await world.relay("other");
@@ -258,5 +314,9 @@ describe("revocation", () => {
 		await laptop.close();
 		laptop = await world.omp("laptop", lapDir);
 		await until("it stays out", async () => ((await command(laptop, "/mesh")).includes("revoked") ? true : undefined));
+		// A new code brings the same machine back under a new key.
+		const code = /ompm1:\S+/.exec(await command(desktop, "/mesh connect"))?.[0];
+		await command(laptop, `/mesh connect ${code}`);
+		await connected(laptop);
 	}, 60_000);
 });
