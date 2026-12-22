@@ -1,0 +1,131 @@
+/**
+ * Deterministic model stand-in that records every request (the only way to see what the model sees). It speaks chat
+ * completions; `/responses` and Anthropic `/messages` serve the role probe.
+ *
+ * The newest user message holding a `SCRIPT:<json>` line drives it: the n-th request after it calls the n-th `[tool, args]`
+ * pair; once the script is spent, and for any other input, it replies `ACK`. A newest message holding `SIDEQ` and no
+ * script is answered `SIDE-ANSWER`; one holding `STALL:<ms>` streams `MAIN-START`, waits, then `MAIN-END` (chat
+ * completions only).
+ */
+export interface ChatMessage {
+	role: string;
+	content?: unknown;
+	tool_calls?: { id: string; function: { name: string; arguments: string } }[];
+	tool_call_id?: string;
+}
+
+export interface Captured {
+	at: number;
+	messages: ChatMessage[];
+	tools?: unknown[];
+	tool_choice?: unknown;
+	max_tokens?: number;
+	max_completion_tokens?: number;
+}
+
+export function textOf(content: unknown): string {
+	if (typeof content === "string") return content;
+	if (!Array.isArray(content)) return "";
+	// omp sends its `<system-reminder>` as a separate part ahead of the first prompt.
+	return content.map(part => (typeof part?.text === "string" ? part.text : "")).join("\n");
+}
+
+const SCRIPT = /^SCRIPT:(\[.*\])$/m;
+
+/** A chat `tool` message, or an Anthropic `user` message carrying a `tool_result` block. */
+const isToolResult = (m: ChatMessage) => m.role === "tool" || (Array.isArray(m.content) && m.content.some(p => p?.type === "tool_result"));
+
+function scriptedStep(messages: ChatMessage[]): [string, object] | undefined {
+	const start = messages.findLastIndex(m => m.role === "user" && SCRIPT.test(textOf(m.content)));
+	if (start < 0) return undefined;
+	const steps = JSON.parse(SCRIPT.exec(textOf(messages[start].content))![1]) as [string, object][];
+	return steps[messages.slice(start + 1).filter(isToolResult).length];
+}
+
+/** Server-sent events named by their `type`, as the Responses and Messages APIs stream. */
+const sse = (events: ({ type: string } & Record<string, unknown>)[]) =>
+	new Response(events.map(e => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(""), {
+		headers: { "content-type": "text/event-stream" },
+	});
+
+/** One `ACK` in the Responses API's event stream. */
+function responsesReply(): Response {
+	const item = { type: "message", id: "m1", role: "assistant" };
+	const part = { item_id: "m1", output_index: 0, content_index: 0 };
+	const done = { ...item, status: "completed", content: [{ type: "output_text", text: "ACK", annotations: [] }] };
+	const usage = { input_tokens: 10, output_tokens: 2, total_tokens: 12, input_tokens_details: { cached_tokens: 0 }, output_tokens_details: { reasoning_tokens: 0 } };
+	return sse([
+		{ type: "response.created", response: { id: "r1", status: "in_progress" } },
+		{ type: "response.output_item.added", output_index: 0, item: { ...item, status: "in_progress", content: [] } },
+		{ type: "response.content_part.added", ...part, part: { type: "output_text", text: "", annotations: [] } },
+		{ type: "response.output_text.delta", ...part, delta: "ACK" },
+		{ type: "response.output_item.done", output_index: 0, item: done },
+		{ type: "response.completed", response: { id: "r1", status: "completed", output: [done], usage } },
+	]);
+}
+
+function anthropicReply(step: [string, object] | undefined, id: string): Response {
+	const block = step ? { type: "tool_use", id, name: step[0], input: {} } : { type: "text", text: "" };
+	const delta = step ? { type: "input_json_delta", partial_json: JSON.stringify(step[1]) } : { type: "text_delta", text: "ACK" };
+	const usage = { input_tokens: 10, output_tokens: 2 };
+	return sse([
+		{ type: "message_start", message: { id: "msg", type: "message", role: "assistant", model: "fake-model", content: [], stop_reason: null, usage } },
+		{ type: "content_block_start", index: 0, content_block: block },
+		{ type: "content_block_delta", index: 0, delta },
+		{ type: "content_block_stop", index: 0 },
+		{ type: "message_delta", delta: { stop_reason: step ? "tool_use" : "end_turn" }, usage },
+		{ type: "message_stop" },
+	]);
+}
+
+export function startFakeProvider() {
+	const requests: Captured[] = [];
+	let calls = 0;
+	const server = Bun.serve({
+		hostname: "127.0.0.1",
+		port: 0,
+		idleTimeout: 0,
+		async fetch(req) {
+			const { pathname } = new URL(req.url);
+			if (pathname.endsWith("/responses")) {
+				const { input } = (await req.json()) as { input: Partial<ChatMessage>[] };
+				requests.push({ at: Date.now(), messages: input.filter((item): item is ChatMessage => typeof item.role === "string") });
+				return responsesReply();
+			}
+			if (pathname.endsWith("/messages")) {
+				const { messages } = (await req.json()) as { messages: ChatMessage[] };
+				requests.push({ at: Date.now(), messages });
+				return anthropicReply(scriptedStep(messages), `toolu_${++calls}`);
+			}
+			if (!pathname.endsWith("/chat/completions")) return new Response("not found", { status: 404 });
+			const body = (await req.json()) as Omit<Captured, "at">;
+			const { messages } = body;
+			requests.push({ ...body, at: Date.now() });
+
+			const newest = textOf(messages.at(-1)?.content);
+			const side = newest.includes("SIDEQ") && !SCRIPT.test(newest);
+			const stall = /STALL:(\d+)/.exec(newest);
+			const step = side || stall ? undefined : scriptedStep(messages);
+			const delta = step
+				? { role: "assistant", tool_calls: [{ index: 0, id: `call_${++calls}`, type: "function", function: { name: step[0], arguments: JSON.stringify(step[1]) } }] }
+				: { role: "assistant", content: side ? "SIDE-ANSWER" : "ACK" };
+			const chunk = (choice: object, extra: object = {}) =>
+				`data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", model: "fake-model", choices: [{ index: 0, finish_reason: null, ...choice }], ...extra })}\n\n`;
+			const end =
+				chunk({ delta: {}, finish_reason: step ? "tool_calls" : "stop" }, { usage: { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 } }) +
+				"data: [DONE]\n\n";
+			const headers = { "content-type": "text/event-stream" };
+			if (!stall) return new Response(chunk({ delta }) + end, { headers });
+			const slow = new ReadableStream({
+				async start(controller) {
+					controller.enqueue(chunk({ delta: { role: "assistant", content: "MAIN-START " } }));
+					await Bun.sleep(Number(stall[1]));
+					controller.enqueue(chunk({ delta: { content: "MAIN-END" } }) + end);
+					controller.close();
+				},
+			});
+			return new Response(slow, { headers });
+		},
+	});
+	return { requests, url: `http://127.0.0.1:${server.port}`, stop: () => server.stop(true) };
+}
