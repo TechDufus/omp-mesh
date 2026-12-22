@@ -50,7 +50,7 @@ Done when, between two machines:
 - Killing the relay for ten minutes leaves both omp sessions usable, and nothing accepted is lost.
 - Restarting omp with resume keeps the address; `/new` gives a different one.
 - A revoked device is disconnected in about a second.
-- A message from the other machine, signed with a valid key, cannot cause a tool call; and once mesh text is in a conversation, a push asks first.
+- An unsolicited message from the other machine, signed with a valid key, cannot cause a tool call; and once mesh text is in a conversation, a push asks first.
 - A relay that forges a sender, changes a body or adds a device is refused by the plugin, and each attack in the [security review](research/07-review-security.md) has a test.
 - With several members on several projects, `bob@web-app` and `anyone@api` each reach exactly one allowed conversation, also when two open at once.
 - With two relays configured, a session bound to one sends nothing to the other, and a session in an unbound repository connects to neither.

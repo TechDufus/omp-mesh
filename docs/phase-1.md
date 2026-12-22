@@ -54,7 +54,7 @@ Deterministic: decided by code from typed values, where the act happens, failing
 | 8. The wall | `--profile` | Optional pin per relay (D35) |
 | 9. Seatbelt | restricted folders | Exact targets for file tools and omp URLs, a text scan for `bash` and `eval`. It can only add a hold |
 
-What this cannot promise: a path or process id assembled inside a script escapes layer 9, and any process running as you can read your files and your device key. Layer 8 closes the first for transcripts, memory and local messages. A stolen device can speak as you until it is revoked: it can ask questions, and so learn what your conversations know, but it cannot start tools. The gate in layer 5 recognises commands by their text, so a script can get past it; branch protection is the boundary there.
+What this cannot promise: a path or process id assembled inside a script escapes layer 9, and any process running as you can read your files and your device key. Layer 8 closes the first for transcripts, memory and local messages. A stolen device can speak as you until it is revoked: it can ask questions, and so learn what your conversations know, but it cannot start tools unasked. If your agent asked it something, its answer enters that conversation, which has tools and only the gate. The gate in layer 5 recognises commands by their text, so a script can get past it; branch protection is the boundary there.
 
 ## Which conversations connect
 
