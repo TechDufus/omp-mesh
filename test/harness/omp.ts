@@ -1,4 +1,4 @@
-/** One isolated headless omp (`--mode rpc`) with the probe extension, driven over stdio and the extension's loopback port. */
+/** One isolated headless omp (`--mode rpc`) with an extension, driven over stdio and, for the probes, the extension's loopback port. */
 import { existsSync } from "node:fs";
 import { mkdir, readFile, readlink, readdir } from "node:fs/promises";
 import { join } from "node:path";
@@ -67,6 +67,10 @@ export interface StartOptions {
 	ui?: boolean;
 	/** Run under this omp profile instead of an explicit agent directory. */
 	profile?: string;
+	/** False for an extension that opens no control port and writes no log. */
+	control?: boolean;
+	/** More arguments, such as `--continue`. */
+	args?: string[];
 }
 
 export async function startOmp(
@@ -77,7 +81,7 @@ export async function startOmp(
 	extension: string,
 	api = "openai-completions",
 	compat = "supportsDeveloperRole: true",
-	{ project = join(root, "project"), config = "", env: extraEnv = {}, ui = false, profile }: StartOptions = {},
+	{ project = join(root, "project"), config = "", env: extraEnv = {}, ui = false, profile, control = true, args = [] }: StartOptions = {},
 ) {
 	const env: Record<string, string> = { ...isolatedEnv(root, path), ...extraEnv };
 	const agentDir = profile ? join(env.HOME, ".omp/profiles", profile, "agent") : env.PI_CODING_AGENT_DIR;
@@ -105,6 +109,7 @@ export async function startOmp(
 			...command,
 			...["--mode", "rpc", ...(ui ? [] : ["--no-ui"]), "--auto-approve", "--no-extensions", "--no-skills", "--no-rules"],
 			...["--model", "fake/fake-model", "-e", extension],
+			...args,
 		],
 		{ cwd: project, env: { ...env, PROBE_LOG: logFile, PROBE_PORT_FILE: portFile }, stdin: "pipe", stdout: "pipe", stderr: "pipe" },
 	);
@@ -148,7 +153,7 @@ export async function startOmp(
 	};
 
 	await frame("ready", 0, f => f.type === "ready");
-	const port = await until("extension port", async () => (existsSync(portFile) ? await readFile(portFile, "utf8") : undefined));
+	const port = control ? await until("extension port", async () => (existsSync(portFile) ? await readFile(portFile, "utf8") : undefined)) : "";
 	await rpc("get_state");
 
 	const omp = {
@@ -207,6 +212,12 @@ export async function startOmp(
 				if (at >= 0) return { message: messages[at], before: messages.slice(Math.max(0, at - 3), at).map(m => m.role) };
 			}
 			return undefined;
+		},
+		/** Dies as in a crash or a power cut: no shutdown handler runs. */
+		async kill(): Promise<void> {
+			proc.kill(9);
+			await proc.exited;
+			provider.stop();
 		},
 		/** Closes stdin, the RPC shutdown path. */
 		async close(): Promise<{ code: number; ms: number; stderr: string }> {

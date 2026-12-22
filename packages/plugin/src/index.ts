@@ -24,14 +24,14 @@ export default function ompMesh(pi: ExtensionAPI): void {
 	pi.on(
 		"session_start",
 		main(ctx => {
-			mesh.bind(pi, ctx, true);
+			mesh.bind(pi, ctx);
 			ctx.setInterval(() => mesh.heartbeat(), HEARTBEAT_MS);
 		}),
 	);
 	pi.on("session_switch", async (event, ctx) => {
-		if (ctx.agent.kind === "main") mesh.bind(pi, ctx, true, event.reason === "new");
+		if (ctx.agent.kind === "main") mesh.bind(pi, ctx, { left: event.reason === "new" ? "retire" : "bye" });
 	});
-	pi.on("session_branch", main(ctx => mesh.bind(pi, ctx, true)));
+	pi.on("session_branch", main(ctx => mesh.bind(pi, ctx)));
 	pi.on("session_shutdown", main(() => mesh.close("bye")));
 	pi.on("session_tree", main(() => mesh.changed()));
 	pi.on("session_clear", main(() => mesh.changed()));

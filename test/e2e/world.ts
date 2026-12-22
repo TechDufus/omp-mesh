@@ -1,0 +1,138 @@
+/** A relay and several machines on this one: each machine has its own home, omp directories and omp daemon. */
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { type Relay, startRelay } from "../../packages/relay/src/server";
+import { textOf } from "../harness/fake-provider";
+import { leftovers, type Omp, type StartOptions, startOmp, until } from "../harness/omp";
+
+const REPO = join(import.meta.dir, "../..");
+const PLUGIN = join(REPO, "packages/plugin/dist/index.js");
+/** `bun test` puts `node_modules/.bin` first, which would hide the installed omp. */
+const PATH = (process.env.PATH ?? "").split(":").filter(dir => !dir.includes("node_modules")).join(":");
+const OMP = process.env.OMP_BIN ?? Bun.which("omp", { PATH }) ?? "omp";
+
+export const WEB_APP = "git@github.com:acme/web-app.git";
+
+export class RelayHost {
+	readonly dir: string;
+	/** Added to the relay's clock. */
+	ahead = 0;
+	#relay: Relay | undefined;
+	#port = 0;
+
+	constructor(dir: string) {
+		this.dir = dir;
+	}
+
+	async start(): Promise<void> {
+		this.#relay = await startRelay({ dir: this.dir, host: "127.0.0.1", port: this.#port, now: () => Date.now() + this.ahead });
+		this.#port = Number(new URL(this.#relay.url).port);
+	}
+	async stop(): Promise<void> {
+		await this.#relay?.stop();
+		this.#relay = undefined;
+	}
+	tick(): void {
+		this.#relay?.tick();
+	}
+	/** The administrator's command line, as a person would use it on the relay's machine. */
+	async admin(...args: string[]): Promise<string> {
+		const proc = Bun.spawn([process.execPath, join(REPO, "packages/relay/src/main.ts"), ...args, "--dir", this.dir], { stdout: "pipe", stderr: "pipe" });
+		const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+		if (code !== 0) throw new Error(`relay ${args.join(" ")}: ${err || out}`);
+		return out;
+	}
+	async invite(member: string): Promise<string> {
+		const code = /ompm1:\S+/.exec(await this.admin("invite", "--member", member))?.[0];
+		if (!code) throw new Error("no code");
+		return code;
+	}
+}
+
+export class World {
+	readonly root: string;
+	readonly #omps: Omp[] = [];
+	readonly #relays: RelayHost[] = [];
+	#started = 0;
+
+	private constructor(root: string) {
+		this.root = root;
+	}
+	static async create(): Promise<World> {
+		return new World(await mkdtemp("/tmp/mesh-e2e-"));
+	}
+
+	async relay(name = "relay"): Promise<RelayHost> {
+		const relay = new RelayHost(join(this.root, name));
+		await relay.start();
+		this.#relays.push(relay);
+		return relay;
+	}
+
+	/** A checkout on one machine. */
+	async checkout(machine: string, name: string, remote?: string, branch = "main"): Promise<string> {
+		const dir = join(this.root, machine, "code", name);
+		await mkdir(dir, { recursive: true });
+		const git = (...args: string[]) => {
+			const { exitCode, stderr } = Bun.spawnSync(["git", ...args], { cwd: dir, env: { PATH, HOME: dir, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" } });
+			if (exitCode) throw new Error(`git ${args.join(" ")}: ${stderr}`);
+		};
+		git("init", "-q", "-b", branch);
+		if (remote) git("remote", "add", "origin", remote);
+		await Bun.write(join(dir, "README.md"), `${name} on ${machine}\n`);
+		return dir;
+	}
+
+	async omp(machine: string, project: string, options: StartOptions = {}): Promise<Omp> {
+		const root = join(this.root, machine);
+		await mkdir(root, { recursive: true });
+		const omp = await startOmp([OMP], root, `omp${++this.#started}`, PATH, PLUGIN, undefined, undefined, { project, ui: true, control: false, ...options });
+		this.#omps.push(omp);
+		return omp;
+	}
+
+	async close(): Promise<void> {
+		for (const omp of this.#omps) await omp.kill().catch(() => {});
+		for (const relay of this.#relays) await relay.stop();
+		for (const { pid } of await leftovers(this.root)) process.kill(pid, "SIGKILL");
+		await rm(this.root, { recursive: true, force: true });
+	}
+}
+
+/** Runs a slash command, answers its dialogs with `yes`, and returns what it told the person. */
+export async function command(omp: Omp, text: string, yes = true): Promise<string> {
+	const mark = omp.frames.length;
+	let answered = mark;
+	omp.send({ id: `cmd-${crypto.randomUUID()}`, type: "prompt", message: text });
+	return until(
+		`${text.slice(0, 20)} to answer`,
+		() => {
+			for (; answered < omp.frames.length; answered++) {
+				const frame = omp.frames[answered];
+				if (frame.type === "extension_ui_request" && frame.method === "confirm") omp.send({ type: "extension_ui_response", id: frame.id, confirmed: yes });
+			}
+			const notices = omp.frames.slice(mark).filter(frame => frame.type === "extension_ui_request" && frame.method === "notify");
+			return notices.length > 0 ? notices.map(frame => String(frame.message)).join("\n") : undefined;
+		},
+		15_000,
+	);
+}
+
+/** Waits until `/mesh` reports a connection and returns the conversation's address. */
+export async function connected(omp: Omp): Promise<string> {
+	return until("a connection", async () => /connected as (\S+@\S+\.\d+)/.exec(await command(omp, "/mesh"))?.[1], 20_000);
+}
+
+/** Every message of every model request since `from`, as one text. */
+export function heard(omp: Omp, from = 0): string {
+	return omp.requests
+		.slice(from)
+		.flatMap(request => request.messages.map(message => textOf(message.content)))
+		.join("\n");
+}
+
+/** How often omp put a peer message holding `marker` before the model, by distinct message. */
+export function peerMessages(omp: Omp, marker: string): number {
+	const newest = omp.requests.at(-1)?.messages ?? [];
+	return newest.filter(message => textOf(message.content).includes(marker) && textOf(message.content).includes("<irc>")).length;
+}

@@ -2,8 +2,8 @@
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { startFakeProvider } from "./fake-provider";
-import { isolatedEnv, leftovers, type LogEntry, type Omp, type StartOptions, startOmp, until } from "./omp";
+import { startFakeProvider } from "../../test/harness/fake-provider";
+import { isolatedEnv, leftovers, type LogEntry, type Omp, type StartOptions, startOmp, until } from "../../test/harness/omp";
 
 type Status = "PASS" | "FAIL" | "OBSERVED";
 export type Record_ = (target: string, item: string, status: Status, line: string) => void;

@@ -44,8 +44,7 @@ async function connect(pi: ExtensionAPI, mesh: Mesh, text: string, ctx: Extensio
 	ctx.ui.notify(`Joined as ${member} on ${deviceName}. It starts with your next conversation in a project repository: open omp there, or /new.`);
 	// A conversation nobody has used yet has nothing to protect: it can start on the mesh right away.
 	if (!ctx.sessionManager.getEntries().some(entry => entry.type === "message")) {
-		mesh.sessions.forget(ctx.sessionManager.getSessionId());
-		mesh.bind(pi, ctx, true);
+		mesh.bind(pi, ctx, { unused: true });
 	}
 }
 

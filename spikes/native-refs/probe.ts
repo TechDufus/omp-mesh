@@ -2,8 +2,8 @@
 import { existsSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { textOf } from "./fake-provider";
-import { leftovers, type Omp, startOmp, until } from "./omp";
+import { textOf } from "../../test/harness/fake-provider";
+import { leftovers, type Omp, startOmp, until } from "../../test/harness/omp";
 import { phase1 } from "./phase1";
 
 const VERSION = "19.8.9";

@@ -13,7 +13,6 @@ import {
 	parseCode,
 	parseRelayFrame,
 	PROTO,
-	RETRY_MS,
 	RUNS_PER_SENDER_WINDOW_MS,
 	signStatement,
 	vouchMac,
@@ -28,7 +27,7 @@ beforeEach(async () => {
 afterEach(() => mesh.stop());
 
 const toBob = { to: "bob@web-app", project: "web-app" };
-const SKEW = 5 * MINUTE;
+const SKEW = 24 * 60 * MINUTE;
 
 async function errorThenClose(client: Client): Promise<[string, number]> {
 	const error = await client.next("error");
@@ -196,7 +195,7 @@ describe("what a send must prove", () => {
 	});
 
 	test("an old or future signature is refused at its edge", async () => {
-		const oldest = mesh.time - RETRY_MS - SKEW;
+		const oldest = mesh.time - SKEW;
 		expect((await alice.say({ ...toBob, sent_at: oldest })).error).toBeUndefined();
 		expect((await alice.say({ ...toBob, sent_at: oldest - 1 })).error).toBe("forbidden");
 		expect((await alice.say({ ...toBob, sent_at: mesh.time + SKEW })).error).toBeUndefined();

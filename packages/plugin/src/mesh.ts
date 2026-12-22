@@ -128,15 +128,19 @@ export class Mesh {
 		return this.#address;
 	}
 
-	/** Starts over for the conversation omp shows now. `ended`: the previous one was left for a new one. */
-	bind(pi: ExtensionAPI, ctx: ExtensionContext, opened: boolean, ended = false): void {
-		this.#leave(ended ? "retire" : "bye");
+	/**
+	 * Starts over for the conversation omp shows now. `left`: how the one before it ends. `unused`: nothing was said in this
+	 * one yet, so what was decided about it before does not count.
+	 */
+	bind(pi: ExtensionAPI, ctx: ExtensionContext, { left = "bye", unused = false }: { left?: "bye" | "retire"; unused?: boolean } = {}): void {
+		this.#leave(left);
 		this.#pi = pi;
 		const turn = ++this.#turn;
 		this.#ctx = ctx;
-		this.#opened = opened;
+		this.#opened = true;
 		this.#sessionId = ctx.sessionManager.getSessionId();
-		this.#ready = this.#bind(ctx, turn).catch(error => {
+		if (unused) this.sessions.forget(this.#sessionId);
+		this.#ready = this.#bind(ctx, turn, unused).catch(error => {
 			// Without knowing what the conversation may do, it does nothing.
 			this.#record = { relay: null, held: { kind: "unknown", what: "omp-mesh could not start" } };
 			this.notice(`omp-mesh is off here: ${error instanceof Error ? error.message : "it could not start"}`, "warning");
@@ -193,7 +197,7 @@ export class Mesh {
 		this.locals.withdraw();
 	}
 
-	async #bind(ctx: ExtensionContext, turn: number): Promise<void> {
+	async #bind(ctx: ExtensionContext, turn: number, unused: boolean): Promise<void> {
 		const { sessionManager } = ctx;
 		const entries = sessionManager.getEntries();
 		const notes = entries.flatMap(entry => (entry.type === "custom" && entry.customType === ENTRY ? [entry.data as Note] : []));
@@ -211,7 +215,7 @@ export class Mesh {
 		let record = inheritedRecord({
 			sessionId: this.#sessionId,
 			parentSession: sessionManager.getHeader()?.parentSession,
-			own: this.sessions.get(this.#sessionId) ?? noted,
+			own: this.sessions.get(this.#sessionId) ?? (unused ? undefined : noted),
 			sessions: this.sessions,
 			hasHistory: entries.some(entry => entry.type === "message"),
 		});

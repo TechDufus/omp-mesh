@@ -9,9 +9,9 @@ import {
 	MINUTE,
 	OPEN_ANYONE_PER_PROJECT,
 	OPEN_ANYONE_TOTAL,
+	DAY,
 	parseAddress,
 	REPLY_RIGHT_MS,
-	RETRY_MS,
 	type SendEnvelope,
 	sha256,
 	verifyStatement,
@@ -22,8 +22,11 @@ import { ack, deliveryById, envelopeOf, type Holder, receiptOf, take, takeHeld, 
 import { audit, createCode, deviceByKey, isOnProject, memberByName, projectByName, remotesOf, shareProject, splitProjects } from "./store/directory";
 
 const SENDS_PER_MINUTE = 120;
-/** How far a sender's clock may be from the relay's. */
-const CLOCK_SKEW_MS = 5 * MINUTE;
+/**
+ * A machine's clock may be this wrong before its messages are refused. A repeated message is caught by its id, which is
+ * kept far longer, so this only bounds what a signature found later could be used for.
+ */
+const CLOCK_SKEW_MS = DAY;
 const MAX_OPEN_CODES = 10;
 
 export function handle(hub: Hub, conn: Conn, conversation: Conversation, frame: ClientFrame): void {
@@ -100,7 +103,7 @@ function send(hub: Hub, conn: Conn, conversation: Conversation, envelope: SendEn
 		envelope.sig,
 	);
 	if (!signed) return fail("unauthorized");
-	if (envelope.sent_at > now + CLOCK_SKEW_MS || envelope.sent_at < now - RETRY_MS - CLOCK_SKEW_MS) return fail("forbidden");
+	if (Math.abs(envelope.sent_at - now) > CLOCK_SKEW_MS) return fail("forbidden");
 
 	const result = hub.store.tx(at => accept(hub, conversation, envelope, at));
 	if ("error" in result) return fail(result.error);
