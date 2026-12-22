@@ -7,7 +7,7 @@ One row per choice. "Overrides" names a research document whose recommendation l
 | # | Decision | Why | Overrides |
 |---|---|---|---|
 | D1 | Remote agents use `agent://`, not a new scheme | Plugins cannot register a scheme; `_` is illegal in one; registry refs already give read, write, history and the Agent Hub (01) | |
-| D2 | Addresses are `member@handle`, plus `member@_human` and `subject@_thread` | Survives omp's URL parser and cannot collide with local ids or pids (01) | |
+| D2 | Addresses are `member@project`, `anyone@project` and, for one conversation, `member@device.n`; plus `member@_human` and `subject@_thread` | Survives omp's URL parser and cannot collide with local ids or pids (01) | |
 | D3 | Ship as a plugin on released omp. Offer one small upstream seam, `registerPeer`, on #23213 with the plugin as evidence | Works both ways on the released 19.8.9 binary ([probes](../spikes/native-refs/README.md)). PR #14071 is open, conflicting, 77 files, and has no human maintainer review (01) | |
 | D4 | One outbound WebSocket per omp process; no local connector | A connector only saves sockets and adds a shared failure point (04) | |
 | D5 | One Bun binary with SQLite. Postgres only when a second replica is needed | Estimated peak is about 4 messages a second for 300 instances (04) | |
@@ -18,7 +18,7 @@ One row per choice. "Overrides" names a research document whose recommendation l
 | D10 | An open socket is not closed for token expiry, only for revocation | Short tokens that force re-login break running agents (03) | 04: bearer token, `auth.refresh`, close code 4001 |
 | D11 | Enrollment starts in the console: a single-use code, then `/mesh connect <code>` | Device flow, which starts on the client, is open to remote phishing (03) | 05: `/mesh login <url>` and approving a code |
 | D12 | API keys look like `ompm_sk_…` and cannot start a model run | Checksum and prefix work with secret scanners; narrow blast radius (03) | 05: `omm_` prefix, `project:admin` scope |
-| D13 | The relay can read messages at first; signed envelopes before team use; sealed projects later | Search and the console need readable text; signatures remove the need to trust the relay about senders (03) | |
+| D13 | The relay can read messages at first; signed envelopes from phase 1 (D40); sealed projects later | Search and the console need readable text; signatures remove the need to trust the relay about senders (03) | |
 | D14 | Claims are advisory and never pass on automatically | Separate checkouts merge in git; hard exclusion belongs at the resource (04, 06) | |
 | D15 | GitHub is the record; the relay links to it and mirrors nothing by itself | Rate limits, noise, and approvals already live there (06) | |
 | D16 | The project page is an issue board, not a graph | A missing conversation is invisible in a graph (05) | |
@@ -36,11 +36,18 @@ One row per choice. "Overrides" names a research document whose recommendation l
 | D28 | One conversation, one relay, for life, including "none". Children inherit it; only `/new` changes it | A conversation remembers what it read. Forks get a new session id but keep the text | |
 | D29 | Reading a repository not approved for this relay, bound elsewhere or to nothing, holds every send for the human. The hold is saved and inherited like the binding | Stopping only automatic answers leaves the agent's own sends open; disconnecting punishes harmless reads. Structured paths are checked exactly; `bash` and `eval` text is scanned, which catches mistakes, not intent | |
 | D30 | Local sessions message each other only when they share a relay, or are both unbound. A held conversation's local messages ask first, and reading its transcript holds the reader | Closes the two-hop path through another session. Same limits as D29 | |
-| D31 | A relay suggests repositories; the owner approves each one locally. No hint files, and no silent additions | A relay, or anyone who can commit, could otherwise claim repositories | |
+| D31 | Joining a relay accepts the repository owners it names (`github.com/acme`), shown once in the join prompt. The repositories it lists under those owners then work by themselves. A new owner asks once, and so does a checkout whose remotes belong partly to something else. No hint files | Owner's call: minimal configuration. A relay cannot claim repositories of an owner you never accepted, and a client's private fork of a team repository does not connect silently | |
 | D32 | Memory that crosses projects starts a bound conversation held | Recall would carry one group's text into another's session | |
-| D33 | Project membership is explicit: someone who manages the project adds people. Repository access is not checked | Owner's call. Follows from D27; it decides who gets automatic answers | 03: read access required to join |
+| D33 | Project membership is explicit: someone who manages the project adds people. Repository access is not checked. Anyone on the relay may ask a project one question through `anyone@project` (D39) | Owner's call. Follows from D27; it decides who gets automatic answers | 03: read access required to join |
 | D34 | Safety is deterministic first, built the way omp builds its own: enforced where the act happens, decided by code from typed values, failing closed. Scanning text may add a hold; it never permits anything | Owner's call. The layers are in [phase 1](phase-1.md) | |
-| D35 | A relay can be pinned to an omp profile and its own daemon directory. The plugin refuses to connect anywhere else | Probed: this separates transcripts, memory and local messages without reading any text. A profile alone leaves local messages open | |
+| D36 | You write to a person: `bob@web-app`. The relay picks the agent, and an undelivered message follows the person to their next conversation in that project | Owner's call: it should just work. It stays with the same person, project and relay, so no boundary is crossed | D6: messages tied to one conversation |
+| D37 | Who is on a project, their agents and what each works on is found automatically and told to the agent. The branch and issue are published inside the project by default | Owner's call | 03: branch is opt-in |
+| D38 | Reading a repository the relay lists, or committed files of a verified public one, does not hold a conversation. Everything else foreign does, omp's `pr://` and similar URLs included | Keeps prompts rare without letting private text through. "Public" is checked only with a fixed list of hosts, because any other host could claim it | |
+| D39 | Across projects: write to anyone you share a project with, and ask any other project through `anyone@api`. The relay picks one person | Owner's call: coordination across teams and projects. One new address and no settings ([review](research/10-review-cross-team.md)) | |
+| D40 | Every message is signed by the sending device from phase 1 on. New devices are vouched for by devices you already have | Without it a malicious relay could write as you and start your agents ([review](research/07-review-security.md)) | Roadmap: signatures at the team gate |
+| D41 | The relay offers, the plugin takes, a grant allows the hand-over. A granted message waits for its machine and does not follow the person | "Never twice" and "always follows" cannot both hold after the text may have been read ([review](research/09-review-delivery.md)) | D36, for that case |
+| D42 | Outgoing messages are checked with omp's own secret detector and refused on a hit | omp puts real secret values back into tool arguments before a tool runs, so the stand-in sees them | Roadmap: phase 2 |
+| D35 | A relay can be pinned to an omp profile and its own daemon directory; the plugin then refuses to connect anywhere else. Optional: nothing asks for it | Probed: this separates transcripts, memory and local messages without reading any text. A profile alone leaves local messages open | |
 
 ## Open: the owner decides
 

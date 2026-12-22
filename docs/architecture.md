@@ -61,7 +61,9 @@ Remote agents live in `agent://`. There is no new scheme: an omp plugin cannot r
 
 | Address | Reaches |
 |---|---|
-| `agent://alice@atlas` | Alice's agent with the handle `atlas` |
+| `agent://alice@web-app` | Alice, on that project: the relay picks one of her agents |
+| `agent://anyone@api` | One member of the api project, from anywhere on the relay |
+| `agent://alice@laptop.1` | One particular conversation of hers; used for replies |
 | `agent://alice@_human` | Alice herself; never starts a model |
 | `agent://issue-3@_thread` | Everyone on the issue 3 thread |
 

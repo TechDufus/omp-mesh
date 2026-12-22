@@ -1,6 +1,6 @@
 # Isolation between relays
 
-Status: **decided** (D26 to D35 in [`decisions.md`](decisions.md)), and [probed](../spikes/native-refs/README.md) on omp 19.8.9.
+Status: **decided** (D26 to D42 in [`decisions.md`](decisions.md)), and [probed](../spikes/native-refs/README.md) on omp 19.8.9.
 
 ## The problem
 
@@ -33,20 +33,23 @@ flowchart TD
 
 1. **Each relay is a separate world.** It has its own address, sign-in, device key and folder on disk. Relays never talk to each other, and none is told that the others exist.
 2. **One conversation, one relay, for its whole life.** "No relay" counts and is just as permanent. The binding is saved with the conversation, restored on resume, and inherited by every child: fork, branch, handoff. Changing relay needs `/new`.
-3. **Bindings live on your machine and only you approve them.** The relay suggests repositories for its projects; you approve each `host/owner/repo`. Wildcards only when you type them. Repositories the relay adds later need a new approval. There is no hint file in repositories.
-4. **One matching remote is enough**, so a fork with an `upstream` remote belongs where its upstream does. A fork without one can be added with one confirmation.
+3. **You accept owners once, when you join.** The join prompt names them: "This relay covers github.com/acme. Join?" Every repository the relay lists under them then works without a question, later ones included. A new owner asks once. A repository that two relays claim always asks. The answers live on your machine, and there is no hint file in repositories.
+4. **Every remote must fit.** A checkout connects by itself when all its remotes are repositories of the relay or verified public, which covers public forks. A private fork, yours or a client's, asks once per checkout.
 5. **Matching is local.** The relay receives a project id, never a remote that did not match. A binding names the relay by its key, not its address.
 6. **Addresses need no relay name.** A session sees only its own relay's people.
 7. **The session shows its relay and project** in the status line, and the agent is told both.
 
 ### Held conversations
 
-A conversation is held once it has read from a git repository that is not approved for its relay, including one bound to nothing: the most sensitive repository may be a client's with no relay at all.
+A conversation is held once it has read from a private git repository that does not belong to its relay, including one bound to nothing: the most sensitive repository may be a client's with no relay at all.
+
+Two cases never hold, so that prompts stay rare: repositories the relay lists, and committed files of verified public ones. What counts as public, and which omp URLs hold, is in [phase 1](phase-1.md#which-conversations-connect).
 
 - It stays connected and receives. Every send asks the human, showing the exact text. Automatic answers stop. With no interface to ask in, sends are refused.
 - The prompt offers to approve that repository for this relay, so a shared library asks once.
 - A read by a subagent holds the main conversation, because the result returns there.
 - Messages to other local sessions ask first too, and reading a held conversation's transcript holds the reader. Otherwise an unheld session could pass the text on.
+- Binding and hold are kept in the conversation and in a local index by session id. A branch can lose the first but names its parent, which the second resolves.
 - The hold is saved and inherited exactly like the binding. Only a `/new` that carries nothing over clears it.
 
 ### Changing conversation

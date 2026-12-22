@@ -42,12 +42,16 @@ Relay selection follows [isolation](isolation.md) (D26 to D35), including held c
 
 Done when, between two machines:
 
-- `write agent://me@laptop` works from the desktop, and the reply comes back.
+- `write agent://me@laptop.1` works from the desktop, and the reply comes back.
 - `agent://all` reaches nobody remote.
-- A message sent while the laptop is closed arrives once when that conversation is resumed. If it is older than 10 minutes it starts no model run by itself.
+- After one pasted code per machine, opening omp in a project repository is enough: it connects, joins the project and knows who else is there. No other command or file.
+- `write agent://me@web-app` reaches the right conversation without naming it, and never two.
+- A message sent while the laptop is closed arrives once in the next conversation opened there on that project, resumed or new. If it is older than 10 minutes it starts no model run by itself.
 - Killing the relay for ten minutes leaves both omp sessions usable, and nothing accepted is lost.
 - Restarting omp with resume keeps the address; `/new` gives a different one.
 - A revoked device is disconnected in about a second.
+- A relay that forges a sender, changes a body or adds a device is refused by the plugin, and each attack in the [security review](research/07-review-security.md) has a test.
+- With several members on several projects, `bob@web-app` and `anyone@api` each reach exactly one allowed conversation, also when two open at once.
 - With two relays configured, a session bound to one sends nothing to the other, and a session in an unbound repository connects to neither.
 
 ## 2. Threads and lanes
@@ -64,7 +68,7 @@ Done when:
 
 Nobody else is enrolled until all of these hold:
 
-- Senders sign envelopes and recipients verify them.
+- Recipients verify signatures against other people's devices, not only their own, and learn those devices without trusting the relay.
 - Joining a project needs an explicit invitation by someone who manages it, and the relay enforces membership on every frame.
 - The audit log has a page and an export.
 - Provider-hosted tools and background memory are confirmed to respect the gate, or are switched off while it is on. This is unverified today.

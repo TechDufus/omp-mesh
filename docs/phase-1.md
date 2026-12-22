@@ -1,173 +1,199 @@
-# Phase 1: layout and wire protocol
+# Phase 1: how it works
 
-Status: **proposed**, not built. Two machines, one person. Goals and tests: [roadmap](roadmap.md). Background: [architecture](architecture.md), [isolation](isolation.md).
+Status: **proposed**, not built. Goals and tests: [roadmap](roadmap.md). Background: [architecture](architecture.md), [isolation](isolation.md). Rewritten after four independent reviews ([security](research/07-review-security.md), [native fit](research/08-review-native-fit.md), [delivery](research/09-review-delivery.md), [cross-team](research/10-review-cross-team.md)) and [probes 18 to 25](../spikes/native-refs/README.md).
+
+## What you do
+
+| Who | Once | After that |
+|---|---|---|
+| Whoever runs the relay | Add projects by repository, add people to them | Nothing |
+| Everyone, per machine | Paste `/mesh connect <code>` and confirm the repository owners it names | Nothing: open omp in a repository and work |
+
+## What happens by itself
+
+| When | Then |
+|---|---|
+| omp starts in a project repository | It connects and joins. Anywhere else it stays silent |
+| Someone joins, leaves, starts or changes issue | Everyone on the project sees it; their agents are told in one line |
+| An agent needs a teammate | It writes to `agent://bob@web-app`, as it writes to its own subagents |
+| It needs someone on another project | It asks `agent://anyone@api`. The relay picks one person |
+| The person is offline or busy | The message is stored or waits, the asking agent is told so and carries on |
+| Something private from elsewhere is read | Sends from that conversation are held |
+| A message contains a secret | It is refused, naming the kind of secret, never the value |
+| Agents answer each other in circles, or old mail arrives | The limits stop it |
+
+You are asked in four cases: joining, a repository owner you have not accepted, a checkout that belongs partly to something else, and a send from a held conversation.
+
+## Reaching people
+
+| Address | Who may write | Who gets it |
+|---|---|---|
+| `bob@web-app` | People who share that project with Bob, from any of their projects | One of Bob's conversations there: on the same issue, else where he typed last, else most recently active, else his next one |
+| `anyone@api` | Everyone on the relay | One member of api: working on the same issue, else fewest such questions today, else typed last |
+| `bob@laptop.1` | Whoever may write to Bob, or was written to by it in the last 24 hours | That conversation. Used for replies |
+
+- The relay is the wall, so people on it see which projects exist and what repositories they cover. They see who is on a project, and what they work on, only for projects they are on. A project can be hidden; asking about it then looks the same as asking about one that does not exist.
+- A repository can belong to several projects, and a conversation serves every one its person is on.
+- Members get automatic answers (phase 2). A question from outside the project costs nobody a model run until a person accepts it (D23).
+- Nothing reaches a whole project at once. One open `anyone` question per project and conversation, three in total.
+- The agent's line follows the form omp uses for subagents: ``Message via `write` to `agent://<id>`: `bob@web-app` (2 agents, issue 3). Other projects: api; ask `agent://anyone@api`.`` At most eight names, then a count; one current line, only when it changed, from checked names and numbers. Branch names are free text and are shown only to people.
 
 ## Safety layers (D34)
 
-Each layer copies something omp already does. A lower layer never relies on a higher one having worked.
+Deterministic: decided by code from typed values, where the act happens, failing closed.
 
 | Layer | omp's own version | Here |
 |---|---|---|
-| 1. What cannot be said | collab's host decides per frame what a guest may do | No frame asks a machine to run anything. Every frame is parsed against a fixed shape on both sides; anything else is refused |
-| 2. Who may talk | the same | The relay stamps the sender from the socket and checks device, member and project on every frame. The recipient checks again |
-| 3. Where it leaves | URL writes are refused inside the URL layer, not in the tool | The stand-in session is the only door to a teammate. Bound, not held, right project: decided there |
-| 4. What it may cost | the local mesh's wake budget, counted by the recipient | The same place, with the stricter numbers of D19 ([limits](#limits)) |
-| 5. When in doubt | a crashed or slow `tool_call` handler blocks the call | Unreadable state, unknown parent, no interface to ask in: no mesh, or held |
-| 6. The wall | `--profile` | A relay pinned to a profile and daemon directory connects from nowhere else (D35) |
-| 7. Seatbelt | restricted folders: resolved paths for file tools, the working directory for commands | Resolved paths for file tools, a text scan for `bash` and `eval`. It can only add a hold |
+| 1. What cannot be said | collab's host decides per frame what a guest may do | No frame asks a machine to run anything. Fixed shapes, checked on both sides. Names are `[a-z0-9-]{1,24}`, ids are UUIDs, reasons are a fixed list; the plugin writes every word the model sees except the escaped message body |
+| 2. Who really sent it | | Every message is signed by the sending device, covering id, addresses, project, body, `reply_to`, `hops` and time. The recipient checks the signature against device keys it trusts, so a malicious relay cannot pose as you |
+| 3. Who may talk | collab's write token | The relay checks device, member and project on every frame; the recipient checks again |
+| 4. Where it leaves | URL writes are refused inside the URL layer | The stand-in session is the only door out: right relay, not held, no secret, sent by the main agent. Subagents ask their main agent, as omp already does for broadcasts |
+| 5. What it may cost | the local mesh's wake budget | D19, counted by the relay per person across all their machines, and again by the plugin; the stricter wins |
+| 6. When in doubt | a crashed or slow `tool_call` handler blocks the call | Held, or no mesh |
+| 7. The wall | `--profile` | Optional pin per relay (D35) |
+| 8. Seatbelt | restricted folders | Exact targets for file tools and omp URLs, a text scan for `bash` and `eval`. It can only add a hold |
+
+What this cannot promise: a path or process id assembled inside a script escapes layer 8, and any process running as you can read your files and your device key. Layer 7 closes the first for transcripts, memory and local messages. A stolen device can speak as you until it is revoked.
+
+## Which conversations connect
+
+Decided once per conversation and kept for its life ([isolation](isolation.md)).
+
+1. The plugin reads the remotes from the checkout's git configuration itself, without running git there.
+2. It connects by itself only when **every** remote is a repository of this relay or verified public. A mix, such as a client's private fork of a team library, asks once per checkout.
+3. **Verified public** means github.com, gitlab.com, bitbucket.org or codeberg.org served it over HTTPS without credentials or redirects. No other host is ever contacted. Remembered for a day.
+4. The list of projects and repositories comes from the relay, signed and cached. Matching is local, and a remote that does not match is never sent.
+5. A conversation with history but no record from the plugin counts as "no relay".
+
+**Held** after reading: a private repository this relay does not list, even under an accepted owner; an uncommitted or untracked file in a public clone; `pr://`, `issue://` and `mr://` of such a repository; `ssh://`, `vault://`, `memory://`, `mcp://` and unknown schemes; another conversation's transcript, unless it has the same relay and is not held. `@file` mentions and `!` commands count as reads. While held, only idle or busy is published, no branch or issue.
+
+## Joining
+
+```mermaid
+sequenceDiagram
+  participant H as You
+  participant P as Plugin
+  participant R as Relay
+  P->>R: hi {proto, nonce}
+  R-->>P: challenge {nonce, relay_key, owners, signature}
+  Note over P: Key matches the code? Otherwise stop
+  P->>H: This relay covers github.com/acme. Join?
+  P->>R: enroll {code, device_key, name, signature}
+  R-->>P: welcome
+```
+
+- The code pins the relay's key, works once, for 10 minutes. It is sent only after the relay has proved itself and you have agreed.
+- The first device is trusted because its code came from the relay's command line. Every later code is made by a device you already have (`/mesh connect` shows one). It carries a second secret the relay never sees, with which the new device proves its key to your others, so adding a device needs no further question and a malicious relay cannot add one.
+- A used code tried again with another key suspends the device and tells you.
+- Every connection repeats the challenge and signs all of `hello`. Plain `ws://` works on loopback only.
+
+## Frames
+
+JSON text, one per message, at most 64 KiB. Unknown fields are dropped; an unknown frame or message `kind` is refused, so an older plugin never mistakes a later kind for a question.
+
+| Plugin to relay | Relay to plugin |
+|---|---|
+| `hi`, `enroll`, `hello {device, instance, agent_key, projects, opened, sig}` | `challenge`, `welcome {address, joined, visiting, open}` |
+| `send {envelope}`, `query {ids}` | `accepted {id, state}`, `error {id, code}`, `receipt {id, state, reason?}` |
+| `take {delivery, attempt}`, `take_held {max_bytes}` | `offer {delivery, attempt}`, `grant {delivery, attempt, envelope, age_s, may_run}`, `gone` |
+| `ack {delivery, attempt, state}` | `presence {project, peers}` |
+| `status {state, branch?, issue?, typed_ago_s}` | `catalog {projects, version, sig}` |
+| `projects {names}`, `retire`, `bye` | `drain {retry_after_ms}` |
+
+```ts
+interface SendEnvelope {
+  id: string;         // UUIDv7
+  kind: "message" | "progress";
+  to: string;
+  project: string;    // where it belongs; part of what is signed
+  body: string;       // at most 32 KiB
+  reply_to?: string;  // filled by the plugin from the open question
+  hops: number;
+  sent_at: number;
+  sig: string;
+}
+// The relay adds from {member, address, project, on_project}, accepted_at and expires_at.
+```
+
+Close codes: 1012 restart, 4003 revoked, 4008 too slow, 4009 replaced, 4010 version. 4003 and 4010 are not retried; 4009 only after you type there.
+
+## Delivery
+
+"Arrives once" needs one more step than sending and acknowledging. The relay **offers** a message, the plugin **takes** it, and only a **grant** lets it hand the text to omp. Offers can move between conversations; a granted message moves only with proof that it was not read.
+
+```mermaid
+stateDiagram-v2
+  [*] --> pending: stored
+  pending --> offered: a conversation is chosen
+  offered --> pending: not taken in 10 s, or gone
+  offered --> granted: taken
+  offered --> held: over a limit
+  held --> granted: you type
+  granted --> recorded: in the session file
+  granted --> pending: proven unread
+  granted --> unsure: connection lost
+  unsure --> recorded: found in the file
+  unsure --> pending: proven unread
+  unsure --> unconfirmed: time runs out
+  pending --> expired: 24 h
+  held --> expired: 24 h
+```
+
+`refused` is reachable from every state before `granted`. The full table with causes, wording and SQL is in the [delivery review](research/09-review-delivery.md).
+
+- **Recorded** means omp lists the message and `ensureOnDisk()` has returned. omp does not force it to the disk itself, so a power cut in that moment can still lose it.
+- After a rewind, `/clear` or a session switch, omp may drop a queued message without a word. The plugin compares its open grants with the session and returns what was lost.
+- Before taking a message the plugin notes it in a local journal, so any omp on that machine can settle it after a crash.
+- **Held** mail enters with your next prompt in that project, in whichever conversation you type, at most 64 KiB at a time. The plugin hands it over on omp's `input` event, and the model reads it together with your prompt. It never starts a run.
+- A send made while the relay is down fails at once. A lost answer is retried with the same id for two minutes, then queried.
+- Handles are never reused. A database restored from backup starts a new epoch: everything open becomes `unconfirmed` and is not sent again.
+
+What the asking agent reads: a `write` answers "Stored for bob, who is offline. Do not resend." through the `tool_result` hook. `eval` and shell writes only show omp's "Delivered"; the plugin adds the real state as a fact on the next turn. `wait` uses omp's own "is waiting on the user" state and returns at once.
+
+## Limits (D19)
+
+| Limit | Value | Beyond it |
+|---|---|---|
+| Model runs caused by one person | 6 per 10 minutes | held |
+| Model runs caused by the mesh, per person | 30 per hour | held |
+| Replies between agents without a person | 4 | held |
+| Age of a message that may start a run | 10 minutes | held |
 
 ## Repository
 
 ```text
 packages/
-  protocol/   frames, envelope, limits, address and remote parsing; no dependencies
+  protocol/   frames, signing, addresses, remotes, limits; no dependencies
   relay/      one Bun binary: server, SQLite store, presence, admin commands
   plugin/     the omp extension, bundled to one file
 test/
   harness/    isolated omp and fake model, moved out of spikes/native-refs
-  e2e/        one file per "Done when" item, two isolated omps and a real relay
+  e2e/        one file per "Done when" item, and the attacks of the security review
 ```
-
-A Bun workspace, TypeScript, tests with `bun test`. The plugin is bundled because an installed plugin meets a compiled omp with no `node_modules`; `@oh-my-pi/*` stays external and is served by omp.
 
 | Plugin file | Owns |
 |---|---|
-| `binding.ts` | Which relay and project a conversation has; saving, restoring and inheriting it |
-| `hold.ts` | Whether a conversation is held, and why. The only place that decides |
-| `link.ts` | The socket: connect, prove identity, retry, never block a handler |
+| `binding.ts` | Which relay a conversation has; saving and inheriting it |
+| `hold.ts` | Whether it is held, and why. The only place that decides |
+| `link.ts` | The socket. Never blocks a handler |
 | `peers.ts` | Stand-in sessions, and the only call that sends |
-| `inbound.ts` | Checks, wake budget, handing to omp, confirming it was recorded |
-| `commands.ts` | `/mesh connect`, `bind`, `project`, `status`, `release`, `off` |
+| `inbound.ts` | Signature, limits, take, hand over, record, settle |
+| `roster.ts` | Who is here: the agent's line, `agent://peers`, the status line |
+| `commands.ts` | `/mesh`, `/mesh connect`, `/mesh off` |
 
-### From omp-cloud
+Taken from omp at run time (probed): the agent registry, the URL router that classifies `pr://` and the rest, the secret detector. Bundled: `pi-wire/relay-retry`, which omp does not serve to plugins. Copied as patterns: `collab/` and `irc/mesh-link.ts`.
 
-| Module | Use |
-|---|---|
-| `src/store/index.ts` open and migrate, `src/backup.ts` | Copy the pattern |
-| `src/server/auth.ts`, `src/pairing/{code,limiter}.ts` | Copy: hashed secrets, constant-time compare, one-time code, attempt limits |
-| `plugin/src/repo-key.ts` `normalizeRemote` | Copy as is |
-| `plugin/src/cloud-agents.ts` | Copy only the members that delivery and `wait` need. A shared package means changing omp-cloud, so that waits until this one is stable |
-
-## Signing in
-
-There is no console yet, so the code comes from the relay's command line: `omp-mesh-relay invite --member me`.
-
-```mermaid
-sequenceDiagram
-  participant P as Plugin
-  participant R as Relay
-  Note over P,R: Once per machine and relay
-  P->>R: POST /v1/enroll {code, public_key, device_name}
-  R-->>P: {device_id, member, projects}
-  Note over P,R: Every connection
-  P->>R: hi {proto, nonce}
-  R-->>P: challenge {nonce, relay_key, signature}
-  Note over P: Pinned relay key? Otherwise stop. Nothing named yet
-  P->>R: hello {device, instance, agent_key, project, status, signature}
-  R-->>P: welcome {address, peers, limits}
-```
-
-- The code is `ompm1:<id>:<secret>:<relay key fingerprint>@<address>`: single use, 10 minutes, stored hashed. The fingerprint pins the relay before anything is sent to it.
-- The device makes its own Ed25519 key, stored with mode 0600 in that relay's folder. Both signatures cover a fixed label, both nonces and the relay key, so neither can be replayed elsewhere.
-- `agent_key` is SHA-256 over the relay key and omp's session id. The same conversation always gets the same address, a fork gets a new one, and the session id is never sent.
-- Plain `ws://` is accepted on loopback only.
-
-## Addresses
-
-`member@handle`. The first conversation on a device takes the device name (`me@laptop`), later ones `me@laptop-2` and so on. A handle is released seven days after its conversation was retired or last seen, so a message cannot reach the wrong conversation. Resuming after that may give a new address.
-
-## Frames
-
-JSON text, one per message, at most 64 KiB.
-
-| Plugin to relay | Relay to plugin |
-|---|---|
-| `hi`, `hello` | `challenge`, `welcome` |
-| `send {envelope}` | `accepted {id, duplicate}` or `error {id, code, text}` |
-| `ack {delivery, state, reason?}` | `deliver {delivery, envelope, age_s}` |
-| `status {state}` every 15 s and on change | `presence {peers}`, always the full list for the project, offline conversations included |
-| `project {name}` | `welcome` again, for the new project |
-| `retire` on `/new`, `bye` on exit | `receipt {id, state, reason?}`, `drain {retry_after_ms}` |
-
-```ts
-interface SendEnvelope {
-  id: string;        // UUIDv7 made by the sender; the relay's primary key
-  to: string;        // "me@laptop"
-  body: string;      // at most 32 KiB
-  reply_to?: string;
-  progress?: boolean;
-  hops: number;      // 0 after a person typed, else one more than the message that caused this
-  ttl_s?: number;    // default and maximum 24 h
-}
-interface Envelope extends SendEnvelope {  // added by the relay, never read from the sender
-  from: { member: string; address: string };
-  project: string;
-  accepted_at: number;
-  expires_at: number;
-}
-```
-
-- **Compatibility.** The relay speaks version N and N-1. An unknown field is dropped and never forwarded; an unknown frame gets an error. `sig`, `enc` and `key_id` are reserved for signed and sealed messages.
-- **Errors:** `bad_frame, forbidden, not_found, too_large, id_conflict, rate_limited, unavailable`. An address in another project is `not_found`, not `forbidden`.
-- **Close codes:** 1012 restart, 4003 revoked, 4008 too slow, 4009 replaced by a newer connection, 4010 version. 4003 and 4010 are not retried.
-
-## Delivery
-
-1. The relay stores the envelope and its delivery in one transaction, then answers `accepted`, then pushes.
-2. The same id with the same content is answered `accepted` again; with other content, `id_conflict`.
-3. The plugin acknowledges `injected` or `woken` only when omp has written the message into the session file. Until then a reconnect sends it again, and the plugin drops ids already recorded there. That is what "arrives once" rests on.
-4. A send with no `accepted` in 5 seconds reports "unconfirmed" and is retried under the same id. While the relay is down a send fails at once: "not sent".
-5. The plugin takes a message only from its own member. Phase 2 replaces this check with the lanes.
-
-### When the recipient is offline
-
-A message belongs to a conversation, not to a machine.
-
-| Case | What happens |
-|---|---|
-| Writing to an offline conversation | It stays in `presence` as offline, with a stand-in, until it is retired or unseen for seven days. The write is stored, and the sender's model reads: "Stored. me@laptop is offline; it arrives when that conversation is resumed, until <time>. Do not resend" |
-| That conversation is resumed in time | Delivered once, under the limits below |
-| The laptop opens with a fresh omp instead | The new conversation has another address and does not receive it. The person sees "1 message is waiting for me@laptop: resume that conversation to read it". The text is not shown to the model |
-| `/new` with deliveries still open | `retire` ends them as `refused`, reason "conversation ended", and the sender is told |
-| 24 hours pass | `expired`, and the sender is told |
-
-Nothing is moved to another conversation automatically. An inbox to do that by hand comes with the console.
-
-### Limits
-
-D19 applies unchanged, enforced by the recipient's plugin. Your own devices are not exempt: two of your agents can loop as well as two people's.
-
-| Limit | Value | Beyond it |
-|---|---|---|
-| Model runs caused by one member | 6 per 10 minutes | waits, as below |
-| Model runs caused by the mesh | 30 per hour | waits |
-| `hops` | 4 | waits |
-| Age of a message that may start a run | 10 minutes | waits |
-
-"Waits" means state `held`: the person sees a notice, no model starts, and the message enters the conversation with their next prompt. The sender is told it is held. `hops` is stated by the sending plugin, so a faulty sender can understate it; the run limits do not depend on it.
-
-Tables: `members, projects, project_remotes, project_members, devices, enroll_codes, agents, envelopes, deliveries, audit`, as in the [relay research](research/04-relay-architecture.md) without threads, claims and API keys. Presence is in memory.
-
-Relay commands: `serve, project, member, invite, devices, revoke, backup`. They reach the running relay over a Unix socket in its data directory, which is how a revoked device is closed at once.
-
-## On your machine
+Copied from omp-cloud, which stays unchanged: opening and migrating the store, backup, hashed one-time codes with attempt limits, `normalizeRemote` with stricter owner rules per host, and the stand-in members that delivery and `wait` need.
 
 ```text
-<omp agent dir>/omp-mesh/relays/<relay key fingerprint>/
-  relay.json     address, relay key, device id, optional pinned profile and daemon directory
-  device.key     mode 0600
-  bindings.json  host/owner/repo to project, each approved by you
+<omp agent dir>/omp-mesh/
+  sessions.json                binding and hold by session id, "none" included
+  relays/<relay key>/
+    relay.json, owners.json    address, trusted device keys, optional pin; accepted owners
+    device.key                 mode 0600
+    catalog.json, journal.jsonl
 ```
-
-The binding and the hold are written into the conversation itself with `pi.appendEntry`. A fork copies them. A child that has a parent but no such record gets no mesh.
 
 ## Not in phase 1
 
-Other people, threads, automatic answers, the push gate, secret scanning, claims, the console, API keys.
-
-## To verify first while building
-
-- A bundled plugin loads in the compiled omp and shares its registry.
-- Fork, branch and handoff copy custom entries, or leave a parent we can see.
-- The message id appears in the session file soon after omp accepts it, in a busy session too.
-- A waiting message can enter with the person's next prompt. omp starts a model run when a message reaches an idle session, and teammate text may not go through `pi.sendMessage` (D9), so it has to be handed over just after that prompt's run has begun.
+Real delivery between different people, automatic answers, threads, the push gate, claims, the console, API keys. Addresses, routing, `anyone` and permissions are built and tested with several members now, so that they do not change later. The plugin delivers only from your own devices until the [team gate](roadmap.md) passes.
