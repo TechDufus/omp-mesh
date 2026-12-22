@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, readlink, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { type Captured, type ChatMessage, startFakeProvider, textOf } from "./fake-provider";
+import type { SshHost } from "./ssh";
 
 export interface Frame {
 	type: string;
@@ -71,6 +72,8 @@ export interface StartOptions {
 	control?: boolean;
 	/** More arguments, such as `--continue`. */
 	args?: string[];
+	/** Run on this machine instead; every path is then one there. */
+	host?: SshHost;
 }
 
 export async function startOmp(
@@ -81,7 +84,7 @@ export async function startOmp(
 	extension: string,
 	api = "openai-completions",
 	compat = "supportsDeveloperRole: true",
-	{ project = join(root, "project"), config = "", env: extraEnv = {}, ui = false, profile, control = true, args = [] }: StartOptions = {},
+	{ project = join(root, "project"), config = "", env: extraEnv = {}, ui = false, profile, control = true, args = [], host }: StartOptions = {},
 ) {
 	const env: Record<string, string> = { ...isolatedEnv(root, path), ...extraEnv };
 	const agentDir = profile ? join(env.HOME, ".omp/profiles", profile, "agent") : env.PI_CODING_AGENT_DIR;
@@ -89,30 +92,32 @@ export async function startOmp(
 		delete env.PI_CODING_AGENT_DIR;
 		env.OMP_PROFILE = profile;
 	}
-	for (const dir of [env.HOME, env.XDG_RUNTIME_DIR, env.TMPDIR, agentDir, env.OMP_DAEMON_DIR, project]) {
-		await mkdir(dir, { recursive: true, mode: 0o700 });
-	}
+	const dirs = [env.HOME, env.XDG_RUNTIME_DIR, env.TMPDIR, agentDir, env.OMP_DAEMON_DIR, project];
+	if (host) await host.mkdir(dirs);
+	else for (const dir of dirs) await mkdir(dir, { recursive: true, mode: 0o700 });
+	const write = (file: string, text: string) => (host ? host.write(file, text) : Bun.write(file, text));
 	const provider = startFakeProvider();
+	await host?.forward(Number(new URL(provider.url).port));
 	// Each instance gets its own provider, so its own models.yml is read at boot before the next instance rewrites it.
-	await Bun.write(
+	await write(
 		join(agentDir, "models.yml"),
 		// The default compat keeps omp's `developer` messages apart from `user` ones where the adapter does. The Anthropic
 		// client appends `/v1/messages` itself.
 		`providers:\n  fake:\n    baseUrl: ${provider.url}${api === "anthropic-messages" ? "" : "/v1"}\n    auth: none\n    api: ${api}\n    models:\n      - id: fake-model\n        contextWindow: 128000\n        maxTokens: 4096\n        compat:\n          ${compat}\n`,
 	);
-	await Bun.write(join(agentDir, "config.yml"), `modelRoles:\n  default: fake/fake-model\n${config}`);
+	await write(join(agentDir, "config.yml"), `modelRoles:\n  default: fake/fake-model\n${config}`);
 
 	const logFile = join(root, `${name}.log.jsonl`);
 	const portFile = join(root, `${name}.port`);
-	const proc = Bun.spawn(
-		[
-			...command,
-			...["--mode", "rpc", ...(ui ? [] : ["--no-ui"]), "--auto-approve", "--no-extensions", "--no-skills", "--no-rules"],
-			...["--model", "fake/fake-model", "-e", extension],
-			...args,
-		],
-		{ cwd: project, env: { ...env, PROBE_LOG: logFile, PROBE_PORT_FILE: portFile }, stdin: "pipe", stdout: "pipe", stderr: "pipe" },
-	);
+	const pidFile = join(root, `${name}.pid`);
+	const full = { ...env, PROBE_LOG: logFile, PROBE_PORT_FILE: portFile };
+	const argv = [
+		...command,
+		...["--mode", "rpc", ...(ui ? [] : ["--no-ui"]), "--auto-approve", "--no-extensions", "--no-skills", "--no-rules"],
+		...["--model", "fake/fake-model", "-e", extension],
+		...args,
+	];
+	const proc = Bun.spawn(host ? host.argv(argv, project, full, pidFile) : argv, { ...(host ? {} : { cwd: project, env: full }), stdin: "pipe", stdout: "pipe", stderr: "pipe" });
 
 	const frames: Frame[] = [];
 	const stderr = new Response(proc.stderr).text();
@@ -215,6 +220,8 @@ export async function startOmp(
 		},
 		/** Dies as in a crash or a power cut: no shutdown handler runs. */
 		async kill(): Promise<void> {
+			// Ending only the local ssh would let omp there shut down in good order.
+			if (host && proc.exitCode === null) await host.sh(`kill -9 "$(cat '${pidFile}')"`).catch(() => {});
 			proc.kill(9);
 			await proc.exited;
 			provider.stop();

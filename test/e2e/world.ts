@@ -1,9 +1,19 @@
-/** A relay and several machines on this one: each machine has its own home, omp directories and omp daemon. */
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+/**
+ * A relay and several machines: each has its own home, omp directories and omp daemon. They are all this one, unless
+ * MESH_LAPTOP names an ssh destination: then the machine called "laptop" is really there, running the omp at
+ * MESH_LAPTOP_OMP, and reaches the relay through the ssh connection.
+ */
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { type Relay, startRelay } from "../../packages/relay/src/server";
 import { textOf } from "../harness/fake-provider";
 import { leftovers, type Omp, type StartOptions, startOmp, until } from "../harness/omp";
+import { SshHost } from "../harness/ssh";
+
+const LAPTOP = process.env.MESH_LAPTOP;
+const LAPTOP_OMP = process.env.MESH_LAPTOP_OMP ?? "omp";
+const LAPTOP_PATH = "/usr/local/bin:/usr/bin:/bin";
 
 const REPO = join(import.meta.dir, "../..");
 const PLUGIN = join(REPO, "packages/plugin/dist/index.js");
@@ -19,6 +29,10 @@ export class RelayHost {
 	ahead = 0;
 	#relay: Relay | undefined;
 	#port = 0;
+
+	get port(): number {
+		return this.#port;
+	}
 
 	constructor(dir: string) {
 		this.dir = dir;
@@ -54,17 +68,35 @@ export class World {
 	readonly #omps: Omp[] = [];
 	readonly #relays: RelayHost[] = [];
 	#started = 0;
+	/** The other machine, when there is one. */
+	readonly laptop: SshHost | undefined;
 
-	private constructor(root: string) {
+	private constructor(root: string, laptop?: SshHost) {
 		this.root = root;
+		this.laptop = laptop;
 	}
 	static async create(): Promise<World> {
-		return new World(await mkdtemp("/tmp/mesh-e2e-"));
+		const root = await mkdtemp("/tmp/mesh-e2e-");
+		if (!LAPTOP) return new World(root);
+		const laptop = await SshHost.connect(LAPTOP, root);
+		await laptop.mkdir([root]);
+		await laptop.write(join(root, "plugin.js"), await readFile(PLUGIN, "utf8"));
+		return new World(root, laptop);
+	}
+
+	#host(machine: string): SshHost | undefined {
+		return machine === "laptop" ? this.laptop : undefined;
+	}
+
+	async exists(machine: string, file: string): Promise<boolean> {
+		const host = this.#host(machine);
+		return host ? (await host.sh(`[ -e '${file}' ] && echo yes || echo no`)).trim() === "yes" : existsSync(file);
 	}
 
 	async relay(name = "relay"): Promise<RelayHost> {
 		const relay = new RelayHost(join(this.root, name));
 		await relay.start();
+		await this.laptop?.forward(relay.port);
 		this.#relays.push(relay);
 		return relay;
 	}
@@ -72,6 +104,13 @@ export class World {
 	/** A checkout on one machine. */
 	async checkout(machine: string, name: string, remote?: string, branch = "main"): Promise<string> {
 		const dir = join(this.root, machine, "code", name);
+		const host = this.#host(machine);
+		if (host) {
+			await host.mkdir([dir]);
+			await host.sh(`set -e; cd '${dir}'; export HOME='${dir}' GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null; git init -q -b '${branch}'; ${remote ? `git remote add origin '${remote}'` : ""}`);
+			await host.write(join(dir, "README.md"), `${name} on ${machine}\n`);
+			return dir;
+		}
 		await mkdir(dir, { recursive: true });
 		const git = (...args: string[]) => {
 			const { exitCode, stderr } = Bun.spawnSync(["git", ...args], { cwd: dir, env: { PATH, HOME: dir, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" } });
@@ -85,8 +124,13 @@ export class World {
 
 	async omp(machine: string, project: string, options: StartOptions = {}): Promise<Omp> {
 		const root = join(this.root, machine);
+		const host = this.#host(machine);
+		const name = `omp${++this.#started}`;
+		const all: StartOptions = { project, ui: true, control: false, host, ...options };
 		await mkdir(root, { recursive: true });
-		const omp = await startOmp([OMP], root, `omp${++this.#started}`, PATH, PLUGIN, undefined, undefined, { project, ui: true, control: false, ...options });
+		const omp = host
+			? await startOmp([LAPTOP_OMP], root, name, LAPTOP_PATH, join(this.root, "plugin.js"), undefined, undefined, all)
+			: await startOmp([OMP], root, name, PATH, PLUGIN, undefined, undefined, all);
 		this.#omps.push(omp);
 		return omp;
 	}
@@ -94,6 +138,8 @@ export class World {
 	async close(): Promise<void> {
 		for (const omp of this.#omps) await omp.kill().catch(() => {});
 		for (const relay of this.#relays) await relay.stop();
+		await this.laptop?.clean(this.root);
+		await this.laptop?.close();
 		for (const { pid } of await leftovers(this.root)) process.kill(pid, "SIGKILL");
 		await rm(this.root, { recursive: true, force: true });
 	}
