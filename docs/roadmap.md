@@ -44,7 +44,7 @@ Done when, between two machines:
 
 - `write agent://me@laptop` works from the desktop, and the reply comes back.
 - `agent://all` reaches nobody remote.
-- A message sent while the laptop is closed arrives when it opens, once.
+- A message sent while the laptop is closed arrives once when that conversation is resumed. If it is older than 10 minutes it starts no model run by itself.
 - Killing the relay for ten minutes leaves both omp sessions usable, and nothing accepted is lost.
 - Restarting omp with resume keeps the address; `/new` gives a different one.
 - A revoked device is disconnected in about a second.
