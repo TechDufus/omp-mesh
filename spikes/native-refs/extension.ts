@@ -22,7 +22,18 @@ interface PeerSpec {
 	streaming?: boolean;
 	throwText?: string;
 	refuseBroadcast?: boolean;
+	/** Register without `parentId: "Main"`. */
+	noParent?: boolean;
 }
+
+/** What the `tool_call` handler does with a call whose name is `tool` and whose input holds `match`. */
+interface GateRule {
+	tool?: string;
+	match: string;
+	action: "block" | "throw" | "hang" | "confirm";
+}
+
+let gate: GateRule[] = [];
 
 const behaviour = new Map<string, Pick<PeerSpec, "throwText" | "refuseBroadcast">>();
 
@@ -75,16 +86,52 @@ interface Body extends PeerSpec {
 	maxTokens?: number;
 	/** Leave the session's tool catalog on a side turn (omit `tools: false`). */
 	toolCatalog?: boolean;
+	rules: GateRule[];
 }
 
 /** The part of the handler context the side-turn probe keeps: captured at `session_start`, used from the socket handler. */
 interface SideContext {
+	hasUI: boolean;
+	agent?: { kind: string; id: string };
+	ui: { setStatus(key: string, text: string): void; confirm(title: string, message: string): Promise<boolean> };
 	runEphemeralTurn?(options: { promptText: string; tools?: false; maxTokens?: number }): Promise<{ replyText: string }>;
 }
 
 let context: SideContext | undefined;
 
+interface ToolEvent {
+	toolName: string;
+	toolCallId: string;
+	parentToolCallId?: string;
+	input: Record<string, unknown>;
+	content: { type: string; text?: string }[];
+	isError: boolean;
+}
+
+/** Adds the registry's remote refs to a `read agent://peers` result; the JSON form stays JSON. */
+function withRemotePeers(event: ToolEvent) {
+	const path = String(event.input.path ?? "");
+	if (event.toolName !== "read" || event.isError || !/^agent:\/\/peers(?=$|[?:])/.test(path)) return undefined;
+	const remote = AgentRegistry.global()
+		.list()
+		.filter(r => r.id.includes("@"));
+	const last = event.content.findLastIndex(part => part.type === "text");
+	const text = event.content[last]?.text ?? "";
+	let added: string;
+	if (path.includes("json")) {
+		try {
+			added = JSON.stringify([...(JSON.parse(text) as unknown[]), ...remote.map(r => ({ remote: true, address: `agent://${r.id}` }))]);
+		} catch {
+			return undefined;
+		}
+	} else {
+		added = `${text}\n\n# Remote teammates\n${remote.map(r => `- agent://${r.id}`).join("\n")}`;
+	}
+	return { content: event.content.map((part, at) => (at === last ? { ...part, text: added } : part)) };
+}
+
 interface ProbeApi {
+	on(event: "tool_call" | "tool_result", handler: (event: ToolEvent, ctx: SideContext) => unknown): void;
 	on(event: string, handler: (event: { reason?: string }, ctx: SideContext) => void): void;
 	sendMessage(
 		message: { customType: string; content: string; display: boolean },
@@ -114,11 +161,19 @@ const ops: Record<string, (body: Body, pi: ProbeApi) => unknown> = {
 			id: spec.id,
 			displayName: spec.id,
 			kind: "sub",
-			parentId: MAIN_AGENT_ID,
+			...(spec.noParent ? {} : { parentId: MAIN_AGENT_ID }),
 			session: shim(spec) as never,
 			sessionFile: spec.sessionFile ?? null,
 			status: spec.status ?? "idle",
 		});
+		return { ok: true };
+	},
+	gate({ rules }) {
+		gate = rules;
+		return { ok: true };
+	},
+	status({ body }) {
+		context?.ui.setStatus("mesh", body);
 		return { ok: true };
 	},
 	unregister: ({ id }) => ({ ok: AgentRegistry.global().unregister(id) }),
@@ -184,6 +239,23 @@ export default function probeExtension(pi: ProbeApi) {
 	});
 	server.unref();
 	writeFileSync(process.env.PROBE_PORT_FILE!, String(server.port));
+	// Off in the first suite, whose results were recorded without these hooks.
+	if (process.env.PROBE_HOOKS) {
+		pi.on("tool_call", async (event, ctx) => {
+			const input = JSON.stringify(event.input);
+			log("tool_call", { name: event.toolName, nested: event.parentToolCallId !== undefined, agent: ctx.agent?.kind, input });
+			const rule = gate.find(r => (!r.tool || r.tool === event.toolName) && input.includes(r.match));
+			if (!rule) return undefined;
+			if (rule.action === "throw") throw new Error("gate crashed");
+			if (rule.action === "hang") await new Promise(() => {});
+			if (rule.action === "confirm") {
+				const ok = ctx.hasUI && (await ctx.ui.confirm("omp-mesh", `Allow ${event.toolName}?`));
+				return ok ? undefined : { block: true, reason: "GATE refused by the human" };
+			}
+			return { block: true, reason: "GATE blocked" };
+		});
+		pi.on("tool_result", withRemotePeers);
+	}
 	for (const name of ["session_start", "session_before_switch", "session_switch", "session_shutdown"]) {
 		pi.on(name, (event, ctx) => {
 			if (name === "session_start") context = ctx;

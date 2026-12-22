@@ -17,13 +17,12 @@ flowchart LR
 
 Prove on a released omp that a plugin can make a remote agent look native. Results: [`spikes/native-refs`](../spikes/native-refs/README.md).
 
-Done for messages, broadcasts, `wait`, side turns and message roles. Still to probe before phase 1:
+Done. Two results limit the design:
 
-- The `tool_result` hook that adds remote agents to `read agent://peers`.
-- The interactive interface: Agent Hub, focus view and status line with a stand-in session.
-- Registration without a parent. The probes used `parentId: "Main"`; [01](research/01-omp-integration.md) advises none.
-- The `tool_call` gate, including nested `eval` calls, provider-hosted tools and background memory.
-- Whether omp memory, `session://` and `history://` cross between projects, for [isolation](isolation.md).
+- Shell and file access inside `eval` raises no `tool_call` of its own, so the gate (D24) and foreign-read detection (D29) see only the cell's source.
+- `session://<id>` opens any project's transcript, and a shell redirect reaches any local session by pid (D30).
+
+Read in source but not run: provider-hosted tools, and background memory other than Mnemopi.
 
 ## Pilot evidence, no relay needed
 

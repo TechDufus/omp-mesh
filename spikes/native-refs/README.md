@@ -6,11 +6,12 @@ peer: broadcasts include it, `wait` needs five extra shim members and still lose
 dropped, and omp's `IrcBus` is out of reach.
 
 ```sh
-bun install && bun run probe        # about 6 minutes; OMP_BIN=/path/to/omp overrides the installed binary
+bun install && bun run probe        # about 9 minutes; OMP_BIN=/path/to/omp overrides the installed binary
+bun run probe:phase1                # items 9 to 16 only, about 3 minutes
 ```
 
 Every probe runs twice: on the installed compiled binary and on `@oh-my-pi/pi-coding-agent@19.8.9` from npm. Both gave the same
-results (13 PASS, 0 FAIL each) except the `irc/bus` import (below). The output quotes what the model received.
+results (34 PASS, 0 FAIL each) except the `irc/bus` import (below). The output quotes what the model received.
 
 ## How it is built and isolated
 
@@ -98,6 +99,35 @@ So no `attachReceiver`, no bus receipts and no bus waiters for inbound. `registr
 
 A plugin must therefore mint ids itself: no `/`, not all digits, never `all`, `peers`, `parent` or `Main`, unique ignoring case.
 `user@handle` and `name@_thread` forms work.
+
+## Before phase 1 (items 9 to 16)
+
+`phase1.ts`, with a `tool_call` and a `tool_result` handler in the extension.
+
+| # | Probe | Result | Observed |
+|---|---|---|---|
+| 9 | registration without `parentId`, parked | PASS | same as with `Main`: direct write arrives, `agent://all` skips it, inbound works, listed in `history://` and the Agent Hub |
+| 10 | `tool_result` hook on `read agent://peers`, `?all`, `?json` | PASS | the model sees the added teammates. `cat agent://peers` in bash is **not** covered |
+| 11 | `tool_call` handler blocks, throws, or hangs | PASS | the call is stopped each time: the hook fails closed |
+| 11b | a human answers after the handler's own time limit | PASS | an open dialog pauses the limit; yes runs, no stops |
+| 11c | a subagent's call | PASS | reaches the same handler, with `ctx.agent.kind` `sub` |
+| 11 | `tool.bash` inside `eval`, Python and JavaScript | PASS | raises its own nested `tool_call` and can be blocked |
+| 11 | `sh()` and `subprocess` inside `eval` | OBSERVED | **run with no `tool_call` of their own**: a rule on `bash` never sees them, only the `eval` call and its source |
+| 12 | every route to a teammate: `write`, `eval` `write()`, `echo > agent://…` in bash | PASS | all end at the stand-in session, and its refusal reaches the model. The redirect raises only a `bash` event. `sh()` cannot open `agent://` for writing |
+| 13 | `session://<id>` from another project | OBSERVED | **shows the transcript**, by `read`, by `cat` in bash and through `eval`. Listings show only the own project |
+| 13 | `agent://<pid>`, `history://<pid>`, `agent://peers?all` | OBSERVED | name the other session, not its text |
+| 14 | writing to another project's session by pid | OBSERVED | reaches its model by `write` and by shell redirect, also with a computed pid. `agent://all` stays in the process |
+| 14b | a rule on the text `agent://` in any call | PASS | stops the write and the plain redirect; text assembled at run time would escape it [inference] |
+| 15 | mnemopi memory, same folder name in two projects | OBSERVED | `per-project`: separate. `global`: the other project's memory is found |
+| 16 | interactive interface, parked stand-in | PASS | status text shows; Hub lists it. Enter shows `Agent alice@atlas is homed on another thread and can only be viewed from the main…` in the Hub, omp keeps running and answers |
+
+Read in source, not run:
+
+- omp offers only `function` tools in the probed main turns. Its native markers are `computer` and `video_read`
+  (`packages/ai/src/types.ts:117`); web search is an ordinary tool that makes its own provider request.
+- Background memory calls the model directly (`completeSimple`, `memories/index.ts:1322`, `sharpshooter/extract.ts:258`),
+  so the hook does not see it. The local pipeline offers it no tools; Sharpshooter only its own recording tool.
+- Local and Sharpshooter memory are keyed by the project path. Hindsight is keyed by folder name or shares one bank.
 
 ## Inbound paths (C, D): roles, turns, escaping
 

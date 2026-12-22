@@ -4,6 +4,7 @@ import { copyFile, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { textOf } from "./fake-provider";
 import { leftovers, type Omp, startOmp, until } from "./omp";
+import { phase1 } from "./phase1";
 
 const VERSION = "19.8.9";
 /** The primary remote peer's id. */
@@ -619,6 +620,8 @@ async function suite(target: string, command: string[], path: string) {
 		const extension = join(root, "plugin/extension.ts");
 		await mkdir(join(root, "plugin"), { recursive: true });
 		await copyFile(join(import.meta.dir, "extension.ts"), extension);
+		await phase1({ target, command, path, extension, record, show });
+		if (process.argv.includes("--phase1")) return;
 		const omp = await startOmp(command, root, "a", path, extension);
 		try {
 			await item1(omp, target);

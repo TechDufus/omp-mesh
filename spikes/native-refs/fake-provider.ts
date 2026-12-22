@@ -17,7 +17,7 @@ export interface ChatMessage {
 export interface Captured {
 	at: number;
 	messages: ChatMessage[];
-	tools?: unknown[];
+	tools?: { type?: string }[];
 	tool_choice?: unknown;
 	max_tokens?: number;
 	max_completion_tokens?: number;

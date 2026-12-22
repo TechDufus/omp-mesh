@@ -38,7 +38,7 @@ export async function until<T>(what: string, poll: () => T | undefined | Promise
 }
 
 /** The environment omp gets: built from nothing, so no credential, profile or daemon variable of the caller leaks in. */
-function isolatedEnv(root: string, path: string): Record<string, string> {
+export function isolatedEnv(root: string, path: string): Record<string, string> {
 	return {
 		PATH: path,
 		LANG: "C.UTF-8",
@@ -58,6 +58,15 @@ function isolatedEnv(root: string, path: string): Record<string, string> {
 	};
 }
 
+export interface StartOptions {
+	project?: string;
+	/** YAML appended to `config.yml`. */
+	config?: string;
+	env?: Record<string, string>;
+	/** Keep extension dialogs on, as `extension_ui_request` frames. */
+	ui?: boolean;
+}
+
 export async function startOmp(
 	command: string[],
 	root: string,
@@ -66,9 +75,9 @@ export async function startOmp(
 	extension: string,
 	api = "openai-completions",
 	compat = "supportsDeveloperRole: true",
+	{ project = join(root, "project"), config = "", env: extraEnv = {}, ui = false }: StartOptions = {},
 ) {
-	const env = isolatedEnv(root, path);
-	const project = join(root, "project");
+	const env = { ...isolatedEnv(root, path), ...extraEnv };
 	for (const dir of [env.HOME, env.XDG_RUNTIME_DIR, env.TMPDIR, env.PI_CODING_AGENT_DIR, env.OMP_DAEMON_DIR, project]) {
 		await mkdir(dir, { recursive: true, mode: 0o700 });
 	}
@@ -80,14 +89,14 @@ export async function startOmp(
 		// client appends `/v1/messages` itself.
 		`providers:\n  fake:\n    baseUrl: ${provider.url}${api === "anthropic-messages" ? "" : "/v1"}\n    auth: none\n    api: ${api}\n    models:\n      - id: fake-model\n        contextWindow: 128000\n        maxTokens: 4096\n        compat:\n          ${compat}\n`,
 	);
-	await Bun.write(join(env.PI_CODING_AGENT_DIR, "config.yml"), "modelRoles:\n  default: fake/fake-model\n");
+	await Bun.write(join(env.PI_CODING_AGENT_DIR, "config.yml"), `modelRoles:\n  default: fake/fake-model\n${config}`);
 
 	const logFile = join(root, `${name}.log.jsonl`);
 	const portFile = join(root, `${name}.port`);
 	const proc = Bun.spawn(
 		[
 			...command,
-			...["--mode", "rpc", "--no-ui", "--auto-approve", "--no-extensions", "--no-skills", "--no-rules"],
+			...["--mode", "rpc", ...(ui ? [] : ["--no-ui"]), "--auto-approve", "--no-extensions", "--no-skills", "--no-rules"],
 			...["--model", "fake/fake-model", "-e", extension],
 		],
 		{ cwd: project, env: { ...env, PROBE_LOG: logFile, PROBE_PORT_FILE: portFile }, stdin: "pipe", stdout: "pipe", stderr: "pipe" },
@@ -138,6 +147,8 @@ export async function startOmp(
 	const omp = {
 		pid: proc.pid,
 		frames,
+		/** A raw frame to omp, for answers that are not commands. */
+		send,
 		requests: provider.requests as Captured[],
 		rpc,
 		frame,

@@ -9,4 +9,4 @@ Design stage: documents and probes only. Read `docs/architecture.md`, then `docs
 - This repository may become public. No employer, colleague, client or host names, and no secrets. Examples use Alice, Bob and Carol.
 - Ask before anything leaves the machine: pushing, publishing, or posting on upstream issues.
 
-Check: `cd spikes/native-refs && bun install && bun run probe` (about six minutes, exits non-zero on failure).
+Check: `cd spikes/native-refs && bun install && bun run probe` (about nine minutes, exits non-zero on failure).

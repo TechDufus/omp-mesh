@@ -3,7 +3,8 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
-		"probe": "bun probe.ts"
+		"probe": "bun probe.ts",
+		"probe:phase1": "bun probe.ts --phase1"
 	},
 	"dependencies": {
 		"@oh-my-pi/pi-coding-agent": "19.8.9"
