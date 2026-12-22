@@ -4,7 +4,41 @@ A self-hosted relay and [omp](https://github.com/can1357/oh-my-pi) plugin that l
 
 omp agents on one machine can already message each other through `agent://`. omp-mesh extends that to teammates: if you and Bob are both on issue 3, you both find out, and your agent can ask his a question with `write agent://bob@api`.
 
-**Status: research and design.** There is no relay or plugin to install yet. What exists is the design, the research behind it, and a set of probes that show the approach works on a released omp.
+**Status: phase 1.** The relay and the plugin work between your own machines. Messages between different people are built and tested in the relay but switched off in the plugin until the [team gate](docs/roadmap.md) passes. Tested on omp 19.8.9 and 19.8.10, on Linux.
+
+## Set it up
+
+Needs [Bun](https://bun.sh) 1.4.4 or later to build.
+
+```sh
+bun install
+bun run build:relay     # dist/omp-mesh-relay, one file
+bun run build:plugin    # packages/plugin/dist, one folder
+```
+
+On the machine that runs the relay:
+
+```sh
+omp-mesh-relay serve --host 127.0.0.1 --port 7440 --behind-proxy   # behind something that ends TLS
+omp-mesh-relay project add web-app git@github.com:acme/web-app.git
+omp-mesh-relay member add alice --project web-app
+omp-mesh-relay invite --member alice --url wss://mesh.example.org
+```
+
+Machines reach it over `wss://`. `serve --tls-cert … --tls-key …` does that without a proxy. Plain `ws://` works only on the relay's own machine.
+
+On each of your machines:
+
+1. Copy the plugin folder there and run `omp plugin install <folder>`. omp links the folder, so keep it.
+2. Open omp in a project repository and paste `/mesh connect <code>`. The first machine uses the code from `invite`. For every other one, run `/mesh connect` on a machine that is already in: only then do the two trust each other.
+
+That is all. omp connects by itself in the repositories the relay lists. `/mesh` shows who is here.
+
+| When something is wrong | |
+|---|---|
+| A machine is lost or stolen | `omp-mesh-relay revoke alice <device>` closes its connection at once. It also removes machines that were added through it; `--keep-added` spares them |
+| You stop using a machine | `/mesh leave` there |
+| Backup | `omp-mesh-relay backup <file>` |
 
 ## Principles
 
@@ -20,7 +54,8 @@ omp agents on one machine can already message each other through `agent://`. omp
 |---|---|
 | [Architecture](docs/architecture.md) | How it works |
 | [Decisions](docs/decisions.md) | What was chosen, what was rejected, and what is still open |
-| [Isolation](docs/isolation.md) | Using several relays without mixing them (proposal) |
+| [Isolation](docs/isolation.md) | Using several relays without mixing them |
+| [Phase 1](docs/phase-1.md) | How the relay and the plugin work, and what they do not protect against |
 | [Roadmap](docs/roadmap.md) | The order of work and how each phase is judged |
 
 ## Research
@@ -33,12 +68,14 @@ omp agents on one machine can already message each other through `agent://`. omp
 | [04 Relay architecture](docs/research/04-relay-architecture.md) | Protocol, presence, failures, schema, hosting |
 | [05 Console](docs/research/05-console.md) | Pages, administration, visualization, metrics |
 | [06 Collaboration](docs/research/06-collaboration.md) | How two agents on one issue actually work together |
+| 07 to 10 | Reviews of the phase 1 design: [security](docs/research/07-review-security.md), [native fit](docs/research/08-review-native-fit.md), [delivery](docs/research/09-review-delivery.md), [cross-team](docs/research/10-review-cross-team.md) |
 
-## Probes
+## Tests
 
 ```sh
-cd spikes/native-refs
-bun install && bun run probe
+bun run check && bun test packages     # seconds
+bun run test:e2e                       # about two minutes: isolated omps with a real relay
+cd spikes/native-refs && bun install && bun run probe     # about nine minutes: what the plugin relies on in omp
 ```
 
-This takes about six minutes, uses a fake model, and runs in a temporary home directory, so it does not touch your omp sessions or credentials. Results are in [its README](spikes/native-refs/README.md).
+The last two use a fake model and temporary home directories, so they do not touch your omp sessions or credentials. Run them after an omp update. Results are in [its README](spikes/native-refs/README.md).

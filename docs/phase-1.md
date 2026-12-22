@@ -1,6 +1,6 @@
 # Phase 1: how it works
 
-Status: **agreed**, being built. Goals and tests: [roadmap](roadmap.md). Background: [architecture](architecture.md), [isolation](isolation.md). Rewritten after four independent reviews ([security](research/07-review-security.md), [native fit](research/08-review-native-fit.md), [delivery](research/09-review-delivery.md), [cross-team](research/10-review-cross-team.md)) and [probes 18 to 25](../spikes/native-refs/README.md).
+Status: **built**. Passes its [tests](roadmap.md) with two isolated machines on one computer; not yet run between two real ones. Goals and tests: [roadmap](roadmap.md). Background: [architecture](architecture.md), [isolation](isolation.md). Rewritten after four independent reviews ([security](research/07-review-security.md), [native fit](research/08-review-native-fit.md), [delivery](research/09-review-delivery.md), [cross-team](research/10-review-cross-team.md)) and [probes 18 to 25](../spikes/native-refs/README.md).
 
 ## What you do
 
@@ -180,20 +180,27 @@ test/
 | `peers.ts` | Stand-in sessions, and the only call that sends |
 | `inbound.ts` | Signature, limits, take, hand over, record, settle |
 | `roster.ts` | Who is here: the agent's line, `agent://peers`, the status line |
-| `commands.ts` | `/mesh`, `/mesh connect`, `/mesh off` |
+| `commands.ts` | `/mesh`, `/mesh connect`, `/mesh leave` |
 
-Taken from omp at run time (probed): the agent registry, the URL router that classifies `pr://` and the rest, the secret detector. Bundled: `pi-wire/relay-retry`, which omp does not serve to plugins. Copied as patterns: `collab/` and `irc/mesh-link.ts`.
+Taken from omp at run time (probed): the agent registry and the secret detector. Copied as patterns: `collab/` and `irc/mesh-link.ts`.
 
 Copied from omp-cloud, which stays unchanged: opening and migrating the store, backup, hashed one-time codes with attempt limits, `normalizeRemote` with stricter owner rules per host, and the stand-in members that delivery and `wait` need.
 
 ```text
 <omp agent dir>/omp-mesh/
-  sessions.json                binding and hold by session id, "none" included
+  sessions.json.d/             binding and hold by session id, "none" included
   relays/<relay key>/
-    relay.json, owners.json    address, trusted device keys, optional pin; accepted owners
+    relay.json                 address, trusted device keys, accepted owners, optional pin
     device.key                 mode 0600
-    catalog.json, journal.jsonl
+    catalog.json, journal/     projects of the relay; what became of each message
 ```
+
+## Known limits
+
+- A machine whose clock is more than ten minutes off gets no automatic answers: its messages look old and wait for the person. More than a day off, the relay refuses them.
+- omp moves subagents to worker threads when many run at once. The guards follow them there through files, and refuse what they would otherwise ask; no test runs that many.
+- Process start times, which tell a reused process id apart, are tested on Linux only.
+- A message that enters a conversation while a tool runs counts as read only at the end of that run.
 
 ## Not in phase 1
 
