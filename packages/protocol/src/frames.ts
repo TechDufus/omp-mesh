@@ -6,7 +6,9 @@ import { parseRepo } from "./remotes";
 type Check<T> = (value: unknown) => T;
 type Shape = Record<string, Check<unknown>>;
 type Result<C> = C extends Check<infer T> ? T : never;
-type Checked<S extends Shape> = { [K in keyof S]: Result<S[K]> };
+type Checked<S extends Shape> = { [K in keyof S as undefined extends Result<S[K]> ? never : K]: Result<S[K]> } & {
+	[K in keyof S as undefined extends Result<S[K]> ? K : never]?: Result<S[K]>;
+};
 
 export class BadFrame extends Error {}
 

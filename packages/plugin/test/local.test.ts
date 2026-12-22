@@ -1,0 +1,55 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { LocalSessions, localTargets, processStart } from "../src/local";
+import { createWorld, type World } from "./git-fixture";
+
+let world: World;
+beforeAll(() => {
+	world = createWorld();
+});
+afterAll(() => world.dispose());
+
+test("a session is known while its process lives, and a reused pid is not mistaken for it", async () => {
+	const dir = path.join(world.dir, "live");
+	const sessions = new LocalSessions(dir);
+	sessions.publish({ sessionId: "s", relay: "acme", held: true });
+	expect(sessions.get(process.pid)).toEqual({ pid: process.pid, sessionId: "s", relay: "acme", held: true });
+
+	const child = Bun.spawn(["sleep", "30"]);
+	const file = path.join(dir, `${child.pid}.json`);
+	// The record of an earlier process that had this pid.
+	writeFileSync(file, readFileSync(path.join(dir, `${process.pid}.json`)));
+	expect(sessions.get(child.pid)).toBeUndefined();
+	expect(processStart(child.pid)).toBeDefined();
+	expect(processStart(child.pid)).toBe(processStart(child.pid)!);
+	child.kill();
+	await child.exited;
+	expect(processStart(child.pid)).toBeUndefined();
+
+	sessions.withdraw();
+	sessions.withdraw();
+	expect(sessions.get(process.pid)).toBeUndefined();
+});
+
+test.each([
+	["write", { path: "agent://4242" }, { pids: [4242], unclear: false }],
+	["write", { path: "agent://4242/Helper" }, { pids: [4242], unclear: false }],
+	["bash", { command: "echo hi > agent://12; echo yo > agent://34/x" }, { pids: [12, 34], unclear: false }],
+	["eval", { code: 'write("agent://12", "hi")' }, { pids: [12], unclear: false }],
+	["bash", { command: "echo hi > agent://$PID" }, { pids: [], unclear: true }],
+	["bash", { command: "echo hi > agent://${p}" }, { pids: [], unclear: true }],
+	["eval", { code: 'write("agent://" + str(pid), "hi")' }, { pids: [], unclear: true }],
+	["eval", { code: 'write(f"agent://{pid}", "hi")' }, { pids: [], unclear: true }],
+])("localTargets of %s %p", (tool, input, expected) => {
+	expect(localTargets(tool, input)).toEqual(expected);
+});
+
+test.each([
+	["write", { path: "agent://bob@web", content: "see agent://12" }],
+	["write", { path: "agent://Helper" }],
+	["bash", { command: "echo hi > agent://all; cat agent://peers" }],
+	["read", { path: "agent://12" }],
+])("localTargets of %s %p is nothing", (tool, input) => {
+	expect(localTargets(tool, input)).toBeUndefined();
+});

@@ -1,0 +1,131 @@
+import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
+import { getAgentDir } from "@oh-my-pi/pi-utils";
+import { HEARTBEAT_MS } from "@omp-mesh/protocol";
+import { registerCommands } from "./commands";
+import { gateReason } from "./gate";
+import { mentionReason, readReason } from "./hold";
+import { localTargets } from "./local";
+import { Mesh } from "./mesh";
+import { rosterJson, rosterText } from "./wording";
+
+const LOADED = Symbol.for("omp-mesh.loaded");
+
+export default function ompMesh(pi: ExtensionAPI): void {
+	// omp loads an extension once per agent, and again on a reload; the mesh belongs to the process.
+	const shared = globalThis as { [LOADED]?: Mesh };
+	const mesh = (shared[LOADED] ??= new Mesh(getAgentDir()));
+
+	guard(pi, mesh);
+	registerCommands(pi, mesh);
+
+	const main = (handler: (ctx: ExtensionContext) => void | Promise<void>) => async (_event: unknown, ctx: ExtensionContext) => {
+		if (ctx.agent.kind === "main") await handler(ctx);
+	};
+	pi.on(
+		"session_start",
+		main(ctx => {
+			mesh.bind(pi, ctx, true);
+			ctx.setInterval(() => mesh.heartbeat(), HEARTBEAT_MS);
+		}),
+	);
+	pi.on("session_switch", async (event, ctx) => {
+		if (ctx.agent.kind === "main") mesh.bind(pi, ctx, true, event.reason === "new");
+	});
+	pi.on("session_branch", main(ctx => mesh.bind(pi, ctx, true)));
+	pi.on("session_shutdown", main(() => mesh.close("bye")));
+	pi.on("session_tree", main(() => mesh.changed()));
+	pi.on("session_clear", main(() => mesh.changed()));
+	pi.on("agent_start", main(() => mesh.changed()));
+	pi.on("agent_end", main(() => mesh.changed()));
+	pi.on("message_end", main(() => mesh.changed()));
+
+	pi.on("input", async (event, ctx) => {
+		if (ctx.agent.kind !== "main" || event.source === "extension") return;
+		await mesh.ready;
+		const scope = mesh.holdScope(ctx.cwd);
+		if (scope) {
+			const reason = await mentionReason(event.text, scope);
+			if (reason) mesh.hold(reason);
+		}
+		// Commands start no run, so nothing may be handed over on them.
+		if (!/^\s*[/!$]/.test(event.text)) await mesh.typed();
+	});
+	pi.on("before_agent_start", async (_event, ctx) => {
+		if (ctx.agent.kind !== "main") return undefined;
+		const news = mesh.news();
+		return news ? { message: { customType: "omp-mesh:news", content: news, display: false } } : undefined;
+	});
+}
+
+/** The checks around every tool call of every agent in this process. omp blocks the call when one of them fails. */
+function guard(pi: ExtensionAPI, mesh: Mesh): void {
+	pi.on("tool_call", async (event, ctx) => {
+		if (!Bun.isMainThread) mesh.follow();
+		await mesh.ready;
+		const input: Record<string, unknown> = { ...event.input };
+		const refused = await localRefusal(mesh, event.toolName, input);
+		if (refused) return { block: true, reason: refused };
+		const scope = mesh.holdScope(ctx.cwd);
+		if (scope) {
+			const reason = await readReason(event.toolName, input, { ...scope, memoryIsLocal: await mesh.memoryIsLocal() });
+			if (reason) mesh.hold(reason);
+		}
+		if (mesh.record.mesh) {
+			const what = gateReason(event.toolName, input);
+			if (what && !(await mesh.confirmGate(what, describe(event.toolName, input)))) {
+				return { block: true, reason: `This ${what}. A message from the mesh is part of this conversation, so its person has to allow it, and did not.` };
+			}
+		}
+		return undefined;
+	});
+
+	pi.on("tool_result", event => {
+		if (event.isError) return undefined;
+		const path = typeof event.input.path === "string" ? event.input.path : "";
+		const last = event.content.findLastIndex(part => part.type === "text");
+		const part = event.content[last];
+		if (part?.type !== "text" || !path.startsWith("agent://")) return undefined;
+		let text: string | undefined;
+		if (event.toolName === "write") {
+			const address = path.slice("agent://".length).split("?", 1)[0];
+			// omp can only say "Delivered"; whether it is stored, waits or was sent is what the agent needs to go on.
+			if (part.text.includes(`Delivered to ${address}.`)) text = mesh.takeSentText(address);
+		} else if (event.toolName === "read" && /^agent:\/\/peers(?=$|[?:])/.test(path)) {
+			const roster = mesh.roster();
+			if (roster) text = path.includes("json") ? withJson(part.text, rosterJson(roster)) : `${part.text}\n\n${rosterText(roster)}`;
+		}
+		return text === undefined ? undefined : { content: event.content.map((one, at) => (at === last ? { ...part, text } : one)) };
+	});
+}
+
+function withJson(text: string, more: object[]): string | undefined {
+	try {
+		const list: unknown = JSON.parse(text);
+		return Array.isArray(list) ? JSON.stringify([...list, ...more]) : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** Keeps sessions of different relays from passing text to each other through omp's local messages. */
+async function localRefusal(mesh: Mesh, toolName: string, input: Record<string, unknown>): Promise<string | undefined> {
+	const targets = localTargets(toolName, input);
+	if (!targets) return undefined;
+	const own = mesh.record;
+	if (targets.unclear && own.relay) return "omp-mesh: this writes to another omp session that cannot be told from the command. Name it: agent://<pid>.";
+	for (const pid of targets.pids) {
+		// A session without the plugin has no relay either.
+		const relay = mesh.locals.get(pid)?.relay ?? null;
+		if (relay !== own.relay) return `omp-mesh: session ${pid} does not belong to the same relay as this one, so they do not message each other.`;
+	}
+	if (own.held && targets.pids.length > 0 && !(await mesh.release(targets.pids.map(pid => `the local session ${pid}`).join(", "), describe(toolName, input)))) {
+		return "omp-mesh: this conversation has read something from outside its relay, and its person did not approve the message.";
+	}
+	return undefined;
+}
+
+/** A call as the person is shown it: whole, so that they approve what runs. */
+function describe(toolName: string, input: Record<string, unknown>): string {
+	const [only] = ["command", "code"].flatMap(key => (typeof input[key] === "string" ? [input[key]] : []));
+	return `${toolName}: ${only ?? JSON.stringify(input, null, 2)}`;
+}
