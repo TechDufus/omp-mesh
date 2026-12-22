@@ -28,16 +28,19 @@ One row per choice. "Overrides" names a research document whose recommendation l
 | D20 | Bun 1.4.4 or later | omp 19.8.9 requires it (`packages/coding-agent/package.json`) (04) | |
 | D21 | Remote agents are registered `parked` with `sessionFile: null` | Probed: the only status where direct writes work and `agent://all` does not reach teammates | |
 | D22 | The mesh is for sharing information and coordinating. There is no way to run commands on another person's machine | Owner's call | |
-| D23 | Agents answer members of the same project automatically; each person can turn that off | Owner's call: this is a private team mesh. The side turn has no tools, so the exposure is what the session knows and the tokens it costs | 03 and 06: ask first |
-| D24 | One gate once teammate text is in a session: confirm pushes, GitHub writes, deploys, and changes to agent or git config | Follows from D22 and D23. A compromised teammate's text can still influence local commands | 03: confirm every command |
+| D23 | Agents answer explicit members of the same project automatically (D33); each person can turn that off | Owner's call: this is a private team mesh. The side turn has no tools, so the exposure is what the session knows and the tokens it costs | 03 and 06: ask first |
+| D24 | One gate once teammate text is in a session: confirm pushes, GitHub writes, deploys, and changes to agent or git config. It checks `eval` source as well as commands | Follows from D22 and D23. A compromised teammate's text can still influence local commands. Probed: a shell started inside `eval` raises no event of its own | 03: confirm every command |
 | D25 | The name is `omp-mesh` | Owner's call | 02: `omp-rendezvous` |
 | D26 | A person can use several relays | Owner's call. How they are kept apart: [isolation](isolation.md) | |
 | D27 | The relay is the only hard boundary between groups. Projects separate endpoints inside a relay and are organizational; repositories only suggest a project | Owner's call: no relay per project, and people work from forks | 03: project membership tied to repository access |
 | D28 | One conversation, one relay, for life, including "none". Children inherit it; only `/new` changes it | A conversation remembers what it read. Forks get a new session id but keep the text | |
-| D29 | Reading a repository not approved for this relay, bound elsewhere or to nothing, holds every send for the human. The hold is saved and inherited like the binding | Stopping only automatic answers leaves the agent's own sends open; disconnecting punishes harmless reads | |
-| D30 | Local sessions message each other only when they share a relay, or are both unbound | Closes the two-hop path through an unbound session | |
+| D29 | Reading a repository not approved for this relay, bound elsewhere or to nothing, holds every send for the human. The hold is saved and inherited like the binding | Stopping only automatic answers leaves the agent's own sends open; disconnecting punishes harmless reads. Structured paths are checked exactly; `bash` and `eval` text is scanned, which catches mistakes, not intent | |
+| D30 | Local sessions message each other only when they share a relay, or are both unbound. A held conversation's local messages ask first, and reading its transcript holds the reader | Closes the two-hop path through another session. Same limits as D29 | |
 | D31 | A relay suggests repositories; the owner approves each one locally. No hint files, and no silent additions | A relay, or anyone who can commit, could otherwise claim repositories | |
 | D32 | Memory that crosses projects starts a bound conversation held | Recall would carry one group's text into another's session | |
+| D33 | Project membership is explicit: someone who manages the project adds people. Repository access is not checked | Owner's call. Follows from D27; it decides who gets automatic answers | 03: read access required to join |
+| D34 | Safety is deterministic first, built the way omp builds its own: enforced where the act happens, decided by code from typed values, failing closed. Scanning text may add a hold; it never permits anything | Owner's call. The layers are in [phase 1](phase-1.md) | |
+| D35 | A relay can be pinned to an omp profile and its own daemon directory. The plugin refuses to connect anywhere else | Probed: this separates transcripts, memory and local messages without reading any text. A profile alone leaves local messages open | |
 
 ## Open: the owner decides
 

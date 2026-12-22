@@ -1,6 +1,6 @@
 # Isolation between relays
 
-Status: **decided** (D26 to D32 in [`decisions.md`](decisions.md)). The enforcement marked "to be probed" is not proven yet.
+Status: **decided** (D26 to D35 in [`decisions.md`](decisions.md)), and [probed](../spikes/native-refs/README.md) on omp 19.8.9.
 
 ## The problem
 
@@ -46,6 +46,7 @@ A conversation is held once it has read from a git repository that is not approv
 - It stays connected and receives. Every send asks the human, showing the exact text. Automatic answers stop. With no interface to ask in, sends are refused.
 - The prompt offers to approve that repository for this relay, so a shared library asks once.
 - A read by a subagent holds the main conversation, because the result returns there.
+- Messages to other local sessions ask first too, and reading a held conversation's transcript holds the reader. Otherwise an unheld session could pass the text on.
 - The hold is saved and inherited exactly like the binding. Only a `/new` that carries nothing over clears it.
 
 ### Changing conversation
@@ -56,10 +57,22 @@ omp's agent registry belongs to the process and survives `/new` and session swit
 
 | Path | Handling | State |
 |---|---|---|
-| Reading a repository of another group | A `tool_call` hook sees the path and holds the conversation | To be probed. Shell commands can hide the path, so this catches mistakes, not intent |
-| omp's local mesh, by pid | Sessions talk only to sessions with the same relay; unbound only to unbound. Each sender's plugin blocks its own writes | To be probed. Sessions without the plugin are not covered, and inbound local messages cannot be intercepted |
-| `session://` and `history://` | Same as reading a foreign repository. `session://<id>` falls back to every project's sessions | Read in source; to be probed |
-| omp memory | Off, or scoped per project by path. Any other setting starts the conversation held | Off by default. Mnemopi's default is per path; Hindsight shares a bank or matches by folder name. Others to be probed |
+| Reading a repository of another group | A `tool_call` hook holds the conversation: exact paths for file tools, a scan of the text for `bash` and `eval` | Works, but a path built at run time escapes the scan: this catches mistakes, not intent |
+| omp's local mesh, by pid | Sessions talk only to sessions with the same relay; unbound only to unbound. Each sender's plugin blocks its own writes | Works for `write` and plain redirects; a pid computed in a shell escapes. Sessions without the plugin are not covered, and inbound local messages cannot be intercepted |
+| `session://` and `history://` | Same as reading a foreign repository | `session://<id>` opens any project's transcript, also through a shell |
+| omp memory | Off, or scoped per project by path. Any other setting starts the conversation held | Off by default. Mnemopi's default keeps projects apart (probed). By source: Hindsight shares a bank or matches by folder name; the others go by path |
 | Folders without git | No mesh, unless bound explicitly by path | |
 
-These are seatbelts against accidents, not a wall against a process running as you. For a harder split, for example client work, give that group its own omp agent and daemon directories: this separates sessions, memory and the local mesh. The strongest is a separate operating system user or machine.
+The handling above is a seatbelt against accidents. The wall is the next section.
+
+## The wall: a profile per relay
+
+omp's own `--profile` gives a group its own sessions, memory, settings and sign-ins. Together with its own `OMP_DAEMON_DIR` it closes the omp paths in the table (local messages, transcripts, memory) without reading any text. It does not stop a session from reading another group's files:
+
+| Setup | Transcripts and memory | Local messages |
+|---|---|---|
+| Same profile | can cross | cross |
+| Profile per relay, shared daemon directory (omp's default) | separate | **cross** |
+| Profile and daemon directory per relay | separate | separate |
+
+A relay can be pinned to such a pair in its local settings (D35). The plugin then refuses to connect from any other profile or daemon directory. Files on disk stay readable by any process running as you, so the hold still matters; only a separate operating system user or machine closes that.

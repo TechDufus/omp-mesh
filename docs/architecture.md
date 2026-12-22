@@ -44,7 +44,7 @@ A person can use several relays, for example one at work and one at home. Each c
 | Object | Meaning | Lifetime |
 |---|---|---|
 | org | The people who share a relay | permanent |
-| project | A named space that separates endpoints inside a relay. Git remotes suggest it; they do not enforce it | permanent |
+| project | A named space that separates endpoints inside a relay. People are added to it explicitly; git remotes only suggest it | permanent |
 | member | A person, signed in with GitHub or OIDC | until removed |
 | device | An enrolled machine with its own Ed25519 key | until revoked |
 | agent | One omp conversation: device + omp session id | survives restart and resume; `/new` starts another |
@@ -78,7 +78,9 @@ The plugin registers each remote agent in omp's own agent registry with a stand-
 | `sessionFile: null` | With a file, other omp processes on the machine can message the teammate around this plugin's policy |
 | Implement all the members `wait` reads, and report "busy" only while an answer is outstanding | A minimal stand-in makes `wait` throw; a permanently busy one makes it hang after the answer came |
 | Unregister and tell the relay on `/new`, switch and shutdown | Entries outlive the session, and omp does not call the stand-in at shutdown |
-| Add remote agents to `read agent://peers` with a `tool_result` hook | omp lists only local processes there. This hook has not been probed yet |
+| Add remote agents to `read agent://peers` with a `tool_result` hook | omp lists only local processes there. `cat agent://peers` in a shell is not covered |
+
+Every route from a model to a teammate ends at this stand-in: the `write` tool, `write()` in `eval` and a shell redirect (probed). Holds and refusals are therefore enforced in the stand-in, not in a hook.
 
 This uses omp's internal registry, which can change in any release. The plugin pins a minimum omp version, checks each member at start, runs the probes in CI, and falls back to the `mesh` tool if they fail.
 
@@ -91,7 +93,7 @@ Teammates on a project are trusted to ask questions, so agents answer them witho
 | Lane | Carries | What the recipient's model sees | Can it act? | Default |
 |---|---|---|---|---|
 | 1. Facts | Typed data from the relay: who is on issue 3, claims, PR numbers | A short line built from validated fields, no teammate prose | No | on |
-| 2. Consult | A question for the agent | A side turn (`ctx.runEphemeralTurn`, `tools: false`) answers from what the session already knows. The main conversation does not change | No: tool calls are discarded | automatic for members of the same project; each person can switch it to ask first, or off |
+| 2. Consult | A question for the agent | A side turn (`ctx.runEphemeralTurn`, `tools: false`) answers from what the session already knows. The main conversation does not change | No: tool calls are discarded | automatic for explicit members of the same project; each person can switch it to ask first, or off |
 | 3. Deliver | A message the human accepts into the session | An ordinary peer message, user role, labelled as untrusted | Yes, under the gate below | only on explicit accept |
 | 4. Review | "Review PR 41" | A separate headless run in a throwaway worktree at that commit | Reads only; findings are held for the human to send | asks the human first |
 | 5. Answer | The reply to a question this session asked | A peer message, tied to the open question, untrusted label | Yes, under the gate below | on, only while the question is open |

@@ -38,7 +38,7 @@ Three cheap tests from [collaboration research](research/06-collaboration.md), s
 
 Relay: enrollment by code, device challenge, projects, envelopes, deliveries, presence. Plugin: native peers, send, receive, reconnect, and more than one relay from the start. No second person, so no trust problem yet.
 
-Relay selection follows [isolation](isolation.md) (D26 to D32), including held conversations.
+Relay selection follows [isolation](isolation.md) (D26 to D35), including held conversations. Layout and wire protocol: [phase 1](phase-1.md).
 
 Done when, between two machines:
 
@@ -65,7 +65,7 @@ Done when:
 Nobody else is enrolled until all of these hold:
 
 - Senders sign envelopes and recipients verify them.
-- Joining a project requires read access to its repository.
+- Joining a project needs an explicit invitation by someone who manages it, and the relay enforces membership on every frame.
 - The audit log has a page and an export.
 - Provider-hosted tools and background memory are confirmed to respect the gate, or are switched off while it is on. This is unverified today.
 - Backup and restore have been exercised.
