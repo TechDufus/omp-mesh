@@ -1,0 +1,51 @@
+# Decisions
+
+One row per choice. "Overrides" names a research document whose recommendation lost, so nobody implements it by accident. `01`–`06` are the files in [`research/`](research/).
+
+## Settled
+
+| # | Decision | Why | Overrides |
+|---|---|---|---|
+| D1 | Remote agents use `agent://`, not a new scheme | Plugins cannot register a scheme; `_` is illegal in one; registry refs already give read, write, history and the Agent Hub (01) | |
+| D2 | Addresses are `member@handle`, plus `member@_human` and `subject@_thread` | Survives omp's URL parser and cannot collide with local ids or pids (01) | |
+| D3 | Ship as a plugin on released omp. Offer one small upstream seam, `registerPeer`, on #23213 with the plugin as evidence | Works both ways on the released 19.8.9 binary ([probes](../spikes/native-refs/README.md)). PR #14071 is open, conflicting, 77 files, and has no human maintainer review (01) | |
+| D4 | One outbound WebSocket per omp process; no local connector | A connector only saves sockets and adds a shared failure point (04) | |
+| D5 | One Bun binary with SQLite. Postgres only when a second replica is needed | Estimated peak is about 4 messages a second for 300 instances (04) | |
+| D6 | Address conversations, members and threads, never processes | `/new` keeps the process and replaces the conversation (01, 04) | |
+| D7 | Inbound traffic is sorted into lanes; nothing unsolicited can execute anything by default | omp defaults to `yolo` approvals (03, 06) | 04: direct messages wake an idle agent by default |
+| D8 | Questions are answered in a side turn with tools off | Upstream documents `ctx.runEphemeralTurn` for this use, and the main session stays clean | 03: `consult` injects into the main session |
+| D9 | Teammate prose never goes through `pi.sendMessage` | Probed: it arrives unescaped, and as `system` on an Anthropic wire that supports mid-conversation system messages. `irc:incoming` arrives as `user`, escaped | 01, 04 and 06: quiet notes through `sendMessage` |
+| D10 | An open socket is not closed for token expiry, only for revocation | Short tokens that force re-login break running agents (03) | 04: bearer token, `auth.refresh`, close code 4001 |
+| D11 | Enrollment starts in the console: a single-use code, then `/mesh connect <code>` | Device flow, which starts on the client, is open to remote phishing (03) | 05: `/mesh login <url>` and approving a code |
+| D12 | API keys look like `ompm_sk_…` and cannot start a model run | Checksum and prefix work with secret scanners; narrow blast radius (03) | 05: `omm_` prefix, `project:admin` scope |
+| D13 | The relay can read messages at first; signed envelopes before team use; sealed projects later | Search and the console need readable text; signatures remove the need to trust the relay about senders (03) | |
+| D14 | Claims are advisory and never pass on automatically | Separate checkouts merge in git; hard exclusion belongs at the resource (04, 06) | |
+| D15 | GitHub is the record; the relay links to it and mirrors nothing by itself | Rate limits, noise, and approvals already live there (06) | |
+| D16 | The project page is an issue board, not a graph | A missing conversation is invisible in a graph (05) | |
+| D17 | A2A is not the wire format. An edge gateway is possible later | It connects opaque services; it has no presence, consent or console (02) | |
+| D18 | No per-person metrics or rankings | Would turn a coordination tool into surveillance (05) | |
+| D19 | Limits: 6 model runs per member per 10 minutes, 30 an hour in total, 4 agent hops, 10-minute staleness | The documents proposed different numbers; these take the stricter side. Revisit with pilot data | 03, 04, 06 |
+| D20 | Bun 1.4.4 or later | omp 19.8.9 requires it (`packages/coding-agent/package.json`) (04) | |
+| D21 | Remote agents are registered `parked` with `sessionFile: null` | Probed: the only status where direct writes work and `agent://all` does not reach teammates | |
+
+## Open: the owner decides
+
+| Question | Default if nobody objects | What changes otherwise |
+|---|---|---|
+| Name | `omp-mesh`. Free on npm and as a GitHub repository, but omp calls its own local feature the mesh, and `omp-agent-mesh` exists | 02 suggests `omp-rendezvous`. Renaming is cheap until the plugin is published |
+| Who may an agent answer without asking? | Nobody until granted; a grant is per thread and lasts 8 hours | Granting everyone on a joined thread makes the mesh livelier and lets any project member spend your tokens and query your session |
+| Gate after accepting an unsolicited message into a session | Confirm every command until a new session | Relaxing it makes lane 3 pleasant and restores the main risk |
+| Gate after receiving an answer you asked for | Confirm only pushes, GitHub writes, deploys and changes to agent or git config. 03 would confirm every command here too | Strict: every successful exchange makes the asker's session slow to use. Light: a compromised teammate's answer can still cause local commands |
+| Message retention | 30 days; receipts 90 days; audit 1 year. 03 and 04 suggest 90 days for bodies | Longer keeps more history searchable and more material exposed |
+| Where a team relay runs | Infrastructure the team controls | Work content on a personal server needs the employer's approval |
+| License and visibility | Private and unlicensed until decided | omp and omp-cloud are MIT |
+
+## Upstream work
+
+| Change | Tracks | Until it lands |
+|---|---|---|
+| `pi.irc.registerPeer`: a remote kind outside broadcast and job control, `queued` and `refused` receipts, inbound recorded on the bus | [#23213](https://github.com/can1357/oh-my-pi/issues/23213), [#21055](https://github.com/can1357/oh-my-pi/issues/21055) | Registry ref with a session shim |
+| Remote peers in `agent://peers` | same | A `tool_result` hook appends them |
+| Events for local mesh traffic | #21055, point 4 | Not covered; documented as a limit |
+
+Nothing has been posted upstream.
