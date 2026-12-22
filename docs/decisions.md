@@ -27,15 +27,17 @@ One row per choice. "Overrides" names a research document whose recommendation l
 | D19 | Limits: 6 model runs per member per 10 minutes, 30 an hour in total, 4 agent hops, 10-minute staleness | The documents proposed different numbers; these take the stricter side. Revisit with pilot data | 03, 04, 06 |
 | D20 | Bun 1.4.4 or later | omp 19.8.9 requires it (`packages/coding-agent/package.json`) (04) | |
 | D21 | Remote agents are registered `parked` with `sessionFile: null` | Probed: the only status where direct writes work and `agent://all` does not reach teammates | |
+| D22 | The mesh is for sharing information and coordinating. There is no way to run commands on another person's machine | Owner's call | |
+| D23 | Agents answer members of the same project automatically; each person can turn that off | Owner's call: this is a private team mesh. The side turn has no tools, so the exposure is what the session knows and the tokens it costs | 03 and 06: ask first |
+| D24 | One gate once teammate text is in a session: confirm pushes, GitHub writes, deploys, and changes to agent or git config | Follows from D22 and D23. A compromised teammate's text can still influence local commands | 03: confirm every command |
+| D25 | The name is `omp-mesh` | Owner's call | 02: `omp-rendezvous` |
+| D26 | A person can use several relays | Owner's call. How they are kept apart is proposed in [isolation](isolation.md) | |
 
 ## Open: the owner decides
 
 | Question | Default if nobody objects | What changes otherwise |
 |---|---|---|
-| Name | `omp-mesh`. Free on npm and as a GitHub repository, but omp calls its own local feature the mesh, and `omp-agent-mesh` exists | 02 suggests `omp-rendezvous`. Renaming is cheap until the plugin is published |
-| Who may an agent answer without asking? | Nobody until granted; a grant is per thread and lasts 8 hours | Granting everyone on a joined thread makes the mesh livelier and lets any project member spend your tokens and query your session |
-| Gate after accepting an unsolicited message into a session | Confirm every command until a new session | Relaxing it makes lane 3 pleasant and restores the main risk |
-| Gate after receiving an answer you asked for | Confirm only pushes, GitHub writes, deploys and changes to agent or git config. 03 would confirm every command here too | Strict: every successful exchange makes the asker's session slow to use. Light: a compromised teammate's answer can still cause local commands |
+| Keeping relays apart | The proposal in [isolation](isolation.md): one conversation, one relay, bindings approved on your machine | Four questions at the end of that document |
 | Message retention | 30 days; receipts 90 days; audit 1 year. 03 and 04 suggest 90 days for bodies | Longer keeps more history searchable and more material exposed |
 | Where a team relay runs | Infrastructure the team controls | Work content on a personal server needs the employer's approval |
 | License and visibility | Private and unlicensed until decided | omp and omp-cloud are MIT |

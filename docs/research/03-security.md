@@ -1,6 +1,6 @@
 # omp-mesh security model
 
-> Superseded in part. The `consult` level became a side turn with tools off, and solicited answers get a lighter gate: see D8 and the open questions in [decisions](../decisions.md).
+> Superseded in part. The `consult` level became a side turn with tools off (D8) that project members can use without asking (D23), and there is one lighter gate (D24): see [decisions](../decisions.md).
 
 Tags: **[M]** MVP, **[T]** before team use (anyone but the owner's own devices), **[L]** later. `omp:` = oh-my-pi at v19.8.9, `omp:CA/` = its `packages/coding-agent/src/`, `cloud:` = omp-cloud. "Default" numbers are design choices.
 

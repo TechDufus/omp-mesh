@@ -1,6 +1,6 @@
 # Collaboration workflow
 
-> Superseded in part. Delivery does not use `pi.sendMessage` for teammate text (D9), and questions are answered in a side turn (D8): see [decisions](../decisions.md).
+> Superseded in part. Delivery does not use `pi.sendMessage` for teammate text (D9), and questions are answered automatically in a side turn (D8, D23): see [decisions](../decisions.md).
 
 Citations: `omp:` oh-my-pi v19.8.9, `mesh:` omp-agent-mesh, `cloud:` omp-cloud. Time limits and budgets are proposals, not measurements.
 

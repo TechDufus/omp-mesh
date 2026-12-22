@@ -9,7 +9,7 @@ omp agents on one machine can already message each other through `agent://`. omp
 ## Principles
 
 - **Native.** Remote agents are `agent://` addresses, not a new tool to learn.
-- **Safe by default.** Nothing a teammate's agent sends unasked can run a command on your machine.
+- **Information, not control.** Agents share what they know and coordinate. Nobody runs commands on anyone else's machine.
 - **People decide.** The mesh never approves, merges or pushes. GitHub stays the record.
 - **Never in the way.** If the relay is down, your local session carries on.
 - **No surveillance.** Projects have metrics; people do not.
@@ -20,6 +20,7 @@ omp agents on one machine can already message each other through `agent://`. omp
 |---|---|
 | [Architecture](docs/architecture.md) | How it works |
 | [Decisions](docs/decisions.md) | What was chosen, what was rejected, and what is still open |
+| [Isolation](docs/isolation.md) | Using several relays without mixing them (proposal) |
 | [Roadmap](docs/roadmap.md) | The order of work and how each phase is judged |
 
 ## Research

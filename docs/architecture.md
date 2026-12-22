@@ -37,6 +37,8 @@ flowchart LR
 
 A relay outage makes mesh sends fail quickly and visibly. It never blocks a local session: no extension handler waits on the network.
 
+A person can use several relays, for example one at work and one at home. Each session belongs to at most one. Which repository uses which relay, and how they are kept apart: [isolation](isolation.md), still a proposal.
+
 ## Objects
 
 | Object | Meaning | Lifetime |
@@ -82,29 +84,32 @@ This uses omp's internal registry, which can change in any release. The plugin p
 
 ## How a remote message is handled
 
-This is the most important part of the design. omp's default approval mode is `yolo`, so text that reaches a live session can cause shell commands with that person's credentials. Framing and filters do not reliably stop injected instructions ([evidence](research/03-security.md)). So the plugin sorts inbound traffic into lanes, and the default lanes cannot execute anything.
+The mesh carries information: questions, answers, findings, status and claims. It is not a way to run commands on someone else's machine, and no verb exists for that.
+
+Teammates on a project are trusted to ask questions, so agents answer them without asking their human first. Their text still needs care, because a teammate's agent can pass on something harmful it read elsewhere. omp's default approval mode is `yolo`, so text that reaches a live session can cause shell commands with that person's credentials, and framing and filters do not reliably stop injected instructions ([evidence](research/03-security.md)). So the plugin sorts inbound traffic into lanes, and nothing unsolicited can execute anything by default.
 
 | Lane | Carries | What the recipient's model sees | Can it act? | Default |
 |---|---|---|---|---|
 | 1. Facts | Typed data from the relay: who is on issue 3, claims, PR numbers | A short line built from validated fields, no teammate prose | No | on |
-| 2. Consult | A question for the agent | A side turn (`ctx.runEphemeralTurn`, `tools: false`) answers from what the session already knows. The main conversation does not change | No: tool calls are discarded | asks the human first; can be granted per thread |
-| 3. Deliver | A message the human accepts into the session | An ordinary peer message, user role, labelled as untrusted | Yes, under the taint gate below | only on explicit accept |
+| 2. Consult | A question for the agent | A side turn (`ctx.runEphemeralTurn`, `tools: false`) answers from what the session already knows. The main conversation does not change | No: tool calls are discarded | automatic for members of the same project; each person can switch it to ask first, or off |
+| 3. Deliver | A message the human accepts into the session | An ordinary peer message, user role, labelled as untrusted | Yes, under the gate below | only on explicit accept |
 | 4. Review | "Review PR 41" | A separate headless run in a throwaway worktree at that commit | Reads only; findings are held for the human to send | asks the human first |
-| 5. Answer | The reply to a question this session asked | A peer message, tied to the open question, untrusted label | Yes, under the lighter gate below | on, only while the question is open |
+| 5. Answer | The reply to a question this session asked | A peer message, tied to the open question, untrusted label | Yes, under the gate below | on, only while the question is open |
 
 ```mermaid
 flowchart TD
   E[Envelope arrives] --> V{Known sender, shared project, not expired, not a duplicate?}
   V -- no --> X[Refuse, or drop the duplicate]
   V -- yes --> K{Kind}
-  K -- answer to an open question --> L5[Lane 5: enters the session, lighter gate]
+  K -- answer to an open question --> L5[Lane 5: enters the session, gate on]
+  K -- other message --> C
   K -- relay fact --> F[Lane 1: one typed line]
   K -- review request --> A4[Ask human] --> L4[Lane 4: isolated run]
-  K -- question --> G{Consult granted on this thread, within budget?}
+  K -- question --> G{Automatic answers on, within budget?}
   G -- yes --> L2[Lane 2: side turn, no tools]
-  G -- no --> C[Card: answer once / allow on this thread / accept into session / decline]
+  G -- no --> C[Card: answer / accept into session / decline]
   C --> L2
-  C --> L3[Lane 3: enters the session, session is tainted]
+  C --> L3[Lane 3: enters the session, gate on]
   L2 --> S[Scan the reply for secrets] --> O[Send]
 ```
 
@@ -112,10 +117,9 @@ Rules that hold in every lane:
 
 - Teammate prose never goes through `pi.sendMessage`. That path is unescaped and carries developer authority; with some Anthropic models a message sent while the agent is busy reaches the model as **system**. Lane 3 uses only the native peer-message path, which is user role and escapes harness tags.
 - omp neither frames nor escapes the text given to a side turn. The plugin escapes harness tags and adds the sender and an "untrusted teammate" notice itself.
-- A side turn sees the current conversation, including text still being written, so its answer can leak it. Replies pass a secret scan, and are shown to the human before sending unless that thread has a standing grant.
+- A side turn sees the current conversation, including text still being written, so its answer can leak it. Replies pass a secret scan before sending; a hit holds the reply for the human. Every automatic answer is shown to them afterwards.
 - Facts are the one thing sent with `pi.sendMessage`, always with `deliverAs: "nextTurn"` so nothing running is interrupted, and only from fields that match a strict pattern (handles, issue numbers, commit ids).
-- **Taint gate.** After lane 3, the session counts as tainted until a new session. Commands, network access and writes outside the worktree ask for confirmation, showing the exact call and who tainted the session. The gate is a `tool_call` hook and fails closed. This is deliberately annoying, which is why lanes 1 and 2 exist.
-- **Lighter gate for answers.** An answer Alice's agent asked for is about as trustworthy as an issue comment by the same teammate, which omp already lets agents read freely. Gating every command after it would punish the main use of the mesh. So after lane 5 only actions that leave the machine or are hard to undo ask for confirmation: push, merge, review, other GitHub writes, deploys, and changes to `.git`, `.omp` or credentials. Recognising those by pattern can be bypassed by a script, so this is a seatbelt. Branch protection is the boundary.
+- **Gate.** Once teammate text has entered a session through lane 3 or 5, actions that leave the machine or are hard to undo ask for confirmation until a new session: push, merge, review, other GitHub writes, deploys, and changes to `.git`, `.omp` or credentials. The question shows the exact call and whose message is in the session. Ordinary local commands run as usual: a teammate's message is about as trustworthy as an issue comment by them, which omp already lets agents read freely. The gate is a `tool_call` hook and fails closed. Recognising actions by pattern can be bypassed by a script, so it is a seatbelt. Branch protection is the boundary.
 - Nothing arriving over the mesh approves a tool call, pushes, merges or changes policy. The plugin never answers omp approvals.
 - Outbound `write agent://alice@…` needs no approval in omp, so the plugin applies its own outbound policy and secret scan.
 
