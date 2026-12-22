@@ -39,7 +39,7 @@ Three cheap tests from [collaboration research](research/06-collaboration.md), s
 
 Relay: enrollment by code, device challenge, projects, envelopes, deliveries, presence. Plugin: native peers, send, receive, reconnect, and more than one relay from the start. No second person, so no trust problem yet.
 
-The questions in [isolation](isolation.md) need answers before the code that picks a relay is written.
+Relay selection follows [isolation](isolation.md) (D26 to D32), including held conversations.
 
 Done when, between two machines:
 

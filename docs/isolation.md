@@ -1,6 +1,6 @@
 # Isolation between relays
 
-Status: **proposed**. The owner wants to think this through before it is built. Settled: one person can use several relays, and an agent must know which project goes through which one.
+Status: **decided** (D26 to D32 in [`decisions.md`](decisions.md)). The enforcement marked "to be probed" is not proven yet.
 
 ## The problem
 
@@ -8,42 +8,58 @@ One laptop holds work repositories, personal repositories and perhaps a client's
 
 The connection is the easy part. The hard part is the conversation: a session that has read work code and then answers a question on a personal relay has leaked, even if every socket was separate.
 
-## Proposal
+## Two levels
+
+| Level | What it is | Strength |
+|---|---|---|
+| Relay | A group of people: a company, a team, yourself | The wall. Everything below about holds and `/new` is about relays |
+| Project | A named space inside a relay that separates endpoints: its agents, threads and presence | Organizational. A session can change project within its relay at any time, without `/new` |
+
+One relay serves many projects. A repository only suggests which project a session starts in. Forks, mirrors and several repositories can all lead to the same project, and reading another repository of the same relay is normal work.
+
+## Rules
 
 ```mermaid
 flowchart TD
-  S[Session starts in a repository] --> M{Do its git remotes match a local binding?}
-  M -- none --> N[No mesh. Nothing is published]
-  M -- one relay --> C[Connect to that relay only]
-  M -- several relays --> Q[Ask the human; stay disconnected until answered]
-  C --> X{Session moves to, or reads from, a repository bound elsewhere?}
-  X -- moves --> D[Disconnect. A new session is needed to join the other relay]
-  X -- reads --> H[Mixed session: automatic answers stop, sends ask first]
+  S[Conversation starts in a repository] --> P{Does it have a parent conversation?}
+  P -- yes --> I[Inherit relay and hold. Parent unreadable: no mesh]
+  P -- no --> M{Do the git remotes match approved repositories?}
+  M -- none --> N[No mesh, for the life of the conversation]
+  M -- one relay --> C[Connect to that relay, in the suggested project]
+  M -- several relays --> Q[Ask once, remember for this checkout; stay disconnected until answered]
+  C --> X{Reads something that is not this relay's?}
+  X -- yes --> H[Held: every send asks the human first]
 ```
 
 1. **Each relay is a separate world.** It has its own address, sign-in, device key and folder on disk. Relays never talk to each other, and none is told that the others exist.
-2. **Bindings live on your machine and only you create them.** A binding says "repositories matching `github.com/acme/*` use relay `work`, project `web-app`". A relay may suggest one when you enroll, and a repository may carry a hint file, but neither takes effect until you approve it. Otherwise a relay, or anyone who can commit, could claim your repositories.
-3. **No match means no mesh.** An unbound repository opens no connection.
-4. **One conversation, one relay, for its whole life.** The binding belongs to the conversation, not the folder, because the conversation remembers what it has read. Resuming restores it. Changing relay needs `/new`.
-5. **Addresses need no relay name.** A session sees only its own relay's people, so `agent://bob@api` is never ambiguous.
-6. **The session shows its relay and project** in the status line, and the agent is told both.
+2. **One conversation, one relay, for its whole life.** "No relay" counts and is just as permanent. The binding is saved with the conversation, restored on resume, and inherited by every child: fork, branch, handoff. Changing relay needs `/new`.
+3. **Bindings live on your machine and only you approve them.** The relay suggests repositories for its projects; you approve each `host/owner/repo`. Wildcards only when you type them. Repositories the relay adds later need a new approval. There is no hint file in repositories.
+4. **One matching remote is enough**, so a fork with an `upstream` remote belongs where its upstream does. A fork without one can be added with one confirmation.
+5. **Matching is local.** The relay receives a project id, never a remote that did not match. A binding names the relay by its key, not its address.
+6. **Addresses need no relay name.** A session sees only its own relay's people.
+7. **The session shows its relay and project** in the status line, and the agent is told both.
+
+### Held conversations
+
+A conversation is held once it has read from a git repository that is not approved for its relay, including one bound to nothing: the most sensitive repository may be a client's with no relay at all.
+
+- It stays connected and receives. Every send asks the human, showing the exact text. Automatic answers stop. With no interface to ask in, sends are refused.
+- The prompt offers to approve that repository for this relay, so a shared library asks once.
+- A read by a subagent holds the main conversation, because the result returns there.
+- The hold is saved and inherited exactly like the binding. Only a `/new` that carries nothing over clears it.
+
+### Changing conversation
+
+omp's agent registry belongs to the process and survives `/new` and session switches ([probe 8](../spikes/native-refs/README.md)). On every new, resume, fork, branch or switch, before connecting anything, the plugin closes the old connection, unregisters that relay's agents, erases their stand-in history, and leaves undelivered messages addressed to the old conversation.
 
 ## Leaks that separate sockets do not stop
 
-| Path | Proposed handling | State |
+| Path | Handling | State |
 |---|---|---|
-| Reading another group's repository from this session | A `tool_call` hook sees the path and marks the session mixed | Shell commands can hide the path, so this catches mistakes, not intent |
-| omp's local mesh: a work session messaging a personal session by pid | Block writes to local sessions bound to a different relay | Inbound local messages cannot be intercepted by a plugin today; needs an upstream event |
-| Reading other sessions through `session://` or `history://` | Treat like reading another repository | To be probed |
-| omp memory shared between projects | Confirm its scope, or turn it off in bound sessions | To be probed |
-| Forks, with remotes that match two relays | Ask, never guess | Proposed |
-| Folders without git | Only an explicit binding by path | Proposed |
+| Reading a repository of another group | A `tool_call` hook sees the path and holds the conversation | To be probed. Shell commands can hide the path, so this catches mistakes, not intent |
+| omp's local mesh, by pid | Sessions talk only to sessions with the same relay; unbound only to unbound. Each sender's plugin blocks its own writes | To be probed. Sessions without the plugin are not covered, and inbound local messages cannot be intercepted |
+| `session://` and `history://` | Same as reading a foreign repository. `session://<id>` falls back to every project's sessions | Read in source; to be probed |
+| omp memory | Off, or scoped per project by path. Any other setting starts the conversation held | Off by default. Mnemopi's default is per path; Hindsight shares a bank or matches by folder name. Others to be probed |
+| Folders without git | No mesh, unless bound explicitly by path | |
 
-For a hard wall, use separate operating system users or machines. The plugin protects against accidents, not against a determined process running as you.
-
-## Questions for the owner
-
-1. Is "one conversation, one relay" acceptable, or do you need a session that works across two groups?
-2. When a session reads a repository bound to another relay, should it only stop automatic answers, or disconnect?
-3. Should local sessions on different relays still be able to message each other, as they can today?
-4. Should each relay's project list decide which repositories belong to it, with you approving, or do you want to write the bindings by hand?
+These are seatbelts against accidents, not a wall against a process running as you. For a harder split, for example client work, give that group its own omp agent and daemon directories: this separates sessions, memory and the local mesh. The strongest is a separate operating system user or machine.

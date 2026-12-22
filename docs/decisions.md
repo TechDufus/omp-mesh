@@ -31,13 +31,18 @@ One row per choice. "Overrides" names a research document whose recommendation l
 | D23 | Agents answer members of the same project automatically; each person can turn that off | Owner's call: this is a private team mesh. The side turn has no tools, so the exposure is what the session knows and the tokens it costs | 03 and 06: ask first |
 | D24 | One gate once teammate text is in a session: confirm pushes, GitHub writes, deploys, and changes to agent or git config | Follows from D22 and D23. A compromised teammate's text can still influence local commands | 03: confirm every command |
 | D25 | The name is `omp-mesh` | Owner's call | 02: `omp-rendezvous` |
-| D26 | A person can use several relays | Owner's call. How they are kept apart is proposed in [isolation](isolation.md) | |
+| D26 | A person can use several relays | Owner's call. How they are kept apart: [isolation](isolation.md) | |
+| D27 | The relay is the only hard boundary between groups. Projects separate endpoints inside a relay and are organizational; repositories only suggest a project | Owner's call: no relay per project, and people work from forks | 03: project membership tied to repository access |
+| D28 | One conversation, one relay, for life, including "none". Children inherit it; only `/new` changes it | A conversation remembers what it read. Forks get a new session id but keep the text | |
+| D29 | Reading a repository not approved for this relay, bound elsewhere or to nothing, holds every send for the human. The hold is saved and inherited like the binding | Stopping only automatic answers leaves the agent's own sends open; disconnecting punishes harmless reads | |
+| D30 | Local sessions message each other only when they share a relay, or are both unbound | Closes the two-hop path through an unbound session | |
+| D31 | A relay suggests repositories; the owner approves each one locally. No hint files, and no silent additions | A relay, or anyone who can commit, could otherwise claim repositories | |
+| D32 | Memory that crosses projects starts a bound conversation held | Recall would carry one group's text into another's session | |
 
 ## Open: the owner decides
 
 | Question | Default if nobody objects | What changes otherwise |
 |---|---|---|
-| Keeping relays apart | The proposal in [isolation](isolation.md): one conversation, one relay, bindings approved on your machine | Four questions at the end of that document |
 | Message retention | 30 days; receipts 90 days; audit 1 year. 03 and 04 suggest 90 days for bodies | Longer keeps more history searchable and more material exposed |
 | Where a team relay runs | Infrastructure the team controls | Work content on a personal server needs the employer's approval |
 | License and visibility | Private and unlicensed until decided | omp and omp-cloud are MIT |

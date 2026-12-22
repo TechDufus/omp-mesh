@@ -37,14 +37,14 @@ flowchart LR
 
 A relay outage makes mesh sends fail quickly and visibly. It never blocks a local session: no extension handler waits on the network.
 
-A person can use several relays, for example one at work and one at home. Each session belongs to at most one. Which repository uses which relay, and how they are kept apart: [isolation](isolation.md), still a proposal.
+A person can use several relays, for example one at work and one at home. Each conversation belongs to at most one, for its whole life; one relay holds many projects. Which repository uses which relay, and how they are kept apart: [isolation](isolation.md).
 
 ## Objects
 
 | Object | Meaning | Lifetime |
 |---|---|---|
 | org | The people who share a relay | permanent |
-| project | The authorization boundary; maps to one or more git remotes | permanent |
+| project | A named space that separates endpoints inside a relay. Git remotes suggest it; they do not enforce it | permanent |
 | member | A person, signed in with GitHub or OIDC | until removed |
 | device | An enrolled machine with its own Ed25519 key | until revoked |
 | agent | One omp conversation: device + omp session id | survives restart and resume; `/new` starts another |
