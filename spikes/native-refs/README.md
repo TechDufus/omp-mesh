@@ -7,11 +7,11 @@ dropped, and omp's `IrcBus` is out of reach.
 
 ```sh
 bun install && bun run probe        # about 9 minutes; OMP_BIN=/path/to/omp overrides the installed binary
-bun run probe:phase1                # items 9 to 16 only, about 3 minutes
+bun run probe:phase1                # items 9 to 17 only, about 4 minutes
 ```
 
 Every probe runs twice: on the installed compiled binary and on `@oh-my-pi/pi-coding-agent@19.8.9` from npm. Both gave the same
-results (34 PASS, 0 FAIL each) except the `irc/bus` import (below). The output quotes what the model received.
+results (37 PASS, 0 FAIL each) except the `irc/bus` import (below). The output quotes what the model received.
 
 ## How it is built and isolated
 
@@ -100,7 +100,7 @@ So no `attachReceiver`, no bus receipts and no bus waiters for inbound. `registr
 A plugin must therefore mint ids itself: no `/`, not all digits, never `all`, `peers`, `parent` or `Main`, unique ignoring case.
 `user@handle` and `name@_thread` forms work.
 
-## Before phase 1 (items 9 to 16)
+## Before phase 1 (items 9 to 17)
 
 `phase1.ts`, with a `tool_call` and a `tool_result` handler in the extension.
 
@@ -119,6 +119,8 @@ A plugin must therefore mint ids itself: no `/`, not all digits, never `all`, `p
 | 14 | writing to another project's session by pid | OBSERVED | reaches its model by `write` and by shell redirect, also with a computed pid. `agent://all` stays in the process |
 | 14b | a rule on the text `agent://` in any call | PASS | stops the write and the plain redirect; text assembled at run time would escape it [inference] |
 | 15 | mnemopi memory, same folder name in two projects | OBSERVED | `per-project`: separate. `global`: the other project's memory is found |
+| 17 | two omp profiles, daemon directory shared (omp's default) | PASS / OBSERVED | `session://<id>` and `global` memory do not cross; a local message by pid still **does** |
+| 17b | two profiles, a daemon directory each | PASS | nothing crosses: not listed, and a write by pid does not arrive |
 | 16 | interactive interface, parked stand-in | PASS | status text shows; Hub lists it. Enter shows `Agent alice@atlas is homed on another thread and can only be viewed from the main…` in the Hub, omp keeps running and answers |
 
 Read in source, not run:

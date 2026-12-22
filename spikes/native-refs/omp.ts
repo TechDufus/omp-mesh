@@ -65,6 +65,8 @@ export interface StartOptions {
 	env?: Record<string, string>;
 	/** Keep extension dialogs on, as `extension_ui_request` frames. */
 	ui?: boolean;
+	/** Run under this omp profile instead of an explicit agent directory. */
+	profile?: string;
 }
 
 export async function startOmp(
@@ -75,21 +77,26 @@ export async function startOmp(
 	extension: string,
 	api = "openai-completions",
 	compat = "supportsDeveloperRole: true",
-	{ project = join(root, "project"), config = "", env: extraEnv = {}, ui = false }: StartOptions = {},
+	{ project = join(root, "project"), config = "", env: extraEnv = {}, ui = false, profile }: StartOptions = {},
 ) {
-	const env = { ...isolatedEnv(root, path), ...extraEnv };
-	for (const dir of [env.HOME, env.XDG_RUNTIME_DIR, env.TMPDIR, env.PI_CODING_AGENT_DIR, env.OMP_DAEMON_DIR, project]) {
+	const env: Record<string, string> = { ...isolatedEnv(root, path), ...extraEnv };
+	const agentDir = profile ? join(env.HOME, ".omp/profiles", profile, "agent") : env.PI_CODING_AGENT_DIR;
+	if (profile) {
+		delete env.PI_CODING_AGENT_DIR;
+		env.OMP_PROFILE = profile;
+	}
+	for (const dir of [env.HOME, env.XDG_RUNTIME_DIR, env.TMPDIR, agentDir, env.OMP_DAEMON_DIR, project]) {
 		await mkdir(dir, { recursive: true, mode: 0o700 });
 	}
 	const provider = startFakeProvider();
 	// Each instance gets its own provider, so its own models.yml is read at boot before the next instance rewrites it.
 	await Bun.write(
-		join(env.PI_CODING_AGENT_DIR, "models.yml"),
+		join(agentDir, "models.yml"),
 		// The default compat keeps omp's `developer` messages apart from `user` ones where the adapter does. The Anthropic
 		// client appends `/v1/messages` itself.
 		`providers:\n  fake:\n    baseUrl: ${provider.url}${api === "anthropic-messages" ? "" : "/v1"}\n    auth: none\n    api: ${api}\n    models:\n      - id: fake-model\n        contextWindow: 128000\n        maxTokens: 4096\n        compat:\n          ${compat}\n`,
 	);
-	await Bun.write(join(env.PI_CODING_AGENT_DIR, "config.yml"), `modelRoles:\n  default: fake/fake-model\n${config}`);
+	await Bun.write(join(agentDir, "config.yml"), `modelRoles:\n  default: fake/fake-model\n${config}`);
 
 	const logFile = join(root, `${name}.log.jsonl`);
 	const portFile = join(root, `${name}.port`);

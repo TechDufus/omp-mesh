@@ -229,6 +229,44 @@ async function crossings(h: Host, root: string) {
 	}
 }
 
+/** What omp's own profiles separate, with the daemon directory shared (the default) and split. */
+async function profiles(h: Host) {
+	for (const split of [false, true]) {
+		await isolated(async root => {
+			const options = (name: string): StartOptions => ({
+				project: join(root, name),
+				profile: name,
+				config: "memory:\n  backend: mnemopi\nmnemopi:\n  scoping: global\n",
+				env: split ? { OMP_DAEMON_DIR: join(root, `daemon-${name}`) } : {},
+			});
+			const a = await start(h, root, "a", options("work"));
+			const b = await start(h, root, "b", options("home"));
+			const label = split ? "own daemon directory each" : "shared daemon directory";
+			try {
+				await a.turn([], "WORK-SECRET is in this conversation\n").done();
+				await a.tool("retain", { items: [{ content: "The zanzibar deploy key rotates on Tuesday" }] });
+				const { sessionId, sessionFile } = (await a.rpc("get_state")) as { sessionId: string; sessionFile: string };
+				h.show("session file", sessionFile);
+				const session = await b.tool("bash", { command: `cat session://${sessionId}` });
+				const recall = await b.tool("recall", { query: "zanzibar deploy key" });
+				const walled = sessionFile.includes("/profiles/work/") && !session.text.includes("WORK-SECRET") && !recall.text.includes("rotates on Tuesday");
+				h.record(h.target, `17 profiles, ${label}: session:// and global memory`, walled ? "PASS" : "FAIL", `${oneLine(session.text)}; recall: ${oneLine(recall.text)}`);
+				// Long enough for a shared daemon to have introduced them.
+				await Bun.sleep(3000);
+				const list = (await b.tool("read", { path: "agent://peers?all" })).text.includes(String(a.pid));
+				const mark = a.requests.length;
+				await b.tool("bash", { command: `echo CROSS > agent://${a.pid}` });
+				await Bun.sleep(1500);
+				const reached = a.findMessage("CROSS", mark) !== undefined;
+				h.record(h.target, `17b profiles, ${label}: local messages`, split ? (list || reached ? "FAIL" : "PASS") : "OBSERVED", `other profile ${list ? "listed" : "not listed"}; a write by pid ${reached ? "REACHES its model" : "does not arrive"}`);
+			} finally {
+				await b.close();
+				await a.close();
+			}
+		});
+	}
+}
+
 /** One project retains, a second one with the same folder name recalls. */
 async function memory(h: Host) {
 	for (const scoping of ["per-project", "global"]) {
@@ -357,9 +395,12 @@ export async function phase1(h: Host) {
 		],
 		["crossings", () => isolated(root => crossings(h, root))],
 		["memory", () => memory(h)],
+		["profiles", () => profiles(h)],
 		["interface", () => tui(h)],
 	];
+	const only = process.argv.find(arg => arg.startsWith("--only="))?.slice("--only=".length);
 	for (const [name, step] of steps) {
+		if (only && only !== name) continue;
 		try {
 			await step();
 		} catch (error) {
