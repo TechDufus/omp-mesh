@@ -76,6 +76,12 @@ function describe(mesh: Mesh): string {
 			for (const { address, state, branch, issue } of peer.conversations) lines.push(`    ${address}  ${state}${branch ? `  ${branch}` : ""}${issue ? `  #${issue.number}` : ""}`);
 		}
 	}
+	const landed = mesh.landed().slice(0, 5);
+	if (landed.length) {
+		lines.push("", "Your last messages, and where they were read:");
+		for (const { from, by, minutesAgo } of landed) lines.push(`  from ${from} → ${by}${by === mesh.address ? " (here)" : ""}, ${minutesAgo < 60 ? `${minutesAgo} min` : `${Math.floor(minutesAgo / 60)} h`} ago`);
+		lines.push("A machine you do not know? Have whoever runs the relay remove it: what it read comes back to you.");
+	}
 	if (roster?.others.length) lines.push("", `Other projects: ${roster.others.join(", ")}`);
 	return lines.join("\n");
 }

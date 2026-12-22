@@ -151,6 +151,8 @@ const relayFrames = {
 	offer: object({ delivery: uuid, attempt, kind, sender, to: address, reply_to: optional(uuid), hops: int(0, 1000), age_s: int(0, 1_000_000_000) }),
 	grant: object({ delivery: uuid, attempt, envelope, age_s: int(0, 1_000_000_000), may_run: bool }),
 	gone: object({ delivery: uuid }),
+	/** What was sent to this person in the last day, and which of their conversations took it: how a stolen key shows. */
+	landed: object({ items: list(object({ delivery: uuid, from: conversation, by: conversation, sent_ago_s: int(0, 1_000_000_000) }), 20) }),
 	code: object({ id: uuid, secret: key }),
 	drain: object({ retry_after_ms: int(0, 600_000) }),
 	pong: object({}),

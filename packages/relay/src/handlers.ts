@@ -65,7 +65,7 @@ export function handle(hub: Hub, conn: Conn, conversation: Conversation, frame: 
 					return project ? [project.id] : [];
 				}),
 			);
-			const { rows, now } = hub.store.tx(now => ({ rows: takeHeld(db, holder, declared, frame.max_bytes, id => hub.ended(id, now), now), now }));
+			const { rows, now } = hub.commit((fx, now) => ({ rows: takeHeld(db, fx, holder, declared, frame.max_bytes, id => hub.ended(id, now), now), now }));
 			for (const row of rows) {
 				const age_s = Math.floor((now - row.accepted_at) / 1000);
 				hub.send(conn, { t: "grant", delivery: row.envelope_id, attempt: row.attempt, envelope: envelopeOf(db, row), age_s, may_run: false });

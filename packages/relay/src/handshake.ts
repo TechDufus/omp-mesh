@@ -1,7 +1,7 @@
 import { CLOSE, CODE_TTL_MS, type ClientFrame, type ClientFrameOf, type ErrorCode, newNonce, PROTO, sameText, sha256, signStatement, verifyStatement } from "@omp-mesh/protocol";
 import type { Conn, Conversation, Hub } from "./hub";
 import type { SourceLimiter } from "./limiter";
-import { dropAgent, openSends, receiptOf } from "./store/deliveries";
+import { dropAgent, landed, openSends, receiptOf } from "./store/deliveries";
 import {
 	activeDevices,
 	audit,
@@ -201,6 +201,7 @@ function hello(hub: Hub, conn: Conn, frame: ClientFrameOf<"hello">): void {
 	hub.send(conn, hub.catalogFrame(conversation.catalog));
 	hub.sendPresenceTo(conversation);
 	for (const row of openSends(db, device.member_id, agent.id)) hub.send(conn, receiptOf(row));
+	hub.send(conn, { t: "landed", items: landed(db, device.member_id, hub.store.now()) });
 	hub.markPresence([...before, ...hub.joined(conversation)]);
 	hub.route();
 }

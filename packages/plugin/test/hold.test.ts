@@ -48,6 +48,11 @@ describe("file paths", () => {
 		expect(await readReason("glob", { path: `${above}/**/*.ts` }, scope())).toBeDefined();
 	});
 
+	test("another repository of the same owner holds: accepting an owner is not accepting everything it has", async () => {
+		const legal = world.repo("code/legal", { origin: "git@github.com:Acme/Legal.git" }, { "a.md": "a\n" });
+		expect(await read(path.join(legal, "a.md"))).toEqual({ kind: "repository", what: "github.com/acme/legal" });
+	});
+
 	test("an approved repository does not hold", async () => {
 		expect(await read(path.join(secret, "src/key.ts"), { allowed: ["github.com/carol/secret"] })).toBeUndefined();
 	});

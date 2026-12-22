@@ -9,6 +9,7 @@ import {
 	generateKey,
 	HOUR,
 	MAX_RUN_AGE_MS,
+	MESSAGE_TTL_MS,
 	MINUTE,
 	newNonce,
 	parseCode,
@@ -301,8 +302,55 @@ describe("revocation", () => {
 		expect((await alice.next("gone")).delivery).toBe(fromThief.id);
 		alice.write({ t: "take", delivery: fromThief.id, attempt: offer.attempt, run: true });
 		expect((await alice.next("gone")).delivery).toBe(fromThief.id);
-		expect((await alice.next("receipt", r => r.id === taken.id && r.state === "unconfirmed")).reason).toBe("revoked");
 		await expect(mesh.open(stolen)).rejects.toThrow("closed");
+	});
+
+	test("a message refused after its text was seen is over, and the sender is told", async () => {
+		const bob = await mesh.open(await mesh.device("bob"));
+		const alice = await mesh.open(await mesh.device("alice"));
+		const { id } = await alice.say(toBob);
+		await bob.ack(id, (await bob.accept(id)).attempt, "refused", "untrusted");
+		expect((await alice.next("receipt", r => r.id === id)).reason).toBe("untrusted");
+		expect(await alice.stateOf(id)).toBe("refused");
+	});
+
+	test("the person sees which machine took their messages, and gets them all back once it is removed", async () => {
+		const stolen = await mesh.device("bob");
+		const thief = await mesh.open(stolen);
+		const alice = await mesh.open(await mesh.device("alice"));
+		// Whatever the thief says about a message, or nothing at all.
+		const claims = ["recorded", "answered", "refused", undefined] as const;
+		const ids: string[] = [];
+		for (const claim of claims) {
+			const { id } = await alice.say(toBob);
+			ids.push(id);
+			const grant = await thief.accept(id);
+			if (claim) await thief.ack(id, grant.attempt, claim, claim === "refused" ? "untrusted" : undefined);
+		}
+		const bob = await mesh.open(await mesh.device("bob", "desktop"));
+		const seen = await bob.next("landed");
+		expect(seen.items.map(item => item.delivery)).toEqual(ids.toReversed());
+		expect(new Set(seen.items.map(item => item.by))).toEqual(new Set([thief.address]));
+		expect(new Set(seen.items.map(item => item.from))).toEqual(new Set([alice.address]));
+
+		await mesh.admin({ cmd: "revoke", member: "bob", device: stolen.name });
+		for (const id of ids) expect((await bob.accept(id)).envelope.id).toBe(id);
+	});
+
+	test("a message to one of its conversations goes back too, but not after a day", async () => {
+		const stolen = await mesh.device("bob");
+		const thief = await mesh.open(stolen);
+		const alice = await mesh.open(await mesh.device("alice"));
+		const old = await alice.say(toBob);
+		await thief.ack(old.id, (await thief.accept(old.id)).attempt, "recorded");
+		mesh.advance(MESSAGE_TTL_MS - 1000);
+		const fresh = await alice.say({ to: thief.address, project: "web-app" });
+		await thief.ack(fresh.id, (await thief.accept(fresh.id)).attempt, "recorded");
+		mesh.advance(2000);
+		await mesh.admin({ cmd: "revoke", member: "bob", device: stolen.name });
+		const bob = await mesh.open(await mesh.device("bob", "desktop"), { opened: true });
+		expect((await bob.accept(fresh.id)).envelope.id).toBe(fresh.id);
+		expect(await bob.drain("offer")).toEqual([]);
 	});
 });
 

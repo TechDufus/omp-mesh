@@ -41,6 +41,12 @@ afterAll(() => world?.close());
 /** What the asking model reads as the result of its `write`. */
 const write = (omp: Omp, to: string, content: string) => omp.tool("write", { path: `agent://${to}`, content });
 
+/** Waits until nobody is listed on the laptop, under this address or one it had just before. */
+const laptopGone = () => {
+	const device = lap.slice(0, lap.lastIndexOf(".") + 1);
+	return until("the laptop is gone", async () => ((await command(desktop, "/mesh")).split("\n").some(line => line.startsWith(`    ${device}`)) ? undefined : true));
+};
+
 describe("automatic", () => {
 	test("the agent is told who is here, with an address it can use", async () => {
 		const from = laptop.requests.length;
@@ -93,6 +99,8 @@ describe("messages", () => {
 		expect(JSON.stringify(laptop.requests[typed].messages)).toContain("the login bug is fixed");
 		await laptop.turn([], "and again\n").done();
 		expect(peerMessages(laptop, "the login bug is fixed")).toBe(1);
+		// The person can tell from any machine where a message was read.
+		expect(await command(desktop, "/mesh")).toContain(`from ${desk} → ${lap}`);
 	});
 
 	test("a secret does not leave", async () => {
@@ -134,8 +142,12 @@ describe("safety", () => {
 	test("after reading a foreign repository every send asks, and shows the text", async () => {
 		const foreign = await world.checkout("desktop", "client", "git@github.com:other/client.git");
 		const omp = await world.omp("desktop", deskDir);
-		await connected(omp);
+		const address = await connected(omp);
+		// A branch is text an agent can choose, and so a way out for what it has read.
+		const branchShown = async () => (await command(laptop, "/mesh")).split("\n").find(line => line.includes(address))?.includes("issue-3-login");
+		await until("the branch is shown", async () => ((await branchShown()) ? true : undefined));
 		await omp.tool("read", { path: join(foreign, "README.md") });
+		await until("the branch is gone", async () => ((await branchShown()) === false ? true : undefined));
 		for (const [choice, sent] of [[2, false], [0, true]] as const) {
 			const turn = omp.turn([["write", { path: `agent://${lap}`, content: "SIDEQ held text" }]]);
 			const ask = await omp.frame("the question", turn.mark, frame => frame.type === "extension_ui_request" && frame.method === "select");
@@ -166,7 +178,7 @@ describe("lifecycle", () => {
 
 	test("a message for a closed laptop arrives once in the next conversation there; an old one starts nothing", async () => {
 		await laptop.close();
-		await until("the laptop is gone", async () => ((await command(desktop, "/mesh")).includes(lap) ? undefined : true));
+		await laptopGone();
 		const out = await write(desktop, "alice@web-app", "JUST-NEWS while you were away");
 		expect(out.text).toContain("Stored for alice");
 		relay.ahead += 11 * MINUTE;
@@ -181,7 +193,7 @@ describe("lifecycle", () => {
 
 	test("ten minutes without the relay: both omps work, and what it had accepted is delivered", async () => {
 		await laptop.close();
-		await until("the laptop is gone", async () => ((await command(desktop, "/mesh")).includes(lap) ? undefined : true));
+		await laptopGone();
 		expect((await write(desktop, "alice@web-app", "JUST-NEWS accepted before the outage")).text).toContain("Stored for alice");
 		await relay.stop();
 		laptop = await world.omp("laptop", lapDir);

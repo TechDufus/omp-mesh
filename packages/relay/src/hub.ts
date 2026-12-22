@@ -25,6 +25,7 @@ import {
 	offer,
 	openOffers,
 	receiptOf,
+	landed,
 	revokeDeliveries,
 	sweep,
 	unsettled,
@@ -175,6 +176,10 @@ export class Hub {
 		for (const id of fx.receipts) {
 			const row = deliveryById(this.store.db, id);
 			if (row) this.sendTo(row.from_agent, receiptOf(row));
+		}
+		for (const memberId of fx.landed) {
+			const frame: RelayFrame = { t: "landed", items: landed(this.store.db, memberId, this.store.now()) };
+			for (const conversation of this.live.values()) if (conversation.memberId === memberId && conversation.conn) this.send(conversation.conn, frame);
 		}
 	}
 

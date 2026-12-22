@@ -229,6 +229,8 @@ function removeMember(hub: Hub, name: string, names: string[]): AdminReply {
 	for (const project of projects) {
 		if (!isOnProject(db, member.id, project.id)) throw new Refused(`${name} is not on ${project.name}`);
 	}
+	// First: it gives back what those devices had taken, which then is refused with the rest.
+	if (all) for (const device of activeDevices(db, member.id)) hub.revoke(device.id, "cli", true);
 	hub.commit((fx, now) => {
 		for (const project of projects) {
 			db.query("DELETE FROM project_members WHERE project_id = ? AND member_id = ?").run(project.id, member.id);
@@ -238,7 +240,6 @@ function removeMember(hub: Hub, name: string, names: string[]): AdminReply {
 		audit(db, now, "cli", "member_remove", name);
 	});
 	if (all) {
-		for (const device of activeDevices(db, member.id)) hub.revoke(device.id, "cli", true);
 		hub.store.tx(now => {
 			db.query("UPDATE members SET removed_at = ? WHERE id = ?").run(now, member.id);
 			db.query("UPDATE enroll_codes SET expires_at = ? WHERE member_id = ? AND device_id IS NULL").run(now, member.id);

@@ -21,6 +21,7 @@ import {
 	type Peer,
 	type Reason,
 	type RelayFrame,
+	type RelayFrameOf,
 	RETRY_MS,
 	type SendEnvelope,
 	signStatement,
@@ -86,6 +87,7 @@ export class Mesh {
 	#projects: string[] = [];
 	#peers = new Map<string, Peer[]>();
 	#devices: MeshDevice[] = [];
+	#landed: { items: RelayFrameOf<"landed">["items"]; at: number } = { items: [], at: 0 };
 
 	/** Open questions of this conversation: message id to the address it went to. */
 	readonly #asked = new Map<string, string>();
@@ -185,6 +187,7 @@ export class Mesh {
 		this.#owed.clear();
 		this.#peers.clear();
 		this.#devices = [];
+		this.#landed = { items: [], at: 0 };
 		this.#facts = [];
 		this.#told = "";
 		this.#cause = undefined;
@@ -495,6 +498,9 @@ export class Mesh {
 			case "gone":
 				this.#inbound?.gone(frame.delivery);
 				break;
+			case "landed":
+				this.#landed = { items: frame.items, at: Date.now() };
+				break;
 			case "code":
 				this.#code?.resolve(frame);
 				break;
@@ -591,6 +597,12 @@ export class Mesh {
 					peer.conversations.some(one => one.address !== this.#address && (parsed.kind === "conversation" ? one.address === address : parsed.project === project)),
 			),
 		);
+	}
+
+	/** Messages to this person in the last day and the conversation that took each, newest first. */
+	landed(): { from: string; by: string; minutesAgo: number }[] {
+		const since = (Date.now() - this.#landed.at) / 1000;
+		return this.#landed.items.map(({ from, by, sent_ago_s }) => ({ from, by, minutesAgo: Math.floor((sent_ago_s + since) / 60) }));
 	}
 
 	/** What the agent should know before it goes on, once. */

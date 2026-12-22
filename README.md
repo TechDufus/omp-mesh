@@ -36,7 +36,8 @@ That is all. omp connects by itself in the repositories the relay lists. `/mesh`
 
 | When something is wrong | |
 |---|---|
-| A machine is lost or stolen | `omp-mesh-relay revoke alice <device>` closes its connection at once. It also removes machines that were added through it; `--keep-added` spares them |
+| A machine is lost or stolen | `omp-mesh-relay revoke alice <device>` closes its connection at once and gives you back the messages it took in the last day. It also removes machines that were added through it; `--keep-added` spares them |
+| You want to know where your messages were read | `/mesh` shows the last ones and the machine that took each |
 | You stop using a machine | `/mesh leave` there |
 | Backup | `omp-mesh-relay backup <file>` |
 

@@ -7,6 +7,7 @@ import {
 	type ClientFrameOf,
 	type DeliveryState,
 	type Envelope,
+	DAY,
 	MAX_HELD_BYTES,
 	MAX_HOPS,
 	MAX_RUN_AGE_MS,
@@ -20,6 +21,7 @@ import {
 	RUNS_TOTAL_WINDOW_MS,
 	SETTLE_MS,
 } from "@omp-mesh/protocol";
+import { memberName } from "./directory";
 
 export interface DeliveryRow {
 	envelope_id: string;
@@ -79,6 +81,8 @@ export class Effects {
 	readonly receipts = new Set<string>();
 	/** Offers that are no longer the conversation's to take. */
 	readonly gone: { agentId: string; delivery: string }[] = [];
+	/** People one of whose conversations took a message. */
+	readonly landed = new Set<string>();
 }
 
 const TOLD: Record<DeliveryState, boolean> = {
@@ -232,6 +236,7 @@ export function take(db: Database, fx: Effects, holder: Holder, frame: ClientFra
 		return undefined;
 	}
 	db.query("UPDATE deliveries SET state = 'granted', deadline = ?, run_at = CASE WHEN ? THEN ? ELSE run_at END WHERE envelope_id = ?").run(row.expires_at + SETTLE_MS, frame.run, now, row.envelope_id);
+	fx.landed.add(holder.memberId);
 	return { ...row, state: "granted" };
 }
 
@@ -239,7 +244,7 @@ export function take(db: Database, fx: Effects, holder: Holder, frame: ClientFra
  * Grants held and still unoffered mail to the conversation a person is typing in, oldest first, up to `maxBytes`.
  * `projects` are the ids it declares; `ended` says whether another conversation may be passed over.
  */
-export function takeHeld(db: Database, holder: Holder, projects: ReadonlySet<string>, maxBytes: number, ended: (agentId: string) => boolean, now: number): DeliveryRow[] {
+export function takeHeld(db: Database, fx: Effects, holder: Holder, projects: ReadonlySet<string>, maxBytes: number, ended: (agentId: string) => boolean, now: number): DeliveryRow[] {
 	const limit = Math.min(maxBytes, MAX_HELD_BYTES);
 	const granted: DeliveryRow[] = [];
 	let bytes = 0;
@@ -254,7 +259,22 @@ export function takeHeld(db: Database, holder: Holder, projects: ReadonlySet<str
 		).run(holder.agentId, holder.deviceId, holder.instance, row.expires_at + SETTLE_MS, row.envelope_id);
 		granted.push({ ...row, state: "granted", attempt: row.attempt + 1 });
 	}
+	if (granted.length > 0) fx.landed.add(holder.memberId);
 	return granted;
+}
+
+/** The newest messages to a person that one of their conversations took or refused, however that ended. */
+export function landed(db: Database, memberId: string, now: number): RelayFrameOf<"landed">["items"] {
+	const member = memberName(db, memberId);
+	return db
+		.query<{ delivery: string; from: string; handle: string; accepted_at: number }, [string, number]>(
+			`SELECT d.envelope_id AS delivery, e.from_address AS "from", a.handle, e.accepted_at FROM deliveries d
+			 JOIN envelopes e ON e.id = d.envelope_id JOIN agents a ON a.id = d.agent_id
+			 WHERE d.to_member = ? AND e.accepted_at > ? AND d.state IN ('granted','unsure','recorded','answered','refused','unconfirmed')
+			 ORDER BY e.accepted_at DESC, e.rowid DESC LIMIT 20`,
+		)
+		.all(memberId, now - DAY)
+		.map(row => ({ delivery: row.delivery, from: row.from, by: `${member}@${row.handle}`, sent_ago_s: Math.max(0, Math.floor((now - row.accepted_at) / 1000)) }));
 }
 
 /** What a plugin says happened to a delivery. A stale or foreign acknowledgement changes nothing. */
@@ -268,7 +288,9 @@ export function ack(db: Database, fx: Effects, holder: Holder, frame: ClientFram
 			if (offeredHere) back(db, fx, row, now, { held: frame.reason ?? "waiting" });
 			return;
 		case "refused":
-			if (offeredHere) end(db, fx, row.envelope_id, "refused", frame.reason ?? null);
+			if (!offeredHere && !taken) return;
+			end(db, fx, row.envelope_id, "refused", frame.reason ?? null);
+			fx.landed.add(holder.memberId);
 			return;
 		case "released":
 			if (offeredHere) back(db, fx, row, now, { passed: holder.agentId });
@@ -322,15 +344,20 @@ export function refuseMember(db: Database, fx: Effects, memberId: string, projec
 	}
 }
 
-/** A device was revoked: what it had taken cannot be settled any more, and what it wrote and nobody has read is withdrawn. */
+/**
+ * A device was revoked. What it wrote and nobody has read is withdrawn. What it took goes back to its person while there is
+ * time, whatever it claimed about it: a thief would have said "read". The person may see something twice, but misses nothing.
+ */
 export function revokeDeliveries(db: Database, fx: Effects, deviceId: string, now: number): void {
 	for (const row of rows(db, "d.state IN ('pending','offered','held') AND e.from_device = ?", deviceId)) {
 		withdraw(fx, row);
 		end(db, fx, row.envelope_id, "refused", "revoked");
 	}
-	for (const row of rows(db, "d.device_id = ? AND d.state IN ('offered','granted','unsure')", deviceId)) {
-		if (row.state === "offered") back(db, fx, row, now, {});
-		else end(db, fx, row.envelope_id, "unconfirmed", "revoked");
+	const TAKEN = "d.state IN ('offered','granted','unsure') OR (d.expires_at > ? AND d.state IN ('recorded','answered','refused','unconfirmed'))";
+	for (const row of rows(db, `d.device_id = ? AND (${TAKEN})`, deviceId, now)) {
+		// Too late to read it anywhere, but whoever sent it should not believe that it was.
+		if (row.state !== "offered" && row.expires_at <= now) end(db, fx, row.envelope_id, "unconfirmed", "revoked");
+		else back(db, fx, row, now, {});
 	}
 }
 

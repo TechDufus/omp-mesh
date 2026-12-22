@@ -116,6 +116,8 @@ interface SendEnvelope {
 // The relay adds from {member, address, project, on_project}, accepted_at and expires_at.
 ```
 
+`landed {items}` lists the messages to a person in the last day and the conversation that took each. It goes to all of their connections, and `/mesh` shows it: a stolen key that takes someone's messages is seen there.
+
 Close codes: 1012 restart, 4003 revoked, 4008 too slow, 4009 replaced, 4010 version. 4003 and 4010 are not retried; 4009 only after you type there.
 
 ## Delivery
@@ -147,6 +149,7 @@ stateDiagram-v2
 - Before taking a message the plugin notes it in a local journal, so any omp on that machine can settle it after a crash.
 - **Held** mail enters with your next prompt in that project, in whichever conversation you type, at most 64 KiB at a time. The plugin hands it over on omp's `input` event, and the model reads it together with your prompt. It never starts a run.
 - A send made while the relay is down fails at once. A lost answer is retried with the same id for two minutes, then queried.
+- Removing a machine gives back to its person everything it took in the last day, whatever it said about it. The person may read something twice then; that is the one exception to "once".
 - Handles are never reused. A database restored from backup starts a new epoch: everything open becomes `unconfirmed` and is not sent again.
 
 What the asking agent reads: a `write` answers "Stored for bob, who is offline. Do not resend." through the `tool_result` hook. `eval` and shell writes only show omp's "Delivered"; the plugin adds the real state as a fact on the next turn. `wait` uses omp's own "is waiting on the user" state and returns at once.
@@ -194,6 +197,25 @@ Copied from omp-cloud, which stays unchanged: opening and migrating the store, b
     device.key                 mode 0600
     catalog.json, journal/     projects of the relay; what became of each message
 ```
+
+## Attacks and their tests
+
+One row per finding of the [security review](research/07-review-security.md). Tests are under `packages/*/test` unless they say e2e.
+
+| # | Attack | Tests |
+|---|---|---|
+| 1 | A relay or stolen key writes as you and starts tools | plugin `inbound`, `devices`; e2e "a signed, hostile message starts no tool" |
+| 2 | A client's private fork, or a planted git configuration, connects silently | plugin `binding`, `repos` |
+| 3 | "Public" is faked, or a public clone holds private files | plugin `public`, `hold`, `repos` |
+| 4 | Text of a relay or teammate reaches the model outside the message body | plugin `wording`; `protocol`; e2e as in 1 |
+| 5 | A held conversation publishes through its branch name | e2e "after reading a foreign repository" |
+| 6 | A code or key is given to an impostor, or used twice | plugin `link`; relay `security`, enrollment |
+| 7 | Accepting an owner covers repositories nobody listed | plugin `hold`, `binding` |
+| 8 | The list of projects names hidden ones, or is forged | relay `routing`; plugin `devices`, `binding` |
+| 9 | Mentions, omp URLs or old conversations get past the hold | plugin `hold`, `binding`, `sessions` |
+| 10 | A stolen key takes a person's messages unseen | relay `security`, revocation; e2e "news waits" |
+
+Open by design: an unpacked archive whose only planted remote is a project repository connects like a real checkout.
 
 ## Known limits
 
