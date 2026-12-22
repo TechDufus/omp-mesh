@@ -1,0 +1,123 @@
+/** Each entry runs once, in order; `PRAGMA user_version` is the number that have run. Never edit one that has shipped. */
+export const MIGRATIONS: readonly string[] = [
+	`
+CREATE TABLE meta(
+	id INTEGER PRIMARY KEY CHECK(id = 1),
+	epoch TEXT NOT NULL,
+	restored INTEGER NOT NULL,
+	clock INTEGER NOT NULL,
+	catalog_version INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE members(id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL, removed_at INTEGER) STRICT;
+
+CREATE TABLE projects(id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, hidden INTEGER NOT NULL, created_at INTEGER NOT NULL) STRICT;
+CREATE TABLE project_remotes(project_id TEXT NOT NULL REFERENCES projects ON DELETE CASCADE, repo TEXT NOT NULL, PRIMARY KEY(project_id, repo)) STRICT;
+CREATE TABLE project_members(
+	project_id TEXT NOT NULL REFERENCES projects ON DELETE CASCADE,
+	member_id TEXT NOT NULL REFERENCES members,
+	PRIMARY KEY(project_id, member_id)
+) STRICT;
+
+CREATE TABLE devices(
+	id TEXT PRIMARY KEY,
+	member_id TEXT NOT NULL REFERENCES members,
+	name TEXT NOT NULL,
+	key TEXT NOT NULL UNIQUE,
+	next_handle INTEGER NOT NULL,
+	vouch_code TEXT,
+	vouch_mac TEXT,
+	created_at INTEGER NOT NULL,
+	revoked_at INTEGER
+) STRICT;
+CREATE UNIQUE INDEX devices_active_name ON devices(member_id, name) WHERE revoked_at IS NULL;
+
+CREATE TABLE device_certs(
+	device_id TEXT NOT NULL REFERENCES devices,
+	by_key TEXT NOT NULL,
+	sig TEXT NOT NULL,
+	created_at INTEGER NOT NULL,
+	PRIMARY KEY(device_id, by_key)
+) STRICT;
+
+CREATE TABLE enroll_codes(
+	id TEXT PRIMARY KEY,
+	member_id TEXT NOT NULL REFERENCES members,
+	secret_hash TEXT NOT NULL,
+	made_by TEXT REFERENCES devices,
+	created_at INTEGER NOT NULL,
+	expires_at INTEGER NOT NULL,
+	failures INTEGER NOT NULL,
+	device_id TEXT REFERENCES devices
+) STRICT;
+
+-- Rows are never deleted, so a handle is never given out twice.
+CREATE TABLE agents(
+	id TEXT PRIMARY KEY,
+	device_id TEXT NOT NULL REFERENCES devices,
+	member_id TEXT NOT NULL REFERENCES members,
+	agent_key TEXT NOT NULL,
+	handle TEXT NOT NULL,
+	instance TEXT NOT NULL,
+	online INTEGER NOT NULL,
+	-- From this time on the conversation counts as offline; null while it is connected.
+	offline_at INTEGER,
+	opened_at INTEGER NOT NULL,
+	retired_at INTEGER,
+	last_seen_at INTEGER NOT NULL,
+	UNIQUE(device_id, agent_key),
+	UNIQUE(member_id, handle)
+) STRICT;
+
+CREATE TABLE envelopes(
+	id TEXT PRIMARY KEY,
+	from_member TEXT NOT NULL REFERENCES members,
+	from_agent TEXT NOT NULL REFERENCES agents,
+	from_device TEXT NOT NULL REFERENCES devices,
+	from_address TEXT NOT NULL,
+	from_project TEXT NOT NULL,
+	on_project INTEGER NOT NULL,
+	issue TEXT,
+	kind TEXT NOT NULL,
+	to_text TEXT NOT NULL,
+	project TEXT NOT NULL,
+	body TEXT NOT NULL,
+	reply_to TEXT,
+	hops INTEGER NOT NULL,
+	sent_at INTEGER NOT NULL,
+	sig TEXT NOT NULL,
+	fingerprint TEXT NOT NULL,
+	accepted_at INTEGER NOT NULL,
+	expires_at INTEGER NOT NULL,
+	answered_at INTEGER
+) STRICT;
+CREATE INDEX envelopes_sender ON envelopes(from_agent, accepted_at);
+
+CREATE TABLE deliveries(
+	envelope_id TEXT PRIMARY KEY REFERENCES envelopes ON DELETE CASCADE,
+	-- Null only for an anyone question nobody has been chosen for.
+	to_member TEXT REFERENCES members,
+	anyone INTEGER NOT NULL,
+	project_id TEXT NOT NULL REFERENCES projects,
+	want_agent TEXT REFERENCES agents,
+	agent_id TEXT REFERENCES agents,
+	device_id TEXT REFERENCES devices,
+	instance TEXT,
+	attempt INTEGER NOT NULL DEFAULT 0,
+	state TEXT NOT NULL CHECK(state IN('pending','offered','held','granted','unsure','recorded','answered','refused','expired','unconfirmed')),
+	was_held INTEGER NOT NULL DEFAULT 0,
+	reason TEXT,
+	-- Kept after a release: the run it allowed still counts.
+	run_at INTEGER,
+	-- Offered: take by. Granted: settle by. Pending: not to passed_agent before.
+	deadline INTEGER,
+	passed_agent TEXT,
+	expires_at INTEGER NOT NULL,
+	CHECK(state NOT IN('offered','granted','unsure') OR (to_member IS NOT NULL AND agent_id IS NOT NULL AND device_id IS NOT NULL AND instance IS NOT NULL))
+) STRICT;
+CREATE INDEX deliveries_open ON deliveries(state, to_member) WHERE state IN('pending','offered','held','granted','unsure');
+CREATE INDEX deliveries_runs ON deliveries(to_member, run_at) WHERE run_at IS NOT NULL;
+
+CREATE TABLE audit(id INTEGER PRIMARY KEY, at INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, subject TEXT NOT NULL) STRICT;
+`,
+];

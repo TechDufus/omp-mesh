@@ -1,0 +1,459 @@
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import {
+	CLOSE,
+	GRACE_MS,
+	type Issue,
+	type KeyPair,
+	MAX_FRAME_BYTES,
+	RELAY_WARMUP_MS,
+	type RelayFrame,
+	type RelayFrameOf,
+	signStatement,
+} from "@omp-mesh/protocol";
+import type { ServerWebSocket } from "bun";
+import type { Store } from "./store/db";
+import {
+	abandonOpen,
+	type DeliveryRow,
+	deliveryById,
+	dropAgent,
+	dropAll,
+	Effects,
+	offer,
+	pendingDeliveries,
+	receiptOf,
+	revokeDeliveries,
+	sweep,
+	unsettled,
+} from "./store/deliveries";
+import {
+	audit,
+	catalogFor,
+	deviceById,
+	deviceByKey,
+	isOnProject,
+	memberName,
+	meshDevices,
+	projectByName,
+	projectMembers,
+	remotesOf,
+	splitProjects,
+} from "./store/directory";
+
+const PRESENCE_INTERVAL_MS = 1000;
+const REVOKED_FILE = "revoked.json";
+/** A device that comes back from a backup would reuse handles given out after it; skip far past them. */
+const RESTORE_HANDLE_SKIP = 10_000;
+const ANYONE_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+export interface SocketData {
+	source: string;
+	conn?: Conn;
+}
+
+/** One socket, from its upgrade until it closes. */
+export interface Conn {
+	ws: ServerWebSocket<SocketData>;
+	source: string;
+	stage: "new" | "challenged" | "live";
+	/** Once true, nothing it sent or sends is acted on and nothing is sent to it. */
+	closed: boolean;
+	timer?: Timer;
+	clientNonce: string;
+	relayNonce: string;
+	conversation?: Conversation;
+}
+
+/** A conversation that is connected, or within its grace period after losing its connection. */
+export interface Conversation {
+	agentId: string;
+	deviceId: string;
+	deviceKey: string;
+	memberId: string;
+	member: string;
+	address: string;
+	instance: string;
+	declared: string[];
+	state: "idle" | "busy";
+	branch?: string;
+	issue?: Issue;
+	typedAt?: number;
+	activeAt: number;
+	openedAt: number;
+	/** Times of the sends in the last minute. */
+	sends: number[];
+	conn?: Conn;
+	lostAt: number;
+	/** The catalog payload it was last sent. */
+	catalog: string;
+}
+
+interface AgentRow {
+	id: string;
+	member_id: string;
+	retired_at: number | null;
+	offline_at: number | null;
+}
+
+export const issueText = (issue: Issue): string => `${issue.repo}#${issue.number}`;
+
+export class Hub {
+	readonly store: Store;
+	readonly key: KeyPair;
+	readonly log: (line: string) => void;
+	/** Conversations by agent id. */
+	readonly live = new Map<string, Conversation>();
+	readonly conns = new Set<Conn>();
+	stopped = false;
+	#startedAt = 0;
+	#revokedPath: string;
+	#revoked = new Set<string>();
+	#dirty = new Set<string>();
+	#presenceSent = new Map<string, number>();
+
+	constructor(dir: string, store: Store, key: KeyPair, log: (line: string) => void) {
+		this.store = store;
+		this.key = key;
+		this.log = log;
+		this.#revokedPath = join(dir, REVOKED_FILE);
+	}
+
+	/** Brings the database in line with a relay that has no connections yet. */
+	start(): void {
+		const db = this.store.db;
+		const restored = db.query<{ restored: number }, []>("SELECT restored FROM meta").get()?.restored === 1;
+		if (restored) {
+			this.commit(fx => {
+				abandonOpen(db, fx);
+				db.query("UPDATE meta SET epoch = ?, restored = 0").run(crypto.randomUUID());
+				db.run(`UPDATE meta SET catalog_version = catalog_version + 1000`);
+				db.run(`UPDATE devices SET next_handle = next_handle + ${RESTORE_HANDLE_SKIP}`);
+				db.run("UPDATE enroll_codes SET expires_at = 0");
+			});
+			this.log("serving a restored backup: new epoch, open messages are unconfirmed, unused codes are void");
+		}
+		if (existsSync(this.#revokedPath)) this.#revoked = new Set(readRevoked(this.#revokedPath));
+		for (const key of this.#revoked) {
+			const device = deviceByKey(db, key);
+			if (device && device.revoked_at === null) this.revoke(device.id, "revoked.json");
+		}
+		this.#startedAt = this.store.now();
+		this.commit((fx, now) => {
+			dropAll(db, fx, now);
+			// Their connections are on the way back.
+			db.query("UPDATE agents SET online = 0, offline_at = ?, last_seen_at = ? WHERE online = 1").run(now + RELAY_WARMUP_MS, now);
+		});
+	}
+
+	isRevokedKey(key: string): boolean {
+		return this.#revoked.has(key);
+	}
+
+	/** Runs a state change and sends what it caused, after the commit. */
+	commit<T>(work: (fx: Effects, now: number) => T): T {
+		const fx = new Effects();
+		const result = this.store.tx(now => work(fx, now));
+		this.flush(fx);
+		return result;
+	}
+
+	flush(fx: Effects): void {
+		for (const { agentId, delivery } of fx.gone) this.sendTo(agentId, { t: "gone", delivery });
+		for (const id of fx.receipts) {
+			const row = deliveryById(this.store.db, id);
+			if (row) this.sendTo(row.from_agent, receiptOf(row));
+		}
+	}
+
+	send(conn: Conn, frame: RelayFrame): void {
+		if (conn.closed) return;
+		// Zero means Bun dropped it: the reader is too slow to keep.
+		if (conn.ws.send(JSON.stringify(frame)) === 0) this.close(conn, CLOSE.slow);
+	}
+
+	sendTo(agentId: string, frame: RelayFrame): void {
+		const conn = this.live.get(agentId)?.conn;
+		if (conn) this.send(conn, frame);
+	}
+
+	close(conn: Conn, code: number): void {
+		if (conn.closed) return;
+		conn.closed = true;
+		clearTimeout(conn.timer);
+		conn.ws.close(code);
+	}
+
+	socketClosed(conn: Conn): void {
+		conn.closed = true;
+		clearTimeout(conn.timer);
+		this.conns.delete(conn);
+		const conversation = conn.conversation;
+		if (!this.stopped && conversation && conversation.conn === conn) this.leave(conversation, "lost");
+	}
+
+	/** A connection ends: `lost` keeps its place for the grace period, `bye` and `retire` do not. */
+	leave(conversation: Conversation, how: "lost" | "bye" | "retire"): void {
+		const db = this.store.db;
+		const joined = this.joined(conversation);
+		this.commit((fx, now) => {
+			dropAgent(db, fx, conversation.agentId, now);
+			db.query("UPDATE agents SET online = 0, offline_at = ?, retired_at = ?, last_seen_at = ? WHERE id = ?").run(
+				how === "lost" ? now + GRACE_MS : now,
+				how === "retire" ? now : null,
+				now,
+				conversation.agentId,
+			);
+			conversation.lostAt = now;
+		});
+		conversation.conn = undefined;
+		if (how !== "lost") {
+			this.live.delete(conversation.agentId);
+			this.markPresence(joined);
+		}
+		this.route();
+	}
+
+	joined(conversation: Conversation): string[] {
+		return splitProjects(this.store.db, conversation.memberId, conversation.declared).joined;
+	}
+
+	welcomeFrame(conversation: Conversation): RelayFrameOf<"welcome"> {
+		const { joined, visiting } = splitProjects(this.store.db, conversation.memberId, conversation.declared);
+		return { t: "welcome", address: conversation.address, member: conversation.member, joined, visiting, open: unsettled(this.store.db, conversation.deviceId), epoch: this.store.epoch() };
+	}
+
+	catalogPayload(memberId: string): string {
+		return JSON.stringify(catalogFor(this.store.db, memberId));
+	}
+
+	catalogFrame(payload: string): RelayFrameOf<"catalog"> {
+		return { t: "catalog", payload, sig: signStatement(this.key, ["catalog", this.key.publicKey, payload]) };
+	}
+
+	devicesFrame(memberId: string): RelayFrameOf<"devices"> {
+		return { t: "devices", devices: meshDevices(this.store.db, memberId) };
+	}
+
+	pushDevices(memberId: string, except?: Conn): void {
+		let frame: RelayFrameOf<"devices"> | undefined;
+		for (const conversation of this.live.values()) {
+			if (conversation.memberId !== memberId || !conversation.conn || conversation.conn === except) continue;
+			frame ??= this.devicesFrame(memberId);
+			this.send(conversation.conn, frame);
+		}
+	}
+
+	/** After the directory changed: whoever is affected, or now sees another catalog, gets welcome, catalog and presence. */
+	refresh(affected: ReadonlySet<string>): void {
+		for (const conversation of this.live.values()) {
+			const conn = conversation.conn;
+			if (!conn) continue;
+			const payload = this.catalogPayload(conversation.memberId);
+			if (!affected.has(conversation.memberId) && payload === conversation.catalog) continue;
+			conversation.catalog = payload;
+			this.send(conn, this.welcomeFrame(conversation));
+			this.send(conn, this.catalogFrame(payload));
+			for (const project of this.joined(conversation)) this.#sendPresence(conn, project);
+		}
+		// Who is on a project may have changed for everyone else on it.
+		this.markPresence(this.store.db.query<{ name: string }, []>("SELECT name FROM projects").all().map(row => row.name));
+		this.route();
+	}
+
+	#presenceFrame(name: string): RelayFrameOf<"presence"> | undefined {
+		const db = this.store.db;
+		const project = projectByName(db, name);
+		if (!project) return undefined;
+		const remotes = remotesOf(db, project.id);
+		const peers: RelayFrameOf<"presence">["peers"] = projectMembers(db, project.id)
+			.slice(0, 256)
+			.map(member => {
+				const conversations: RelayFrameOf<"presence">["peers"][number]["conversations"] = [];
+				for (const c of this.live.values()) {
+					if (c.memberId !== member.id || !c.declared.includes(name) || conversations.length === 64) continue;
+					conversations.push({ address: c.address, state: c.state, branch: c.branch, issue: c.issue && remotes.includes(c.issue.repo) ? c.issue : undefined });
+				}
+				return { member: member.name, conversations };
+			});
+		const frame: RelayFrameOf<"presence"> = { t: "presence", project: name, peers };
+		if (Buffer.byteLength(JSON.stringify(frame)) > MAX_FRAME_BYTES) {
+			for (const peer of peers) for (const c of peer.conversations) c.branch = c.issue = undefined;
+			while (Buffer.byteLength(JSON.stringify(frame)) > MAX_FRAME_BYTES) peers.pop();
+		}
+		return frame;
+	}
+
+	#sendPresence(conn: Conn, project: string): void {
+		const frame = this.#presenceFrame(project);
+		if (frame) this.send(conn, frame);
+	}
+
+	sendPresenceTo(conversation: Conversation): void {
+		if (conversation.conn) for (const project of this.joined(conversation)) this.#sendPresence(conversation.conn, project);
+	}
+
+	markPresence(projects: readonly string[]): void {
+		for (const project of projects) this.#dirty.add(project);
+		this.flushPresence();
+	}
+
+	/** At most one update a second for each project. */
+	flushPresence(): void {
+		if (this.#dirty.size === 0) return;
+		const now = this.store.now();
+		for (const project of this.#dirty) {
+			if (now - (this.#presenceSent.get(project) ?? -PRESENCE_INTERVAL_MS) < PRESENCE_INTERVAL_MS) continue;
+			this.#dirty.delete(project);
+			this.#presenceSent.set(project, now);
+			const listeners = [...this.live.values()].filter(c => c.conn && this.joined(c).includes(project));
+			if (listeners.length === 0) continue;
+			const frame = this.#presenceFrame(project);
+			if (!frame) continue;
+			for (const listener of listeners) if (listener.conn) this.send(listener.conn, frame);
+		}
+	}
+
+	#agent(id: string): AgentRow | undefined {
+		return this.store.db.query<AgentRow, [string]>("SELECT id, member_id, retired_at, offline_at FROM agents WHERE id = ?").get(id) ?? undefined;
+	}
+
+	/** Whether mail for exactly this conversation may go to another one of the same person. */
+	ended(agentId: string, now: number): boolean {
+		const agent = this.#agent(agentId);
+		if (!agent) return false;
+		if (agent.retired_at !== null) return true;
+		return agent.offline_at !== null && now >= agent.offline_at && now >= this.#startedAt + RELAY_WARMUP_MS;
+	}
+
+	/** Same issue as the sender's, then whoever typed last, then the most recently active. */
+	#order(issue: string | null): (a: Conversation, b: Conversation) => number {
+		const same = (c: Conversation) => (issue !== null && c.issue && issueText(c.issue) === issue ? 1 : 0);
+		return (a, b) => same(b) - same(a) || (b.typedAt ?? -1) - (a.typedAt ?? -1) || b.activeAt - a.activeAt;
+	}
+
+	/** Which connected conversation a pending delivery is offered to now. */
+	#choose(row: DeliveryRow, now: number): Conversation | undefined {
+		const connected = [...this.live.values()].filter(c => c.conn && !c.conn.closed && c.agentId !== row.from_agent);
+		let pool: Conversation[];
+		if (row.want_agent) {
+			const wanted = this.live.get(row.want_agent);
+			if (wanted?.conn && !wanted.conn.closed) pool = connected.includes(wanted) ? [wanted] : [];
+			else {
+				const agent = this.#agent(row.want_agent);
+				if (!agent || !this.ended(agent.id, now)) return undefined;
+				// Retired: any conversation of that person there. Offline: only one opened since.
+				pool = connected.filter(c => c.memberId === agent.member_id && c.declared.includes(row.project) && (agent.retired_at !== null || c.openedAt >= (agent.offline_at ?? 0)));
+			}
+		} else if (row.anyone) {
+			const others = projectMembers(this.store.db, row.project_id).some(m => m.id !== row.from_member);
+			pool = connected.filter(c => c.declared.includes(row.project) && (!others || c.memberId !== row.from_member) && isOnProject(this.store.db, c.memberId, row.project_id));
+		} else {
+			pool = connected.filter(c => c.memberId === row.to_member && c.declared.includes(row.project) && isOnProject(this.store.db, c.memberId, row.project_id));
+		}
+		if (row.passed_agent) {
+			const rest = pool.filter(c => c.agentId !== row.passed_agent);
+			if (rest.length > 0 || (row.deadline ?? 0) > now) pool = rest;
+		}
+		const order = this.#order(row.issue);
+		if (!row.anyone || pool.length < 2) return pool.sort(order)[0];
+
+		// First the person, then their conversation.
+		const asked = this.store.db.query<{ n: number }, [string, number, string]>(
+			"SELECT count(*) AS n FROM deliveries d JOIN envelopes e ON e.id = d.envelope_id WHERE d.anyone = 1 AND d.to_member = ? AND e.accepted_at > ? AND e.id <> ?",
+		);
+		const people = new Map<string, { issue: number; asked: number; typed: number; best: Conversation }>();
+		for (const c of pool.sort(order)) {
+			const issue = row.issue !== null && c.issue && issueText(c.issue) === row.issue ? 1 : 0;
+			const person = people.get(c.memberId);
+			if (person) person.typed = Math.max(person.typed, c.typedAt ?? -1);
+			else people.set(c.memberId, { issue, asked: asked.get(c.memberId, now - ANYONE_WINDOW_MS, row.envelope_id)?.n ?? 0, typed: c.typedAt ?? -1, best: c });
+		}
+		return [...people.values()].sort((a, b) => b.issue - a.issue || a.asked - b.asked || b.typed - a.typed)[0]?.best;
+	}
+
+	/** Offers one pending delivery; the returned call sends the offer, so an `accepted` can go first. */
+	offerPending(row: DeliveryRow): (() => void) | undefined {
+		const holder = this.#choose(row, this.store.now());
+		if (!holder) return undefined;
+		const { attempt, now } = this.store.tx(now => ({ attempt: offer(this.store.db, row.envelope_id, holder, now), now }));
+		if (attempt === undefined) return undefined;
+		return () => {
+			this.sendTo(holder.agentId, {
+				t: "offer",
+				delivery: row.envelope_id,
+				attempt,
+				kind: row.kind,
+				sender: {
+					member: memberName(this.store.db, row.from_member),
+					address: row.from_address,
+					device: row.from_device,
+					project: row.from_project,
+					on_project: row.on_project === 1,
+				},
+				to: row.to_text,
+				reply_to: row.reply_to ?? undefined,
+				hops: row.hops,
+				age_s: Math.floor((now - row.accepted_at) / 1000),
+			});
+		};
+	}
+
+	route(): void {
+		if (this.stopped) return;
+		for (const row of pendingDeliveries(this.store.db, this.store.now())) this.offerPending(row)?.();
+	}
+
+	/** Revoking is written beside the database first, so restoring an older copy of it cannot undo it. */
+	revoke(deviceId: string, actor: string): void {
+		const db = this.store.db;
+		const device = deviceById(db, deviceId);
+		if (!device || device.revoked_at !== null) return;
+		this.#revoked.add(device.key);
+		writeFileSync(`${this.#revokedPath}.tmp`, JSON.stringify({ keys: [...this.#revoked] }), { mode: 0o600 });
+		renameSync(`${this.#revokedPath}.tmp`, this.#revokedPath);
+		const gone = [...this.live.values()].filter(c => c.deviceId === deviceId);
+		const joined = gone.flatMap(c => this.joined(c));
+		const fx = new Effects();
+		this.store.tx(now => {
+			db.query("UPDATE devices SET revoked_at = ?, vouch_code = NULL, vouch_mac = NULL WHERE id = ?").run(now, deviceId);
+			db.query("UPDATE agents SET online = 0, offline_at = ?, retired_at = ?, last_seen_at = ? WHERE device_id = ?").run(now, now, now, deviceId);
+			db.query("UPDATE enroll_codes SET expires_at = ? WHERE made_by = ? AND device_id IS NULL").run(now, deviceId);
+			revokeDeliveries(db, fx, deviceId, now);
+			audit(db, now, actor, "revoke", deviceId);
+		});
+		for (const conversation of gone) {
+			this.live.delete(conversation.agentId);
+			const conn = conversation.conn;
+			if (!conn) continue;
+			// Already retired; the socket closing must not count as a connection lost.
+			conn.conversation = undefined;
+			this.close(conn, CLOSE.revoked);
+		}
+		this.flush(fx);
+		this.markPresence(joined);
+		this.pushDevices(device.member_id);
+		this.route();
+	}
+
+	tick(): void {
+		if (this.stopped) return;
+		this.commit((fx, now) => sweep(this.store.db, fx, now));
+		const now = this.store.now();
+		for (const conversation of this.live.values()) {
+			if (conversation.conn || now - conversation.lostAt < GRACE_MS) continue;
+			const joined = this.joined(conversation);
+			this.live.delete(conversation.agentId);
+			for (const project of joined) this.#dirty.add(project);
+		}
+		this.route();
+		this.flushPresence();
+	}
+}
+
+function readRevoked(path: string): string[] {
+	const value: unknown = JSON.parse(readFileSync(path, "utf8"));
+	const keys = typeof value === "object" && value !== null ? Reflect.get(value, "keys") : undefined;
+	if (!Array.isArray(keys) || !keys.every(key => typeof key === "string")) throw new Error(`${path} is damaged; repair it before serving, or revoked devices could return`);
+	return keys;
+}

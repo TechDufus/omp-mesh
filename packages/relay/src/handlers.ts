@@ -1,0 +1,317 @@
+import {
+	CLOSE,
+	type ClientFrame,
+	type ClientFrameOf,
+	type DeliveryState,
+	type ErrorCode,
+	MAX_FRAME_BYTES,
+	MESSAGE_TTL_MS,
+	MINUTE,
+	OPEN_ANYONE_PER_PROJECT,
+	OPEN_ANYONE_TOTAL,
+	parseAddress,
+	REPLY_RIGHT_MS,
+	RETRY_MS,
+	type SendEnvelope,
+	sha256,
+	verifyStatement,
+} from "@omp-mesh/protocol";
+import type { Conn, Conversation, Hub } from "./hub";
+import { issueText } from "./hub";
+import { ack, deliveryById, envelopeOf, type Holder, receiptOf, take, takeHeld, withdrawOffers } from "./store/deliveries";
+import { audit, createCode, deviceByKey, isOnProject, memberByName, projectByName, remotesOf, shareProject, splitProjects } from "./store/directory";
+
+const SENDS_PER_MINUTE = 120;
+/** How far a sender's clock may be from the relay's. */
+const CLOCK_SKEW_MS = 5 * MINUTE;
+const MAX_OPEN_CODES = 10;
+
+export function handle(hub: Hub, conn: Conn, conversation: Conversation, frame: ClientFrame): void {
+	const db = hub.store.db;
+	const holder: Holder = { agentId: conversation.agentId, deviceId: conversation.deviceId, memberId: conversation.memberId, instance: conversation.instance };
+	switch (frame.t) {
+		case "send":
+			return send(hub, conn, conversation, frame.envelope);
+		case "query":
+			for (const id of frame.ids) {
+				const row = deliveryById(db, id);
+				hub.send(conn, row && row.from_agent === conversation.agentId ? receiptOf(row) : { t: "receipt", id, state: "unknown" });
+			}
+			return;
+		case "take": {
+			const row = hub.commit((fx, now) => {
+				const granted = take(db, fx, holder, frame, now);
+				return granted && { granted, now };
+			});
+			if (!row) return hub.send(conn, { t: "gone", delivery: frame.delivery });
+			const age_s = Math.floor((row.now - row.granted.accepted_at) / 1000);
+			return hub.send(conn, { t: "grant", delivery: frame.delivery, attempt: frame.attempt, envelope: envelopeOf(db, row.granted), age_s, may_run: frame.run });
+		}
+		case "take_held": {
+			const declared = new Set(
+				conversation.declared.flatMap(name => {
+					const project = projectByName(db, name);
+					return project ? [project.id] : [];
+				}),
+			);
+			const { rows, now } = hub.store.tx(now => ({ rows: takeHeld(db, holder, declared, frame.max_bytes, id => hub.ended(id, now), now), now }));
+			for (const row of rows) {
+				const age_s = Math.floor((now - row.accepted_at) / 1000);
+				hub.send(conn, { t: "grant", delivery: row.envelope_id, attempt: row.attempt, envelope: envelopeOf(db, row), age_s, may_run: false });
+			}
+			return;
+		}
+		case "ack":
+			hub.commit((fx, now) => ack(db, fx, holder, frame, now));
+			return hub.route();
+		case "status":
+			return status(hub, conversation, frame);
+		case "projects":
+			return projects(hub, conn, conversation, frame.names);
+		case "invite":
+			return invite(hub, conn, conversation);
+		case "certify":
+			return certify(hub, conn, conversation, frame);
+		case "retire":
+		case "bye":
+			hub.leave(conversation, frame.t);
+			return hub.close(conn, 1000);
+		default:
+			hub.send(conn, { t: "error", code: "bad_frame" });
+			return hub.close(conn, CLOSE.bad);
+	}
+}
+
+type Accepted = { error: ErrorCode } | { state: DeliveryState; stored: boolean };
+
+function send(hub: Hub, conn: Conn, conversation: Conversation, envelope: SendEnvelope): void {
+	const now = hub.store.now();
+	const fail = (code: ErrorCode) => hub.send(conn, { t: "error", id: envelope.id, code });
+
+	while (conversation.sends.length > 0 && conversation.sends[0] <= now - MINUTE) conversation.sends.shift();
+	if (conversation.sends.length >= SENDS_PER_MINUTE) return fail("rate_limited");
+	conversation.sends.push(now);
+	conversation.activeAt = now;
+
+	if (envelope.from !== conversation.address) return fail("forbidden");
+	const signed = verifyStatement(
+		conversation.deviceKey,
+		["message", hub.key.publicKey, envelope.id, envelope.kind, envelope.from, envelope.to, envelope.project, envelope.body, envelope.reply_to ?? "", envelope.hops, envelope.sent_at],
+		envelope.sig,
+	);
+	if (!signed) return fail("unauthorized");
+	if (envelope.sent_at > now + CLOCK_SKEW_MS || envelope.sent_at < now - RETRY_MS - CLOCK_SKEW_MS) return fail("forbidden");
+
+	const result = hub.store.tx(at => accept(hub, conversation, envelope, at));
+	if ("error" in result) return fail(result.error);
+	if (!result.stored) return hub.send(conn, { t: "accepted", id: envelope.id, state: result.state });
+	const row = deliveryById(hub.store.db, envelope.id);
+	const offer = row && hub.offerPending(row);
+	hub.send(conn, { t: "accepted", id: envelope.id, state: offer ? "offered" : "pending" });
+	offer?.();
+}
+
+interface Target {
+	toMember: string | null;
+	anyone: boolean;
+	wantAgent: string | null;
+	projectId: string;
+}
+
+/** Whether that conversation wrote to this person lately, which lets them write back. */
+function mayReply(hub: Hub, agentId: string, memberId: string, now: number): boolean {
+	return (
+		hub.store.db
+			.query(
+				`SELECT 1 FROM envelopes e JOIN deliveries d ON d.envelope_id = e.id
+				 WHERE e.from_agent = ? AND d.to_member = ? AND e.accepted_at > ? AND d.state NOT IN ('pending','refused','expired')`,
+			)
+			.get(agentId, memberId, now - REPLY_RIGHT_MS) !== null
+	);
+}
+
+/** Who an address means for this sender. What does not exist and what they may not use are the same answer. */
+function resolve(hub: Hub, conversation: Conversation, envelope: SendEnvelope, now: number): Target | ErrorCode {
+	const db = hub.store.db;
+	const address = parseAddress(envelope.to);
+	if (!address) return "bad_frame";
+	if (address.kind !== "conversation" && address.project !== envelope.project) return "bad_frame";
+	const project = projectByName(db, envelope.project);
+	if (!project) return "not_found";
+	const onIt = isOnProject(db, conversation.memberId, project.id);
+	const visible = !project.hidden || onIt;
+
+	if (address.kind === "anyone") {
+		if (!visible) return "not_found";
+		const open = db
+			.query<{ here: number; total: number }, [string, string, number]>(
+				`SELECT count(*) FILTER (WHERE d.project_id = ?1) AS here, count(*) AS total FROM envelopes e JOIN deliveries d ON d.envelope_id = e.id
+				 WHERE e.from_agent = ?2 AND d.anyone = 1 AND e.answered_at IS NULL AND e.expires_at > ?3 AND d.state <> 'refused'`,
+			)
+			.get(project.id, conversation.agentId, now);
+		if (open && (open.here >= OPEN_ANYONE_PER_PROJECT || open.total >= OPEN_ANYONE_TOTAL)) return "rate_limited";
+		return { toMember: null, anyone: true, wantAgent: null, projectId: project.id };
+	}
+
+	const member = memberByName(db, address.member);
+	if (!member) return "not_found";
+	if (address.kind === "person") {
+		if (!onIt || !isOnProject(db, member.id, project.id)) return "not_found";
+		return { toMember: member.id, anyone: false, wantAgent: null, projectId: project.id };
+	}
+
+	const agent = db.query<{ id: string }, [string, string]>("SELECT id FROM agents WHERE member_id = ? AND handle = ?").get(member.id, `${address.device}.${address.n}`);
+	if (!agent || agent.id === conversation.agentId) return "not_found";
+	const reply = mayReply(hub, agent.id, conversation.memberId, now);
+	if (!(reply || (visible && (member.id === conversation.memberId || shareProject(db, conversation.memberId, member.id))))) return "not_found";
+	return { toMember: member.id, anyone: false, wantAgent: agent.id, projectId: project.id };
+}
+
+/** Where the sender works, as the recipient is told it. A hidden project is named only when the message is for it. */
+function senderProject(hub: Hub, conversation: Conversation, destination: string): string {
+	if (conversation.declared.includes(destination)) return destination;
+	const { joined, visiting } = splitProjects(hub.store.db, conversation.memberId, conversation.declared);
+	return [...joined, ...visiting].find(name => !projectByName(hub.store.db, name)?.hidden) ?? destination;
+}
+
+function accept(hub: Hub, conversation: Conversation, envelope: SendEnvelope, now: number): Accepted {
+	const db = hub.store.db;
+	// The time of signing is left out, so a sender may sign a retry anew.
+	const fingerprint = sha256(JSON.stringify([envelope.kind, envelope.to, envelope.project, envelope.body, envelope.reply_to ?? "", envelope.hops]));
+	const known = db.query<{ from_agent: string; fingerprint: string }, [string]>("SELECT from_agent, fingerprint FROM envelopes WHERE id = ?").get(envelope.id);
+	if (known) {
+		if (known.from_agent !== conversation.agentId || known.fingerprint !== fingerprint) return { error: "id_conflict" };
+		return { state: deliveryById(db, envelope.id)?.state ?? "unknown", stored: false };
+	}
+
+	const target = resolve(hub, conversation, envelope, now);
+	if (typeof target === "string") return { error: target };
+	const fromProject = senderProject(hub, conversation, envelope.project);
+	const onProject = isOnProject(db, conversation.memberId, target.projectId);
+	const expires = now + MESSAGE_TTL_MS;
+
+	// The recipient gets all of it in one grant frame, which has the same limit as the send.
+	const grant = JSON.stringify({
+		t: "grant",
+		delivery: envelope.id,
+		attempt: 1_000_000,
+		envelope: {
+			...envelope,
+			sender: { member: conversation.member, address: conversation.address, device: conversation.deviceId, project: fromProject, on_project: onProject },
+			accepted_at: now,
+			expires_at: expires,
+		},
+		age_s: 1_000_000_000,
+		may_run: false,
+	});
+	if (Buffer.byteLength(grant) > MAX_FRAME_BYTES) return { error: "too_large" };
+
+	db.query(
+		`INSERT INTO envelopes(id, from_member, from_agent, from_device, from_address, from_project, on_project, issue, kind, to_text, project, body,
+		 reply_to, hops, sent_at, sig, fingerprint, accepted_at, expires_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	).run(
+		envelope.id,
+		conversation.memberId,
+		conversation.agentId,
+		conversation.deviceId,
+		conversation.address,
+		fromProject,
+		onProject ? 1 : 0,
+		conversation.issue ? issueText(conversation.issue) : null,
+		envelope.kind,
+		envelope.to,
+		envelope.project,
+		envelope.body,
+		envelope.reply_to ?? null,
+		envelope.hops,
+		envelope.sent_at,
+		envelope.sig,
+		fingerprint,
+		now,
+		expires,
+	);
+	db.query("INSERT INTO deliveries(envelope_id, to_member, anyone, project_id, want_agent, state, expires_at) VALUES(?, ?, ?, ?, ?, 'pending', ?)").run(
+		envelope.id,
+		target.toMember,
+		target.anyone ? 1 : 0,
+		target.projectId,
+		target.wantAgent,
+		expires,
+	);
+	// A reply closes the question it answers; a progress note does not.
+	if (envelope.reply_to && envelope.kind === "message" && target.toMember) {
+		db.query(
+			`UPDATE envelopes SET answered_at = ?1 WHERE id = ?2 AND from_member = ?3 AND answered_at IS NULL
+			 AND EXISTS(SELECT 1 FROM deliveries d WHERE d.envelope_id = envelopes.id AND d.to_member = ?4 AND d.state <> 'pending')`,
+		).run(now, envelope.reply_to, target.toMember, conversation.memberId);
+	}
+	return { state: "pending", stored: true };
+}
+
+function status(hub: Hub, conversation: Conversation, frame: ClientFrameOf<"status">): void {
+	const db = hub.store.db;
+	const now = hub.store.now();
+	let issue = frame.issue;
+	if (issue) {
+		const listed = conversation.declared.some(name => {
+			const project = projectByName(db, name);
+			return project !== undefined && remotesOf(db, project.id).includes(issue?.repo ?? "");
+		});
+		if (!listed) issue = undefined;
+	}
+	const changed =
+		conversation.state !== frame.state || conversation.branch !== frame.branch || (conversation.issue && issueText(conversation.issue)) !== (issue && issueText(issue));
+	conversation.state = frame.state;
+	conversation.branch = frame.branch;
+	conversation.issue = issue;
+	if (frame.typed_ago_s !== undefined) conversation.typedAt = now - frame.typed_ago_s * 1000;
+	conversation.activeAt = now;
+	if (changed) hub.markPresence(hub.joined(conversation));
+}
+
+function projects(hub: Hub, conn: Conn, conversation: Conversation, names: string[]): void {
+	const db = hub.store.db;
+	const before = hub.joined(conversation);
+	conversation.declared = [...new Set(names)];
+	const keep = new Set(
+		conversation.declared.flatMap(name => {
+			const project = projectByName(db, name);
+			return project ? [project.id] : [];
+		}),
+	);
+	hub.commit((fx, now) => withdrawOffers(db, fx, conversation.agentId, keep, now));
+	hub.send(conn, hub.welcomeFrame(conversation));
+	hub.sendPresenceTo(conversation);
+	hub.markPresence([...before, ...hub.joined(conversation)]);
+	hub.route();
+}
+
+function invite(hub: Hub, conn: Conn, conversation: Conversation): void {
+	const db = hub.store.db;
+	const code = hub.store.tx(now => {
+		const open = db.query<{ n: number }, [string, number]>("SELECT count(*) AS n FROM enroll_codes WHERE member_id = ? AND device_id IS NULL AND expires_at > ?").get(conversation.memberId, now);
+		if ((open?.n ?? 0) >= MAX_OPEN_CODES) return undefined;
+		const made = createCode(db, conversation.memberId, conversation.deviceId, now);
+		audit(db, now, conversation.deviceId, "invite", made.id);
+		return made;
+	});
+	hub.send(conn, code ? { t: "code", ...code } : { t: "error", code: "rate_limited" });
+}
+
+function certify(hub: Hub, conn: Conn, conversation: Conversation, frame: ClientFrameOf<"certify">): void {
+	const db = hub.store.db;
+	const about = deviceByKey(db, frame.about);
+	const valid =
+		about &&
+		about.member_id === conversation.memberId &&
+		about.revoked_at === null &&
+		about.key !== conversation.deviceKey &&
+		verifyStatement(conversation.deviceKey, ["device", hub.key.publicKey, conversation.member, frame.about], frame.sig);
+	if (!about || !valid) return hub.send(conn, { t: "error", code: "forbidden" });
+	hub.store.tx(now => {
+		db.query("INSERT OR REPLACE INTO device_certs(device_id, by_key, sig, created_at) VALUES(?, ?, ?, ?)").run(about.id, conversation.deviceKey, frame.sig, now);
+		db.query("UPDATE devices SET vouch_code = NULL, vouch_mac = NULL WHERE id = ?").run(about.id);
+		audit(db, now, conversation.deviceId, "certify", about.id);
+	});
+	hub.pushDevices(conversation.memberId, conn);
+}

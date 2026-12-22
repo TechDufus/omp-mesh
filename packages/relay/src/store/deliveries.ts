@@ -1,0 +1,327 @@
+/**
+ * The delivery state machine: every change of a delivery's state is one of these functions, each run inside a
+ * {@link Store.tx}. They note in {@link Effects} who has to hear of it once the transaction has committed.
+ */
+import type { Database } from "bun:sqlite";
+import {
+	type ClientFrameOf,
+	type DeliveryState,
+	type Envelope,
+	MAX_HELD_BYTES,
+	MAX_HOPS,
+	MAX_RUN_AGE_MS,
+	OFFER_MS,
+	type Reason,
+	type RelayFrameOf,
+	RETENTION_MS,
+	RUNS_PER_SENDER,
+	RUNS_PER_SENDER_WINDOW_MS,
+	RUNS_TOTAL,
+	RUNS_TOTAL_WINDOW_MS,
+	SETTLE_MS,
+} from "@omp-mesh/protocol";
+
+export interface DeliveryRow {
+	envelope_id: string;
+	to_member: string | null;
+	anyone: number;
+	project_id: string;
+	want_agent: string | null;
+	agent_id: string | null;
+	device_id: string | null;
+	instance: string | null;
+	attempt: number;
+	state: DeliveryState;
+	was_held: number;
+	reason: Reason | null;
+	deadline: number | null;
+	passed_agent: string | null;
+	expires_at: number;
+	from_member: string;
+	from_agent: string;
+	from_device: string;
+	from_address: string;
+	from_project: string;
+	on_project: number;
+	issue: string | null;
+	kind: Envelope["kind"];
+	to_text: string;
+	project: string;
+	body: string;
+	reply_to: string | null;
+	hops: number;
+	sent_at: number;
+	sig: string;
+	fingerprint: string;
+	accepted_at: number;
+}
+
+/** A conversation as it may hold a delivery. */
+export interface Holder {
+	agentId: string;
+	deviceId: string;
+	memberId: string;
+	instance: string;
+}
+
+export class Effects {
+	/** Envelopes whose sender is told of their new state. */
+	readonly receipts = new Set<string>();
+	/** Offers that are no longer the conversation's to take. */
+	readonly gone: { agentId: string; delivery: string }[] = [];
+}
+
+const TOLD: Record<DeliveryState, boolean> = {
+	pending: false,
+	offered: false,
+	held: true,
+	granted: false,
+	unsure: true,
+	recorded: true,
+	answered: true,
+	refused: true,
+	expired: true,
+	unconfirmed: true,
+	unknown: false,
+};
+
+const SELECT = `SELECT d.envelope_id, d.to_member, d.anyone, d.project_id, d.want_agent, d.agent_id, d.device_id, d.instance, d.attempt,
+	d.state, d.was_held, d.reason, d.deadline, d.passed_agent, d.expires_at, e.from_member, e.from_agent, e.from_device, e.from_address,
+	e.from_project, e.on_project, e.issue, e.kind, e.to_text, e.project, e.body, e.reply_to, e.hops, e.sent_at, e.sig, e.fingerprint, e.accepted_at
+	FROM deliveries d JOIN envelopes e ON e.id = d.envelope_id`;
+const OPEN = "d.state IN ('pending','offered','held','granted','unsure')";
+
+export function deliveryById(db: Database, id: string): DeliveryRow | undefined {
+	return db.query<DeliveryRow, [string]>(`${SELECT} WHERE d.envelope_id = ?`).get(id) ?? undefined;
+}
+
+function rows(db: Database, where: string, ...params: (string | number)[]): DeliveryRow[] {
+	return db.query<DeliveryRow, (string | number)[]>(`${SELECT} WHERE ${where} ORDER BY e.accepted_at, e.rowid`).all(...params);
+}
+
+/** Pending, unexpired deliveries, oldest first. */
+export function pendingDeliveries(db: Database, now: number): DeliveryRow[] {
+	return rows(db, "d.state = 'pending' AND d.expires_at > ?", now);
+}
+
+export function envelopeOf(db: Database, row: DeliveryRow): Envelope {
+	const member = db.query<{ name: string }, [string]>("SELECT name FROM members WHERE id = ?").get(row.from_member)?.name ?? "";
+	return {
+		id: row.envelope_id,
+		kind: row.kind,
+		from: row.from_address,
+		to: row.to_text,
+		project: row.project,
+		body: row.body,
+		reply_to: row.reply_to ?? undefined,
+		hops: row.hops,
+		sent_at: row.sent_at,
+		sig: row.sig,
+		sender: { member, address: row.from_address, device: row.from_device, project: row.from_project, on_project: row.on_project === 1 },
+		accepted_at: row.accepted_at,
+		expires_at: row.expires_at,
+	};
+}
+
+export function receiptOf(row: DeliveryRow): RelayFrameOf<"receipt"> {
+	return { t: "receipt", id: row.envelope_id, state: row.state, reason: row.reason ?? undefined };
+}
+
+/** Open sends of one conversation, for the receipts it gets when it connects. */
+export function openSends(db: Database, agentId: string): DeliveryRow[] {
+	return rows(db, `e.from_agent = ? AND ${OPEN}`, agentId);
+}
+
+/** Granted messages this device still has to settle. */
+export function unsettled(db: Database, deviceId: string): { delivery: string; attempt: number }[] {
+	return db.query<{ delivery: string; attempt: number }, [string]>("SELECT envelope_id AS delivery, attempt FROM deliveries WHERE device_id = ? AND state IN ('granted','unsure') ORDER BY expires_at LIMIT 256").all(deviceId);
+}
+
+/** Moves to a state nothing moves out of by itself, or to `unsure`. */
+function end(db: Database, fx: Effects, id: string, state: DeliveryState, reason: Reason | null): void {
+	db.query("UPDATE deliveries SET state = ?, reason = ?, deadline = NULL, passed_agent = NULL WHERE envelope_id = ?").run(state, reason, id);
+	if (TOLD[state]) fx.receipts.add(id);
+}
+
+/**
+ * Takes a delivery away from whoever had it: back to `pending`, or to `held`, or `expired` when its time is up.
+ * `passed` is a conversation that had its chance, so that others go first.
+ */
+function back(db: Database, fx: Effects, row: DeliveryRow, now: number, to: { held?: Reason; passed?: string | null }): void {
+	const state: DeliveryState = row.expires_at <= now ? "expired" : to.held ? "held" : "pending";
+	db.query("UPDATE deliveries SET state = ?, reason = ?, agent_id = NULL, device_id = NULL, instance = NULL, deadline = ?, passed_agent = ? WHERE envelope_id = ?").run(
+		state,
+		state === "held" ? (to.held ?? null) : null,
+		state === "pending" && to.passed ? now + OFFER_MS : null,
+		state === "pending" ? (to.passed ?? null) : null,
+		row.envelope_id,
+	);
+	if (TOLD[state]) fx.receipts.add(row.envelope_id);
+}
+
+function withdraw(fx: Effects, row: DeliveryRow): void {
+	if (row.state === "offered" && row.agent_id) fx.gone.push({ agentId: row.agent_id, delivery: row.envelope_id });
+}
+
+/** The attempt number of the new offer, or undefined when the delivery was not free. */
+export function offer(db: Database, id: string, holder: Holder, now: number): number | undefined {
+	const row = db
+		.query<{ attempt: number }, [string, string, string, string, number, string, number]>(
+			`UPDATE deliveries SET state = 'offered', attempt = attempt + 1, to_member = ?, agent_id = ?, device_id = ?, instance = ?, deadline = ?,
+			 passed_agent = NULL, reason = NULL WHERE envelope_id = ? AND state = 'pending' AND expires_at > ? RETURNING attempt`,
+		)
+		.get(holder.memberId, holder.agentId, holder.deviceId, holder.instance, now + OFFER_MS, id, now);
+	return row?.attempt;
+}
+
+/** Whether another model run for this person, caused by this sender, stays within the limits. */
+function mayRun(db: Database, row: DeliveryRow, now: number): boolean {
+	if (row.hops > MAX_HOPS || row.accepted_at <= now - MAX_RUN_AGE_MS) return false;
+	const total = db.query<{ n: number }, [string, number]>("SELECT count(*) AS n FROM deliveries WHERE to_member = ? AND run_at > ?").get(row.to_member ?? "", now - RUNS_TOTAL_WINDOW_MS);
+	if ((total?.n ?? 0) >= RUNS_TOTAL) return false;
+	const sender = db
+		.query<{ n: number }, [string, string, number]>("SELECT count(*) AS n FROM deliveries d JOIN envelopes e ON e.id = d.envelope_id WHERE d.to_member = ? AND e.from_member = ? AND d.run_at > ?")
+		.get(row.to_member ?? "", row.from_member, now - RUNS_PER_SENDER_WINDOW_MS);
+	return (sender?.n ?? 0) < RUNS_PER_SENDER;
+}
+
+/** The granted row, or undefined when there is nothing to grant: not this offer any more, or over a limit and so held. */
+export function take(db: Database, fx: Effects, holder: Holder, frame: ClientFrameOf<"take">, now: number): DeliveryRow | undefined {
+	const row = deliveryById(db, frame.delivery);
+	if (!row || row.state !== "offered" || row.attempt !== frame.attempt || row.agent_id !== holder.agentId || row.instance !== holder.instance || row.expires_at <= now) return undefined;
+	if (frame.run && !mayRun(db, row, now)) {
+		back(db, fx, row, now, { held: "limit" });
+		return undefined;
+	}
+	db.query("UPDATE deliveries SET state = 'granted', deadline = ?, run_at = CASE WHEN ? THEN ? ELSE run_at END WHERE envelope_id = ?").run(row.expires_at + SETTLE_MS, frame.run, now, row.envelope_id);
+	return { ...row, state: "granted" };
+}
+
+/**
+ * Grants held and still unoffered mail to the conversation a person is typing in, oldest first, up to `maxBytes`.
+ * `projects` are the ids it declares; `ended` says whether another conversation may be passed over.
+ */
+export function takeHeld(db: Database, holder: Holder, projects: ReadonlySet<string>, maxBytes: number, ended: (agentId: string) => boolean, now: number): DeliveryRow[] {
+	const limit = Math.min(maxBytes, MAX_HELD_BYTES);
+	const granted: DeliveryRow[] = [];
+	let bytes = 0;
+	for (const row of rows(db, "d.to_member = ? AND d.state IN ('held','pending') AND d.expires_at > ? AND e.from_agent <> ?", holder.memberId, now, holder.agentId)) {
+		const mine = row.want_agent === holder.agentId || (projects.has(row.project_id) && (row.want_agent === null || ended(row.want_agent)));
+		if (!mine) continue;
+		bytes += Buffer.byteLength(row.body);
+		if (bytes > limit) break;
+		db.query(
+			`UPDATE deliveries SET state = 'granted', attempt = attempt + 1, agent_id = ?, device_id = ?, instance = ?, was_held = 1, reason = NULL,
+			 passed_agent = NULL, deadline = ? WHERE envelope_id = ?`,
+		).run(holder.agentId, holder.deviceId, holder.instance, row.expires_at + SETTLE_MS, row.envelope_id);
+		granted.push({ ...row, state: "granted", attempt: row.attempt + 1 });
+	}
+	return granted;
+}
+
+/** What a plugin says happened to a delivery. A stale or foreign acknowledgement changes nothing. */
+export function ack(db: Database, fx: Effects, holder: Holder, frame: ClientFrameOf<"ack">, now: number): void {
+	const row = deliveryById(db, frame.delivery);
+	if (!row || row.attempt !== frame.attempt || row.device_id !== holder.deviceId) return;
+	const offeredHere = row.state === "offered" && row.agent_id === holder.agentId && row.instance === holder.instance;
+	const taken = row.state === "granted" || row.state === "unsure";
+	switch (frame.state) {
+		case "held":
+			if (offeredHere) back(db, fx, row, now, { held: frame.reason ?? "waiting" });
+			return;
+		case "refused":
+			if (offeredHere) end(db, fx, row.envelope_id, "refused", frame.reason ?? null);
+			return;
+		case "released":
+			if (offeredHere) back(db, fx, row, now, { passed: holder.agentId });
+			else if (taken) back(db, fx, row, now, row.was_held ? { held: frame.reason ?? "waiting" } : { passed: holder.agentId });
+			return;
+		case "queued":
+			if (row.state === "unsure" && row.agent_id === holder.agentId && row.instance === holder.instance) {
+				db.query("UPDATE deliveries SET state = 'granted', deadline = ?, reason = NULL WHERE envelope_id = ?").run(row.expires_at + SETTLE_MS, row.envelope_id);
+			}
+			return;
+		case "recorded":
+			if (taken || row.state === "unconfirmed") end(db, fx, row.envelope_id, "recorded", null);
+			return;
+		case "answered":
+			if (taken || row.state === "unconfirmed" || row.state === "recorded") end(db, fx, row.envelope_id, "answered", null);
+			return;
+	}
+}
+
+/** The connection that held these is gone: an offer is free again, a grant may or may not have arrived. */
+function drop(db: Database, fx: Effects, row: DeliveryRow, now: number): void {
+	if (row.state === "offered") back(db, fx, row, now, {});
+	else if (row.state === "granted") end(db, fx, row.envelope_id, row.expires_at <= now ? "unconfirmed" : "unsure", null);
+}
+
+export function dropAgent(db: Database, fx: Effects, agentId: string, now: number): void {
+	for (const row of rows(db, "d.agent_id = ? AND d.state IN ('offered','granted')", agentId)) drop(db, fx, row, now);
+}
+
+/** At start no connection exists, whatever the last run believed. */
+export function dropAll(db: Database, fx: Effects, now: number): void {
+	for (const row of rows(db, "d.state IN ('offered','granted')")) drop(db, fx, row, now);
+}
+
+/** The conversation no longer serves some project: what was only offered there goes back. A grant stays. */
+export function withdrawOffers(db: Database, fx: Effects, agentId: string, keep: ReadonlySet<string>, now: number): void {
+	for (const row of rows(db, "d.agent_id = ? AND d.state = 'offered'", agentId)) {
+		if (keep.has(row.project_id) || row.want_agent === agentId) continue;
+		withdraw(fx, row);
+		back(db, fx, row, now, {});
+	}
+}
+
+/** A person left a project: nothing unread for it reaches them. A question for anyone goes to someone else. */
+export function refuseMember(db: Database, fx: Effects, memberId: string, projectId: string, now: number): void {
+	for (const row of rows(db, "d.to_member = ? AND d.project_id = ? AND d.state IN ('pending','offered','held')", memberId, projectId)) {
+		if (row.anyone && row.state === "pending") continue;
+		withdraw(fx, row);
+		if (row.anyone && row.state === "offered") back(db, fx, row, now, {});
+		else end(db, fx, row.envelope_id, "refused", "not_member");
+	}
+}
+
+/** A device was revoked: what it had taken cannot be settled any more, and what it wrote and nobody has read is withdrawn. */
+export function revokeDeliveries(db: Database, fx: Effects, deviceId: string, now: number): void {
+	for (const row of rows(db, "e.from_device = ? AND d.state IN ('pending','offered','held')", deviceId)) {
+		withdraw(fx, row);
+		end(db, fx, row.envelope_id, "refused", "revoked");
+	}
+	for (const row of rows(db, "d.device_id = ? AND d.state IN ('offered','granted','unsure')", deviceId)) {
+		if (row.state === "offered") back(db, fx, row, now, {});
+		else end(db, fx, row.envelope_id, "unconfirmed", "revoked");
+	}
+}
+
+/** The database came from a backup: what was open in it may have been delivered since. */
+export function abandonOpen(db: Database, fx: Effects): void {
+	for (const row of rows(db, OPEN)) end(db, fx, row.envelope_id, "unconfirmed", "restored");
+}
+
+export function sweep(db: Database, fx: Effects, now: number): void {
+	for (const row of rows(db, `${OPEN} AND (d.expires_at <= ?1 OR (d.state IN ('offered','granted') AND d.deadline <= ?1))`, now)) {
+		switch (row.state) {
+			case "offered":
+				withdraw(fx, row);
+				back(db, fx, row, now, { passed: row.agent_id });
+				break;
+			case "pending":
+			case "held":
+				end(db, fx, row.envelope_id, "expired", null);
+				break;
+			case "granted":
+				// A grant may still be settled for a while after the message's own time.
+				if (row.deadline !== null && row.deadline <= now) end(db, fx, row.envelope_id, "unconfirmed", null);
+				break;
+			case "unsure":
+				end(db, fx, row.envelope_id, "unconfirmed", null);
+				break;
+		}
+	}
+	db.query(
+		"DELETE FROM envelopes WHERE accepted_at <= ? AND id IN (SELECT envelope_id FROM deliveries WHERE state IN ('recorded','answered','refused','expired','unconfirmed'))",
+	).run(now - RETENTION_MS);
+}

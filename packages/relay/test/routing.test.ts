@@ -1,0 +1,257 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { GRACE_MS, HOUR, MINUTE, type RelayFrameOf, RELAY_WARMUP_MS, REPLY_RIGHT_MS } from "@omp-mesh/protocol";
+import { type Device, Mesh, type Peer } from "./harness";
+
+let mesh: Mesh;
+let devices: Record<"alice" | "bob" | "desk" | "carol", Device>;
+
+beforeEach(async () => {
+	mesh = await Mesh.team();
+	devices = {
+		alice: await mesh.device("alice"),
+		bob: await mesh.device("bob"),
+		desk: await mesh.device("bob", "desk"),
+		carol: await mesh.device("carol"),
+	};
+});
+afterEach(() => mesh.stop());
+
+const alice = () => mesh.open(devices.alice, { projects: ["web-app"] });
+const issue = (repo: string, number: number) => ({ repo, number });
+const askApi = { to: "anyone@api", project: "api" };
+
+function status(peer: Peer, typed_ago_s: number, number?: number): Promise<Peer> {
+	peer.write({ t: "status", state: "idle", typed_ago_s, issue: number === undefined ? undefined : issue("github.com/acme/api", number) });
+	return peer.sync();
+}
+
+describe("choosing a conversation", () => {
+	test("the same issue wins over where the person typed last, which wins over the newest", async () => {
+		const sender = await mesh.open(devices.alice, { projects: ["web-app"] });
+		const same = await mesh.open(devices.bob);
+		const typed = await mesh.open(devices.desk);
+		for (const [peer, ago, number] of [[sender, 0, 7], [same, 600, 7], [typed, 5, 8]] as const) {
+			peer.write({ t: "status", state: "idle", typed_ago_s: ago, issue: issue("github.com/acme/web-app", number) });
+			await peer.sync();
+		}
+		const first = await sender.say({ to: "bob@web-app", project: "web-app" });
+		expect((await same.drain("offer")).map(o => o.delivery)).toEqual([first.id]);
+		sender.write({ t: "status", state: "idle" });
+		await sender.sync();
+		const second = await sender.say({ to: "bob@web-app", project: "web-app" });
+		expect((await typed.drain("offer")).map(o => o.delivery)).toEqual([second.id]);
+	});
+
+	test("me@project goes to another of my conversations, never the sending one", async () => {
+		const one = await mesh.open(devices.bob);
+		const alone = await one.say({ to: "bob@web-app", project: "web-app" });
+		expect(alone.state).toBe("pending");
+		expect(await one.drain("offer")).toEqual([]);
+		const two = await mesh.open(devices.desk);
+		expect((await two.next("offer")).delivery).toBe(alone.id);
+		expect(await one.say({ to: one.address, project: "web-app" })).toMatchObject({ error: "not_found" });
+	});
+});
+
+describe("anyone", () => {
+	test("picks a person who is not the sender: same issue, then fewest questions today", async () => {
+		const bob = await mesh.open(devices.bob);
+		const own = await mesh.open(devices.desk);
+		const carol = await mesh.open(devices.carol);
+		await status(bob, 1);
+		await status(carol, 100);
+		// Bob typed last and has had no question yet; his own other conversation is not asked.
+		const fromBob = await own.say(askApi);
+		expect((await carol.drain("offer")).map(o => o.delivery)).toEqual([fromBob.id]);
+		expect(await bob.drain("offer")).toEqual([]);
+
+		const sender = await alice();
+		const first = await sender.say(askApi);
+		expect((await bob.drain("offer")).map(o => o.delivery)).toEqual([first.id]);
+
+		await status(carol, 500, 4);
+		sender.write({ t: "status", state: "idle", issue: issue("github.com/acme/api", 4) });
+		await sender.sync();
+		const second = await (await mesh.open(devices.alice, { projects: ["web-app", "api"] })).say(askApi);
+		expect(second.state).toBe("offered");
+	});
+
+	test("the only member may be asked from their own other conversation", async () => {
+		await mesh.admin({ cmd: "member-remove", name: "bob", projects: ["api"] });
+		const one = await mesh.open(devices.carol);
+		const two = await mesh.open(devices.carol);
+		const sent = await one.say(askApi);
+		expect((await two.drain("offer")).map(o => o.delivery)).toEqual([sent.id]);
+	});
+
+	test("stays stored until a member arrives, even one of several", async () => {
+		const sender = await alice();
+		const sent = await sender.say(askApi);
+		expect(sent.state).toBe("pending");
+		const carol = await mesh.open(devices.carol);
+		expect((await carol.next("offer")).delivery).toBe(sent.id);
+	});
+
+	test("one open question per project and conversation, three in all; a reply or expiry closes it", async () => {
+		for (const name of ["docs", "ops", "lib"]) {
+			await mesh.admin({ cmd: "project-add", name, remotes: [`https://github.com/acme/${name}`], hidden: false });
+		}
+		const bob = await mesh.open(devices.bob);
+		const sender = await alice();
+		const ask = (project: string) => sender.say({ to: `anyone@${project}`, project });
+		const first = await ask("api");
+		expect(first.error).toBeUndefined();
+		expect((await ask("api")).error).toBe("rate_limited");
+		expect((await ask("docs")).error).toBeUndefined();
+		expect((await ask("ops")).error).toBeUndefined();
+		expect((await ask("lib")).error).toBe("rate_limited");
+
+		const grant = await bob.accept(first.id);
+		const reply = { to: sender.address, project: grant.envelope.sender.project, reply_to: first.id };
+		await bob.say({ ...reply, kind: "progress" });
+		expect((await ask("api")).error).toBe("rate_limited");
+		expect((await bob.say(reply)).error).toBeUndefined();
+		expect((await ask("api")).error).toBeUndefined();
+		expect((await ask("lib")).error).toBe("rate_limited");
+		mesh.advance(24 * HOUR);
+		expect((await ask("lib")).error).toBeUndefined();
+	});
+});
+
+describe("what an address may reach", () => {
+	test("unknown, hidden and forbidden addresses are all not_found", async () => {
+		const sender = await alice();
+		const carol = await mesh.open(devices.carol, { projects: ["api", "secret"] });
+		const tries = [
+			{ to: "anyone@nothing", project: "nothing" },
+			{ to: "anyone@secret", project: "secret" },
+			{ to: "carol@secret", project: "secret" },
+			{ to: "carol@api", project: "api" },
+			{ to: "carol@web-app", project: "web-app" },
+			{ to: "dave@web-app", project: "web-app" },
+			{ to: carol.address, project: "api" },
+			{ to: "carol@laptop.99", project: "api" },
+		];
+		for (const draft of tries) expect((await sender.say(draft)).error).toBe("not_found");
+		expect((await carol.say({ to: "anyone@secret", project: "secret" })).error).toBeUndefined();
+	});
+
+	test("the catalog and welcome show the directory but no hidden project to outsiders", async () => {
+		const sender = await mesh.open(devices.alice, { projects: ["secret", "api", "web-app"] });
+		expect(sender.welcome).toMatchObject({ joined: ["web-app"], visiting: ["api"] });
+		const catalog = await sender.next("catalog");
+		expect(JSON.parse(catalog.payload).projects.map((p: { name: string }) => p.name)).toEqual(["api", "web-app"]);
+		await mesh.admin({ cmd: "member-add", name: "alice", projects: ["secret"] });
+		expect((await sender.next("welcome")).joined).toEqual(["secret", "web-app"]);
+		expect(JSON.parse((await sender.next("catalog")).payload).projects).toHaveLength(3);
+	});
+
+	test("being written to grants a day in which to write back, and no longer", async () => {
+		const sender = await mesh.open(devices.carol, { projects: ["api", "secret"] });
+		const stranger = await alice();
+		const question = await stranger.say(askApi);
+		const grant = await sender.accept(question.id);
+		// Carol shares no project with Alice; the question is the reason she may answer.
+		const reply = { to: stranger.address, project: grant.envelope.sender.project, reply_to: question.id };
+		expect((await sender.say(reply)).error).toBeUndefined();
+		mesh.advance(REPLY_RIGHT_MS - 1);
+		expect((await sender.say(reply)).error).toBeUndefined();
+		mesh.advance(1);
+		expect((await sender.say(reply)).error).toBe("not_found");
+	});
+});
+
+describe("mail for one conversation", () => {
+	let sender: Peer;
+	let target: Peer;
+	const toTarget = () => ({ to: target.address, project: "web-app" });
+	beforeEach(async () => {
+		sender = await alice();
+		target = await mesh.open(devices.bob);
+	});
+
+	test("goes to the person's next conversation once that one has retired", async () => {
+		target.write({ t: "retire" });
+		await target.closed;
+		const sent = await sender.say(toTarget());
+		expect(sent.state).toBe("pending");
+		const next = await mesh.open(devices.bob, { opened: true });
+		expect((await next.next("offer")).delivery).toBe(sent.id);
+		expect(next.address).not.toBe(target.address);
+	});
+
+	test("moves only to a conversation opened after the grace period", async () => {
+		const older = await mesh.open(devices.desk);
+		await target.close();
+		const sent = await sender.say(toTarget());
+		mesh.advance(GRACE_MS + RELAY_WARMUP_MS);
+		expect(await older.drain("offer")).toEqual([]);
+		const newer = await mesh.open(devices.desk, { opened: true });
+		expect((await newer.next("offer")).delivery).toBe(sent.id);
+	});
+
+	test("does not move to one opened within the grace period", async () => {
+		mesh.advance(RELAY_WARMUP_MS);
+		await target.close();
+		const sent = await sender.say(toTarget());
+		mesh.advance(GRACE_MS - 1);
+		const early = await mesh.open(devices.desk, { opened: true });
+		mesh.advance(5 * MINUTE);
+		expect(await early.drain("offer")).toEqual([]);
+		expect(await sender.stateOf(sent.id)).toBe("pending");
+	});
+
+	test("waits through a relay restart for the conversation to come back", async () => {
+		const sent = await sender.say(toTarget());
+		await target.next("offer");
+		await mesh.restart();
+		const other = await mesh.open(devices.desk, { opened: true });
+		mesh.advance(RELAY_WARMUP_MS - 1);
+		expect(await other.drain("offer")).toEqual([]);
+		const back = await mesh.reopen(target);
+		expect((await back.next("offer")).delivery).toBe(sent.id);
+		expect(back.address).toBe(target.address);
+	});
+});
+
+describe("presence", () => {
+	const bobs = (frame: RelayFrameOf<"presence">) => frame.peers.find(p => p.member === "bob")?.conversations ?? [];
+
+	test("lists away members empty, keeps a lost connection for the grace period and drops a goodbye at once", async () => {
+		const watcher = await alice();
+		const first = await watcher.next("presence");
+		expect(first.peers.map(p => [p.member, p.conversations.length])).toEqual([["alice", 1], ["bob", 0]]);
+		mesh.advance(1000);
+		const bob = await mesh.open(devices.bob);
+		const other = await mesh.open(devices.desk);
+		mesh.advance(1000);
+		await watcher.drain("presence");
+
+		await bob.close();
+		mesh.advance(GRACE_MS - 1);
+		// Nothing has changed for anyone yet.
+		expect(await watcher.drain("presence")).toEqual([]);
+		mesh.advance(1);
+		expect(bobs((await watcher.drain("presence")).at(-1)!).map(c => c.address)).toEqual([other.address]);
+
+		mesh.time += 1000;
+		other.write({ t: "bye" });
+		await other.closed;
+		expect(bobs((await watcher.drain("presence")).at(-1)!)).toEqual([]);
+	});
+
+	test("changes are coalesced to one a second, and carry only listed issues", async () => {
+		const watcher = await alice();
+		const bob = await mesh.open(devices.bob);
+		mesh.advance(1000);
+		await watcher.drain("presence");
+		mesh.time += 1000;
+		bob.write({ t: "status", state: "busy", branch: "fix/one", issue: issue("github.com/acme/web-app", 3) });
+		bob.write({ t: "status", state: "busy", branch: "fix/two", issue: issue("github.com/evil/other", 3) });
+		await bob.sync();
+		const now = await watcher.drain("presence");
+		expect(now.map(f => bobs(f)[0])).toEqual([{ address: bob.address, state: "busy", branch: "fix/one", issue: issue("github.com/acme/web-app", 3) }]);
+		mesh.advance(1000);
+		expect((await watcher.drain("presence")).map(f => bobs(f)[0])).toEqual([{ address: bob.address, state: "busy", branch: "fix/two" }]);
+	});
+});
