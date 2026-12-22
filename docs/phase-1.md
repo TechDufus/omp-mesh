@@ -48,12 +48,13 @@ Deterministic: decided by code from typed values, where the act happens, failing
 | 2. Who really sent it | | Every message is signed by the sending device, covering id, addresses, project, body, `reply_to`, `hops` and time. The recipient checks the signature against device keys it trusts, so a malicious relay cannot pose as you |
 | 3. Who may talk | collab's write token | The relay checks device, member and project on every frame; the recipient checks again |
 | 4. Where it leaves | URL writes are refused inside the URL layer | The stand-in session is the only door out: right relay, not held, no secret, sent by the main agent. Subagents ask their main agent, as omp already does for broadcasts |
-| 5. What it may cost | the local mesh's wake budget | D19, counted by the relay per person across all their machines, and again by the plugin; the stricter wins |
-| 6. When in doubt | a crashed or slow `tool_call` handler blocks the call | Held, or no mesh |
-| 7. The wall | `--profile` | Optional pin per relay (D35) |
-| 8. Seatbelt | restricted folders | Exact targets for file tools and omp URLs, a text scan for `bash` and `eval`. It can only add a hold |
+| 5. What it may start | side turns run without tools | A question is answered in a side turn with no tools (D8). Mesh text enters a conversation only as the answer to its own question, or with your next prompt. From then on pushes, GitHub writes, deploys and changes to agent or git settings ask you first (D24, D43) |
+| 6. What it may cost | the local mesh's wake budget | D19, counted by the relay per person across all their machines, and again by the plugin; the stricter wins |
+| 7. When in doubt | a crashed or slow `tool_call` handler blocks the call | Held, or no mesh |
+| 8. The wall | `--profile` | Optional pin per relay (D35) |
+| 9. Seatbelt | restricted folders | Exact targets for file tools and omp URLs, a text scan for `bash` and `eval`. It can only add a hold |
 
-What this cannot promise: a path or process id assembled inside a script escapes layer 8, and any process running as you can read your files and your device key. Layer 7 closes the first for transcripts, memory and local messages. A stolen device can speak as you until it is revoked.
+What this cannot promise: a path or process id assembled inside a script escapes layer 9, and any process running as you can read your files and your device key. Layer 8 closes the first for transcripts, memory and local messages. A stolen device can speak as you until it is revoked: it can ask questions, and so learn what your conversations know, but it cannot start tools. The gate in layer 5 recognises commands by their text, so a script can get past it; branch protection is the boundary there.
 
 ## Which conversations connect
 
@@ -196,4 +197,4 @@ Copied from omp-cloud, which stays unchanged: opening and migrating the store, b
 
 ## Not in phase 1
 
-Real delivery between different people, automatic answers, threads, the push gate, claims, the console, API keys. Addresses, routing, `anyone` and permissions are built and tested with several members now, so that they do not change later. The plugin delivers only from your own devices until the [team gate](roadmap.md) passes.
+Real delivery between different people, threads, claims, the console, API keys. Addresses, routing, `anyone` and permissions are built and tested with several members now, so that they do not change later. The plugin delivers only from your own devices until the [team gate](roadmap.md) passes.
