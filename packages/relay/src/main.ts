@@ -17,14 +17,15 @@ const USAGE = `omp-mesh-relay <command> [--dir <data directory>]
   member add <name> --project <p>…
   member remove <name> [--project <p>…]
   status
-  revoke <member> <device>
+  revoke <member> <device> [--keep-added]
+      also revokes the devices that joined with a code from that one, unless --keep-added
   backup <file>
 
 The data directory is --dir, else OMP_MESH_RELAY_DIR, else ~/.local/share/omp-mesh-relay.`;
 
 class Usage extends Error {}
 
-function command(words: string[], values: { member?: string; url?: string; hidden?: boolean; project?: string[] }): AdminCommand {
+function command(words: string[], values: { member?: string; url?: string; hidden?: boolean; project?: string[]; "keep-added"?: boolean }): AdminCommand {
 	const [first, second, third, ...rest] = words;
 	const projects = values.project ?? [];
 	if (first === "invite" && words.length === 1 && values.member) return { cmd: "invite", member: values.member, url: values.url };
@@ -33,7 +34,7 @@ function command(words: string[], values: { member?: string; url?: string; hidde
 	if (first === "member" && second === "add" && third && rest.length === 0 && projects.length > 0) return { cmd: "member-add", name: third, projects };
 	if (first === "member" && second === "remove" && third && rest.length === 0) return { cmd: "member-remove", name: third, projects };
 	if (first === "status" && words.length === 1) return { cmd: "status" };
-	if (first === "revoke" && second && third && rest.length === 0) return { cmd: "revoke", member: second, device: third };
+	if (first === "revoke" && second && third && rest.length === 0) return { cmd: "revoke", member: second, device: third, keepAdded: values["keep-added"] === true };
 	// The relay has its own working directory.
 	if (first === "backup" && second && words.length === 2) return { cmd: "backup", file: resolve(second) };
 	throw new Usage(USAGE);
@@ -83,6 +84,7 @@ async function main(argv: string[]): Promise<void> {
 			member: { type: "string" },
 			url: { type: "string" },
 			hidden: { type: "boolean" },
+			"keep-added": { type: "boolean" },
 			project: { type: "string", multiple: true },
 		},
 	});

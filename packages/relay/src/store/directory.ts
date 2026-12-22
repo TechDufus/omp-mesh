@@ -136,14 +136,29 @@ export function activeDevices(db: Database, memberId: string): DeviceRow[] {
 }
 
 /** Adds a device under a free name; its handle counter starts after every earlier device of that name. */
-export function createDevice(db: Database, memberId: string, wanted: string, key: string, now: number): DeviceRow {
+export function createDevice(db: Database, memberId: string, wanted: string, key: string, addedBy: string | null, now: number): DeviceRow {
 	const taken = new Set(activeDevices(db, memberId).map(device => device.name));
 	let name = wanted;
 	for (let n = 2; taken.has(name); n++) name = `${wanted.slice(0, 23 - String(n).length).replace(/-+$/, "")}-${n}`;
 	const next = db.query<{ next: number | null }, [string, string]>("SELECT max(next_handle) AS next FROM devices WHERE member_id = ? AND name = ?").get(memberId, name)?.next ?? 1;
 	const id = crypto.randomUUID();
-	db.query("INSERT INTO devices(id, member_id, name, key, next_handle, created_at) VALUES(?, ?, ?, ?, ?, ?)").run(id, memberId, name, key, next, now);
+	db.query("INSERT INTO devices(id, member_id, name, key, next_handle, added_by, created_at) VALUES(?, ?, ?, ?, ?, ?, ?)").run(id, memberId, name, key, next, addedBy, now);
 	return { id, member_id: memberId, name, key, revoked_at: null };
+}
+
+/**
+ * The active devices that joined with a code this one made, or with a code one of those made, and so on. The chain
+ * is followed through revoked devices too: what they let in is no more trusted.
+ */
+export function addedDevices(db: Database, deviceId: string): DeviceRow[] {
+	return db
+		.query<DeviceRow, [string]>(
+			`WITH RECURSIVE added(id) AS (
+				SELECT id FROM devices WHERE added_by = ?1 UNION SELECT d.id FROM devices d JOIN added a ON d.added_by = a.id
+			) SELECT d.id, d.member_id, d.name, d.key, d.revoked_at FROM devices d JOIN added a ON a.id = d.id
+			WHERE d.revoked_at IS NULL AND d.id <> ?1 ORDER BY d.created_at, d.rowid`,
+		)
+		.all(deviceId);
 }
 
 export function meshDevices(db: Database, memberId: string): MeshDevice[] {

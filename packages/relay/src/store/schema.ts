@@ -27,6 +27,8 @@ CREATE TABLE devices(
 	next_handle INTEGER NOT NULL,
 	vouch_code TEXT,
 	vouch_mac TEXT,
+	-- The device whose code this one joined with; null when the code came from the command line.
+	added_by TEXT REFERENCES devices,
 	created_at INTEGER NOT NULL,
 	revoked_at INTEGER
 ) STRICT;
@@ -81,7 +83,6 @@ CREATE TABLE envelopes(
 	kind TEXT NOT NULL,
 	to_text TEXT NOT NULL,
 	project TEXT NOT NULL,
-	body TEXT NOT NULL,
 	reply_to TEXT,
 	hops INTEGER NOT NULL,
 	sent_at INTEGER NOT NULL,
@@ -89,12 +90,19 @@ CREATE TABLE envelopes(
 	fingerprint TEXT NOT NULL,
 	accepted_at INTEGER NOT NULL,
 	expires_at INTEGER NOT NULL,
-	answered_at INTEGER
+	answered_at INTEGER,
+	-- Last, so that reading any other column never walks the pages a large body spills into.
+	body TEXT NOT NULL
 ) STRICT;
 CREATE INDEX envelopes_sender ON envelopes(from_agent, accepted_at);
+CREATE INDEX envelopes_age ON envelopes(accepted_at);
 
 CREATE TABLE deliveries(
 	envelope_id TEXT PRIMARY KEY REFERENCES envelopes ON DELETE CASCADE,
+	-- The sender and the body's size, repeated here so that routing and the caps never read an envelope.
+	from_member TEXT NOT NULL REFERENCES members,
+	from_agent TEXT NOT NULL REFERENCES agents,
+	bytes INTEGER NOT NULL,
 	-- Null only for an anyone question nobody has been chosen for.
 	to_member TEXT REFERENCES members,
 	anyone INTEGER NOT NULL,
@@ -115,8 +123,10 @@ CREATE TABLE deliveries(
 	expires_at INTEGER NOT NULL,
 	CHECK(state NOT IN('offered','granted','unsure') OR (to_member IS NOT NULL AND agent_id IS NOT NULL AND device_id IS NOT NULL AND instance IS NOT NULL))
 ) STRICT;
-CREATE INDEX deliveries_open ON deliveries(state, to_member) WHERE state IN('pending','offered','held','granted','unsure');
+CREATE INDEX deliveries_state ON deliveries(state, to_member);
+CREATE INDEX deliveries_sender ON deliveries(from_member, state, bytes);
 CREATE INDEX deliveries_runs ON deliveries(to_member, run_at) WHERE run_at IS NOT NULL;
+CREATE INDEX deliveries_anyone ON deliveries(to_member) WHERE anyone = 1;
 
 CREATE TABLE audit(id INTEGER PRIMARY KEY, at INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, subject TEXT NOT NULL) STRICT;
 `,

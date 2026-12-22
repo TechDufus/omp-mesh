@@ -15,23 +15,27 @@ import type { ServerWebSocket } from "bun";
 import type { Store } from "./store/db";
 import {
 	abandonOpen,
+	type Candidate,
+	candidates,
 	type DeliveryRow,
 	deliveryById,
 	dropAgent,
 	dropAll,
 	Effects,
 	offer,
-	pendingDeliveries,
+	openOffers,
 	receiptOf,
 	revokeDeliveries,
 	sweep,
 	unsettled,
 } from "./store/deliveries";
 import {
+	addedDevices,
 	audit,
 	catalogFor,
 	deviceById,
 	deviceByKey,
+	type DeviceRow,
 	isOnProject,
 	memberName,
 	meshDevices,
@@ -87,7 +91,12 @@ export interface Conversation {
 	lostAt: number;
 	/** The catalog payload it was last sent. */
 	catalog: string;
+	/** The projects its last `welcome` listed. */
+	welcomed: string;
 }
+
+/** Offers a conversation may have unanswered; more wait, so that a backlog cannot overrun its socket. */
+export const MAX_OPEN_OFFERS = 32;
 
 interface AgentRow {
 	id: string;
@@ -104,6 +113,8 @@ export class Hub {
 	readonly log: (line: string) => void;
 	/** Conversations by agent id. */
 	readonly live = new Map<string, Conversation>();
+	/** Times of each member's sends in the last minute, over all their conversations. */
+	readonly memberSends = new Map<string, number[]>();
 	readonly conns = new Set<Conn>();
 	stopped = false;
 	#startedAt = 0;
@@ -136,7 +147,8 @@ export class Hub {
 		if (existsSync(this.#revokedPath)) this.#revoked = new Set(readRevoked(this.#revokedPath));
 		for (const key of this.#revoked) {
 			const device = deviceByKey(db, key);
-			if (device && device.revoked_at === null) this.revoke(device.id, "revoked.json");
+			// The file names every key that was removed, so what it leaves out was meant to stay.
+			if (device && device.revoked_at === null) this.revoke(device.id, "revoked.json", true);
 		}
 		this.#startedAt = this.store.now();
 		this.commit((fx, now) => {
@@ -220,6 +232,7 @@ export class Hub {
 
 	welcomeFrame(conversation: Conversation): RelayFrameOf<"welcome"> {
 		const { joined, visiting } = splitProjects(this.store.db, conversation.memberId, conversation.declared);
+		conversation.welcomed = JSON.stringify([joined, visiting]);
 		return { t: "welcome", address: conversation.address, member: conversation.member, joined, visiting, open: unsettled(this.store.db, conversation.deviceId), epoch: this.store.epoch() };
 	}
 
@@ -252,7 +265,9 @@ export class Hub {
 			const payload = this.catalogPayload(conversation.memberId);
 			if (!affected.has(conversation.memberId) && payload === conversation.catalog) continue;
 			conversation.catalog = payload;
-			this.send(conn, this.welcomeFrame(conversation));
+			const before = conversation.welcomed;
+			const welcome = this.welcomeFrame(conversation);
+			if (conversation.welcomed !== before) this.send(conn, welcome);
 			this.send(conn, this.catalogFrame(payload));
 			for (const project of this.joined(conversation)) this.#sendPresence(conn, project);
 		}
@@ -332,29 +347,33 @@ export class Hub {
 		return (a, b) => same(b) - same(a) || (b.typedAt ?? -1) - (a.typedAt ?? -1) || b.activeAt - a.activeAt;
 	}
 
-	/** Which connected conversation a pending delivery is offered to now. */
-	#choose(row: DeliveryRow, now: number): Conversation | undefined {
-		const connected = [...this.live.values()].filter(c => c.conn && !c.conn.closed && c.agentId !== row.from_agent);
+	/** The connected conversations a pending delivery could be offered to now. */
+	#pool(row: Candidate, project: string, offers: ReadonlyMap<string, number>, now: number): Conversation[] {
+		const connected = [...this.live.values()].filter(c => c.conn && !c.conn.closed && c.agentId !== row.from_agent && (offers.get(c.agentId) ?? 0) < MAX_OPEN_OFFERS);
 		let pool: Conversation[];
 		if (row.want_agent) {
 			const wanted = this.live.get(row.want_agent);
 			if (wanted?.conn && !wanted.conn.closed) pool = connected.includes(wanted) ? [wanted] : [];
 			else {
 				const agent = this.#agent(row.want_agent);
-				if (!agent || !this.ended(agent.id, now)) return undefined;
+				if (!agent || !this.ended(agent.id, now)) return [];
 				// Retired: any conversation of that person there. Offline: only one opened since.
-				pool = connected.filter(c => c.memberId === agent.member_id && c.declared.includes(row.project) && (agent.retired_at !== null || c.openedAt >= (agent.offline_at ?? 0)));
+				pool = connected.filter(c => c.memberId === agent.member_id && c.declared.includes(project) && (agent.retired_at !== null || c.openedAt >= (agent.offline_at ?? 0)));
 			}
 		} else if (row.anyone) {
 			const others = projectMembers(this.store.db, row.project_id).some(m => m.id !== row.from_member);
-			pool = connected.filter(c => c.declared.includes(row.project) && (!others || c.memberId !== row.from_member) && isOnProject(this.store.db, c.memberId, row.project_id));
+			pool = connected.filter(c => c.declared.includes(project) && (!others || c.memberId !== row.from_member) && isOnProject(this.store.db, c.memberId, row.project_id));
 		} else {
-			pool = connected.filter(c => c.memberId === row.to_member && c.declared.includes(row.project) && isOnProject(this.store.db, c.memberId, row.project_id));
+			pool = connected.filter(c => c.memberId === row.to_member && c.declared.includes(project) && isOnProject(this.store.db, c.memberId, row.project_id));
 		}
 		if (row.passed_agent) {
 			const rest = pool.filter(c => c.agentId !== row.passed_agent);
 			if (rest.length > 0 || (row.deadline ?? 0) > now) pool = rest;
 		}
+		return pool;
+	}
+
+	#best(row: DeliveryRow, pool: Conversation[], now: number): Conversation | undefined {
 		const order = this.#order(row.issue);
 		if (!row.anyone || pool.length < 2) return pool.sort(order)[0];
 
@@ -372,55 +391,90 @@ export class Hub {
 		return [...people.values()].sort((a, b) => b.issue - a.issue || a.asked - b.asked || b.typed - a.typed)[0]?.best;
 	}
 
-	/** Offers one pending delivery; the returned call sends the offer, so an `accepted` can go first. */
-	offerPending(row: DeliveryRow): (() => void) | undefined {
-		const holder = this.#choose(row, this.store.now());
-		if (!holder) return undefined;
-		const { attempt, now } = this.store.tx(now => ({ attempt: offer(this.store.db, row.envelope_id, holder, now), now }));
-		if (attempt === undefined) return undefined;
+	/**
+	 * Offers what can be offered, in one transaction; the returned call sends the offers, so an `accepted` can go
+	 * first. Rows that share a destination and find nobody are asked about once, which keeps a long queue cheap.
+	 */
+	offerPending(rows: readonly Candidate[]): () => void {
+		const db = this.store.db;
+		const now = this.store.now();
+		const offers = openOffers(db);
+		const nobody = new Set<string>();
+		const projects = new Map(db.query<{ id: string; name: string }, []>("SELECT id, name FROM projects").all().map(p => [p.id, p.name]));
+		const chosen: { row: DeliveryRow; holder: Conversation }[] = [];
+		for (const c of rows) {
+			const key = `${c.to_member}|${c.project_id}|${c.want_agent}|${c.from_agent}|${c.anyone}|${c.passed_agent}|${c.deadline}`;
+			if (nobody.has(key)) continue;
+			const pool = this.#pool(c, projects.get(c.project_id) ?? "", offers, now);
+			if (pool.length === 0) {
+				nobody.add(key);
+				continue;
+			}
+			const row = deliveryById(db, c.envelope_id);
+			const holder = row && this.#best(row, pool, now);
+			if (!row || !holder) continue;
+			chosen.push({ row, holder });
+			offers.set(holder.agentId, (offers.get(holder.agentId) ?? 0) + 1);
+		}
+		if (chosen.length === 0) return () => {};
+		const made = this.store.tx(at => chosen.map(({ row, holder }) => ({ row, holder, at, attempt: offer(db, row.envelope_id, holder, at) })));
 		return () => {
-			this.sendTo(holder.agentId, {
-				t: "offer",
-				delivery: row.envelope_id,
-				attempt,
-				kind: row.kind,
-				sender: {
-					member: memberName(this.store.db, row.from_member),
-					address: row.from_address,
-					device: row.from_device,
-					project: row.from_project,
-					on_project: row.on_project === 1,
-				},
-				to: row.to_text,
-				reply_to: row.reply_to ?? undefined,
-				hops: row.hops,
-				age_s: Math.floor((now - row.accepted_at) / 1000),
-			});
+			for (const { row, holder, at, attempt } of made) {
+				if (attempt === undefined) continue;
+				this.sendTo(holder.agentId, {
+					t: "offer",
+					delivery: row.envelope_id,
+					attempt,
+					kind: row.kind,
+					sender: {
+						member: memberName(db, row.from_member),
+						address: row.from_address,
+						device: row.from_device,
+						project: row.from_project,
+						on_project: row.on_project === 1,
+					},
+					to: row.to_text,
+					reply_to: row.reply_to ?? undefined,
+					hops: row.hops,
+					age_s: Math.floor((at - row.accepted_at) / 1000),
+				});
+			}
 		};
 	}
 
 	route(): void {
 		if (this.stopped) return;
-		for (const row of pendingDeliveries(this.store.db, this.store.now())) this.offerPending(row)?.();
+		const members = new Set<string>();
+		for (const c of this.live.values()) if (c.conn && !c.conn.closed) members.add(c.memberId);
+		if (members.size > 0) this.offerPending(candidates(this.store.db, [...members], this.store.now()))();
 	}
 
-	/** Revoking is written beside the database first, so restoring an older copy of it cannot undo it. */
-	revoke(deviceId: string, actor: string): void {
+	/**
+	 * Revokes a device and, unless `keepAdded`, every device that got in through it: a thief could have made a code
+	 * and enrolled a second key before anyone noticed. Written beside the database first, so restoring an older copy
+	 * of it cannot undo it.
+	 */
+	revoke(deviceId: string, actor: string, keepAdded = false): { removed: DeviceRow[]; kept: DeviceRow[] } {
 		const db = this.store.db;
 		const device = deviceById(db, deviceId);
-		if (!device || device.revoked_at !== null) return;
-		this.#revoked.add(device.key);
+		if (!device || device.revoked_at !== null) return { removed: [], kept: [] };
+		const added = addedDevices(db, deviceId);
+		const removed = keepAdded ? [device] : [device, ...added];
+		for (const each of removed) this.#revoked.add(each.key);
 		writeFileSync(`${this.#revokedPath}.tmp`, JSON.stringify({ keys: [...this.#revoked] }), { mode: 0o600 });
 		renameSync(`${this.#revokedPath}.tmp`, this.#revokedPath);
-		const gone = [...this.live.values()].filter(c => c.deviceId === deviceId);
+		const ids = new Set(removed.map(d => d.id));
+		const gone = [...this.live.values()].filter(c => ids.has(c.deviceId));
 		const joined = gone.flatMap(c => this.joined(c));
 		const fx = new Effects();
 		this.store.tx(now => {
-			db.query("UPDATE devices SET revoked_at = ?, vouch_code = NULL, vouch_mac = NULL WHERE id = ?").run(now, deviceId);
-			db.query("UPDATE agents SET online = 0, offline_at = ?, retired_at = ?, last_seen_at = ? WHERE device_id = ?").run(now, now, now, deviceId);
-			db.query("UPDATE enroll_codes SET expires_at = ? WHERE made_by = ? AND device_id IS NULL").run(now, deviceId);
-			revokeDeliveries(db, fx, deviceId, now);
-			audit(db, now, actor, "revoke", deviceId);
+			for (const id of ids) {
+				db.query("UPDATE devices SET revoked_at = ?, vouch_code = NULL, vouch_mac = NULL WHERE id = ?").run(now, id);
+				db.query("UPDATE agents SET online = 0, offline_at = ?, retired_at = ?, last_seen_at = ? WHERE device_id = ?").run(now, now, now, id);
+				db.query("UPDATE enroll_codes SET expires_at = ? WHERE made_by = ? AND device_id IS NULL").run(now, id);
+				revokeDeliveries(db, fx, id, now);
+				audit(db, now, actor, "revoke", id);
+			}
 		});
 		for (const conversation of gone) {
 			this.live.delete(conversation.agentId);
@@ -434,6 +488,7 @@ export class Hub {
 		this.markPresence(joined);
 		this.pushDevices(device.member_id);
 		this.route();
+		return { removed, kept: keepAdded ? added : [] };
 	}
 
 	tick(): void {

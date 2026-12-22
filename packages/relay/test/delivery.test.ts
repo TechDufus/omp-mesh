@@ -249,6 +249,34 @@ describe("an offer whose conversation goes away", () => {
 	});
 });
 
+test("status is answered after everything earlier frames caused", async () => {
+	const bob = await mesh.open(laptop);
+	const held = (await alice.say(toBob)).id;
+	await bob.ack(held, (await bob.next("offer")).attempt, "held");
+	bob.write({ t: "projects", names: [] });
+	const waiting = (await alice.say(toBob)).id;
+	await bob.sync();
+	bob.frames.length = 0;
+	bob.write({ t: "projects", names: ["web-app"] });
+	bob.write({ t: "take_held", max_bytes: 65536 });
+	bob.write({ t: "status", state: "busy" });
+	await bob.next("pong");
+	// Everything the three frames caused is here already, with nothing to wait for.
+	expect(bob.frames.filter(f => f.t === "welcome")).toHaveLength(1);
+	expect(bob.frames.filter(f => f.t === "offer").map(f => f.delivery)).toEqual([waiting]);
+	expect(bob.frames.filter(f => f.t === "grant").map(f => f.delivery)).toEqual([held]);
+});
+
+test("a welcome is pushed again only when it changed", async () => {
+	const bob = await mesh.open(laptop);
+	await bob.drain("welcome");
+	await mesh.admin({ cmd: "project-add", name: "docs", remotes: ["https://github.com/acme/docs"], hidden: false });
+	await mesh.admin({ cmd: "member-add", name: "bob", projects: ["web-app"] });
+	expect(await bob.drain("welcome")).toEqual([]);
+	await mesh.admin({ cmd: "member-remove", name: "bob", projects: ["api"] });
+	expect((await bob.drain("welcome")).map(w => w.visiting)).toEqual([["api"]]);
+});
+
 test("a prompt also collects mail that was never offered", async () => {
 	const sent = await alice.say(toBob);
 	const bob = await mesh.open(laptop, { projects: [] });

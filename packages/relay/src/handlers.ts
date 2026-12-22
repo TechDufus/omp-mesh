@@ -18,10 +18,14 @@ import {
 } from "@omp-mesh/protocol";
 import type { Conn, Conversation, Hub } from "./hub";
 import { issueText } from "./hub";
-import { ack, deliveryById, envelopeOf, type Holder, receiptOf, take, takeHeld, withdrawOffers } from "./store/deliveries";
+import { ack, deliveryById, envelopeOf, type Holder, openLoad, receiptOf, take, takeHeld, withdrawOffers } from "./store/deliveries";
 import { audit, createCode, deviceByKey, isOnProject, memberByName, projectByName, remotesOf, shareProject, splitProjects } from "./store/directory";
 
 const SENDS_PER_MINUTE = 120;
+const MEMBER_SENDS_PER_MINUTE = 300;
+/** What one member may have under way, over all conversations. */
+const MAX_OPEN_MESSAGES = 500;
+const MAX_OPEN_BYTES = 8 * 1024 * 1024;
 /**
  * A machine's clock may be this wrong before its messages are refused. A repeated message is caught by its id, which is
  * kept far longer, so this only bounds what a signature found later could be used for.
@@ -46,9 +50,13 @@ export function handle(hub: Hub, conn: Conn, conversation: Conversation, frame: 
 				const granted = take(db, fx, holder, frame, now);
 				return granted && { granted, now };
 			});
-			if (!row) return hub.send(conn, { t: "gone", delivery: frame.delivery });
-			const age_s = Math.floor((row.now - row.granted.accepted_at) / 1000);
-			return hub.send(conn, { t: "grant", delivery: frame.delivery, attempt: frame.attempt, envelope: envelopeOf(db, row.granted), age_s, may_run: frame.run });
+			if (!row) hub.send(conn, { t: "gone", delivery: frame.delivery });
+			else {
+				const age_s = Math.floor((row.now - row.granted.accepted_at) / 1000);
+				hub.send(conn, { t: "grant", delivery: frame.delivery, attempt: frame.attempt, envelope: envelopeOf(db, row.granted), age_s, may_run: frame.run });
+			}
+			// Room for the next offer.
+			return hub.route();
 		}
 		case "take_held": {
 			const declared = new Set(
@@ -68,7 +76,9 @@ export function handle(hub: Hub, conn: Conn, conversation: Conversation, frame: 
 			hub.commit((fx, now) => ack(db, fx, holder, frame, now));
 			return hub.route();
 		case "status":
-			return status(hub, conversation, frame);
+			status(hub, conversation, frame);
+			// Tells the plugin that everything its earlier frames caused has been sent.
+			return hub.send(conn, { t: "pong" });
 		case "projects":
 			return projects(hub, conn, conversation, frame.names);
 		case "invite":
@@ -92,8 +102,12 @@ function send(hub: Hub, conn: Conn, conversation: Conversation, envelope: SendEn
 	const fail = (code: ErrorCode) => hub.send(conn, { t: "error", id: envelope.id, code });
 
 	while (conversation.sends.length > 0 && conversation.sends[0] <= now - MINUTE) conversation.sends.shift();
-	if (conversation.sends.length >= SENDS_PER_MINUTE) return fail("rate_limited");
+	let member = hub.memberSends.get(conversation.memberId);
+	if (!member) hub.memberSends.set(conversation.memberId, (member = []));
+	while (member.length > 0 && member[0] <= now - MINUTE) member.shift();
+	if (conversation.sends.length >= SENDS_PER_MINUTE || member.length >= MEMBER_SENDS_PER_MINUTE) return fail("rate_limited");
 	conversation.sends.push(now);
+	member.push(now);
 	conversation.activeAt = now;
 
 	if (envelope.from !== conversation.address) return fail("forbidden");
@@ -109,9 +123,9 @@ function send(hub: Hub, conn: Conn, conversation: Conversation, envelope: SendEn
 	if ("error" in result) return fail(result.error);
 	if (!result.stored) return hub.send(conn, { t: "accepted", id: envelope.id, state: result.state });
 	const row = deliveryById(hub.store.db, envelope.id);
-	const offer = row && hub.offerPending(row);
-	hub.send(conn, { t: "accepted", id: envelope.id, state: offer ? "offered" : "pending" });
-	offer?.();
+	const offers = row && hub.offerPending([row]);
+	hub.send(conn, { t: "accepted", id: envelope.id, state: deliveryById(hub.store.db, envelope.id)?.state ?? "pending" });
+	offers?.();
 }
 
 interface Target {
@@ -189,6 +203,9 @@ function accept(hub: Hub, conversation: Conversation, envelope: SendEnvelope, no
 
 	const target = resolve(hub, conversation, envelope, now);
 	if (typeof target === "string") return { error: target };
+	const bytes = Buffer.byteLength(envelope.body);
+	const load = openLoad(db, conversation.memberId);
+	if (load.count >= MAX_OPEN_MESSAGES || load.bytes + bytes > MAX_OPEN_BYTES) return { error: "rate_limited" };
 	const fromProject = senderProject(hub, conversation, envelope.project);
 	const onProject = isOnProject(db, conversation.memberId, target.projectId);
 	const expires = now + MESSAGE_TTL_MS;
@@ -233,8 +250,11 @@ function accept(hub: Hub, conversation: Conversation, envelope: SendEnvelope, no
 		now,
 		expires,
 	);
-	db.query("INSERT INTO deliveries(envelope_id, to_member, anyone, project_id, want_agent, state, expires_at) VALUES(?, ?, ?, ?, ?, 'pending', ?)").run(
+	db.query("INSERT INTO deliveries(envelope_id, from_member, from_agent, bytes, to_member, anyone, project_id, want_agent, state, expires_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)").run(
 		envelope.id,
+		conversation.memberId,
+		conversation.agentId,
+		bytes,
 		target.toMember,
 		target.anyone ? 1 : 0,
 		target.projectId,

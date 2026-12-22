@@ -24,7 +24,7 @@ export type AdminCommand =
 	| { cmd: "member-add"; name: string; projects: string[] }
 	| { cmd: "member-remove"; name: string; projects: string[] }
 	| { cmd: "status" }
-	| { cmd: "revoke"; member: string; device: string }
+	| { cmd: "revoke"; member: string; device: string; keepAdded?: boolean }
 	| { cmd: "backup"; file: string };
 
 export interface RelayStatus {
@@ -98,7 +98,7 @@ export function parseAdminCommand(value: unknown): AdminCommand | undefined {
 			return { cmd };
 		case "revoke": {
 			const device = text("device");
-			return member === undefined || device === undefined ? undefined : { cmd, member, device };
+			return member === undefined || device === undefined ? undefined : { cmd, member, device, keepAdded: field("keepAdded") === true };
 		}
 		case "backup": {
 			const file = text("file");
@@ -206,8 +206,10 @@ function run(hub: Hub, command: AdminCommand, defaultUrl: string | undefined): A
 			if (!member) throw new Refused(`there is no member ${command.member}`);
 			const device = activeDevices(db, member.id).find(d => d.name === command.device);
 			if (!device) throw new Refused(`${command.member} has no active device ${command.device}; see status`);
-			hub.revoke(device.id, "cli");
-			return { ok: true, message: `revoked ${command.member}'s ${command.device}` };
+			const { removed, kept } = hub.revoke(device.id, "cli", command.keepAdded);
+			const lines = [`revoked ${command.member}'s ${removed.map(d => d.name).join(", ")}`];
+			if (kept.length > 0) lines.push(`kept, though added through ${command.device}: ${kept.map(d => d.name).join(", ")}`);
+			return { ok: true, message: lines.join("\n") };
 		}
 		case "backup":
 			hub.store.backup(command.file);
@@ -236,7 +238,7 @@ function removeMember(hub: Hub, name: string, names: string[]): AdminReply {
 		audit(db, now, "cli", "member_remove", name);
 	});
 	if (all) {
-		for (const device of activeDevices(db, member.id)) hub.revoke(device.id, "cli");
+		for (const device of activeDevices(db, member.id)) hub.revoke(device.id, "cli", true);
 		hub.store.tx(now => {
 			db.query("UPDATE members SET removed_at = ? WHERE id = ?").run(now, member.id);
 			db.query("UPDATE enroll_codes SET expires_at = ? WHERE member_id = ? AND device_id IS NULL").run(now, member.id);

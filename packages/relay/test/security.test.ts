@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { copyFileSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -303,6 +304,121 @@ describe("revocation", () => {
 		expect((await alice.next("receipt", r => r.id === taken.id && r.state === "unconfirmed")).reason).toBe("revoked");
 		await expect(mesh.open(stolen)).rejects.toThrow("closed");
 	});
+});
+
+describe("devices added through a revoked one", () => {
+	let first: Device;
+	let second: Device;
+	let third: Device;
+	let apart: Device;
+
+	async function addThrough(device: Device, name: string): Promise<Device> {
+		const peer = await mesh.open(device);
+		peer.write({ t: "invite" });
+		const code = await peer.next("code");
+		const key = generateKey();
+		const enrolled = await (await mesh.enroll(code, key, name)).next("enrolled");
+		await peer.close();
+		return { member: device.member, id: enrolled.device, name: enrolled.name, key };
+	}
+
+	beforeEach(async () => {
+		first = await mesh.device("bob");
+		second = await addThrough(first, "second");
+		third = await addThrough(second, "third");
+		apart = await mesh.device("bob", "apart");
+	});
+
+	test("go with it, at once and after a restart", async () => {
+		const online = [await mesh.open(second), await mesh.open(third)];
+		const reply = await mesh.admin({ cmd: "revoke", member: "bob", device: "laptop" });
+		expect(reply.message).toBe("revoked bob's laptop, second, third");
+		for (const peer of online) expect(await peer.closed).toBe(CLOSE.revoked);
+		await mesh.restart();
+		for (const device of [first, second, third]) await expect(mesh.open(device)).rejects.toThrow("closed");
+		await mesh.open(apart);
+		const { keys } = (await Bun.file(join(mesh.dir, "revoked.json")).json()) as { keys: string[] };
+		expect(keys.sort()).toEqual([first, second, third].map(d => d.key.publicKey).sort());
+	});
+
+	test("stay when asked to, and go later with what added them", async () => {
+		const reply = await mesh.admin({ cmd: "revoke", member: "bob", device: "second", keepAdded: true });
+		expect(reply.message).toBe("revoked bob's second\nkept, though added through second: third");
+		await mesh.restart();
+		await (await mesh.open(third)).close();
+		// The chain still leads from the first device to the third.
+		expect((await mesh.admin({ cmd: "revoke", member: "bob", device: "laptop" })).message).toBe("revoked bob's laptop, third");
+	});
+});
+
+describe("what one member may have under way", () => {
+	test("300 sends a minute over all conversations", async () => {
+		const device = await mesh.device("alice");
+		const peers = [await mesh.open(device), await mesh.open(device), await mesh.open(device)];
+		const nowhere = { to: "nobody@web-app", project: "web-app" };
+		for (const [index, count] of [120, 120, 60].entries()) {
+			for (let i = 0; i < count; i++) expect((await peers[index].say(nowhere)).error).toBe("not_found");
+		}
+		expect((await peers[2].say(nowhere)).error).toBe("rate_limited");
+		mesh.advance(MINUTE);
+		expect((await peers[2].say(nowhere)).error).toBe("not_found");
+	});
+
+	test("500 open messages or 8 MiB of bodies, offered a few at a time", async () => {
+		const alice = await mesh.open(await mesh.device("alice"));
+		const carol = await mesh.open(await mesh.device("carol"));
+		const toCarol = { to: "bob@api", project: "api" };
+		const big = "x".repeat(32 * 1024);
+		for (let i = 0; i < 256; i++) {
+			if (i % 100 === 99) mesh.advance(MINUTE);
+			expect((await carol.say({ ...toCarol, body: big })).error).toBeUndefined();
+		}
+		expect((await carol.say({ ...toCarol, body: "x" })).error).toBe("rate_limited");
+
+		for (let i = 0; i < 500; i++) {
+			if (i % 100 === 0) mesh.advance(MINUTE);
+			expect((await alice.say(toBob)).error).toBeUndefined();
+		}
+		expect((await alice.say(toBob)).error).toBe("rate_limited");
+
+		const bob = await mesh.open(await mesh.device("bob"), { projects: ["web-app"] });
+		const offers = await bob.drain("offer");
+		expect(offers).toHaveLength(32);
+		bob.write({ t: "take", delivery: offers[0].delivery, attempt: offers[0].attempt, run: false });
+		expect(await bob.drain("offer")).toHaveLength(1);
+	}, 30_000);
+
+	test("a queue of 5000 that nobody can take costs a tick little", async () => {
+		const alice = await mesh.open(await mesh.device("alice"));
+		const bob = await mesh.open(await mesh.device("bob"), { projects: ["api"] });
+		const { id } = await alice.say({ ...toBob, body: "x".repeat(32 * 1024) });
+		// Copies of one real row, as many senders would have left them; Bob is connected, but not on that project here.
+		const db = new Database(join(mesh.dir, "relay.db"));
+		const columns = (table: string, key: string) =>
+			db
+				.query<{ name: string }, []>(`SELECT name FROM pragma_table_info('${table}')`)
+				.all()
+				.map(c => c.name)
+				.filter(name => name !== key);
+		for (const [table, key] of [["envelopes", "id"], ["deliveries", "envelope_id"]] as const) {
+			const rest = columns(table, key).join(", ");
+			db.query(
+				`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i + 1 FROM n WHERE i < 4999)
+				 INSERT INTO ${table}(${key}, ${rest}) SELECT 'copy-' || n.i, ${rest} FROM ${table}, n WHERE ${key} = ?`,
+			).run(id);
+		}
+		db.close();
+		mesh.relay.tick();
+		const times = Array.from({ length: 9 }, () => {
+			const started = performance.now();
+			mesh.relay.tick();
+			return performance.now() - started;
+		}).sort((a, b) => a - b);
+		// The median, with room for a loaded machine: loading the bodies alone would take far longer.
+		expect(times[4]).toBeLessThan(60);
+		expect(await bob.drain("offer")).toEqual([]);
+		process.stdout.write(`tick with 5000 pending: ${times[4].toFixed(1)} ms\n`);
+	}, 30_000);
 });
 
 describe("restarts", () => {

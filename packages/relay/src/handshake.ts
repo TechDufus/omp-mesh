@@ -98,7 +98,7 @@ function enroll(hub: Hub, limiter: SourceLimiter, conn: Conn, frame: ClientFrame
 		if (deviceByKey(db, frame.key)) return refuse(hub, conn, "id_conflict", CLOSE.unauthorized);
 		if (activeDevices(db, code.member_id).length >= MAX_DEVICES_PER_MEMBER) return refuse(hub, conn, "forbidden", CLOSE.unauthorized);
 		device = hub.store.tx(at => {
-			const created = createDevice(db, code.member_id, frame.name, frame.key, at);
+			const created = createDevice(db, code.member_id, frame.name, frame.key, code.made_by, at);
 			if (frame.vouch) db.query("UPDATE devices SET vouch_code = ?, vouch_mac = ? WHERE id = ?").run(code.id, frame.vouch, created.id);
 			db.query("UPDATE enroll_codes SET device_id = ? WHERE id = ?").run(created.id, code.id);
 			audit(db, at, created.id, "enroll", code.id);
@@ -182,6 +182,7 @@ function hello(hub: Hub, conn: Conn, frame: ClientFrameOf<"hello">): void {
 		conn,
 		lostAt: 0,
 		catalog: hub.catalogPayload(device.member_id),
+		welcomed: "",
 	};
 	const before = previous ? hub.joined(previous) : [];
 	hub.live.set(agent.id, conversation);
@@ -199,7 +200,7 @@ function hello(hub: Hub, conn: Conn, frame: ClientFrameOf<"hello">): void {
 	hub.send(conn, hub.devicesFrame(device.member_id));
 	hub.send(conn, hub.catalogFrame(conversation.catalog));
 	hub.sendPresenceTo(conversation);
-	for (const row of openSends(db, agent.id)) hub.send(conn, receiptOf(row));
+	for (const row of openSends(db, device.member_id, agent.id)) hub.send(conn, receiptOf(row));
 	hub.markPresence([...before, ...hub.joined(conversation)]);
 	hub.route();
 }
