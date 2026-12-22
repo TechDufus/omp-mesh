@@ -7,11 +7,14 @@ dropped, and omp's `IrcBus` is out of reach.
 
 ```sh
 bun install && bun run probe        # about 9 minutes; OMP_BIN=/path/to/omp overrides the installed binary
-bun run probe:phase1                # items 9 to 17 only, about 4 minutes
+bun run probe:phase1                # items 9 to 25 only, about 5 minutes; --only=lifecycle runs one group
+OMP_BIN=… OMP_EXPECT=19.8.10 bun run probe --target=binary     # another omp version
 ```
 
+The suite also passes on the 19.8.10 binary (53 PASS, 0 FAIL).
+
 Every probe runs twice: on the installed compiled binary and on `@oh-my-pi/pi-coding-agent@19.8.9` from npm. Both gave the same
-results (37 PASS, 0 FAIL each) except the `irc/bus` import (below). The output quotes what the model received.
+results (53 PASS, 0 FAIL each) except the `irc/bus` import (below). The output quotes what the model received.
 
 ## How it is built and isolated
 
@@ -100,7 +103,7 @@ So no `attachReceiver`, no bus receipts and no bus waiters for inbound. `registr
 A plugin must therefore mint ids itself: no `/`, not all digits, never `all`, `peers`, `parent` or `Main`, unique ignoring case.
 `user@handle` and `name@_thread` forms work.
 
-## Before phase 1 (items 9 to 17)
+## Before phase 1 (items 9 to 25)
 
 `phase1.ts`, with a `tool_call` and a `tool_result` handler in the extension.
 
@@ -121,6 +124,14 @@ A plugin must therefore mint ids itself: no `/`, not all digits, never `all`, `p
 | 15 | mnemopi memory, same folder name in two projects | OBSERVED | `per-project`: separate. `global`: the other project's memory is found |
 | 17 | two omp profiles, daemon directory shared (omp's default) | PASS / OBSERVED | `session://<id>` and `global` memory do not cross; a local message by pid still **does** |
 | 17b | two profiles, a daemon directory each | PASS | nothing crosses: not listed, and a write by pid does not arrive |
+| 18 | the extension bundled to one file with `@oh-my-pi/*` external | PASS | loads in the compiled omp and shares its registry |
+| 19 | a message kept back, then handed over with the person's next prompt | PASS | no run starts before the prompt, one after it, recorded once. On the `input` event the model reads it in the first request; on `agent_start` or `turn_start` only in the second |
+| 20 | a message accepted while a tool runs | PASS | **not** recorded in the session at once, only by the time the run ends |
+| 21 | what a child of a conversation knows of it | PASS | fork: record and parent. Branch from before the record, `/new` with a parent: parent only. Handoff, resume: same session, record kept. Plain `/new`: neither |
+| 22 | omp's URL router and secret detector imported by a plugin | PASS | served by the compiled omp: the router knows `pr://`, the detector finds a sample token |
+| 23 | replacing omp's "Delivered" with "Stored for …" in a `tool_result` hook | PASS / OBSERVED | works for `write`. `eval` and shell writes keep omp's wording |
+| 24 | `wait` for a peer registered as waiting on `@user` | PASS | returns at once: "is waiting on the user … its reply, if it comes, arrives as a message" |
+| 25 | a message that opens a new conversation | PASS | in the session file as soon as omp lists it, and after `ensureOnDisk()` |
 | 16 | interactive interface, parked stand-in | PASS | status text shows; Hub lists it. Enter shows `Agent alice@atlas is homed on another thread and can only be viewed from the main…` in the Hub, omp keeps running and answers |
 
 Read in source, not run:

@@ -108,7 +108,7 @@ export function startFakeProvider() {
 			const step = side || stall ? undefined : scriptedStep(messages);
 			const delta = step
 				? { role: "assistant", tool_calls: [{ index: 0, id: `call_${++calls}`, type: "function", function: { name: step[0], arguments: JSON.stringify(step[1]) } }] }
-				: { role: "assistant", content: side ? "SIDE-ANSWER" : "ACK" };
+				: { role: "assistant", content: side ? "SIDE-ANSWER" : newest.includes("\n## Goal") ? "## Goal\nCarry on.\n" : "ACK" };
 			const chunk = (choice: object, extra: object = {}) =>
 				`data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", model: "fake-model", choices: [{ index: 0, finish_reason: null, ...choice }], ...extra })}\n\n`;
 			const end =

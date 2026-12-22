@@ -658,10 +658,14 @@ const targets: [string, string[]][] = [];
 if (installed) targets.push(["binary", [installed]]);
 if (existsSync(npmCli)) targets.push(["npm", [process.execPath, npmCli]]);
 
+const onlyTarget = process.argv.find(arg => arg.startsWith("--target="))?.slice("--target=".length);
 for (const [target, command] of targets) {
+	if (onlyTarget && onlyTarget !== target) continue;
 	const version = Bun.spawnSync([...command, "--version"], { env: { PATH: path, HOME: "/nonexistent" } }).stdout.toString().trim();
-	if (version !== `omp/${VERSION}`) {
-		record(target, "version", "FAIL", `expected omp/${VERSION}, got "${version}"`);
+	// Checking a newer binary is a deliberate act: name it.
+	const expected = target === "binary" ? (process.env.OMP_EXPECT ?? VERSION) : VERSION;
+	if (version !== `omp/${expected}`) {
+		record(target, "version", "FAIL", `expected omp/${expected}, got "${version}"`);
 		continue;
 	}
 	await suite(target, command, path);

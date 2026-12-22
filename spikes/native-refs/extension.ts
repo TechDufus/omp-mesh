@@ -86,11 +86,13 @@ interface Body extends PeerSpec {
 	maxTokens?: number;
 	/** Leave the session's tool catalog on a side turn (omit `tools: false`). */
 	toolCatalog?: boolean;
+	deliverAt: string;
 	rules: GateRule[];
 }
 
 /** The part of the handler context the side-turn probe keeps: captured at `session_start`, used from the socket handler. */
 interface SideContext {
+	sessionManager: { ensureOnDisk?(): Promise<void>; getEntries(): { type: string; customType?: string; data?: unknown; details?: { id?: string } }[]; getHeader(): { parentSession?: string } | null };
 	hasUI: boolean;
 	agent?: { kind: string; id: string };
 	ui: { setStatus(key: string, text: string): void; confirm(title: string, message: string): Promise<boolean> };
@@ -98,6 +100,9 @@ interface SideContext {
 }
 
 let context: SideContext | undefined;
+
+/** Messages that wait for the person's next prompt, and the event of that prompt's run that hands them over. */
+const waiting: { event: string; msg: IrcMessage }[] = [];
 
 interface ToolEvent {
 	toolName: string;
@@ -133,6 +138,7 @@ function withRemotePeers(event: ToolEvent) {
 interface ProbeApi {
 	on(event: "tool_call" | "tool_result", handler: (event: ToolEvent, ctx: SideContext) => unknown): void;
 	on(event: string, handler: (event: { reason?: string }, ctx: SideContext) => void): void;
+	appendEntry(customType: string, data: unknown): void;
 	sendMessage(
 		message: { customType: string; content: string; display: boolean },
 		options: { triggerTurn: boolean; deliverAs?: "nextTurn" },
@@ -196,6 +202,51 @@ const ops: Record<string, (body: Body, pi: ProbeApi) => unknown> = {
 			return { error: String(error) };
 		}
 	},
+	/** Holds a message for the next run instead of delivering it; `deliverAt` names the event that hands it over. */
+	hold({ from, body, deliverAt }) {
+		const msg: IrcMessage = { id: crypto.randomUUID(), from, to: MAIN_AGENT_ID, body, ts: Date.now() };
+		waiting.push({ event: deliverAt, msg });
+		return { id: msg.id };
+	},
+	append({ body }, pi) {
+		pi.appendEntry("omp-mesh", { hold: body });
+		return { ok: true };
+	},
+	/** Marks a peer as waiting for a person, in omp's own terms. */
+	await_user: ({ id }) => {
+		AgentRegistry.global().awaits.hold(id, ["@user"], { interruptible: false });
+		return { ok: true };
+	},
+	async persist() {
+		await context?.sessionManager.ensureOnDisk?.();
+		return { ok: context?.sessionManager.ensureOnDisk !== undefined };
+	},
+	/** Whether this host serves omp's URL router and secret detector to a plugin, and whether they work there. */
+	async imports() {
+		const out: Record<string, string> = {};
+		// Imported here because the loading itself is under test: a static import would fail the whole extension.
+		try {
+			const { InternalUrlRouter } = await import("@oh-my-pi/pi-coding-agent/internal-urls/router");
+			out.router = InternalUrlRouter.instance().canHandle("pr://acme/api/3") ? "knows pr://" : "loaded, but pr:// is unknown";
+		} catch (error) {
+			out.router = String(error);
+		}
+		try {
+			const { detectPastedSecrets } = await import("@oh-my-pi/pi-coding-agent/secrets/detect");
+			// Assembled here so that no token-shaped text is in the repository.
+			const sample = ["ghp", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"].join("_");
+			out.secrets = `finds ${detectPastedSecrets(`token ${sample}`).length} in a sample, ${detectPastedSecrets("plain words").length} in plain text`;
+		} catch (error) {
+			out.secrets = String(error);
+		}
+		return out;
+	},
+	/** What the plugin can learn of this conversation's past, and which peer messages omp has recorded. */
+	past: () => ({
+		marks: context?.sessionManager.getEntries().filter(e => e.type === "custom" && e.customType === "omp-mesh").length,
+		parent: context?.sessionManager.getHeader()?.parentSession !== undefined,
+		recorded: context?.sessionManager.getEntries().flatMap(e => (e.customType === "irc:incoming" && e.details?.id ? [e.details.id] : [])),
+	}),
 	/** Inbound as an extension's own custom message, never asking for a turn. */
 	notify({ body, deliverAs }, pi) {
 		pi.sendMessage({ customType: "mesh:incoming", content: body, display: true }, { triggerTurn: false, deliverAs });
@@ -255,6 +306,23 @@ export default function probeExtension(pi: ProbeApi) {
 			return { block: true, reason: "GATE blocked" };
 		});
 		pi.on("tool_result", withRemotePeers);
+		// What the model reads after a stored send; omp itself can only say "Delivered" or "Failed".
+		pi.on("tool_result", event =>
+			event.toolName === "write" && event.content.some(part => part.text?.includes("Delivered to later@web-app"))
+				? { content: [{ type: "text", text: "Stored for later, who is offline. Do not resend." }] }
+				: undefined,
+		);
+		for (const name of ["input", "agent_start", "turn_start"]) {
+			pi.on(name, async (_event, ctx) => {
+				if (ctx.agent?.kind !== "main") return;
+				const main = AgentRegistry.global().get(MAIN_AGENT_ID)?.session;
+				for (let at = waiting.length - 1; at >= 0; at--) {
+					if (waiting[at].event !== name) continue;
+					const [{ msg }] = waiting.splice(at, 1);
+					log("handed", { name, reason: await main?.deliverIrcMessage(msg) });
+				}
+			});
+		}
 	}
 	for (const name of ["session_start", "session_before_switch", "session_switch", "session_shutdown"]) {
 		pi.on(name, (event, ctx) => {

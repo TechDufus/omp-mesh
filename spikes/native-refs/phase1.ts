@@ -267,6 +267,122 @@ async function profiles(h: Host) {
 	}
 }
 
+interface Past {
+	marks: number;
+	parent: boolean;
+	recorded: string[];
+}
+
+/** A message that waits for the person, what children of a conversation inherit, and the plugin as one bundled file. */
+async function lifecycle(h: Host) {
+	await isolated(async root => {
+		const bundle = join(root, "plugin.js");
+		const built = Bun.spawnSync([process.execPath, "build", h.extension, "--target=bun", "--external", "@oh-my-pi/*", "--outfile", bundle], { stderr: "pipe" });
+		if (built.exitCode !== 0) throw new Error(`bundle: ${built.stderr}`);
+		const omp = await start({ ...h, extension: bundle }, root, "a");
+		try {
+			await omp.ctl("register", { id: PEER, status: "parked", waitMembers: true });
+			await omp.tool("write", { path: `agent://${PEER}`, content: "from a bundle" });
+			const arrived = (await omp.delivered(PEER)).length;
+			h.record(h.target, "18 plugin bundled to one file", arrived === 1 ? "PASS" : "FAIL", `loads and shares omp's registry: ${arrived} message at the stand-in`);
+
+			for (const deliverAt of ["input", "agent_start", "turn_start"]) {
+				const mark = `WAITED-${deliverAt}`;
+				const idleFrom = omp.frames.length;
+				const { id } = await omp.ctl<{ id: string }>("hold", { from: PEER, body: mark, deliverAt });
+				await Bun.sleep(1500);
+				const quiet = !omp.frames.slice(idleFrom).some(f => f.type === "agent_start");
+				const from = omp.requests.length;
+				const frame = omp.frames.length;
+				await omp.turn([], "the person's next prompt\n").done();
+				await Bun.sleep(2000);
+				const runs = omp.frames.slice(frame).filter(f => f.type === "agent_start").length;
+				const at = omp.requests.slice(from).findIndex(r => JSON.stringify(r.messages).includes(mark));
+				const recorded = (await omp.ctl<Past>("past")).recorded.filter(entry => entry === id).length;
+				h.record(
+					h.target,
+					`19 waiting message handed over at ${deliverAt}`,
+					quiet && at >= 0 && runs === 1 && recorded === 1 ? "PASS" : "OBSERVED",
+					`no run before the prompt: ${quiet}; runs after it: ${runs}; read in model request ${at + 1} of ${omp.requests.length - from}; recorded in the session ${recorded}x`,
+				);
+			}
+
+			// Accepted while a tool runs: when does omp record it?
+			const busy = omp.turn([["bash", { command: "sleep 2" }]]);
+			await busy.started("bash");
+			await omp.ctl("inbound", { from: PEER, body: "BUSY-RECORD" });
+			const before = (await omp.ctl<Past>("past")).recorded.length;
+			await busy.done(15_000);
+			const after = (await omp.ctl<Past>("past")).recorded.length;
+			h.record(h.target, "20 message accepted in a busy session", after > before || before === 4 ? "PASS" : "FAIL", `recorded at once: ${before === 4}; once the run ended: ${after === 4}`);
+
+			const imports = await omp.ctl<{ router: string; secrets: string }>("imports");
+			h.record(h.target, "22 omp's URL router in a plugin", imports.router === "knows pr://" ? "PASS" : "OBSERVED", oneLine(imports.router));
+			h.record(h.target, "22b omp's secret detector in a plugin", imports.secrets === "finds 1 in a sample, 0 in plain text" ? "PASS" : "OBSERVED", oneLine(imports.secrets));
+
+			await omp.ctl("register", { id: "later@web-app", status: "parked", waitMembers: true });
+			for (const [label, tool, args] of [
+				["write", "write", { path: "agent://later@web-app", content: "x" }],
+				["eval write()", "eval", { language: "py", code: 'print(tool and write("agent://later@web-app", "x"))' }],
+				["shell redirect", "bash", { command: "echo x > agent://later@web-app" }],
+			] as const) {
+				const out = await omp.tool(tool, args);
+				h.record(h.target, `23 "stored" wording by ${label}`, label === "write" ? (out.text.startsWith("Stored for later") && !out.isError ? "PASS" : "FAIL") : "OBSERVED", `${out.isError ? "error: " : ""}${oneLine(out.text)}`);
+			}
+
+			// Busy as far as omp knows, but waiting for a person: `wait` should not sit there.
+			await omp.ctl("register", { id: "away@web-app", status: "parked", waitMembers: true, streaming: true });
+			await omp.ctl("await_user", { id: "away@web-app" });
+			// Probe 20 left a background job, whose end would satisfy the `wait` under test.
+			await Bun.sleep(2500);
+			await omp.tool("wait", {});
+			const asked = omp.turn([["write", { path: "agent://away@web-app", content: "question" }], ["wait", {}]]);
+			const began = Date.now();
+			const stuck = await asked.done(8000).then(() => false, async () => (await omp.rpc("abort"), true));
+			h.record(h.target, "24 wait for a peer who waits for a person", !stuck && asked.outcomes()[1]?.text.includes("away@web-app") ? "PASS" : "FAIL", `${stuck ? "blocks" : `returns after ${((Date.now() - began) / 1000).toFixed(1)} s`}: ${oneLine(asked.outcomes()[1]?.text)}`);
+
+			// A message that opens a new conversation, before the model has said anything.
+			await omp.rpc("new_session");
+			const file = String((await omp.rpc("get_state")).sessionFile);
+			await omp.ctl("inbound", { from: PEER, body: "DISK-MARK STALL:3000" });
+			await until("message recorded", async () => ((await omp.ctl<Past>("past")).recorded.length > 0 ? true : undefined), 5000);
+			const onDisk = async () => existsSync(file) && (await readFile(file, "utf8")).includes("DISK-MARK");
+			const early = await onDisk();
+			await omp.ctl("persist");
+			const forced = await onDisk();
+			await until("run over", async () => ((await omp.rpc("get_state")).isStreaming ? undefined : true));
+			h.record(h.target, "25 recorded message on disk", forced ? "PASS" : "FAIL", `when omp lists it: ${early}; after ensureOnDisk: ${forced}`);
+
+			// omp hands off only a conversation worth summarising.
+			for (let n = 0; n < 4; n++) await omp.turn([], `${"background reading ".repeat(3000)}\n`).done();
+			await omp.ctl("append", { body: "held" });
+			const first = String((await omp.rpc("get_state")).sessionFile);
+			const user = ((await omp.rpc("get_branch_messages")).messages as { entryId: string }[]).at(-1)!.entryId;
+			const children: [string, () => Promise<unknown>][] = [
+				["fork", () => omp.rpc("fork")],
+				["branch", () => omp.rpc("branch", { entryId: user })],
+				["handoff", () => omp.rpc("handoff")],
+				["linked /new", () => omp.rpc("new_session", { parentSession: first })],
+				["/new", () => omp.rpc("new_session")],
+				["resume", async () => {}],
+			];
+			for (const [label, make] of children) {
+				await omp.rpc("switch_session", { sessionPath: first });
+				const before = String((await omp.rpc("get_state")).sessionId);
+				await make();
+				const past = await omp.ctl<Past>("past");
+				const same = String((await omp.rpc("get_state")).sessionId) === before;
+				// Either the record came along or the parent it can be looked up by did.
+				const known = past.marks > 0 || past.parent;
+				const ok = label === "/new" ? !known && !same : known;
+				h.record(h.target, `21 ${label} of a held conversation`, ok ? "PASS" : "FAIL", `${same ? "same" : "new"} session id; hold record ${past.marks > 0 ? "present" : "absent"}; parent ${past.parent ? "named" : "not named"}`);
+			}
+		} finally {
+			await omp.close();
+		}
+	});
+}
+
 /** One project retains, a second one with the same folder name recalls. */
 async function memory(h: Host) {
 	for (const scoping of ["per-project", "global"]) {
@@ -396,6 +512,7 @@ export async function phase1(h: Host) {
 		["crossings", () => isolated(root => crossings(h, root))],
 		["memory", () => memory(h)],
 		["profiles", () => profiles(h)],
+		["lifecycle", () => lifecycle(h)],
 		["interface", () => tui(h)],
 	];
 	const only = process.argv.find(arg => arg.startsWith("--only="))?.slice("--only=".length);
