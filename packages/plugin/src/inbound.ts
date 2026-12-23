@@ -507,6 +507,7 @@ export class Inbound {
 	 */
 	async prompted(): Promise<void> {
 		const idle = this.#host.idle();
+		await this.settle();
 		let bytes = 0;
 		for (const { envelope, answer } of this.#due()) {
 			const size = Buffer.byteLength(envelope.body) + Buffer.byteLength(answer ?? "");
@@ -536,14 +537,19 @@ export class Inbound {
 		this.#pong = undefined;
 	}
 
-	/** Compares what omp accepted with what it kept: only the latter was read for certain. */
+	/**
+	 * Compares what omp accepted with what it kept: only the latter was read for certain. One that was taken for lost and
+	 * showed up after all no longer waits.
+	 */
 	async settle(): Promise<void> {
-		if (this.#handed.size === 0) return;
+		if (this.#handed.size + this.#kept.size + this.#waiting.size === 0) return;
 		const recorded = this.#host.recorded();
-		const seen = [...this.#handed.values()].filter(({ envelope }) => recorded.has(envelope.id));
+		const seen = [...this.#handed.values(), ...this.#due()].filter(({ envelope }) => recorded.has(envelope.id));
 		if (seen.length > 0) await this.#host.persist();
 		for (const { envelope, attempt } of seen) {
 			this.#handed.delete(envelope.id);
+			this.#kept.delete(envelope.id);
+			this.#waiting.delete(envelope.id);
 			this.#journal.set(envelope.id, this.#entry(attempt, true, "recorded"));
 			this.#ack(envelope.id, attempt, "recorded");
 		}

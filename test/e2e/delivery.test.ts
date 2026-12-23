@@ -63,6 +63,19 @@ describe("delivery", () => {
 		expect(peerMessages(laptop, "staging port changed")).toBe(1);
 	}, 60_000);
 
+	test("an answer that comes while a slow hook holds up the end of a run enters once", async () => {
+		// omp takes the answer from its queue, waits for the hook, and records the answer when the run goes on.
+		const hook = join(world.root, "stop-hook.js");
+		await Bun.write(hook, `export default pi => pi.on("session_stop", () => Bun.sleep(8000).then(() => undefined));\n`);
+		const { laptop, desk } = await pair(world, "goes-on", { args: ["-e", hook] });
+		const from = laptop.requests.length;
+		await laptop.turn([["write", { path: `agent://${desk}`, content: "SIDEQ HOOK-MARK" }]]).started("write");
+		await until("the answer", () => (heard(laptop, from).includes("SIDE-ANSWER") ? true : undefined));
+		await until("the end of the run", async () => ((await laptop.rpc("get_state")).isStreaming ? undefined : true), 40_000);
+		await laptop.turn([], "and now?\n").done(40_000);
+		expect(peerMessages(laptop, "SIDE-ANSWER")).toBe(1);
+	}, 120_000);
+
 	test("a message to a busy agent joins its run at the next step, and makes nobody approve what it does then", async () => {
 		const { desktop, laptop, lap } = await pair(world, "busy");
 		const turn = laptop.turn([
