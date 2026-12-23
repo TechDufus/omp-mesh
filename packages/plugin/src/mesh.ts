@@ -1,5 +1,5 @@
 /** The mesh side of the conversation omp shows right now: which relay it has, who it can reach, and what it sends. */
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import type { IrcMessage } from "@oh-my-pi/pi-coding-agent/irc/irc-types";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
 import { detectPastedSecrets } from "@oh-my-pi/pi-coding-agent/secrets/detect";
@@ -11,6 +11,7 @@ import {
 	fitsFrame,
 	isBranch,
 	isUuid,
+	type Issue,
 	MAX_BODY_BYTES,
 	type MeshDevice,
 	newSecret,
@@ -36,7 +37,7 @@ import { Meter, SIDE_PURPOSE, type Target } from "./meter";
 import { BATCH_MS, Courier, numbersLine, numbersNotice, today } from "./numbers";
 import { isTeammate, mainSession, StandIns } from "./peers";
 import { PublicRepos } from "./public";
-import { type Checkout, checkoutOf } from "./repos";
+import { type Checkout, checkoutOf, expandHome } from "./repos";
 import { type HoldReason, type SessionRecord, Sessions } from "./sessions";
 import {
 	automaticBody,
@@ -113,6 +114,9 @@ export class Mesh {
 	#sessionId = "";
 	#record: SessionRecord = { relay: null };
 	#checkout: Checkout | undefined;
+	/** Where the agent last changed a file, and the last checkout of this conversation's projects that it did so in. */
+	#edited: string | undefined;
+	#work: Checkout | undefined;
 	#store: RelayStore | undefined;
 	#link: Link | undefined;
 	#inbound: Inbound | undefined;
@@ -340,6 +344,8 @@ export class Mesh {
 		this.#projects = [];
 		this.#address = undefined;
 		this.#checkout = undefined;
+		this.#edited = undefined;
+		this.#work = undefined;
 		this.#link = undefined;
 		this.#inbound = undefined;
 		this.#store = undefined;
@@ -712,15 +718,46 @@ export class Mesh {
 		this.#later(this.#look());
 	}
 
+	/** The agent is about to change these files: the checkout they are in is the one it works in. */
+	worksOn(files: readonly string[], cwd: string): void {
+		const file = files.findLast(one => !/^\s*[a-z][a-z0-9+.-]*:\/\//i.test(one));
+		if (file === undefined || !this.#store) return;
+		const dir = dirname(resolve(cwd, expandHome(file)));
+		if (dir === this.#edited) return;
+		this.#edited = dir;
+		this.#later(this.#look());
+	}
+
+	/** Whether a checkout belongs to this conversation's projects: nothing in it is from anywhere the folder omp is open in is not. */
+	#serves({ unclear, repos }: Checkout): boolean {
+		const listed = this.#store?.scope().repos ?? {};
+		const ours = (repo: string) => Object.hasOwn(listed, repo) && listed[repo].some(project => this.#projects.includes(project));
+		return !unclear && repos.some(ours) && repos.every(repo => ours(repo) || this.#checkout?.repos.includes(repo));
+	}
+
+	/**
+	 * The issue of another checkout the agent works in. Its branch stays here: free text comes only from the folder that
+	 * was connected.
+	 */
+	#issueElsewhere(): Issue | undefined {
+		const work = this.#work;
+		if (!work?.branch || work.root === this.#checkout?.root || this.#record.held) return undefined;
+		const repo = work.repos.find(one => Object.hasOwn(this.#store?.scope().repos ?? {}, one));
+		return repo === undefined ? undefined : issueOf(work.branch, repo);
+	}
+
 	/** The folder can change without an event, and the branch always does. */
 	async #look(): Promise<void> {
 		const turn = this.#turn;
 		const cwd = this.#ctx?.sessionManager.getCwd();
 		if (!cwd || !this.#store) return;
-		const checkout = await checkoutOf(cwd);
+		const last = this.#work?.root;
+		const [checkout, edited, again] = await Promise.all([cwd, this.#edited, last].map(async one => (one === undefined ? undefined : checkoutOf(one))));
 		if (turn !== this.#turn) return;
 		this.#checkout = checkout;
 		this.#syncProjects();
+		// A note elsewhere, or a change in some other repository, does not end the work in the checkout before it.
+		this.#work = [edited, again?.root === last ? again : undefined].find(one => one !== undefined && this.#serves(one));
 		this.#publishStatus();
 	}
 
@@ -742,7 +779,9 @@ export class Mesh {
 		const repo = this.#checkout?.repos.find(one => Object.hasOwn(this.#store?.scope().repos ?? {}, one));
 		// A branch is free text an agent can choose, so a held conversation publishes none.
 		const shown = branch && repo && !this.#record.held && isBranch(branch);
-		this.#link?.send({ t: "status", state, typed_ago_s, ...(this.#record.held ? { private: true } : {}), ...(shown ? { branch, issue: issueOf(branch, repo) } : {}) });
+		const elsewhere = this.#issueElsewhere();
+		const work = elsewhere ? { issue: elsewhere } : shown ? { branch, issue: issueOf(branch, repo) } : {};
+		this.#link?.send({ t: "status", state, typed_ago_s, ...(this.#record.held ? { private: true } : {}), ...work });
 	}
 
 	roster(): Roster | undefined {
