@@ -99,6 +99,10 @@ describe("messages", () => {
 		await write(desktop, lap, "JUST-NEWS the login bug is fixed");
 		await until("it is held", async () => ((await relay.admin("status")).includes(`→ ${lap}  held`) ? true : undefined));
 		expect(JSON.stringify(await laptop.rpc("get_messages"))).not.toContain("the login bug is fixed");
+		// The person sees that something waits, and its text only once it enters.
+		const asks = (method: string) => JSON.stringify(laptop.frames.filter(frame => frame.type === "extension_ui_request" && frame.method === method));
+		await until("the line above the composer", () => (asks("setWidget").includes("wait for your next prompt") ? true : undefined));
+		expect(asks("notify")).not.toContain("the login bug is fixed");
 		const told = desktop.requests.length;
 		await desktop.turn([], "anything back?\n").done();
 		expect(heard(desktop, told)).toContain(`Your message to ${lap} waits until alice types there`);
@@ -344,8 +348,9 @@ export default pi => pi.registerCommand("first-main", { handler: async (_args, c
 		expect(await connected(laptop)).toBe(lap);
 		// Nobody has typed in this process: the relay chooses the conversation by when its person typed before.
 		await until("the time its person typed", async () => {
-			const agents = JSON.parse((await desktop.tool("read", { path: "agent://peers?json" })).text).flatMap((peer: { agents?: object[] }) => peer.agents ?? []);
-			return agents.some((one: { address: string; typed_ago_s?: number }) => one.address === lap && one.typed_ago_s !== undefined) ? true : undefined;
+			// Not parsed: what became of an earlier message may follow the list.
+			const { text } = await desktop.tool("read", { path: "agent://peers?json" });
+			return new RegExp(`"address":"${RegExp.escape(lap)}"[^}]*"typed_ago_s":`).test(text) ? true : undefined;
 		});
 		await until("it waits", async () => ((await command(laptop, "/mesh")).includes("wait for your next prompt") ? true : undefined), 40_000);
 		await laptop.turn([], "after the crash\n").done();

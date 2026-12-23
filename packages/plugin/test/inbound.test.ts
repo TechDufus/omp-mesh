@@ -33,6 +33,9 @@ let drops: boolean;
 let thinking: PromiseWithResolvers<void> | undefined;
 let answer: string;
 let replies: string[];
+let notices: string[];
+/** How often the person's line was redrawn because something waits. */
+let redrawn: number;
 let host: InboundHost;
 let inbound: Inbound;
 
@@ -41,7 +44,8 @@ beforeEach(() => {
 	trusted = generateKey();
 	stranger = generateKey();
 	[sent, handed, order, sides, recorded, asked, heldHere] = [[], [], [], [], new Set(), new Map(), []];
-	[idle, held, drops, thinking, answer, replies] = [true, false, false, undefined, "an answer", []];
+	[idle, held, drops, thinking, answer, replies, notices] = [true, false, false, undefined, "an answer", [], []];
+	redrawn = 0;
 	host = {
 		relayKey: relay,
 		member: "alice",
@@ -78,7 +82,8 @@ beforeEach(() => {
 			replies.push(text);
 		},
 		heldHere: (id, _from, reason) => void heldHere.push([id, reason]),
-		notice: () => {},
+		notice: text => void notices.push(text),
+		waits: () => void redrawn++,
 	};
 	inbound = new Inbound(host, new Journal(dir));
 });
@@ -150,6 +155,18 @@ describe("a message while the conversation is idle", () => {
 		expect(replies).toEqual([]);
 		await prompt(message);
 		expect(handed.map(one => one.id)).toEqual([message.id]);
+	});
+
+	test("is never printed as a notice, which omp would keep beside the message itself", async () => {
+		await deliver(envelope());
+		answer = "NOTED";
+		await deliver(envelope());
+		held = true;
+		await deliver(envelope());
+		expect(notices).toEqual([]);
+		expect(inbound.answered).toEqual([FROM]);
+		// Why one waits is told where its text is.
+		expect(inbound.pending().map(one => one.because)).toEqual([undefined, undefined, "because this conversation does not answer by itself"]);
 	});
 
 	test("survives a restart between its answer and the prompt: not answered again, and still entering", async () => {
@@ -470,19 +487,37 @@ describe("what the person is told waits", () => {
 
 describe("a message that waits for the person", () => {
 	test("is shown to them, harmless to their terminal and only so long, and reaches no model", async () => {
-		const notices: string[] = [];
-		host.notice = text => void notices.push(text);
 		held = true;
 		const body = `\u001b[31mred\u001b[0m\u202e line one\r\nline two ${"x".repeat(2000)}`;
 		const frames = await deliver(envelope({ body }));
 		// Fetched without a run, and given back to the relay for the next prompt.
 		expect(frames.map(frame => (frame.t === "take" ? `take:${frame.run}` : frame.t === "ack" ? `${frame.state}:${frame.reason}` : frame.t))).toEqual(["take:false", "held:held_conversation"]);
-		expect(notices).toHaveLength(1);
-		expect(notices[0]).toContain("[31mred[0m line one\nline two ");
-		expect(notices[0]).toMatch(/… \[shortened: \d+ more characters\]$/);
-		expect(notices[0]).not.toMatch(/[\u001b\u202e\r]/);
-		expect(inbound.pending()).toEqual([{ from: FROM, text: expect.stringContaining("line one line two") }]);
+		const [{ from, text }, ...more] = inbound.pending();
+		expect([from, more]).toEqual([FROM, []]);
+		expect(text).toStartWith("[31mred[0m line one line two ");
+		expect(text).toMatch(/… \[shortened: \d+ more characters\]$/);
+		expect(text).not.toMatch(/[\u001b\u202e\r\n]/);
 		expect([handed.length, sides.length]).toEqual([0, 0]);
+	});
+
+	test("keeps its reason, and is drawn, when it comes back after the run it was fetched for", async () => {
+		held = true;
+		const message = envelope();
+		await deliver(message);
+		const before = redrawn;
+		inbound.grant({ t: "grant", delivery: message.id, attempt: 2, envelope: message, age_s: 0, may_run: false });
+		expect(redrawn).toBe(before + 1);
+		expect(inbound.pending().map(one => one.because)).toEqual(["because this conversation does not answer by itself"]);
+	});
+
+	test("is drawn again when omp drops it after the prompt", async () => {
+		await deliver(envelope());
+		drops = true;
+		await prompt();
+		const before = redrawn;
+		setSystemTime(Date.now() + 10_000);
+		await inbound.settle();
+		expect([inbound.waiting, inbound.answered.length, redrawn - before]).toEqual([1, 1, 1]);
 	});
 
 	test("is no longer listed once it has entered the conversation", async () => {
