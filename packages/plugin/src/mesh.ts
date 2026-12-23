@@ -955,7 +955,8 @@ export class Mesh {
 	}
 	/** `willContinue`: omp goes on by itself. */
 	runEnded(willContinue: boolean): void {
-		this.#runOver = true;
+		// One that goes on may have taken a message from omp's queue already and not shown it yet: that one is not lost.
+		this.#runOver = !willContinue;
 		this.meter.runEnded(willContinue);
 		if (!willContinue) {
 			this.meter.tally.freeze();
