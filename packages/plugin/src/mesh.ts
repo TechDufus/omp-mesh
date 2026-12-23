@@ -777,8 +777,9 @@ export class Mesh {
 		const typed_ago_s = this.#typedAt === undefined ? undefined : Math.floor((Date.now() - this.#typedAt) / 1000);
 		const branch = this.#checkout?.branch;
 		const repo = this.#checkout?.repos.find(one => Object.hasOwn(this.#store?.scope().repos ?? {}, one));
-		// A branch is free text an agent can choose, so a held conversation publishes none.
-		const shown = branch && repo && !this.#record.held && isBranch(branch);
+		// A branch is free text an agent can choose, so a held conversation publishes none. Nor is it what the agent works on
+		// while that is in another checkout, whether or not the branch there names an issue.
+		const shown = branch && repo && !this.#record.held && isBranch(branch) && (!this.#work || this.#work.root === this.#checkout?.root);
 		const elsewhere = this.#issueElsewhere();
 		const work = elsewhere ? { issue: elsewhere } : shown ? { branch, issue: issueOf(branch, repo) } : {};
 		this.#link?.send({ t: "status", state, typed_ago_s, ...(this.#record.held ? { private: true } : {}), ...work });

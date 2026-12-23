@@ -125,9 +125,12 @@ function guard(pi: ExtensionAPI, mesh: Mesh): void {
 			}
 		}
 		mesh.meter.tool(event.toolName);
-		if (Bun.isMainThread && event.toolName === "edit") mesh.worksOn(editTargets(input), ctx.cwd);
-		else if (Bun.isMainThread && event.toolName === "write" && typeof input.path === "string") mesh.worksOn([input.path], ctx.cwd);
-		if (ctx.agent.kind === "main") mesh.toolStarted(event.toolCallId, event.toolName);
+		if (ctx.agent.kind === "main") {
+			// Subagents may be in several checkouts at once: where the main agent works is what the conversation works on.
+			if (event.toolName === "edit") mesh.worksOn(editTargets(input), ctx.cwd);
+			else if (event.toolName === "write" && typeof input.path === "string") mesh.worksOn([input.path], ctx.cwd);
+			mesh.toolStarted(event.toolCallId, event.toolName);
+		}
 		return undefined;
 	});
 

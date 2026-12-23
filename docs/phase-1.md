@@ -71,7 +71,7 @@ Decided once per conversation and kept for its life ([isolation](isolation.md)).
 
 When no remote is on the list, the plugin asks the relay for a newer one, without saying what it looks for: whenever omp is opened there, and at most every two minutes while it runs. A new owner is asked about when you open one of its repositories, and a Yes connects that conversation. `/mesh` says why a folder is not connected, and `/mesh connect` there takes back an earlier No.
 
-The branch shown to others is that of the folder omp is open in. When the agent changes files in another checkout of the conversation's projects, such as a git worktree, the issue in that checkout's branch name is shown instead, without the branch. It stays until the agent works elsewhere in those projects.
+The branch shown to others is that of the folder omp is open in. When the main agent changes files in another checkout of the conversation's projects, such as a git worktree, the issue in that checkout's branch name is shown instead, without the branch; if the name holds no issue, nothing is shown. It stays until the agent works elsewhere in those projects. Subagents do not count.
 
 A submodule does not decide whether its checkout connects. When only the push address points elsewhere, the checkout counts as foreign, and the notice says that this is the reason.
 
