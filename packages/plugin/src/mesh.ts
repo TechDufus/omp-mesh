@@ -199,6 +199,10 @@ export class Mesh {
 	get waiting(): number {
 		return this.#inbound?.waiting ?? 0;
 	}
+	/** Who sent those of them that were answered in the person's name. */
+	get answered(): string[] {
+		return this.#inbound?.answered ?? [];
+	}
 	/** Messages that wait in this conversation for the next prompt, with what was answered in the person's name. */
 	pending(): Pending[] {
 		return this.#inbound?.pending() ?? [];
@@ -215,12 +219,18 @@ export class Mesh {
 	 * one yet, so what was decided about it before does not count.
 	 */
 	bind(pi: ExtensionAPI, ctx: ExtensionContext, { left = "bye", unused = false }: { left?: "bye" | "retire"; unused?: boolean } = {}): void {
+		const { answered } = this;
+		const before = this.#sessionId;
 		this.#leave(left);
 		this.#pi = pi;
 		const turn = ++this.#turn;
 		this.#ctx = ctx;
 		this.#opened = true;
 		this.#sessionId = ctx.sessionManager.getSessionId();
+		// A fork shows the same chat, but what was to enter it goes to the original.
+		if (answered.length > 0 && before !== this.#sessionId) {
+			this.notice(`omp-mesh: ${answered.length} message(s) answered in your name, from ${[...new Set(answered)].join(", ")}, stay with the conversation before this one. Resume it to read them.`);
+		}
 		// What the conversation journaled before it was bound to a relay here is not that relay's to count.
 		this.meter.baseline(ctx);
 		if (unused) this.sessions.forget(this.#sessionId);
@@ -899,8 +909,10 @@ export class Mesh {
 	/** The status line is gone on a narrow screen and while the agent works; what waits is also drawn above the composer. */
 	#showWaiting(): void {
 		const waiting = this.waiting;
-		const answered = this.#inbound?.answered ?? 0;
-		const text = waiting > 0 ? `mesh: ${waiting} message(s) wait for your next prompt${answered ? `, ${answered} answered in your name` : ""}. /mesh shows them` : undefined;
+		const answered = this.answered.length;
+		// The relay counts for all of the person's conversations; the text is known only of what this one fetched.
+		const shows = this.pending().length >= waiting ? ". /mesh shows them" : "";
+		const text = waiting > 0 ? `mesh: ${waiting} message(s) wait for your next prompt${answered ? `, ${answered} answered in your name` : ""}${shows}` : undefined;
 		if (text === this.#widget || !this.#ctx?.hasUI) return;
 		this.#widget = text;
 		this.#ctx.ui.setWidget(ENTRY, text === undefined ? undefined : [text]);

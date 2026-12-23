@@ -198,9 +198,9 @@ export class Inbound {
 		return this.#kept.size + this.#waiting.size + this.#held;
 	}
 
-	/** Those of them that a side turn answered in the person's name. */
-	get answered(): number {
-		return this.#kept.size;
+	/** Who sent those of them that a side turn answered in the person's name. */
+	get answered(): string[] {
+		return [...this.#kept.values()].map(({ envelope }) => envelope.sender.address);
 	}
 
 	/** What waits for the person, here or back at the relay, oldest first, for them to see. */
@@ -259,6 +259,7 @@ export class Inbound {
 	grant({ delivery, attempt, envelope, age_s, may_run }: Grant): void {
 		const taking = this.#taking.get(delivery);
 		this.#taking.delete(delivery);
+		const reason = this.#parked.get(delivery)?.reason;
 		this.#parked.delete(delivery);
 		const entry = this.#journal.get(delivery);
 		if (entry?.done) return this.#ack(delivery, attempt, entry.done);
@@ -271,8 +272,9 @@ export class Inbound {
 		const item: Item = { envelope, attempt };
 		if (!taking) {
 			// What a prompt asked for, or text nobody asked for: either way it is read only with a prompt.
-			this.#waiting.set(delivery, item);
+			this.#waiting.set(delivery, { ...item, reason });
 			if (this.#fetching) this.#prompted.add(delivery);
+			this.#host.waits();
 			return;
 		}
 		if (!isLane(taking.lane)) return this.#park(item, taking.lane);
@@ -378,6 +380,7 @@ export class Inbound {
 		this.#answering.delete(id);
 		this.#handed.delete(id);
 		(item.answer === undefined ? this.#waiting : this.#kept).set(id, item);
+		this.#host.waits();
 	}
 
 	#answer(item: Item): void {

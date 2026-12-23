@@ -34,6 +34,8 @@ let thinking: PromiseWithResolvers<void> | undefined;
 let answer: string;
 let replies: string[];
 let notices: string[];
+/** How often the person's line was redrawn because something waits. */
+let redrawn: number;
 let host: InboundHost;
 let inbound: Inbound;
 
@@ -43,6 +45,7 @@ beforeEach(() => {
 	stranger = generateKey();
 	[sent, handed, order, sides, recorded, asked, heldHere] = [[], [], [], [], new Set(), new Map(), []];
 	[idle, held, drops, thinking, answer, replies, notices] = [true, false, false, undefined, "an answer", [], []];
+	redrawn = 0;
 	host = {
 		relayKey: relay,
 		member: "alice",
@@ -80,7 +83,7 @@ beforeEach(() => {
 		},
 		heldHere: (id, _from, reason) => void heldHere.push([id, reason]),
 		notice: text => void notices.push(text),
-		waits: () => {},
+		waits: () => void redrawn++,
 	};
 	inbound = new Inbound(host, new Journal(dir));
 });
@@ -161,7 +164,7 @@ describe("a message while the conversation is idle", () => {
 		held = true;
 		await deliver(envelope());
 		expect(notices).toEqual([]);
-		expect(inbound.answered).toBe(1);
+		expect(inbound.answered).toEqual([FROM]);
 		// Why one waits is told where its text is.
 		expect(inbound.pending().map(one => one.because)).toEqual([undefined, undefined, "because this conversation does not answer by itself"]);
 	});
@@ -495,6 +498,26 @@ describe("a message that waits for the person", () => {
 		expect(text).toMatch(/… \[shortened: \d+ more characters\]$/);
 		expect(text).not.toMatch(/[\u001b\u202e\r\n]/);
 		expect([handed.length, sides.length]).toEqual([0, 0]);
+	});
+
+	test("keeps its reason, and is drawn, when it comes back after the run it was fetched for", async () => {
+		held = true;
+		const message = envelope();
+		await deliver(message);
+		const before = redrawn;
+		inbound.grant({ t: "grant", delivery: message.id, attempt: 2, envelope: message, age_s: 0, may_run: false });
+		expect(redrawn).toBe(before + 1);
+		expect(inbound.pending().map(one => one.because)).toEqual(["because this conversation does not answer by itself"]);
+	});
+
+	test("is drawn again when omp drops it after the prompt", async () => {
+		await deliver(envelope());
+		drops = true;
+		await prompt();
+		const before = redrawn;
+		setSystemTime(Date.now() + 10_000);
+		await inbound.settle();
+		expect([inbound.waiting, inbound.answered.length, redrawn - before]).toEqual([1, 1, 1]);
 	});
 
 	test("is no longer listed once it has entered the conversation", async () => {

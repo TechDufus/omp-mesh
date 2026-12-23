@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test
 import { join } from "node:path";
 import { RUNS_PER_SENDER } from "../../packages/protocol/src/limits";
 import { type Omp, until } from "../harness/omp";
-import { command, heard, pair, peerMessages, World } from "./world";
+import { command, connected, heard, pair, peerMessages, World } from "./world";
 
 let world: World;
 
@@ -82,6 +82,26 @@ describe("delivery", () => {
 		// No side turn: the agent at work is the one that answers.
 		expect(reading(laptop, from, "BUSY-MARK").without).toHaveLength(0);
 		expect(peerMessages(laptop, "BUSY-MARK")).toBe(1);
+	}, 60_000);
+
+	test("an answer given in the person's name is not lost sight of when they fork or leave", async () => {
+		const { desktop, laptop, lap } = await pair(world, "forked");
+		await laptop.turn([], "hello\n").done();
+		const answered = () => until("the answer waits", async () => ((await command(laptop, "/mesh")).includes("answered in your name") ? true : undefined));
+		await write(desktop, lap, "SIDEQ FORK-MARK");
+		await answered();
+		await laptop.rpc("fork");
+		const asks = (method: string) => laptop.frames.filter(frame => frame.type === "extension_ui_request" && frame.method === method).map(frame => String(frame.message));
+		await until("the person is told", () => (asks("notify").some(text => text.includes("stay with the conversation before this one")) ? true : undefined));
+		const fork = await until("the fork's address", async () => {
+			const address = await connected(laptop);
+			return address !== lap && (await command(desktop, "/mesh")).includes(address) ? address : undefined;
+		});
+		// Listed is not yet known to omp: for a moment a write to a new address fails.
+		await until("the fork takes a message", async () => ((await write(desktop, fork, "SIDEQ LEAVE-MARK")).isError ? undefined : true));
+		await answered();
+		await command(laptop, "/mesh leave");
+		expect(asks("confirm").at(-1)).toContain("will never enter this conversation");
 	}, 60_000);
 
 	test("a message that arrives as a run ends starts no run with tools", async () => {

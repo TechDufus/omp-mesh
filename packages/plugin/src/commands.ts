@@ -14,8 +14,6 @@ const HELP = "/mesh shows who is here. /mesh connect <code> [as <name>] joins a 
 
 const STATES = { connecting: "connecting", up: "connected", down: "reconnecting", untrusted: "not connected", revoked: "removed", version: "not connected", replaced: "open in another omp" };
 const OUTCOMES = { read: "read by", answered: "answered by", refused: "refused by", unknown: "taken, maybe not read, by" };
-/** As much of a waiting message as `/mesh` shows. */
-const PREVIEW = 200;
 
 export function registerCommands(pi: ExtensionAPI, mesh: Mesh): void {
 	pi.registerCommand("mesh", {
@@ -144,7 +142,9 @@ async function leave(mesh: Mesh, ctx: ExtensionCommandContext): Promise<void> {
 	const store = stores.length === 1 ? stores[0] : await choose(stores, ctx);
 	if (!store) return;
 	const { label } = store;
-	if (!(await ctx.ui.confirm(`Leave ${label}?`, "The relay stops accepting this machine's key, and this machine forgets it. Joining again needs a new code."))) return;
+	const answered = mesh.store?.settings.key === store.settings.key ? mesh.answered : [];
+	const lost = answered.length > 0 ? ` ${answered.length} message(s) answered in your name, from ${[...new Set(answered)].join(", ")}, will never enter this conversation. /mesh shows them until you leave.` : "";
+	if (!(await ctx.ui.confirm(`Leave ${label}?`, `The relay stops accepting this machine's key, and this machine forgets it. Joining again needs a new code.${lost}`))) return;
 	const { member, deviceName } = store.settings;
 	// The connection goes first: the relay would otherwise close it as that of a removed machine.
 	if (mesh.store?.settings.key === store.settings.key) mesh.leaveRelay();
@@ -191,10 +191,9 @@ function describe(mesh: Mesh, store: RelayStore): string {
 	if (mesh.waiting) lines.push(`${mesh.waiting} message(s) wait for your next prompt.`);
 	const numbers = mesh.numbers();
 	if (numbers) lines.push(numbers);
-	const preview = (text: string) => (text.length > PREVIEW ? `${text.slice(0, PREVIEW)}…` : text);
 	for (const { from, text, answer, because } of mesh.pending()) {
-		lines.push(`  from ${from}${because ? ` (waits ${because})` : ""}: ${preview(text)}`);
-		if (answer !== undefined) lines.push(`    answered in your name: ${preview(answer)}`);
+		lines.push(`  from ${from}${because ? ` (waits ${because})` : ""}: ${text}`);
+		if (answer !== undefined) lines.push(`    answered in your name: ${answer}`);
 	}
 	const roster = mesh.roster();
 	for (const { project, peers } of roster?.joined ?? []) {
