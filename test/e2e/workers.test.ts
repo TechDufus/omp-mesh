@@ -17,7 +17,7 @@ const TERN = findTern(PATH);
 
 let world: World;
 beforeAll(async () => {
-	world = await World.create();
+	world = await World.create({ here: true });
 });
 afterAll(() => world?.close());
 

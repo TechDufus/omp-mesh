@@ -76,9 +76,10 @@ export class World {
 		this.root = root;
 		this.laptop = laptop;
 	}
-	static async create(): Promise<World> {
+	/** `here`: on this machine even when MESH_LAPTOP is set, for tests that read what an omp writes beside itself. */
+	static async create({ here = false } = {}): Promise<World> {
 		const root = await mkdtemp(join(tmpdir(), "mesh-e2e-"));
-		if (!LAPTOP) return new World(root);
+		if (!LAPTOP || here) return new World(root);
 		const laptop = await SshHost.connect(LAPTOP, root);
 		await laptop.mkdir([root]);
 		await laptop.write(join(root, "plugin.js"), await readFile(PLUGIN, "utf8"));
@@ -136,9 +137,14 @@ export class World {
 		return omp;
 	}
 
+	/** Ends what a test started. An SSH server allows about ten sessions on one connection. */
+	async clear(): Promise<void> {
+		for (const omp of this.#omps.splice(0)) await omp.kill().catch(() => {});
+		for (const relay of this.#relays.splice(0)) await relay.stop();
+	}
+
 	async close(): Promise<void> {
-		for (const omp of this.#omps) await omp.kill().catch(() => {});
-		for (const relay of this.#relays) await relay.stop();
+		await this.clear();
 		await this.laptop?.clean(this.root);
 		await this.laptop?.close();
 		for (const { pid } of await leftovers(this.root)) process.kill(pid, "SIGKILL");

@@ -16,9 +16,13 @@ export class SshHost {
 	/** `dir` holds the socket of the one connection everything shares: firewalls limit how often one may connect. */
 	static async connect(target: string, dir: string): Promise<SshHost> {
 		const host = new SshHost(target, join(dir, "ssh.sock"));
-		const proc = Bun.spawn(["ssh", "-M", "-N", "-f", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-S", host.#control, target], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
-		if ((await proc.exited) !== 0) throw new Error(`cannot reach ${target} over ssh`);
-		return host;
+		// Each test file connects anew, and a firewall may refuse the sixth in half a minute.
+		for (let tries = 0; tries < 4; tries++) {
+			if (tries > 0) await Bun.sleep(12_000);
+			const proc = Bun.spawn(["ssh", "-M", "-N", "-f", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-S", host.#control, target], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+			if ((await proc.exited) === 0) return host;
+		}
+		throw new Error(`cannot reach ${target} over ssh`);
 	}
 
 	async sh(script: string): Promise<string> {

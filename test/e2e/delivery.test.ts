@@ -1,5 +1,5 @@
 /** When a message reaches the agent it was for, and what its sender is told. Each test has a relay and machines of its own. */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { RUNS_PER_SENDER } from "../../packages/protocol/src/limits";
 import { type Omp, until } from "../harness/omp";
@@ -10,6 +10,7 @@ let world: World;
 beforeAll(async () => {
 	world = await World.create();
 });
+afterEach(() => world.clear());
 afterAll(() => world?.close());
 
 /** What the asking model reads as the result of its `write`. */
