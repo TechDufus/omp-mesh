@@ -45,6 +45,10 @@ test.each([
 	["bash", { command: "python -c \"write(\\\"agent://\\\" + pid, 'hi')\"" }, { pids: [], unclear: true }],
 	["bash", { command: "echo hi > agent://\\`echo 12\\`" }, { pids: [], unclear: true }],
 	["bash", { command: "echo hi > agent://1\\2" }, { pids: [], unclear: true }],
+	["bash", { command: 'eval "echo hi > agent://12\\`echo 3\\`"' }, { pids: [], unclear: true }],
+	["bash", { command: 'eval "echo hi > agent://12\\"3\\""' }, { pids: [], unclear: true }],
+	["bash", { command: "echo hi > agent://12`echo 3`" }, { pids: [], unclear: true }],
+	["bash", { command: 'echo hi > "agent://12"$REST' }, { pids: [], unclear: true }],
 	["bash", { command: "echo hi > agent://1\\\n2" }, { pids: [], unclear: true }],
 ])("localTargets of %s %p", (tool, input, expected) => {
 	expect(localTargets(tool, input)).toEqual(expected);
