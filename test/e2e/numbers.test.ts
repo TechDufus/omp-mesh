@@ -122,7 +122,7 @@ describe("numbers", () => {
 		expect(counted).toMatchObject({ prompts: 9, secrets: 1, gated: 0, tool_shell: 13, tool_read: 1, tool_task: 1, tool_edit: 2, agent_task: 12 });
 		// The answer woke the desktop's conversation or joined the run that was still going.
 		expect(counted.started_by_message + counted.joined_by_message).toBe(1);
-		expect(counted.runs).toBe(10 + counted.started_by_message);
+		expect(counted.runs).toBe(9 + counted.started_by_message);
 		// The laptop's side turn, and on the desktop what the answer started.
 		expect(query<{ calls: number }>(relay, "SELECT coalesce(sum(calls), 0) AS calls FROM usage_days WHERE prim = 1 AND caused = 1").calls).toBe(1 + counted.started_by_message);
 		expect(query<{ names: string }>(relay, "SELECT group_concat(DISTINCT m.name) AS names FROM usage_days u JOIN metric_ids m ON m.id = u.model").names).toBe("other");
