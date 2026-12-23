@@ -1,0 +1,114 @@
+/** The relay itself: its state, settings and backups. */
+import { readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { type Backup, type Health, type Settings } from "@omp-mesh/api";
+import pkg from "../../package.json";
+import { fileReason } from "../store/backup";
+import { prepareDir } from "../store/db";
+import { type Ctx, type Handlers, record, sameVersion } from "./context";
+
+/** Where backups made through the API are written; none can be downloaded, so the path is never the caller's. */
+const BACKUP_DIR = "backups";
+
+function backups(ctx: Ctx): Backup[] {
+	const dir = join(ctx.dir, BACKUP_DIR);
+	let names: string[];
+	try {
+		names = readdirSync(dir);
+	} catch (error) {
+		if (typeof error === "object" && error !== null && Reflect.get(error, "code") === "ENOENT") return [];
+		throw error;
+	}
+	return names
+		.filter(name => name.endsWith(".db"))
+		.map(name => {
+			const { mtimeMs, size } = statSync(join(dir, name));
+			return { name, at: Math.floor(mtimeMs), bytes: size };
+		})
+		.sort((a, b) => b.name.localeCompare(a.name));
+}
+
+function health(ctx: Ctx): Health {
+	const db = ctx.db;
+	const now = ctx.hub.store.now();
+	const count = (sql: string, ...params: number[]) => db.query<{ n: number }, number[]>(sql).get(...params)?.n ?? 0;
+	const people = new Set<string>();
+	const machines = new Set<string>();
+	let conversations = 0;
+	for (const c of ctx.hub.live.values()) {
+		if (!c.conn) continue;
+		people.add(c.memberId);
+		machines.add(c.deviceId);
+		conversations++;
+	}
+	const oldest = db
+		.query<{ at: number | null }, []>("SELECT min(e.accepted_at) AS at FROM deliveries d JOIN envelopes e ON e.id = d.envelope_id WHERE d.state IN ('pending','offered','held','granted','unsure')")
+		.get()?.at;
+	const latest = backups(ctx)[0];
+	return {
+		version: pkg.version,
+		now,
+		started_at: ctx.startedAt,
+		public_url: ctx.publicUrl,
+		connected: { people: people.size, machines: machines.size, conversations },
+		people: {
+			active: count("SELECT count(*) AS n FROM members WHERE removed_at IS NULL AND suspended_at IS NULL"),
+			suspended: count("SELECT count(*) AS n FROM members WHERE removed_at IS NULL AND suspended_at IS NOT NULL"),
+			removed: count("SELECT count(*) AS n FROM members WHERE removed_at IS NOT NULL"),
+		},
+		teams: count("SELECT count(*) AS n FROM teams"),
+		projects: count("SELECT count(*) AS n FROM projects WHERE archived_at IS NULL"),
+		machines: {
+			active: count("SELECT count(*) AS n FROM devices WHERE revoked_at IS NULL"),
+			unvouched: count("SELECT count(*) AS n FROM devices WHERE revoked_at IS NULL AND vouched = 0"),
+		},
+		deliveries: {
+			open: count("SELECT count(*) AS n FROM deliveries WHERE state IN ('pending','offered','held','granted','unsure')"),
+			held: count("SELECT count(*) AS n FROM deliveries WHERE state = 'held'"),
+			failed_24h: count(
+				"SELECT count(*) AS n FROM envelopes e JOIN deliveries d ON d.envelope_id = e.id WHERE e.accepted_at > ? AND d.state IN ('refused','expired','unconfirmed')",
+				now - 86_400_000,
+			),
+			oldest_open_s: oldest == null ? undefined : Math.floor((now - oldest) / 1000),
+		},
+		database_bytes: count("SELECT page_count * page_size AS n FROM pragma_page_count(), pragma_page_size()"),
+		backup: latest && { name: latest.name, at: latest.at },
+	};
+}
+
+function settings(ctx: Ctx): Settings {
+	const row = ctx.db.query<{ new_projects_hidden: number; version: number }, []>("SELECT new_projects_hidden, version FROM settings").get();
+	if (!row) throw new Error("the relay database has no settings");
+	return { new_projects_hidden: row.new_projects_hidden === 1, version: row.version, public_url: ctx.publicUrl };
+}
+
+export const system: Handlers<"health.get" | "settings.get" | "settings.update" | "backups.list" | "backups.create"> = {
+	"health.get": health,
+	"settings.get": settings,
+	"settings.update": (ctx, { new_projects_hidden, version }) => {
+		ctx.hub.store.tx(() => {
+			sameVersion(settings(ctx), version);
+			ctx.db.query("UPDATE settings SET new_projects_hidden = ?, version = version + 1").run(new_projects_hidden ? 1 : 0);
+			record(ctx, `new projects ${new_projects_hidden ? "hidden" : "listed"}`);
+		});
+		return settings(ctx);
+	},
+	"backups.list": ctx => ({ items: backups(ctx) }),
+	"backups.create": async ctx => {
+		const now = ctx.hub.store.now();
+		const name = `relay-${new Date(now).toISOString().replace(/[-:]/g, "").replace(/\..*/, "")}-${crypto.randomUUID().slice(0, 4)}.db`;
+		const dir = join(ctx.dir, BACKUP_DIR);
+		prepareDir(dir);
+		try {
+			await ctx.hub.backup(join(dir, name));
+		} catch (error) {
+			ctx.hub.log(`a backup failed: ${fileReason(error)}`);
+			throw error;
+		}
+		ctx.hub.store.tx(() => record(ctx, name));
+		ctx.hub.log(`wrote a backup to ${join(dir, name)}`);
+		const made = backups(ctx).find(each => each.name === name);
+		if (!made) throw new Error("the backup is gone");
+		return made;
+	},
+};

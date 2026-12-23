@@ -4,6 +4,8 @@
 	"private": true,
 	"type": "module",
 	"dependencies": {
+		"@omp-mesh/api": "workspace:*",
+		"@omp-mesh/console": "workspace:*",
 		"@omp-mesh/protocol": "workspace:*"
 	}
 }

@@ -1,6 +1,6 @@
 # Management: teams, API, console, metrics
 
-Status: **design, not built**. Decisions D45 to D50. Corrected after two reviews (access, data and API). Builds on [phase 1](phase-1.md) and replaces the console part of [the research](research/05-console.md) where they differ.
+Status: **step A and the console are built**; sign-in with GitHub and metrics (step B) are not. Missing from A: asking for access, and "Start over". Decisions D45 to D50. Corrected after two reviews (access, data and API). Builds on [phase 1](phase-1.md) and replaces the console part of [the research](research/05-console.md) where they differ.
 
 ## In short
 
@@ -167,6 +167,8 @@ SQLite stays (D5), with one relay on a local disk. Aim: 1,000 people, 500 projec
 
 **A. Access and API.** Roles, teams, effective access, suspension, keys, audit, the API with its reference, the command line on top; erasing text after a day. Signing in is a stand-in for now. *Done when* a test walks every operation as every kind of caller on every kind of target; ending access is seen on an open connection within a second and only where it is really lost; two admins cannot overwrite each other; phase 1 files and backups upgrade; the big database stays quick while a report runs.
 
+The console's first pages come together with A: the command line prints a one-time link, valid for a minute, that opens the console as owner on the relay's own machine. It needs no GitHub and stays as the way back in.
+
 **B. Sign-in, console, metrics.** *Done when* nobody outside the organization gets in and whoever leaves is out within the hour, against a stand-in for GitHub that also fails in every way listed above; a stolen session gets no message; a fork, a resume, a compaction, a side turn and twelve subagents each count once; private work sends nothing; browser tests cover every page; the same is then tried with a real GitHub organization.
 
 **C. Between people.** Encryption, trust in other people's machines without trusting the relay, the rest of the [team gate](roadmap.md#team-gate), and the numbers about working together. Only then can different people's agents write to each other.
@@ -177,8 +179,7 @@ SQLite stays (D5), with one relay on a local disk. Aim: 1,000 people, 500 projec
 
 ## Open
 
-1. New projects visible only to those on them, until an admin opens them? *Proposed: yes.*
-2. Contractors who are not in the organization: may an admin invite single GitHub accounts? *Proposed: yes, by name, with an end date.*
-3. If GitHub cannot be asked, how long may people go on? *Proposed: 7 days, then new connections wait.*
-4. Numbers of someone who left: deleted after 90 days? *Proposed: yes.*
-5. Under which license, and is it to be public? *Needed for step D, not before.*
+Answered by the owner: an admin may invite single GitHub accounts from outside the organization, with an end date. If GitHub cannot be asked, people go on for 7 days, then new connections wait. Numbers of someone who left are deleted after 90 days.
+
+1. New projects visible only to those on them, until an admin opens them? *Built that way until the owner decides; a setting changes it.*
+2. Under which license, and is it to be public? *Needed for step D, not before.*

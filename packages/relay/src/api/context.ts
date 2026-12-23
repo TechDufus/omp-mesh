@@ -1,0 +1,96 @@
+/** What a handler is given: the relay, who is asking, and the checks and records every handler makes the same way. */
+import type { Database } from "bun:sqlite";
+import { ApiError, type Input, type OperationId, type Output, type Role, type Scope } from "@omp-mesh/api";
+import { sha256 } from "@omp-mesh/protocol";
+import type { Hub } from "../hub";
+import { anyMember, audit, type MemberRow } from "../store/directory";
+
+/** A sign-in younger than this may give rights, make keys and join codes. */
+export const FRESH_MS = 15 * 60_000;
+
+export type Caller =
+	/** The relay's own command line, which stands above every role. */
+	| { kind: "cli" }
+	| { kind: "person"; member: MemberRow; session: { hash: string; created_at: number; seen_at: number }; address?: string }
+	| { kind: "key"; id: string; scopes: Scope[]; address?: string }
+	| { kind: "stranger"; address?: string };
+
+/** What the relay was started with. */
+export interface Env {
+	hub: Hub;
+	dir: string;
+	/** `https://…` as people's browsers reach the relay, when the operator said. */
+	publicUrl?: string;
+	/** `wss://…` or a loopback `ws://…` as machines reach it, when that is known. */
+	codeUrl?: string;
+	startedAt: number;
+}
+
+export interface Ctx extends Env {
+	db: Database;
+	caller: Caller;
+	operation: OperationId;
+	/** Set by the session operations: a new session's token, or null to end the browser's. */
+	cookie?: string | null;
+}
+
+export type Handlers<K extends OperationId> = { [Id in K]: (ctx: Ctx, input: Input<Id>) => Output<Id> | Promise<Output<Id>> };
+
+/** How the audit log knows the caller: see `actorLabel`. */
+export function actorOf(caller: Caller): string {
+	return caller.kind === "person" ? caller.member.id : caller.kind === "key" ? caller.id : caller.kind === "cli" ? "cli" : "stranger";
+}
+
+/** Notes what was done. Call inside the transaction that does it. */
+export function record(ctx: Ctx, target: string, person?: string): void {
+	audit(ctx.db, ctx.hub.store.now(), actorOf(ctx.caller), ctx.operation, target, { person, address: ctx.caller.kind === "cli" ? undefined : ctx.caller.address });
+}
+
+/** The signed-in person, for what only a person can do. */
+export function signedIn(ctx: Ctx): Extract<Caller, { kind: "person" }> {
+	if (ctx.caller.kind !== "person") throw new ApiError("conflict", "this needs a person who signed in; use the console");
+	return ctx.caller;
+}
+
+/** Admins, service keys and the command line see the whole directory. */
+export function seesAll(caller: Caller): boolean {
+	return caller.kind === "cli" || caller.kind === "key" || (caller.kind === "person" && caller.member.role !== "member");
+}
+
+export function requireFresh(ctx: Ctx): void {
+	if (ctx.caller.kind === "person" && ctx.hub.store.now() - ctx.caller.session.created_at >= FRESH_MS) {
+		throw new ApiError("fresh_sign_in", "you signed in more than 15 minutes ago; run `omp-mesh-relay console` on the relay's machine for a new link");
+	}
+}
+
+export function found<T>(row: T | undefined, what: string): T {
+	if (row === undefined) throw new ApiError("not_found", `there is no such ${what}`);
+	return row;
+}
+
+/** A person of the directory who was not removed. */
+export function present(ctx: Ctx, id: string): MemberRow {
+	const member = found(anyMember(ctx.db, id), "person");
+	if (member.removed_at !== null) throw new ApiError("conflict", `${member.name} was removed; restore them first`);
+	return member;
+}
+
+export function sameVersion(row: { version: number }, seen: number): void {
+	if (row.version !== seen) throw new ApiError("version_mismatch", `it is at version ${row.version}, you saw ${seen}; read it again and repeat your change`);
+}
+
+/**
+ * Inside the creating transaction. True when `id` already made exactly this, so the answer is what was made then; an
+ * id used for anything else is refused. `taken` says whether a row without such a record has the id.
+ */
+export function repeated(ctx: Ctx, id: string, input: object, taken: boolean): boolean {
+	const hash = sha256(JSON.stringify([ctx.operation, input]));
+	const known = ctx.db.query<{ input_hash: string }, [string]>("SELECT input_hash FROM creations WHERE id = ?").get(id);
+	if (known ? known.input_hash !== hash : taken) throw new ApiError("id_conflict", "this id was used for something else; make a new one");
+	if (known) return true;
+	ctx.db.query("INSERT INTO creations(id, input_hash, at) VALUES(?, ?, ?)").run(id, hash, ctx.hub.store.now());
+	return false;
+}
+
+/** Roles from the least. */
+export const rank = (role: Role): number => (role === "owner" ? 2 : role === "admin" ? 1 : 0);

@@ -1,0 +1,6229 @@
+{
+	"openapi": "3.1.0",
+	"info": {
+		"title": "omp-mesh relay",
+		"version": "1",
+		"description": "Who is on what. No operation returns the text of a message."
+	},
+	"servers": [
+		{
+			"url": "/api/v1"
+		}
+	],
+	"paths": {
+		"/session": {
+			"post": {
+				"operationId": "session.open",
+				"summary": "Signs in with the one-time token that `omp-mesh-relay console` printed, and sets the session cookie.",
+				"x-role": "anyone",
+				"security": [],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"token": {
+										"type": "string",
+										"pattern": "^[A-Za-z0-9_-]{43}$"
+									}
+								},
+								"required": [
+									"token"
+								],
+								"additionalProperties": false
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "string",
+											"maxLength": 36,
+											"format": "uuid"
+										},
+										"name": {
+											"type": "string",
+											"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+										},
+										"role": {
+											"type": "string",
+											"enum": [
+												"member",
+												"admin",
+												"owner"
+											]
+										},
+										"version": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"signed_in_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"expires_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"fresh_until": {
+											"type": "integer",
+											"minimum": 0
+										}
+									},
+									"required": [
+										"id",
+										"name",
+										"role",
+										"version",
+										"signed_in_at",
+										"expires_at",
+										"fresh_until"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			},
+			"delete": {
+				"operationId": "session.close",
+				"summary": "Signs this browser out.",
+				"x-role": "member",
+				"security": [
+					{
+						"session": []
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {},
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/me": {
+			"get": {
+				"operationId": "me.get",
+				"summary": "Who is signed in, and until when.",
+				"x-role": "member",
+				"security": [
+					{
+						"session": []
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "string",
+											"maxLength": 36,
+											"format": "uuid"
+										},
+										"name": {
+											"type": "string",
+											"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+										},
+										"role": {
+											"type": "string",
+											"enum": [
+												"member",
+												"admin",
+												"owner"
+											]
+										},
+										"version": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"signed_in_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"expires_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"fresh_until": {
+											"type": "integer",
+											"minimum": 0
+										}
+									},
+									"required": [
+										"id",
+										"name",
+										"role",
+										"version",
+										"signed_in_at",
+										"expires_at",
+										"fresh_until"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/me/access": {
+			"get": {
+				"operationId": "me.access",
+				"summary": "The projects you are on, and why.",
+				"x-role": "member",
+				"security": [
+					{
+						"session": []
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"items": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"project": {
+														"type": "object",
+														"properties": {
+															"id": {
+																"type": "string",
+																"maxLength": 36,
+																"format": "uuid"
+															},
+															"name": {
+																"type": "string",
+																"maxLength": 512
+															}
+														},
+														"required": [
+															"id",
+															"name"
+														],
+														"additionalProperties": false
+													},
+													"reasons": {
+														"type": "array",
+														"items": {
+															"type": "object",
+															"properties": {
+																"via": {
+																	"type": "string",
+																	"enum": [
+																		"direct",
+																		"team"
+																	]
+																},
+																"team": {
+																	"type": "object",
+																	"properties": {
+																		"id": {
+																			"type": "string",
+																			"maxLength": 36,
+																			"format": "uuid"
+																		},
+																		"name": {
+																			"type": "string",
+																			"maxLength": 512
+																		}
+																	},
+																	"required": [
+																		"id",
+																		"name"
+																	],
+																	"additionalProperties": false
+																},
+																"by": {
+																	"type": "string",
+																	"maxLength": 512
+																},
+																"at": {
+																	"type": "integer",
+																	"minimum": 0
+																}
+															},
+															"required": [
+																"via"
+															],
+															"additionalProperties": false
+														}
+													}
+												},
+												"required": [
+													"project",
+													"reasons"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"items"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/me/machines": {
+			"get": {
+				"operationId": "me.machines",
+				"summary": "Your machines.",
+				"x-role": "member",
+				"security": [
+					{
+						"session": []
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"items": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"person": {
+														"type": "object",
+														"properties": {
+															"id": {
+																"type": "string",
+																"maxLength": 36,
+																"format": "uuid"
+															},
+															"name": {
+																"type": "string",
+																"maxLength": 512
+															}
+														},
+														"required": [
+															"id",
+															"name"
+														],
+														"additionalProperties": false
+													},
+													"vouched": {
+														"type": "boolean"
+													},
+													"created_at": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"removed_at": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"removed_why": {
+														"type": "string",
+														"enum": [
+															"removed",
+															"code_reused",
+															"left"
+														]
+													},
+													"conversations": {
+														"type": "array",
+														"items": {
+															"type": "object",
+															"properties": {
+																"address": {
+																	"type": "string",
+																	"maxLength": 512
+																},
+																"state": {
+																	"type": "string",
+																	"enum": [
+																		"idle",
+																		"busy",
+																		"away"
+																	]
+																},
+																"issue": {
+																	"type": "object",
+																	"properties": {
+																		"repo": {
+																			"type": "string",
+																			"maxLength": 512
+																		},
+																		"number": {
+																			"type": "integer",
+																			"minimum": 1
+																		}
+																	},
+																	"required": [
+																		"repo",
+																		"number"
+																	],
+																	"additionalProperties": false
+																}
+															},
+															"required": [
+																"address",
+																"state"
+															],
+															"additionalProperties": false
+														}
+													},
+													"last_seen_at": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"id",
+													"name",
+													"person",
+													"vouched",
+													"created_at",
+													"conversations"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"items"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/me/machines/{machine}": {
+			"delete": {
+				"operationId": "me.removeMachine",
+				"summary": "Removes a machine of yours, and unless `keep_added` also those that joined with a code from it.",
+				"x-role": "member",
+				"security": [
+					{
+						"session": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "machine",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					},
+					{
+						"name": "keep_added",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "boolean"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"removed": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"maxLength": 512
+													}
+												},
+												"required": [
+													"id",
+													"name"
+												],
+												"additionalProperties": false
+											}
+										},
+										"kept": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"maxLength": 512
+													}
+												},
+												"required": [
+													"id",
+													"name"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"removed",
+										"kept"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/me/codes": {
+			"post": {
+				"operationId": "me.createCode",
+				"summary": "Makes a code that joins one more machine of yours; it works once, for ten minutes, and is shown once.",
+				"x-role": "member",
+				"x-fresh-sign-in": true,
+				"security": [
+					{
+						"session": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "Idempotency-Key",
+						"in": "header",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						},
+						"description": "A new UUID; it becomes the new thing's id."
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "string",
+											"maxLength": 36,
+											"format": "uuid"
+										},
+										"code": {
+											"type": "string",
+											"maxLength": 1000
+										},
+										"expires_at": {
+											"type": "integer",
+											"minimum": 0
+										}
+									},
+									"required": [
+										"id",
+										"expires_at"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/people": {
+			"get": {
+				"operationId": "people.list",
+				"summary": "Everyone, removed people included.",
+				"x-role": "admin",
+				"x-scope": "people:read",
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"items": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+													},
+													"role": {
+														"type": "string",
+														"enum": [
+															"member",
+															"admin",
+															"owner"
+														]
+													},
+													"state": {
+														"type": "string",
+														"enum": [
+															"active",
+															"suspended",
+															"removed"
+														]
+													},
+													"version": {
+														"type": "integer",
+														"minimum": 1
+													},
+													"created_at": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"machine_count": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"online": {
+														"type": "boolean"
+													}
+												},
+												"required": [
+													"id",
+													"name",
+													"role",
+													"state",
+													"version",
+													"created_at",
+													"machine_count",
+													"online"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"items"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			},
+			"post": {
+				"operationId": "people.create",
+				"summary": "Adds a person under a name nobody has had.",
+				"x-role": "admin",
+				"x-scope": "people:write",
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "Idempotency-Key",
+						"in": "header",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						},
+						"description": "A new UUID; it becomes the new thing's id."
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"name": {
+										"type": "string",
+										"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+									}
+								},
+								"required": [
+									"name"
+								],
+								"additionalProperties": false
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "string",
+											"maxLength": 36,
+											"format": "uuid"
+										},
+										"name": {
+											"type": "string",
+											"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+										},
+										"role": {
+											"type": "string",
+											"enum": [
+												"member",
+												"admin",
+												"owner"
+											]
+										},
+										"state": {
+											"type": "string",
+											"enum": [
+												"active",
+												"suspended",
+												"removed"
+											]
+										},
+										"version": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"created_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"machine_count": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"online": {
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"id",
+										"name",
+										"role",
+										"state",
+										"version",
+										"created_at",
+										"machine_count",
+										"online"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/people/{person}": {
+			"get": {
+				"operationId": "people.get",
+				"summary": "One person and their teams.",
+				"x-role": "admin",
+				"x-scope": "people:read",
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "person",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "string",
+											"maxLength": 36,
+											"format": "uuid"
+										},
+										"name": {
+											"type": "string",
+											"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+										},
+										"role": {
+											"type": "string",
+											"enum": [
+												"member",
+												"admin",
+												"owner"
+											]
+										},
+										"state": {
+											"type": "string",
+											"enum": [
+												"active",
+												"suspended",
+												"removed"
+											]
+										},
+										"version": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"created_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"machine_count": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"online": {
+											"type": "boolean"
+										},
+										"teams": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"maxLength": 512
+													}
+												},
+												"required": [
+													"id",
+													"name"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"id",
+										"name",
+										"role",
+										"state",
+										"version",
+										"created_at",
+										"machine_count",
+										"online",
+										"teams"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			},
+			"patch": {
+				"operationId": "people.rename",
+				"summary": "Renames a person who has no machine; machines sign their person's name. The old name stays taken.",
+				"x-role": "admin",
+				"x-scope": "people:write",
+				"x-target": "person",
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "person",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					},
+					{
+						"name": "If-Match",
+						"in": "header",
+						"required": true,
+						"schema": {
+							"type": "string"
+						},
+						"description": "The version you saw, quoted."
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"name": {
+										"type": "string",
+										"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+									}
+								},
+								"required": [
+									"name"
+								],
+								"additionalProperties": false
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "string",
+											"maxLength": 36,
+											"format": "uuid"
+										},
+										"name": {
+											"type": "string",
+											"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+										},
+										"role": {
+											"type": "string",
+											"enum": [
+												"member",
+												"admin",
+												"owner"
+											]
+										},
+										"state": {
+											"type": "string",
+											"enum": [
+												"active",
+												"suspended",
+												"removed"
+											]
+										},
+										"version": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"created_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"machine_count": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"online": {
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"id",
+										"name",
+										"role",
+										"state",
+										"version",
+										"created_at",
+										"machine_count",
+										"online"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			},
+			"delete": {
+				"operationId": "people.remove",
+				"summary": "Removes a person, their memberships and their machines. Their name is never given to anyone else.",
+				"x-role": "admin",
+				"x-scope": "people:write",
+				"x-target": "person",
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "person",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					},
+					{
+						"name": "If-Match",
+						"in": "header",
+						"required": true,
+						"schema": {
+							"type": "string"
+						},
+						"description": "The version you saw, quoted."
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "string",
+											"maxLength": 36,
+											"format": "uuid"
+										},
+										"name": {
+											"type": "string",
+											"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+										},
+										"role": {
+											"type": "string",
+											"enum": [
+												"member",
+												"admin",
+												"owner"
+											]
+										},
+										"state": {
+											"type": "string",
+											"enum": [
+												"active",
+												"suspended",
+												"removed"
+											]
+										},
+										"version": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"created_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"machine_count": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"online": {
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"id",
+										"name",
+										"role",
+										"state",
+										"version",
+										"created_at",
+										"machine_count",
+										"online"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/people/{person}/role": {
+			"put": {
+				"operationId": "people.setRole",
+				"summary": "Makes a person an owner, an admin or a member. The last owner stays one.",
+				"x-role": "owner",
+				"x-fresh-sign-in": "to raise",
+				"security": [
+					{
+						"session": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "person",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					},
+					{
+						"name": "If-Match",
+						"in": "header",
+						"required": true,
+						"schema": {
+							"type": "string"
+						},
+						"description": "The version you saw, quoted."
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"role": {
+										"type": "string",
+										"enum": [
+											"member",
+											"admin",
+											"owner"
+										]
+									}
+								},
+								"required": [
+									"role"
+								],
+								"additionalProperties": false
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "string",
+											"maxLength": 36,
+											"format": "uuid"
+										},
+										"name": {
+											"type": "string",
+											"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+										},
+										"role": {
+											"type": "string",
+											"enum": [
+												"member",
+												"admin",
+												"owner"
+											]
+										},
+										"state": {
+											"type": "string",
+											"enum": [
+												"active",
+												"suspended",
+												"removed"
+											]
+										},
+										"version": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"created_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"machine_count": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"online": {
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"id",
+										"name",
+										"role",
+										"state",
+										"version",
+										"created_at",
+										"machine_count",
+										"online"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/people/{person}/suspension": {
+			"put": {
+				"operationId": "people.suspend",
+				"summary": "Suspends a person: their browser and machines are out at once and their unread messages are withdrawn.",
+				"x-role": "admin",
+				"x-scope": "people:write",
+				"x-target": "person",
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "person",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					},
+					{
+						"name": "If-Match",
+						"in": "header",
+						"required": true,
+						"schema": {
+							"type": "string"
+						},
+						"description": "The version you saw, quoted."
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "string",
+											"maxLength": 36,
+											"format": "uuid"
+										},
+										"name": {
+											"type": "string",
+											"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+										},
+										"role": {
+											"type": "string",
+											"enum": [
+												"member",
+												"admin",
+												"owner"
+											]
+										},
+										"state": {
+											"type": "string",
+											"enum": [
+												"active",
+												"suspended",
+												"removed"
+											]
+										},
+										"version": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"created_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"machine_count": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"online": {
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"id",
+										"name",
+										"role",
+										"state",
+										"version",
+										"created_at",
+										"machine_count",
+										"online"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			},
+			"delete": {
+				"operationId": "people.unsuspend",
+				"summary": "Lifts a suspension; their machines come back by themselves.",
+				"x-role": "admin",
+				"x-scope": "people:write",
+				"x-target": "person",
+				"x-fresh-sign-in": true,
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "person",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					},
+					{
+						"name": "If-Match",
+						"in": "header",
+						"required": true,
+						"schema": {
+							"type": "string"
+						},
+						"description": "The version you saw, quoted."
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "string",
+											"maxLength": 36,
+											"format": "uuid"
+										},
+										"name": {
+											"type": "string",
+											"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+										},
+										"role": {
+											"type": "string",
+											"enum": [
+												"member",
+												"admin",
+												"owner"
+											]
+										},
+										"state": {
+											"type": "string",
+											"enum": [
+												"active",
+												"suspended",
+												"removed"
+											]
+										},
+										"version": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"created_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"machine_count": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"online": {
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"id",
+										"name",
+										"role",
+										"state",
+										"version",
+										"created_at",
+										"machine_count",
+										"online"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/people/{person}/restore": {
+			"post": {
+				"operationId": "people.restore",
+				"summary": "Brings a removed person back, with no project and no machine.",
+				"x-role": "admin",
+				"x-scope": "people:write",
+				"x-target": "person",
+				"x-fresh-sign-in": true,
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "person",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					},
+					{
+						"name": "If-Match",
+						"in": "header",
+						"required": true,
+						"schema": {
+							"type": "string"
+						},
+						"description": "The version you saw, quoted."
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "string",
+											"maxLength": 36,
+											"format": "uuid"
+										},
+										"name": {
+											"type": "string",
+											"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+										},
+										"role": {
+											"type": "string",
+											"enum": [
+												"member",
+												"admin",
+												"owner"
+											]
+										},
+										"state": {
+											"type": "string",
+											"enum": [
+												"active",
+												"suspended",
+												"removed"
+											]
+										},
+										"version": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"created_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"machine_count": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"online": {
+											"type": "boolean"
+										}
+									},
+									"required": [
+										"id",
+										"name",
+										"role",
+										"state",
+										"version",
+										"created_at",
+										"machine_count",
+										"online"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/people/{person}/access": {
+			"get": {
+				"operationId": "people.access",
+				"summary": "The projects a person is on, and why.",
+				"x-role": "admin",
+				"x-scope": "people:read",
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "person",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"items": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"project": {
+														"type": "object",
+														"properties": {
+															"id": {
+																"type": "string",
+																"maxLength": 36,
+																"format": "uuid"
+															},
+															"name": {
+																"type": "string",
+																"maxLength": 512
+															}
+														},
+														"required": [
+															"id",
+															"name"
+														],
+														"additionalProperties": false
+													},
+													"reasons": {
+														"type": "array",
+														"items": {
+															"type": "object",
+															"properties": {
+																"via": {
+																	"type": "string",
+																	"enum": [
+																		"direct",
+																		"team"
+																	]
+																},
+																"team": {
+																	"type": "object",
+																	"properties": {
+																		"id": {
+																			"type": "string",
+																			"maxLength": 36,
+																			"format": "uuid"
+																		},
+																		"name": {
+																			"type": "string",
+																			"maxLength": 512
+																		}
+																	},
+																	"required": [
+																		"id",
+																		"name"
+																	],
+																	"additionalProperties": false
+																},
+																"by": {
+																	"type": "string",
+																	"maxLength": 512
+																},
+																"at": {
+																	"type": "integer",
+																	"minimum": 0
+																}
+															},
+															"required": [
+																"via"
+															],
+															"additionalProperties": false
+														}
+													}
+												},
+												"required": [
+													"project",
+													"reasons"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"items"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/people/{person}/machines": {
+			"get": {
+				"operationId": "people.machines",
+				"summary": "A person's machines, removed ones included.",
+				"x-role": "admin",
+				"x-scope": "machines:read",
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "person",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"items": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"person": {
+														"type": "object",
+														"properties": {
+															"id": {
+																"type": "string",
+																"maxLength": 36,
+																"format": "uuid"
+															},
+															"name": {
+																"type": "string",
+																"maxLength": 512
+															}
+														},
+														"required": [
+															"id",
+															"name"
+														],
+														"additionalProperties": false
+													},
+													"vouched": {
+														"type": "boolean"
+													},
+													"created_at": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"removed_at": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"removed_why": {
+														"type": "string",
+														"enum": [
+															"removed",
+															"code_reused",
+															"left"
+														]
+													},
+													"conversations": {
+														"type": "array",
+														"items": {
+															"type": "object",
+															"properties": {
+																"address": {
+																	"type": "string",
+																	"maxLength": 512
+																},
+																"state": {
+																	"type": "string",
+																	"enum": [
+																		"idle",
+																		"busy",
+																		"away"
+																	]
+																},
+																"issue": {
+																	"type": "object",
+																	"properties": {
+																		"repo": {
+																			"type": "string",
+																			"maxLength": 512
+																		},
+																		"number": {
+																			"type": "integer",
+																			"minimum": 1
+																		}
+																	},
+																	"required": [
+																		"repo",
+																		"number"
+																	],
+																	"additionalProperties": false
+																}
+															},
+															"required": [
+																"address",
+																"state"
+															],
+															"additionalProperties": false
+														}
+													},
+													"last_seen_at": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"id",
+													"name",
+													"person",
+													"vouched",
+													"created_at",
+													"conversations"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"items"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/teams": {
+			"get": {
+				"operationId": "teams.list",
+				"summary": "Every team.",
+				"x-role": "admin",
+				"x-scope": "teams:read",
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"items": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+													},
+													"version": {
+														"type": "integer",
+														"minimum": 1
+													},
+													"created_at": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"member_count": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"project_count": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"id",
+													"name",
+													"version",
+													"created_at",
+													"member_count",
+													"project_count"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"items"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			},
+			"post": {
+				"operationId": "teams.create",
+				"summary": "Creates an empty team.",
+				"x-role": "admin",
+				"x-scope": "teams:write",
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "Idempotency-Key",
+						"in": "header",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						},
+						"description": "A new UUID; it becomes the new thing's id."
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"name": {
+										"type": "string",
+										"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+									}
+								},
+								"required": [
+									"name"
+								],
+								"additionalProperties": false
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "string",
+											"maxLength": 36,
+											"format": "uuid"
+										},
+										"name": {
+											"type": "string",
+											"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+										},
+										"version": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"created_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"members": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+													},
+													"role": {
+														"type": "string",
+														"enum": [
+															"member",
+															"admin",
+															"owner"
+														]
+													},
+													"state": {
+														"type": "string",
+														"enum": [
+															"active",
+															"suspended",
+															"removed"
+														]
+													},
+													"by": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"at": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"id",
+													"name",
+													"role",
+													"state"
+												],
+												"additionalProperties": false
+											}
+										},
+										"projects": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+													},
+													"hidden": {
+														"type": "boolean"
+													},
+													"by": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"at": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"id",
+													"name",
+													"hidden"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"id",
+										"name",
+										"version",
+										"created_at",
+										"members",
+										"projects"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/teams/{team}": {
+			"get": {
+				"operationId": "teams.get",
+				"summary": "One team, its people and its projects.",
+				"x-role": "admin",
+				"x-scope": "teams:read",
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "team",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "string",
+											"maxLength": 36,
+											"format": "uuid"
+										},
+										"name": {
+											"type": "string",
+											"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+										},
+										"version": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"created_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"members": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+													},
+													"role": {
+														"type": "string",
+														"enum": [
+															"member",
+															"admin",
+															"owner"
+														]
+													},
+													"state": {
+														"type": "string",
+														"enum": [
+															"active",
+															"suspended",
+															"removed"
+														]
+													},
+													"by": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"at": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"id",
+													"name",
+													"role",
+													"state"
+												],
+												"additionalProperties": false
+											}
+										},
+										"projects": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+													},
+													"hidden": {
+														"type": "boolean"
+													},
+													"by": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"at": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"id",
+													"name",
+													"hidden"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"id",
+										"name",
+										"version",
+										"created_at",
+										"members",
+										"projects"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			},
+			"patch": {
+				"operationId": "teams.rename",
+				"summary": "Renames a team.",
+				"x-role": "admin",
+				"x-scope": "teams:write",
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "team",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					},
+					{
+						"name": "If-Match",
+						"in": "header",
+						"required": true,
+						"schema": {
+							"type": "string"
+						},
+						"description": "The version you saw, quoted."
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"name": {
+										"type": "string",
+										"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+									}
+								},
+								"required": [
+									"name"
+								],
+								"additionalProperties": false
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "string",
+											"maxLength": 36,
+											"format": "uuid"
+										},
+										"name": {
+											"type": "string",
+											"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+										},
+										"version": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"created_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"members": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+													},
+													"role": {
+														"type": "string",
+														"enum": [
+															"member",
+															"admin",
+															"owner"
+														]
+													},
+													"state": {
+														"type": "string",
+														"enum": [
+															"active",
+															"suspended",
+															"removed"
+														]
+													},
+													"by": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"at": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"id",
+													"name",
+													"role",
+													"state"
+												],
+												"additionalProperties": false
+											}
+										},
+										"projects": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+													},
+													"hidden": {
+														"type": "boolean"
+													},
+													"by": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"at": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"id",
+													"name",
+													"hidden"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"id",
+										"name",
+										"version",
+										"created_at",
+										"members",
+										"projects"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			},
+			"delete": {
+				"operationId": "teams.delete",
+				"summary": "Deletes a team; access that only it gave ends.",
+				"x-role": "admin",
+				"x-scope": "teams:write",
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "team",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					},
+					{
+						"name": "If-Match",
+						"in": "header",
+						"required": true,
+						"schema": {
+							"type": "string"
+						},
+						"description": "The version you saw, quoted."
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {},
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/teams/{team}/members/{person}": {
+			"put": {
+				"operationId": "teams.addMember",
+				"summary": "Puts a person on a team.",
+				"x-role": "admin",
+				"x-scope": "teams:write",
+				"x-target": "person",
+				"x-fresh-sign-in": true,
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "team",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					},
+					{
+						"name": "person",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "string",
+											"maxLength": 36,
+											"format": "uuid"
+										},
+										"name": {
+											"type": "string",
+											"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+										},
+										"version": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"created_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"members": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+													},
+													"role": {
+														"type": "string",
+														"enum": [
+															"member",
+															"admin",
+															"owner"
+														]
+													},
+													"state": {
+														"type": "string",
+														"enum": [
+															"active",
+															"suspended",
+															"removed"
+														]
+													},
+													"by": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"at": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"id",
+													"name",
+													"role",
+													"state"
+												],
+												"additionalProperties": false
+											}
+										},
+										"projects": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+													},
+													"hidden": {
+														"type": "boolean"
+													},
+													"by": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"at": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"id",
+													"name",
+													"hidden"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"id",
+										"name",
+										"version",
+										"created_at",
+										"members",
+										"projects"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			},
+			"delete": {
+				"operationId": "teams.removeMember",
+				"summary": "Takes a person off a team.",
+				"x-role": "admin",
+				"x-scope": "teams:write",
+				"x-target": "person",
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "team",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					},
+					{
+						"name": "person",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "string",
+											"maxLength": 36,
+											"format": "uuid"
+										},
+										"name": {
+											"type": "string",
+											"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+										},
+										"version": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"created_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"members": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+													},
+													"role": {
+														"type": "string",
+														"enum": [
+															"member",
+															"admin",
+															"owner"
+														]
+													},
+													"state": {
+														"type": "string",
+														"enum": [
+															"active",
+															"suspended",
+															"removed"
+														]
+													},
+													"by": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"at": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"id",
+													"name",
+													"role",
+													"state"
+												],
+												"additionalProperties": false
+											}
+										},
+										"projects": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+													},
+													"hidden": {
+														"type": "boolean"
+													},
+													"by": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"at": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"id",
+													"name",
+													"hidden"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"id",
+										"name",
+										"version",
+										"created_at",
+										"members",
+										"projects"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/teams/{team}/projects/{project}": {
+			"put": {
+				"operationId": "teams.addProject",
+				"summary": "Gives a team a project: everyone on the team is on it.",
+				"x-role": "admin",
+				"x-scope": "teams:write",
+				"x-fresh-sign-in": true,
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "team",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					},
+					{
+						"name": "project",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "string",
+											"maxLength": 36,
+											"format": "uuid"
+										},
+										"name": {
+											"type": "string",
+											"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+										},
+										"version": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"created_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"members": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+													},
+													"role": {
+														"type": "string",
+														"enum": [
+															"member",
+															"admin",
+															"owner"
+														]
+													},
+													"state": {
+														"type": "string",
+														"enum": [
+															"active",
+															"suspended",
+															"removed"
+														]
+													},
+													"by": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"at": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"id",
+													"name",
+													"role",
+													"state"
+												],
+												"additionalProperties": false
+											}
+										},
+										"projects": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+													},
+													"hidden": {
+														"type": "boolean"
+													},
+													"by": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"at": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"id",
+													"name",
+													"hidden"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"id",
+										"name",
+										"version",
+										"created_at",
+										"members",
+										"projects"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			},
+			"delete": {
+				"operationId": "teams.removeProject",
+				"summary": "Takes a project away from a team.",
+				"x-role": "admin",
+				"x-scope": "teams:write",
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "team",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					},
+					{
+						"name": "project",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "string",
+											"maxLength": 36,
+											"format": "uuid"
+										},
+										"name": {
+											"type": "string",
+											"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+										},
+										"version": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"created_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"members": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+													},
+													"role": {
+														"type": "string",
+														"enum": [
+															"member",
+															"admin",
+															"owner"
+														]
+													},
+													"state": {
+														"type": "string",
+														"enum": [
+															"active",
+															"suspended",
+															"removed"
+														]
+													},
+													"by": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"at": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"id",
+													"name",
+													"role",
+													"state"
+												],
+												"additionalProperties": false
+											}
+										},
+										"projects": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+													},
+													"hidden": {
+														"type": "boolean"
+													},
+													"by": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"at": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"id",
+													"name",
+													"hidden"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"id",
+										"name",
+										"version",
+										"created_at",
+										"members",
+										"projects"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/projects": {
+			"get": {
+				"operationId": "projects.list",
+				"summary": "The projects you may know of; admins see all.",
+				"x-role": "member",
+				"x-scope": "projects:read",
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"items": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+													},
+													"repositories": {
+														"type": "array",
+														"items": {
+															"type": "string",
+															"maxLength": 512
+														}
+													},
+													"hidden": {
+														"type": "boolean"
+													},
+													"archived": {
+														"type": "boolean"
+													},
+													"version": {
+														"type": "integer",
+														"minimum": 1
+													},
+													"created_at": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"mine": {
+														"type": "boolean"
+													},
+													"people_count": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"teams": {
+														"type": "array",
+														"items": {
+															"type": "object",
+															"properties": {
+																"id": {
+																	"type": "string",
+																	"maxLength": 36,
+																	"format": "uuid"
+																},
+																"name": {
+																	"type": "string",
+																	"maxLength": 512
+																}
+															},
+															"required": [
+																"id",
+																"name"
+															],
+															"additionalProperties": false
+														}
+													}
+												},
+												"required": [
+													"id",
+													"name",
+													"repositories",
+													"hidden",
+													"archived",
+													"version",
+													"created_at",
+													"mine"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"items"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			},
+			"post": {
+				"operationId": "projects.create",
+				"summary": "Creates a project. Unless `hidden` says otherwise, the relay's setting decides who sees it.",
+				"x-role": "admin",
+				"x-scope": "projects:write",
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "Idempotency-Key",
+						"in": "header",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						},
+						"description": "A new UUID; it becomes the new thing's id."
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"name": {
+										"type": "string",
+										"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+									},
+									"repositories": {
+										"type": "array",
+										"items": {
+											"type": "string",
+											"maxLength": 300
+										},
+										"maxItems": 256
+									},
+									"hidden": {
+										"type": "boolean"
+									}
+								},
+								"required": [
+									"name",
+									"repositories"
+								],
+								"additionalProperties": false
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "string",
+											"maxLength": 36,
+											"format": "uuid"
+										},
+										"name": {
+											"type": "string",
+											"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+										},
+										"repositories": {
+											"type": "array",
+											"items": {
+												"type": "string",
+												"maxLength": 512
+											}
+										},
+										"hidden": {
+											"type": "boolean"
+										},
+										"archived": {
+											"type": "boolean"
+										},
+										"version": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"created_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"mine": {
+											"type": "boolean"
+										},
+										"people_count": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"teams": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"maxLength": 512
+													}
+												},
+												"required": [
+													"id",
+													"name"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"id",
+										"name",
+										"repositories",
+										"hidden",
+										"archived",
+										"version",
+										"created_at",
+										"mine"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/projects/{project}": {
+			"get": {
+				"operationId": "projects.get",
+				"summary": "One project.",
+				"x-role": "member",
+				"x-scope": "projects:read",
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "project",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "string",
+											"maxLength": 36,
+											"format": "uuid"
+										},
+										"name": {
+											"type": "string",
+											"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+										},
+										"repositories": {
+											"type": "array",
+											"items": {
+												"type": "string",
+												"maxLength": 512
+											}
+										},
+										"hidden": {
+											"type": "boolean"
+										},
+										"archived": {
+											"type": "boolean"
+										},
+										"version": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"created_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"mine": {
+											"type": "boolean"
+										},
+										"people_count": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"teams": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"maxLength": 512
+													}
+												},
+												"required": [
+													"id",
+													"name"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"id",
+										"name",
+										"repositories",
+										"hidden",
+										"archived",
+										"version",
+										"created_at",
+										"mine"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			},
+			"patch": {
+				"operationId": "projects.update",
+				"summary": "Hides or opens a project, archives it or brings it back. Archiving ends everyone's access.",
+				"x-role": "admin",
+				"x-scope": "projects:write",
+				"x-fresh-sign-in": "to raise",
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "project",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					},
+					{
+						"name": "If-Match",
+						"in": "header",
+						"required": true,
+						"schema": {
+							"type": "string"
+						},
+						"description": "The version you saw, quoted."
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"hidden": {
+										"type": "boolean"
+									},
+									"archived": {
+										"type": "boolean"
+									}
+								},
+								"additionalProperties": false
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "string",
+											"maxLength": 36,
+											"format": "uuid"
+										},
+										"name": {
+											"type": "string",
+											"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+										},
+										"repositories": {
+											"type": "array",
+											"items": {
+												"type": "string",
+												"maxLength": 512
+											}
+										},
+										"hidden": {
+											"type": "boolean"
+										},
+										"archived": {
+											"type": "boolean"
+										},
+										"version": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"created_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"mine": {
+											"type": "boolean"
+										},
+										"people_count": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"teams": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"maxLength": 512
+													}
+												},
+												"required": [
+													"id",
+													"name"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"id",
+										"name",
+										"repositories",
+										"hidden",
+										"archived",
+										"version",
+										"created_at",
+										"mine"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			},
+			"delete": {
+				"operationId": "projects.delete",
+				"summary": "Deletes a project and the messages sent for it.",
+				"x-role": "admin",
+				"x-scope": "projects:write",
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "project",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					},
+					{
+						"name": "If-Match",
+						"in": "header",
+						"required": true,
+						"schema": {
+							"type": "string"
+						},
+						"description": "The version you saw, quoted."
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {},
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/projects/{project}/access": {
+			"get": {
+				"operationId": "projects.access",
+				"summary": "Everyone on a project, and why. For those on it, and admins.",
+				"x-role": "member",
+				"x-scope": "projects:read",
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "project",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"items": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"person": {
+														"type": "object",
+														"properties": {
+															"id": {
+																"type": "string",
+																"maxLength": 36,
+																"format": "uuid"
+															},
+															"name": {
+																"type": "string",
+																"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+															},
+															"role": {
+																"type": "string",
+																"enum": [
+																	"member",
+																	"admin",
+																	"owner"
+																]
+															},
+															"state": {
+																"type": "string",
+																"enum": [
+																	"active",
+																	"suspended",
+																	"removed"
+																]
+															}
+														},
+														"required": [
+															"id",
+															"name",
+															"role",
+															"state"
+														],
+														"additionalProperties": false
+													},
+													"reasons": {
+														"type": "array",
+														"items": {
+															"type": "object",
+															"properties": {
+																"via": {
+																	"type": "string",
+																	"enum": [
+																		"direct",
+																		"team"
+																	]
+																},
+																"team": {
+																	"type": "object",
+																	"properties": {
+																		"id": {
+																			"type": "string",
+																			"maxLength": 36,
+																			"format": "uuid"
+																		},
+																		"name": {
+																			"type": "string",
+																			"maxLength": 512
+																		}
+																	},
+																	"required": [
+																		"id",
+																		"name"
+																	],
+																	"additionalProperties": false
+																},
+																"by": {
+																	"type": "string",
+																	"maxLength": 512
+																},
+																"at": {
+																	"type": "integer",
+																	"minimum": 0
+																}
+															},
+															"required": [
+																"via"
+															],
+															"additionalProperties": false
+														}
+													}
+												},
+												"required": [
+													"person",
+													"reasons"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"items"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/projects/{project}/presence": {
+			"get": {
+				"operationId": "projects.presence",
+				"summary": "Who of a project is connected now, and on which issue. For those on it, and admins.",
+				"x-role": "member",
+				"x-scope": "projects:read",
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "project",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"items": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"person": {
+														"type": "object",
+														"properties": {
+															"id": {
+																"type": "string",
+																"maxLength": 36,
+																"format": "uuid"
+															},
+															"name": {
+																"type": "string",
+																"maxLength": 512
+															}
+														},
+														"required": [
+															"id",
+															"name"
+														],
+														"additionalProperties": false
+													},
+													"conversations": {
+														"type": "array",
+														"items": {
+															"type": "object",
+															"properties": {
+																"address": {
+																	"type": "string",
+																	"maxLength": 512
+																},
+																"state": {
+																	"type": "string",
+																	"enum": [
+																		"idle",
+																		"busy",
+																		"away"
+																	]
+																},
+																"issue": {
+																	"type": "object",
+																	"properties": {
+																		"repo": {
+																			"type": "string",
+																			"maxLength": 512
+																		},
+																		"number": {
+																			"type": "integer",
+																			"minimum": 1
+																		}
+																	},
+																	"required": [
+																		"repo",
+																		"number"
+																	],
+																	"additionalProperties": false
+																}
+															},
+															"required": [
+																"address",
+																"state"
+															],
+															"additionalProperties": false
+														}
+													}
+												},
+												"required": [
+													"person",
+													"conversations"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"items"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/projects/{project}/repositories": {
+			"post": {
+				"operationId": "projects.addRepositories",
+				"summary": "Adds repositories to a project.",
+				"x-role": "admin",
+				"x-scope": "projects:write",
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "project",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"repositories": {
+										"type": "array",
+										"items": {
+											"type": "string",
+											"maxLength": 300
+										},
+										"maxItems": 256
+									}
+								},
+								"required": [
+									"repositories"
+								],
+								"additionalProperties": false
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "string",
+											"maxLength": 36,
+											"format": "uuid"
+										},
+										"name": {
+											"type": "string",
+											"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+										},
+										"repositories": {
+											"type": "array",
+											"items": {
+												"type": "string",
+												"maxLength": 512
+											}
+										},
+										"hidden": {
+											"type": "boolean"
+										},
+										"archived": {
+											"type": "boolean"
+										},
+										"version": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"created_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"mine": {
+											"type": "boolean"
+										},
+										"people_count": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"teams": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"maxLength": 512
+													}
+												},
+												"required": [
+													"id",
+													"name"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"id",
+										"name",
+										"repositories",
+										"hidden",
+										"archived",
+										"version",
+										"created_at",
+										"mine"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			},
+			"delete": {
+				"operationId": "projects.removeRepository",
+				"summary": "Takes a repository off a project.",
+				"x-role": "admin",
+				"x-scope": "projects:write",
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "project",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					},
+					{
+						"name": "repository",
+						"in": "query",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 300
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "string",
+											"maxLength": 36,
+											"format": "uuid"
+										},
+										"name": {
+											"type": "string",
+											"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+										},
+										"repositories": {
+											"type": "array",
+											"items": {
+												"type": "string",
+												"maxLength": 512
+											}
+										},
+										"hidden": {
+											"type": "boolean"
+										},
+										"archived": {
+											"type": "boolean"
+										},
+										"version": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"created_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"mine": {
+											"type": "boolean"
+										},
+										"people_count": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"teams": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"maxLength": 512
+													}
+												},
+												"required": [
+													"id",
+													"name"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"id",
+										"name",
+										"repositories",
+										"hidden",
+										"archived",
+										"version",
+										"created_at",
+										"mine"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/projects/{project}/people/{person}": {
+			"put": {
+				"operationId": "projects.addPerson",
+				"summary": "Puts a person on a project directly.",
+				"x-role": "admin",
+				"x-scope": "projects:write",
+				"x-target": "person",
+				"x-fresh-sign-in": true,
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "project",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					},
+					{
+						"name": "person",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {},
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			},
+			"delete": {
+				"operationId": "projects.removePerson",
+				"summary": "Takes away a person's direct membership. `remains` lists what still gives them the project.",
+				"x-role": "admin",
+				"x-scope": "projects:write",
+				"x-target": "person",
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "project",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					},
+					{
+						"name": "person",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"remains": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"via": {
+														"type": "string",
+														"enum": [
+															"direct",
+															"team"
+														]
+													},
+													"team": {
+														"type": "object",
+														"properties": {
+															"id": {
+																"type": "string",
+																"maxLength": 36,
+																"format": "uuid"
+															},
+															"name": {
+																"type": "string",
+																"maxLength": 512
+															}
+														},
+														"required": [
+															"id",
+															"name"
+														],
+														"additionalProperties": false
+													},
+													"by": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"at": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"via"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"remains"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/machines": {
+			"get": {
+				"operationId": "machines.list",
+				"summary": "Every machine that was not removed.",
+				"x-role": "admin",
+				"x-scope": "machines:read",
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"items": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"person": {
+														"type": "object",
+														"properties": {
+															"id": {
+																"type": "string",
+																"maxLength": 36,
+																"format": "uuid"
+															},
+															"name": {
+																"type": "string",
+																"maxLength": 512
+															}
+														},
+														"required": [
+															"id",
+															"name"
+														],
+														"additionalProperties": false
+													},
+													"vouched": {
+														"type": "boolean"
+													},
+													"created_at": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"removed_at": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"removed_why": {
+														"type": "string",
+														"enum": [
+															"removed",
+															"code_reused",
+															"left"
+														]
+													},
+													"conversations": {
+														"type": "array",
+														"items": {
+															"type": "object",
+															"properties": {
+																"address": {
+																	"type": "string",
+																	"maxLength": 512
+																},
+																"state": {
+																	"type": "string",
+																	"enum": [
+																		"idle",
+																		"busy",
+																		"away"
+																	]
+																},
+																"issue": {
+																	"type": "object",
+																	"properties": {
+																		"repo": {
+																			"type": "string",
+																			"maxLength": 512
+																		},
+																		"number": {
+																			"type": "integer",
+																			"minimum": 1
+																		}
+																	},
+																	"required": [
+																		"repo",
+																		"number"
+																	],
+																	"additionalProperties": false
+																}
+															},
+															"required": [
+																"address",
+																"state"
+															],
+															"additionalProperties": false
+														}
+													},
+													"last_seen_at": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"id",
+													"name",
+													"person",
+													"vouched",
+													"created_at",
+													"conversations"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"items"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/machines/{machine}": {
+			"get": {
+				"operationId": "machines.get",
+				"summary": "One machine.",
+				"x-role": "admin",
+				"x-scope": "machines:read",
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "machine",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "string",
+											"maxLength": 36,
+											"format": "uuid"
+										},
+										"name": {
+											"type": "string",
+											"maxLength": 512
+										},
+										"person": {
+											"type": "object",
+											"properties": {
+												"id": {
+													"type": "string",
+													"maxLength": 36,
+													"format": "uuid"
+												},
+												"name": {
+													"type": "string",
+													"maxLength": 512
+												}
+											},
+											"required": [
+												"id",
+												"name"
+											],
+											"additionalProperties": false
+										},
+										"vouched": {
+											"type": "boolean"
+										},
+										"created_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"removed_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"removed_why": {
+											"type": "string",
+											"enum": [
+												"removed",
+												"code_reused",
+												"left"
+											]
+										},
+										"conversations": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"address": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"state": {
+														"type": "string",
+														"enum": [
+															"idle",
+															"busy",
+															"away"
+														]
+													},
+													"issue": {
+														"type": "object",
+														"properties": {
+															"repo": {
+																"type": "string",
+																"maxLength": 512
+															},
+															"number": {
+																"type": "integer",
+																"minimum": 1
+															}
+														},
+														"required": [
+															"repo",
+															"number"
+														],
+														"additionalProperties": false
+													}
+												},
+												"required": [
+													"address",
+													"state"
+												],
+												"additionalProperties": false
+											}
+										},
+										"last_seen_at": {
+											"type": "integer",
+											"minimum": 0
+										}
+									},
+									"required": [
+										"id",
+										"name",
+										"person",
+										"vouched",
+										"created_at",
+										"conversations"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			},
+			"delete": {
+				"operationId": "machines.remove",
+				"summary": "Removes a machine, and unless `keep_added` also those that joined with a code from it.",
+				"x-role": "admin",
+				"x-scope": "machines:write",
+				"x-target": "machine",
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "machine",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					},
+					{
+						"name": "keep_added",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "boolean"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"removed": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"maxLength": 512
+													}
+												},
+												"required": [
+													"id",
+													"name"
+												],
+												"additionalProperties": false
+											}
+										},
+										"kept": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"maxLength": 512
+													}
+												},
+												"required": [
+													"id",
+													"name"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"removed",
+										"kept"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/deliveries": {
+			"get": {
+				"operationId": "deliveries.list",
+				"summary": "Who wrote to whom, when and what became of it, newest first. Never the text.",
+				"x-role": "admin",
+				"x-scope": "deliveries:read",
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "state",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"enum": [
+								"open",
+								"pending",
+								"offered",
+								"held",
+								"granted",
+								"unsure",
+								"recorded",
+								"answered",
+								"refused",
+								"expired",
+								"unconfirmed"
+							]
+						}
+					},
+					{
+						"name": "person",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					},
+					{
+						"name": "project",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					},
+					{
+						"name": "before",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"maxLength": 80
+						}
+					},
+					{
+						"name": "limit",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "integer",
+							"minimum": 1,
+							"maximum": 500
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"items": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"sender": {
+														"type": "object",
+														"properties": {
+															"person": {
+																"type": "object",
+																"properties": {
+																	"id": {
+																		"type": "string",
+																		"maxLength": 36,
+																		"format": "uuid"
+																	},
+																	"name": {
+																		"type": "string",
+																		"maxLength": 512
+																	}
+																},
+																"required": [
+																	"id",
+																	"name"
+																],
+																"additionalProperties": false
+															},
+															"address": {
+																"type": "string",
+																"maxLength": 512
+															}
+														},
+														"required": [
+															"person",
+															"address"
+														],
+														"additionalProperties": false
+													},
+													"to": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"recipient": {
+														"type": "object",
+														"properties": {
+															"id": {
+																"type": "string",
+																"maxLength": 36,
+																"format": "uuid"
+															},
+															"name": {
+																"type": "string",
+																"maxLength": 512
+															}
+														},
+														"required": [
+															"id",
+															"name"
+														],
+														"additionalProperties": false
+													},
+													"project": {
+														"type": "object",
+														"properties": {
+															"id": {
+																"type": "string",
+																"maxLength": 36,
+																"format": "uuid"
+															},
+															"name": {
+																"type": "string",
+																"maxLength": 512
+															}
+														},
+														"required": [
+															"id",
+															"name"
+														],
+														"additionalProperties": false
+													},
+													"kind": {
+														"type": "string",
+														"enum": [
+															"message",
+															"progress"
+														]
+													},
+													"state": {
+														"type": "string",
+														"enum": [
+															"pending",
+															"offered",
+															"held",
+															"granted",
+															"unsure",
+															"recorded",
+															"answered",
+															"refused",
+															"expired",
+															"unconfirmed"
+														]
+													},
+													"why": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"sent_at": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"size_kib": {
+														"type": "integer",
+														"enum": [
+															1,
+															4,
+															16,
+															32
+														]
+													}
+												},
+												"required": [
+													"id",
+													"sender",
+													"to",
+													"project",
+													"kind",
+													"state",
+													"sent_at",
+													"size_kib"
+												],
+												"additionalProperties": false
+											}
+										},
+										"next": {
+											"type": "string",
+											"maxLength": 512
+										}
+									},
+									"required": [
+										"items"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/keys": {
+			"get": {
+				"operationId": "keys.list",
+				"summary": "Service keys, ended ones included.",
+				"x-role": "admin",
+				"security": [
+					{
+						"session": []
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"items": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"pattern": "^[^\\p{Cc}\\p{Cf}]{1,64}$"
+													},
+													"scopes": {
+														"type": "array",
+														"items": {
+															"type": "string",
+															"enum": [
+																"people:read",
+																"people:write",
+																"teams:read",
+																"teams:write",
+																"projects:read",
+																"projects:write",
+																"machines:read",
+																"machines:write",
+																"deliveries:read",
+																"audit:read",
+																"health:read"
+															]
+														}
+													},
+													"maker": {
+														"type": "object",
+														"properties": {
+															"id": {
+																"type": "string",
+																"maxLength": 36,
+																"format": "uuid"
+															},
+															"name": {
+																"type": "string",
+																"maxLength": 512
+															}
+														},
+														"required": [
+															"id",
+															"name"
+														],
+														"additionalProperties": false
+													},
+													"created_at": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"expires_at": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"last_used_at": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"revoked_at": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"id",
+													"name",
+													"scopes",
+													"maker",
+													"created_at",
+													"expires_at"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"items"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			},
+			"post": {
+				"operationId": "keys.create",
+				"summary": "Makes a service key, for 90 days unless `days` says otherwise. The secret is shown once.",
+				"x-role": "admin",
+				"x-fresh-sign-in": true,
+				"security": [
+					{
+						"session": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "Idempotency-Key",
+						"in": "header",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						},
+						"description": "A new UUID; it becomes the new thing's id."
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"name": {
+										"type": "string",
+										"pattern": "^[^\\p{Cc}\\p{Cf}]{1,64}$"
+									},
+									"scopes": {
+										"type": "array",
+										"items": {
+											"type": "string",
+											"enum": [
+												"people:read",
+												"people:write",
+												"teams:read",
+												"teams:write",
+												"projects:read",
+												"projects:write",
+												"machines:read",
+												"machines:write",
+												"deliveries:read",
+												"audit:read",
+												"health:read"
+											]
+										},
+										"maxItems": 11
+									},
+									"days": {
+										"type": "integer",
+										"minimum": 1,
+										"maximum": 365
+									}
+								},
+								"required": [
+									"name",
+									"scopes"
+								],
+								"additionalProperties": false
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"key": {
+											"type": "object",
+											"properties": {
+												"id": {
+													"type": "string",
+													"maxLength": 36,
+													"format": "uuid"
+												},
+												"name": {
+													"type": "string",
+													"pattern": "^[^\\p{Cc}\\p{Cf}]{1,64}$"
+												},
+												"scopes": {
+													"type": "array",
+													"items": {
+														"type": "string",
+														"enum": [
+															"people:read",
+															"people:write",
+															"teams:read",
+															"teams:write",
+															"projects:read",
+															"projects:write",
+															"machines:read",
+															"machines:write",
+															"deliveries:read",
+															"audit:read",
+															"health:read"
+														]
+													}
+												},
+												"maker": {
+													"type": "object",
+													"properties": {
+														"id": {
+															"type": "string",
+															"maxLength": 36,
+															"format": "uuid"
+														},
+														"name": {
+															"type": "string",
+															"maxLength": 512
+														}
+													},
+													"required": [
+														"id",
+														"name"
+													],
+													"additionalProperties": false
+												},
+												"created_at": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"expires_at": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"last_used_at": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"revoked_at": {
+													"type": "integer",
+													"minimum": 0
+												}
+											},
+											"required": [
+												"id",
+												"name",
+												"scopes",
+												"maker",
+												"created_at",
+												"expires_at"
+											],
+											"additionalProperties": false
+										},
+										"secret": {
+											"type": "string",
+											"maxLength": 512
+										}
+									},
+									"required": [
+										"key"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/keys/{key}/rotate": {
+			"post": {
+				"operationId": "keys.rotate",
+				"summary": "Gives a key a new secret and lifetime, and makes you the one it answers for.",
+				"x-role": "admin",
+				"x-target": "key",
+				"x-fresh-sign-in": true,
+				"security": [
+					{
+						"session": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "key",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"key": {
+											"type": "object",
+											"properties": {
+												"id": {
+													"type": "string",
+													"maxLength": 36,
+													"format": "uuid"
+												},
+												"name": {
+													"type": "string",
+													"pattern": "^[^\\p{Cc}\\p{Cf}]{1,64}$"
+												},
+												"scopes": {
+													"type": "array",
+													"items": {
+														"type": "string",
+														"enum": [
+															"people:read",
+															"people:write",
+															"teams:read",
+															"teams:write",
+															"projects:read",
+															"projects:write",
+															"machines:read",
+															"machines:write",
+															"deliveries:read",
+															"audit:read",
+															"health:read"
+														]
+													}
+												},
+												"maker": {
+													"type": "object",
+													"properties": {
+														"id": {
+															"type": "string",
+															"maxLength": 36,
+															"format": "uuid"
+														},
+														"name": {
+															"type": "string",
+															"maxLength": 512
+														}
+													},
+													"required": [
+														"id",
+														"name"
+													],
+													"additionalProperties": false
+												},
+												"created_at": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"expires_at": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"last_used_at": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"revoked_at": {
+													"type": "integer",
+													"minimum": 0
+												}
+											},
+											"required": [
+												"id",
+												"name",
+												"scopes",
+												"maker",
+												"created_at",
+												"expires_at"
+											],
+											"additionalProperties": false
+										},
+										"secret": {
+											"type": "string",
+											"maxLength": 512
+										}
+									},
+									"required": [
+										"key"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/keys/{key}": {
+			"delete": {
+				"operationId": "keys.revoke",
+				"summary": "Ends a key at once.",
+				"x-role": "admin",
+				"x-target": "key",
+				"security": [
+					{
+						"session": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "key",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {},
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/audit": {
+			"get": {
+				"operationId": "audit.list",
+				"summary": "What was done, by whom, to whom and whether it was refused, newest first.",
+				"x-role": "admin",
+				"x-scope": "audit:read",
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "person",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					},
+					{
+						"name": "action",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"maxLength": 64
+						}
+					},
+					{
+						"name": "result",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"enum": [
+								"ok",
+								"refused"
+							]
+						}
+					},
+					{
+						"name": "from",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "integer",
+							"minimum": 0
+						}
+					},
+					{
+						"name": "to",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "integer",
+							"minimum": 0
+						}
+					},
+					{
+						"name": "before",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "integer",
+							"minimum": 1
+						}
+					},
+					{
+						"name": "limit",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "integer",
+							"minimum": 1,
+							"maximum": 500
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"items": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"at": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"actor": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"action": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"target": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"address": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"result": {
+														"type": "string",
+														"enum": [
+															"ok",
+															"refused"
+														]
+													}
+												},
+												"required": [
+													"id",
+													"at",
+													"actor",
+													"action",
+													"target",
+													"result"
+												],
+												"additionalProperties": false
+											}
+										},
+										"next": {
+											"type": "integer",
+											"minimum": 1
+										}
+									},
+									"required": [
+										"items"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/audit/export": {
+			"get": {
+				"operationId": "audit.export",
+				"summary": "The audit log as one JSON object per line, oldest first.",
+				"x-role": "admin",
+				"x-scope": "audit:read",
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "from",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "integer",
+							"minimum": 0
+						}
+					},
+					{
+						"name": "to",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "integer",
+							"minimum": 0
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/x-ndjson": {
+								"schema": {
+									"type": "string"
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/health": {
+			"get": {
+				"operationId": "health.get",
+				"summary": "The relay's state.",
+				"x-role": "admin",
+				"x-scope": "health:read",
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"version": {
+											"type": "string",
+											"maxLength": 512
+										},
+										"now": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"started_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"public_url": {
+											"type": "string",
+											"maxLength": 512
+										},
+										"connected": {
+											"type": "object",
+											"properties": {
+												"people": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"machines": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"conversations": {
+													"type": "integer",
+													"minimum": 0
+												}
+											},
+											"required": [
+												"people",
+												"machines",
+												"conversations"
+											],
+											"additionalProperties": false
+										},
+										"people": {
+											"type": "object",
+											"properties": {
+												"active": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"suspended": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"removed": {
+													"type": "integer",
+													"minimum": 0
+												}
+											},
+											"required": [
+												"active",
+												"suspended",
+												"removed"
+											],
+											"additionalProperties": false
+										},
+										"teams": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"projects": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"machines": {
+											"type": "object",
+											"properties": {
+												"active": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"unvouched": {
+													"type": "integer",
+													"minimum": 0
+												}
+											},
+											"required": [
+												"active",
+												"unvouched"
+											],
+											"additionalProperties": false
+										},
+										"deliveries": {
+											"type": "object",
+											"properties": {
+												"open": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"held": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"failed_24h": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"oldest_open_s": {
+													"type": "integer",
+													"minimum": 0
+												}
+											},
+											"required": [
+												"open",
+												"held",
+												"failed_24h"
+											],
+											"additionalProperties": false
+										},
+										"database_bytes": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"backup": {
+											"type": "object",
+											"properties": {
+												"name": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"at": {
+													"type": "integer",
+													"minimum": 0
+												}
+											},
+											"required": [
+												"name",
+												"at"
+											],
+											"additionalProperties": false
+										}
+									},
+									"required": [
+										"version",
+										"now",
+										"started_at",
+										"connected",
+										"people",
+										"teams",
+										"projects",
+										"machines",
+										"deliveries",
+										"database_bytes"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/settings": {
+			"get": {
+				"operationId": "settings.get",
+				"summary": "The relay's settings.",
+				"x-role": "admin",
+				"security": [
+					{
+						"session": []
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"new_projects_hidden": {
+											"type": "boolean"
+										},
+										"version": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"public_url": {
+											"type": "string",
+											"maxLength": 512
+										}
+									},
+									"required": [
+										"new_projects_hidden",
+										"version"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			},
+			"patch": {
+				"operationId": "settings.update",
+				"summary": "Changes the relay's settings.",
+				"x-role": "owner",
+				"security": [
+					{
+						"session": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "If-Match",
+						"in": "header",
+						"required": true,
+						"schema": {
+							"type": "string"
+						},
+						"description": "The version you saw, quoted."
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"new_projects_hidden": {
+										"type": "boolean"
+									}
+								},
+								"required": [
+									"new_projects_hidden"
+								],
+								"additionalProperties": false
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"new_projects_hidden": {
+											"type": "boolean"
+										},
+										"version": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"public_url": {
+											"type": "string",
+											"maxLength": 512
+										}
+									},
+									"required": [
+										"new_projects_hidden",
+										"version"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/backups": {
+			"get": {
+				"operationId": "backups.list",
+				"summary": "The backups made through the API, newest first.",
+				"x-role": "owner",
+				"security": [
+					{
+						"session": []
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"items": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"name": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"at": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"bytes": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"name",
+													"at",
+													"bytes"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"items"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			},
+			"post": {
+				"operationId": "backups.create",
+				"summary": "Writes a backup on the relay's machine, without message text or sessions. It cannot be downloaded.",
+				"x-role": "owner",
+				"security": [
+					{
+						"session": []
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"name": {
+											"type": "string",
+											"maxLength": 512
+										},
+										"at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"bytes": {
+											"type": "integer",
+											"minimum": 0
+										}
+									},
+									"required": [
+										"name",
+										"at",
+										"bytes"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		}
+	},
+	"components": {
+		"securitySchemes": {
+			"session": {
+				"type": "apiKey",
+				"in": "cookie",
+				"name": "__Host-mesh_session"
+			},
+			"key": {
+				"type": "http",
+				"scheme": "bearer",
+				"description": "A service key, `ompm_sk_…`."
+			}
+		},
+		"responses": {
+			"Problem": {
+				"description": "RFC 9457",
+				"content": {
+					"application/problem+json": {
+						"schema": {
+							"type": "object",
+							"properties": {
+								"type": {
+									"type": "string"
+								},
+								"title": {
+									"type": "string"
+								},
+								"status": {
+									"type": "integer"
+								},
+								"code": {
+									"type": "string",
+									"enum": [
+										"bad_request",
+										"unauthorized",
+										"forbidden",
+										"wrong_origin",
+										"fresh_sign_in",
+										"not_found",
+										"id_conflict",
+										"name_taken",
+										"conflict",
+										"last_owner",
+										"version_mismatch",
+										"too_large",
+										"version_required",
+										"rate_limited",
+										"internal"
+									]
+								},
+								"detail": {
+									"type": "string"
+								}
+							},
+							"required": [
+								"type",
+								"title",
+								"status",
+								"code",
+								"detail"
+							]
+						}
+					}
+				}
+			}
+		}
+	}
+}

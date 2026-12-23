@@ -21,10 +21,16 @@ interface Spec {
 
 const COMMANDS: Record<string, Spec> = {
 	serve: {
-		takes: "--host <host> --port <port> [--tls-cert <file> --tls-key <file>] [--behind-proxy]",
-		about: "run the relay; without TLS or a proxy that ends it, only on a loopback address",
-		options: ["host", "port", "tls-cert", "tls-key", "behind-proxy"],
+		takes: "--host <host> --port <port> [--tls-cert <file> --tls-key <file>] [--behind-proxy] [--public-url https://host[:port]]",
+		about: "run the relay; without TLS or a proxy that ends it, only on a loopback address. --public-url is where browsers and machines reach it",
+		options: ["host", "port", "tls-cert", "tls-key", "behind-proxy", "public-url"],
 		words: [0, 0],
+	},
+	console: {
+		takes: "[<name>]",
+		about: "print a link that opens the console as an owner, once, within a minute; on a relay without an owner, <name> becomes the first",
+		options: [],
+		words: [0, 1],
 	},
 	invite: {
 		takes: "--member <name> [--url wss://host[:port]]",
@@ -33,9 +39,9 @@ const COMMANDS: Record<string, Spec> = {
 		words: [0, 0],
 	},
 	"project add": {
-		takes: "<name> <remote…> [--hidden]",
-		about: "create a project, or add repositories to one",
-		options: ["hidden"],
+		takes: "<name> <remote…> [--hidden | --open]",
+		about: "create a project, or add repositories to one; a new one is listed only to those on it, unless --open or the relay's settings say otherwise",
+		options: ["hidden", "open"],
 		words: [2, Number.POSITIVE_INFINITY],
 	},
 	"project remove-remote": { takes: "<name> <remote>", about: "take one repository off a project", options: [], words: [2, 2] },
@@ -51,8 +57,24 @@ const COMMANDS: Record<string, Spec> = {
 		words: [1, 1],
 	},
 	"member restore": { takes: "<name>", about: "bring a removed member back, with no project and no device", options: [], words: [1, 1] },
+	"member role": { takes: "<name> <owner|admin|member>", about: "say what a member may manage", options: [], words: [2, 2] },
+	"member suspend": { takes: "<name>", about: "put a member out, with their devices kept, until `member resume`", options: [], words: [1, 1] },
+	"member resume": { takes: "<name>", about: "lift a suspension; their devices come back by themselves", options: [], words: [1, 1] },
 	"member list": { takes: "", about: "the members, their projects, devices and who is online", options: [], words: [0, 0] },
-	status: { takes: "", about: "members, who is online, projects and messages under way", options: [], words: [0, 0] },
+	"team add": {
+		takes: "<name> [--member <m>…] [--project <p>…]",
+		about: "create a team, or add members and projects to one; its members are on its projects",
+		options: ["member", "project"],
+		words: [1, 1],
+	},
+	"team remove": {
+		takes: "<name> [--member <m>…] [--project <p>…]",
+		about: "take members or projects off a team; without either, delete the team",
+		options: ["member", "project"],
+		words: [1, 1],
+	},
+	"team list": { takes: "", about: "the teams, their members and projects", options: [], words: [0, 0] },
+	status: { takes: "", about: "members, who is online, projects, teams and messages under way", options: [], words: [0, 0] },
 	audit: { takes: "", about: "what was done and by whom: the latest 200 entries", options: [], words: [0, 0] },
 	revoke: {
 		takes: "<member> <device> [--keep-added]",
@@ -60,8 +82,9 @@ const COMMANDS: Record<string, Spec> = {
 		options: ["keep-added"],
 		words: [2, 2],
 	},
-	backup: { takes: "<file>", about: "write the database, the relay's key and the revocations into one file", options: [], words: [1, 1] },
+	backup: { takes: "<file>", about: "write the database, the relay's key and the revocations into one file, without message text or sessions", options: [], words: [1, 1] },
 	restore: { takes: "<file>", about: "put a backup into the data directory; the relay must not be running", options: [], words: [1, 1] },
+	api: { takes: "<operation> [<json input>]", about: "run any operation of docs/api.md, such as `api settings.get`", options: [], words: [1, 2] },
 };
 
 /** A mistake in what was typed; the usage it names is shown with it. */
@@ -101,9 +124,11 @@ interface Values {
 	"tls-cert"?: string;
 	"tls-key"?: string;
 	"behind-proxy"?: boolean;
-	member?: string;
+	"public-url"?: string;
+	member?: string[];
 	url?: string;
 	hidden?: boolean;
+	open?: boolean;
 	"keep-added"?: boolean;
 	project?: string[];
 }
@@ -122,9 +147,11 @@ function parse(argv: string[]): { values: Values; positionals: string[] } {
 				"tls-cert": { type: "string" },
 				"tls-key": { type: "string" },
 				"behind-proxy": { type: "boolean" },
-				member: { type: "string" },
+				"public-url": { type: "string" },
+				member: { type: "string", multiple: true },
 				url: { type: "string" },
 				hidden: { type: "boolean" },
+				open: { type: "boolean" },
 				"keep-added": { type: "boolean" },
 				project: { type: "string", multiple: true },
 			},
@@ -158,10 +185,16 @@ function request(name: string, args: string[], values: Values): AdminCommand {
 		throw new Usage(`\`${name}\` needs --${option}`, name);
 	};
 	switch (name) {
-		case "invite":
-			return { cmd: "invite", member: values.member ?? need("member"), url: values.url };
+		case "invite": {
+			const [member, another] = values.member ?? need("member");
+			if (another !== undefined) throw new Usage("`invite` takes one --member", name);
+			return { cmd: "invite", member, url: values.url };
+		}
+		case "console":
+			return { cmd: "console", name: args[0] };
 		case "project add":
-			return { cmd: "project-add", name: args[0], remotes: args.slice(1), hidden: values.hidden === true };
+			if (values.hidden && values.open) throw new Usage("`project add` takes --hidden or --open, not both", name);
+			return { cmd: "project-add", name: args[0], remotes: args.slice(1), hidden: values.hidden ? true : values.open ? false : undefined };
 		case "project remove-remote":
 			return { cmd: "project-remove-remote", name: args[0], remote: args[1] };
 		case "project remove":
@@ -175,6 +208,23 @@ function request(name: string, args: string[], values: Values): AdminCommand {
 			return { cmd: "member-remove", name: args[0], projects: values.project ?? [] };
 		case "member restore":
 			return { cmd: "member-restore", name: args[0] };
+		case "member role":
+			return { cmd: "member-role", name: args[0], role: args[1] };
+		case "member suspend":
+		case "member resume":
+			return { cmd: "member-suspend", name: args[0], suspended: name === "member suspend" };
+		case "team add":
+		case "team remove":
+			return { cmd: name === "team add" ? "team-add" : "team-remove", name: args[0], members: values.member ?? [], projects: values.project ?? [] };
+		case "api": {
+			let input: unknown;
+			try {
+				input = JSON.parse(args[1] ?? "{}");
+			} catch {
+				throw new Usage("the input of `api` must be JSON", name);
+			}
+			return { cmd: "api", operation: args[0], input };
+		}
 		case "audit":
 			return { cmd: "audit" };
 		case "revoke":
@@ -218,13 +268,18 @@ function describeMembers(status: RelayStatus): string[] {
 					return notes.length ? `${d.name} (${notes.join("; ")})` : d.name;
 				})
 				.join(", ");
-			return `  ${member.name}  projects: ${member.projects.join(", ") || "none"}  devices: ${devices || "none"}`;
+			const marks = [...(member.role === "member" ? [] : [member.role]), ...(member.suspended ? ["suspended"] : [])];
+			return `  ${member.name}${marks.length ? ` (${marks.join(", ")})` : ""}  projects: ${member.projects.join(", ") || "none"}  devices: ${devices || "none"}`;
 		}),
 	];
 }
 
 function describeProjects(status: RelayStatus): string[] {
-	return ["projects:", ...status.projects.map(project => `  ${project.name}${project.hidden ? " (hidden)" : ""}  ${project.remotes.join(" ")}`)];
+	return ["projects:", ...status.projects.map(project => `  ${project.name}${project.hidden ? " (hidden)" : ""}${project.archived ? " (archived)" : ""}  ${project.remotes.join(" ")}`)];
+}
+
+function describeTeams(status: RelayStatus): string[] {
+	return ["teams:", ...status.teams.map(team => `  ${team.name}  members: ${team.members.join(", ") || "none"}  projects: ${team.projects.join(", ") || "none"}`)];
 }
 
 function describeOpen(status: RelayStatus): string[] {
@@ -248,7 +303,7 @@ async function serve(dir: string, values: Values): Promise<void> {
 	const key = values["tls-key"];
 	if (!cert !== !key) throw new Usage("--tls-cert and --tls-key go together", "serve");
 	const tls = cert && key ? { cert: pem("tls-cert", cert), key: pem("tls-key", key) } : undefined;
-	const relay = await startRelay({ dir, host, port, tls, behindProxy: values["behind-proxy"], log: line => console.log(`${new Date().toISOString()} ${line}`) });
+	const relay = await startRelay({ dir, host, port, tls, behindProxy: values["behind-proxy"], publicUrl: values["public-url"], log: line => console.log(`${new Date().toISOString()} ${line}`) });
 	const stop = () => {
 		relay.stop().then(
 			() => process.exit(0),
@@ -282,7 +337,9 @@ async function main(argv: string[]): Promise<void> {
 		restoreBackup(dir, resolve(args[0]));
 		console.log(`restored into ${dir}; start the relay with \`serve\``);
 		// A backup cannot know what was removed after it was made.
-		return console.log("A machine removed since this backup stays removed only if the newer revoked.json is in this directory. If it was lost, revoke that machine again.");
+		return console.log(
+			"Sessions and service keys of the backup are void. A machine or person removed, suspended or lowered in role since it was made stays so only if the newer revoked.json is in this directory. If it was lost, do those again.",
+		);
 	}
 
 	const reply = await ask(dir, request(name, args, values));
@@ -294,7 +351,13 @@ async function main(argv: string[]): Promise<void> {
 	const status = reply.status;
 	if (!status) return;
 	const lines =
-		name === "member list" ? describeMembers(status) : name === "project list" ? describeProjects(status) : [...describeMembers(status), ...describeProjects(status), ...describeOpen(status)];
+		name === "member list"
+			? describeMembers(status)
+			: name === "project list"
+				? describeProjects(status)
+				: name === "team list"
+					? describeTeams(status)
+					: [...describeMembers(status), ...describeProjects(status), ...describeTeams(status), ...describeOpen(status)];
 	console.log(lines.join("\n"));
 }
 

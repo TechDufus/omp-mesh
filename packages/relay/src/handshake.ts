@@ -32,6 +32,13 @@ function refuseRemoved(hub: Hub, conn: Conn, device: DeviceRow | undefined): voi
 	refuse(hub, conn, device?.revoked_why === "code_reused" ? "code_reused" : "removed", CLOSE.revoked);
 }
 
+/** Turns a suspended person's machine away for now: it keeps trying, and is let in once the suspension is lifted. */
+function turnedOut(hub: Hub, conn: Conn, memberId: string): boolean {
+	if (memberById(hub.store.db, memberId)?.suspended_at == null) return false;
+	refuse(hub, conn, "suspended", CLOSE.suspended);
+	return true;
+}
+
 /**
  * Turns away a try at joining. Only failures are limited, so whoever holds a live code is not locked out by what others
  * at the same address tried.
@@ -68,6 +75,7 @@ function hi(hub: Hub, limiter: SourceLimiter, conn: Conn, frame: ClientFrameOf<"
 	// Nobody is asked to join with a dead code. A used one within its life is let through, so that `enroll` can tell a
 	// second use from the first machine's retry.
 	if (frame.code && (!code || code.expires_at <= hub.store.now() || !memberById(db, code.member_id))) return turnAway(hub, limiter, conn);
+	if (code && turnedOut(hub, conn, code.member_id)) return;
 	const open = code?.device_id === null ? code : undefined;
 	const owners = open ? ownersFor(db, open.member_id) : [];
 	const joins = open ? memberName(db, open.member_id) : undefined;
@@ -99,6 +107,7 @@ function enroll(hub: Hub, limiter: SourceLimiter, conn: Conn, frame: ClientFrame
 	if (hub.isRevokedKey(frame.key)) return refuseRemoved(hub, conn, deviceByKey(db, frame.key));
 	const member = memberById(db, code.member_id);
 	if (!member) return fail();
+	if (turnedOut(hub, conn, member.id)) return;
 
 	let device = code.device_id ? deviceById(db, code.device_id) : undefined;
 	if (device) {
@@ -117,10 +126,10 @@ function enroll(hub: Hub, limiter: SourceLimiter, conn: Conn, frame: ClientFrame
 		if (deviceByKey(db, frame.key)) return refuse(hub, conn, "id_conflict", CLOSE.unauthorized);
 		if (activeDevices(db, code.member_id).length >= MAX_DEVICES_PER_MEMBER) return refuse(hub, conn, "forbidden", CLOSE.unauthorized);
 		device = hub.store.tx(at => {
-			const created = createDevice(db, code.member_id, frame.name, frame.key, code.made_by, at);
+			const created = createDevice(db, code.member_id, frame.name, frame.key, code, at);
 			if (frame.vouch) db.query("UPDATE devices SET vouch_code = ?, vouch_mac = ? WHERE id = ?").run(code.id, frame.vouch, created.id);
 			db.query("UPDATE enroll_codes SET device_id = ? WHERE id = ?").run(created.id, code.id);
-			audit(db, at, created.id, "enroll", code.id);
+			audit(db, at, created.id, "enroll", code.id, { person: code.member_id });
 			return created;
 		});
 		hub.log(`${member.name}'s ${device.name} joined`);
@@ -138,6 +147,7 @@ function catalogGet(hub: Hub, conn: Conn, frame: ClientFrameOf<"catalog_get">): 
 		return refuse(hub, conn, "unauthorized", CLOSE.unauthorized);
 	}
 	if (device.revoked_at !== null || hub.isRevokedKey(device.key)) return refuseRemoved(hub, conn, device);
+	if (turnedOut(hub, conn, device.member_id)) return;
 	hub.send(conn, hub.catalogFrame(hub.catalogPayload(device.member_id)));
 	hub.close(conn, CLOSE.done);
 }
@@ -167,6 +177,7 @@ function hello(hub: Hub, conn: Conn, frame: ClientFrameOf<"hello">): void {
 	if (!device || !signed) return refuse(hub, conn, "unauthorized", CLOSE.unauthorized);
 	// The list of removed keys holds even if the database has been made to forget.
 	if (device.revoked_at !== null || hub.isRevokedKey(device.key)) return refuseRemoved(hub, conn, device);
+	if (turnedOut(hub, conn, device.member_id)) return;
 
 	const agent = hub.commit((fx, now) => {
 		let found = db.query<{ id: string; handle: string; opened_at: number }, [string, string]>("SELECT id, handle, opened_at FROM agents WHERE device_id = ? AND agent_key = ?").get(device.id, frame.agent_key);

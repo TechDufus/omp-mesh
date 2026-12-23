@@ -1,34 +1,92 @@
-/** The relay's two files beside its database, and putting a data directory back from a backup of all three. */
+/** The relay's two files beside its database, and writing and restoring a backup of all three. */
 import { Database } from "bun:sqlite";
-import { chmodSync, copyFileSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, copyFileSync, existsSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { type Role, ROLES } from "@omp-mesh/api";
 import { backupSchema, DB_FILE, prepareDir, schemaOf } from "./db";
 import { MIGRATIONS } from "./schema";
 
 export const KEY_FILE = "relay.key";
-/** Every key that was ever removed, so that putting back an older database cannot let one in again. */
+/** What was taken away, so that putting back an older database cannot give it again. */
 export const REVOKED_FILE = "revoked.json";
 /** Where a backup carries the other two files. A database with this table is a backup, not something to serve. */
 export const BACKUP_TABLE = "backup_files";
 export const BACKUP_SCHEMA = `CREATE TABLE ${BACKUP_TABLE}(name TEXT PRIMARY KEY, content TEXT NOT NULL) STRICT`;
 
-export function parseRevoked(text: string, path: string): string[] {
+/** A person whose role was lowered, who was suspended or removed: how they stood after the latest such change. */
+export interface PersonMark {
+	role: Role;
+	suspended: boolean;
+	removed: boolean;
+}
+
+export interface Revoked {
+	/** Keys of every device that was ever removed. */
+	keys: string[];
+	/** By member id. */
+	people: Record<string, PersonMark>;
+}
+
+export function parseRevoked(text: string, path: string): Revoked {
+	const damaged = () => new Error(`${path} is damaged; repair it before serving, or revoked devices could return`);
 	let value: unknown;
 	try {
 		value = JSON.parse(text);
 	} catch {
-		// Said below, with the file's name.
+		throw damaged();
 	}
-	const keys = typeof value === "object" && value !== null ? Reflect.get(value, "keys") : undefined;
-	if (!Array.isArray(keys) || !keys.every(key => typeof key === "string")) throw new Error(`${path} is damaged; repair it before serving, or revoked devices could return`);
-	return keys;
+	if (typeof value !== "object" || value === null) throw damaged();
+	const keys: unknown = Reflect.get(value, "keys");
+	const marks: unknown = Reflect.get(value, "people") ?? {};
+	if (!Array.isArray(keys) || !keys.every(key => typeof key === "string") || typeof marks !== "object" || marks === null) throw damaged();
+	const people: Record<string, PersonMark> = {};
+	for (const [id, mark] of Object.entries(marks)) {
+		if (typeof mark !== "object" || mark === null) throw damaged();
+		const role = ROLES.find(each => each === Reflect.get(mark, "role"));
+		const suspended: unknown = Reflect.get(mark, "suspended");
+		const removed: unknown = Reflect.get(mark, "removed");
+		if (role === undefined || typeof suspended !== "boolean" || typeof removed !== "boolean") throw damaged();
+		people[id] = { role, suspended, removed };
+	}
+	return { keys, people };
 }
 
-export const revokedText = (keys: ReadonlySet<string>): string => JSON.stringify({ keys: [...keys] });
+export const revokedText = (keys: Iterable<string>, people: Revoked["people"]): string => JSON.stringify({ keys: [...keys], people });
 
-export function writeRevoked(path: string, keys: ReadonlySet<string>): void {
-	writeFileSync(`${path}.tmp`, revokedText(keys), { mode: 0o600 });
+export function writeRevoked(path: string, keys: Iterable<string>, people: Revoked["people"]): void {
+	writeFileSync(`${path}.tmp`, revokedText(keys, people), { mode: 0o600 });
 	renameSync(`${path}.tmp`, path);
+}
+
+/**
+ * Writes a consistent copy of the database at `database` that knows it is one: serving it, once restored, starts a new
+ * epoch. `files` are the relay's other files by name, carried inside so that one file restores everything. It holds no
+ * message text and no session. Reads through a connection of its own, so it may run beside the relay.
+ */
+export function writeBackup(database: string, file: string, files: Readonly<Record<string, string>>): void {
+	if (existsSync(file)) throw new Error(`${file} exists already; choose another name`);
+	closeSync(openSync(file, "wx", 0o600));
+	const source = new Database(database, { readonly: true });
+	try {
+		source.run("VACUUM INTO ?", [file]);
+	} finally {
+		source.close();
+	}
+	chmodSync(file, 0o600);
+	const copy = new Database(file);
+	try {
+		copy.run("PRAGMA secure_delete = ON");
+		copy.transaction(() => {
+			copy.run("UPDATE meta SET restored = 1");
+			copy.run("UPDATE envelopes SET body = '', sig = '', fingerprint = '' WHERE body <> ''");
+			copy.run("DELETE FROM sessions");
+			copy.run("DELETE FROM owner_links");
+			copy.run(BACKUP_SCHEMA);
+			for (const [name, content] of Object.entries(files)) copy.query(`INSERT INTO ${BACKUP_TABLE}(name, content) VALUES(?, ?)`).run(name, content);
+		})();
+	} finally {
+		copy.close();
+	}
 }
 
 /** A file problem in words; anything else as it says itself. */
@@ -88,8 +146,15 @@ export function restoreBackup(dir: string, file: string): void {
 	const keyPath = join(dir, KEY_FILE);
 	if (existsSync(keyPath) && readFileSync(keyPath, "utf8") !== key) throw new Error(`${keyPath} is another relay's key; restore into another directory`);
 	const revokedPath = join(dir, REVOKED_FILE);
-	const keys = new Set(parseRevoked(revoked, `the list of removed devices in ${file}`));
-	if (existsSync(revokedPath)) for (const each of parseRevoked(readFileSync(revokedPath, "utf8"), revokedPath)) keys.add(each);
+	const carried = parseRevoked(revoked, `the list of removed devices in ${file}`);
+	const keys = new Set(carried.keys);
+	let { people } = carried;
+	if (existsSync(revokedPath)) {
+		const kept = parseRevoked(readFileSync(revokedPath, "utf8"), revokedPath);
+		for (const each of kept.keys) keys.add(each);
+		// The directory's file is the newer word on everyone it names.
+		people = { ...people, ...kept.people };
+	}
 
 	prepareDir(dir);
 	const staging = `${path}.restoring`;
@@ -102,7 +167,7 @@ export function restoreBackup(dir: string, file: string): void {
 		} finally {
 			db.close();
 		}
-		writeRevoked(revokedPath, keys);
+		writeRevoked(revokedPath, keys, people);
 		writeFileSync(keyPath, key, { mode: 0o600 });
 		renameSync(staging, path);
 	} finally {

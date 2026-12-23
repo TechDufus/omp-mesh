@@ -7,15 +7,18 @@ import {
 	type Issue,
 	type KeyPair,
 	MAX_FRAME_BYTES,
+	MINUTE,
 	RELAY_WARMUP_MS,
 	type RelayFrame,
 	type RelayFrameOf,
 	signStatement,
 } from "@omp-mesh/protocol";
 import type { ServerWebSocket } from "bun";
+import { type Change, compare, snapshot } from "./access";
+import type { BackupJob, BackupResult } from "./backup-worker";
 import { QuietLog } from "./limiter";
-import { KEY_FILE, parseRevoked, REVOKED_FILE, revokedText, writeRevoked } from "./store/backup";
-import type { Store } from "./store/db";
+import { KEY_FILE, parseRevoked, type Revoked, REVOKED_FILE, revokedText, writeRevoked } from "./store/backup";
+import { DB_FILE, type Store } from "./store/db";
 import {
 	abandonOpen,
 	type Candidate,
@@ -25,16 +28,20 @@ import {
 	dropAgent,
 	dropAll,
 	Effects,
+	eraseText,
 	offer,
 	openOffers,
 	receiptOf,
 	landed,
+	refuseMember,
+	refusePerson,
 	revokeDeliveries,
 	sweep,
 	unsettled,
 	waitingCounts,
 } from "./store/deliveries";
 import {
+	labelOf,
 	addedDevices,
 	audit,
 	catalogFor,
@@ -42,6 +49,8 @@ import {
 	deviceByKey,
 	type DeviceRow,
 	isOnProject,
+	type ListedProject,
+	listProjects,
 	memberName,
 	meshDevices,
 	projectByName,
@@ -56,6 +65,8 @@ const PRESENCE_INTERVAL_MS = 1000;
 /** A device that comes back from a backup would reuse handles given out after it; skip far past them. */
 const RESTORE_HANDLE_SKIP = 10_000;
 const ANYONE_WINDOW_MS = 24 * 60 * 60 * 1000;
+/** A compiled relay finds the worker among its own files, by the path it was built from. */
+const BACKUP_WORKER = Bun.main.startsWith("/$bunfs/") ? "./backup-worker.ts" : new URL("./backup-worker.ts", import.meta.url).href;
 
 export interface SocketData {
 	source: string;
@@ -132,10 +143,16 @@ export class Hub {
 	readonly conns = new Set<Conn>();
 	stopped = false;
 	#startedAt = 0;
+	#database: string;
 	#revokedPath: string;
 	#revoked = new Set<string>();
+	/** What was taken from people; see {@link Revoked}. */
+	#people: Revoked["people"] = {};
 	#dirty = new Set<string>();
 	#presenceSent = new Map<string, number>();
+	/** Text was erased that the write-ahead log still holds. */
+	#erased = false;
+	#checkpointed = Number.NEGATIVE_INFINITY;
 
 	constructor(dir: string, store: Store, key: KeyPair, log: (line: string) => void) {
 		this.store = store;
@@ -143,24 +160,33 @@ export class Hub {
 		this.log = log;
 		this.quiet = new QuietLog(log);
 		this.#revokedPath = join(dir, REVOKED_FILE);
+		this.#database = join(dir, DB_FILE);
 	}
 
 	/** Brings the database in line with a relay that has no connections yet. */
 	start(): void {
 		const db = this.store.db;
+		if (existsSync(this.#revokedPath)) {
+			const revoked = parseRevoked(readFileSync(this.#revokedPath, "utf8"), this.#revokedPath);
+			this.#revoked = new Set(revoked.keys);
+			this.#people = revoked.people;
+		}
 		const restored = db.query<{ restored: number }, []>("SELECT restored FROM meta").get()?.restored === 1;
 		if (restored) {
-			this.commit(fx => {
+			this.commit((fx, now) => {
 				abandonOpen(db, fx);
 				db.query("UPDATE meta SET epoch = ?, restored = 0").run(crypto.randomUUID());
 				// The next catalog each member is sent is versioned anew, past what was given out since the backup.
 				db.run("UPDATE members SET catalog_hash = NULL");
 				db.run(`UPDATE devices SET next_handle = next_handle + ${RESTORE_HANDLE_SKIP}`);
 				db.run("UPDATE enroll_codes SET expires_at = 0");
+				db.run("DELETE FROM sessions");
+				db.run("DELETE FROM owner_links");
+				db.query("UPDATE service_keys SET revoked_at = ? WHERE revoked_at IS NULL").run(now);
+				this.#takeAgain(now);
 			});
-			this.log("serving a restored backup: new epoch, open messages are unconfirmed, unused codes are void");
+			this.log("serving a restored backup: new epoch, open messages are unconfirmed, unused codes, sessions and service keys are void");
 		}
-		if (existsSync(this.#revokedPath)) this.#revoked = new Set(parseRevoked(readFileSync(this.#revokedPath, "utf8"), this.#revokedPath));
 		for (const key of this.#revoked) {
 			const device = deviceByKey(db, key);
 			// The file names every key that was removed, so what it leaves out was meant to stay.
@@ -178,9 +204,91 @@ export class Hub {
 		return this.#revoked.has(key);
 	}
 
-	/** What a backup carries beside the database. */
-	backupFiles(): Record<string, string> {
-		return { [KEY_FILE]: exportKey(this.key), [REVOKED_FILE]: revokedText(this.#revoked) };
+	/** Writes a backup of the database, the relay's key and what was taken away into `file`, beside the relay. */
+	backup(file: string): Promise<void> {
+		const job: BackupJob = { database: this.#database, file, files: { [KEY_FILE]: exportKey(this.key), [REVOKED_FILE]: revokedText(this.#revoked, this.#people) } };
+		const worker = new Worker(BACKUP_WORKER);
+		const done = Promise.withResolvers<void>();
+		worker.onmessage = (event: MessageEvent<BackupResult>) => {
+			const result = event.data;
+			if (result.ok) done.resolve();
+			else done.reject(Object.assign(new Error(result.message), { code: result.code }));
+		};
+		worker.onerror = event => done.reject(new Error(event.message));
+		worker.postMessage(job);
+		return done.promise.finally(() => worker.terminate());
+	}
+
+	/** A restored database is older than what `revoked.json` remembers having taken from people: take it again. */
+	#takeAgain(now: number): void {
+		const db = this.store.db;
+		for (const [id, mark] of Object.entries(this.#people)) {
+			db.query(
+				`UPDATE members SET role = CASE WHEN ?1 = 'member' THEN 'member' WHEN ?1 = 'admin' AND role = 'owner' THEN 'admin' ELSE role END,
+				 suspended_at = CASE WHEN ?2 THEN coalesce(suspended_at, ?4) ELSE suspended_at END,
+				 removed_at = CASE WHEN ?3 THEN coalesce(removed_at, ?4) ELSE removed_at END WHERE id = ?5`,
+			).run(mark.role, mark.suspended, mark.removed, now, id);
+		}
+	}
+
+	/**
+	 * Every change of the directory goes through here, whoever makes it: people, roles, teams, projects and
+	 * repositories. Who had access before and after is compared in the same transaction, only what was really lost
+	 * ends, and whoever is connected hears of it once, after the commit.
+	 */
+	change<T>(work: (now: number) => T): T {
+		const db = this.store.db;
+		const fx = new Effects();
+		const { result, change } = this.store.tx(now => {
+			const before = snapshot(db);
+			const result = work(now);
+			const change = compare(before, snapshot(db));
+			this.#apply(change, fx, now);
+			return { result, change };
+		});
+		for (const member of change.out) this.#turnOut(member);
+		this.flush(fx);
+		this.refresh(change.members, change.projects, change.everybody);
+		return result;
+	}
+
+	/** What ends with what was lost, inside the transaction that lost it. */
+	#apply(change: Change, fx: Effects, now: number): void {
+		const db = this.store.db;
+		for (const member of change.out) {
+			refusePerson(db, fx, member, now);
+			db.query("DELETE FROM sessions WHERE member_id = ?").run(member);
+			db.query("DELETE FROM owner_links WHERE member_id = ?").run(member);
+			db.query("UPDATE enroll_codes SET expires_at = ? WHERE member_id = ? AND device_id IS NULL").run(now, member);
+		}
+		for (const [project, member] of change.lost) refuseMember(db, fx, member, project, now);
+		for (const member of change.demoted) {
+			const ended = db.query<{ name: string }, [number, string]>("UPDATE service_keys SET revoked_at = ? WHERE maker = ? AND revoked_at IS NULL RETURNING name").all(now, member);
+			for (const key of ended) audit(db, now, "relay", "keys.revoke", `key ${key.name} of ${memberName(db, member)}`, { person: member });
+		}
+		let marked = false;
+		for (const [member, { mark, less }] of change.changed) {
+			if (!less && !Object.hasOwn(this.#people, member)) continue;
+			this.#people[member] = mark;
+			marked = true;
+		}
+		// Before the commit, so that the database never holds less than the file says it should.
+		if (marked) writeRevoked(this.#revokedPath, this.#revoked, this.#people);
+	}
+
+	/** A person who is out is out at once; their machines retry and are let back in when the reason goes. */
+	#turnOut(memberId: string): void {
+		for (const conversation of [...this.live.values()]) {
+			if (conversation.memberId !== memberId) continue;
+			const conn = conversation.conn;
+			if (conn) {
+				// Its closing must not count as a connection lost, which would keep its place.
+				conn.conversation = undefined;
+				this.send(conn, { t: "error", code: "suspended" });
+				this.close(conn, CLOSE.suspended);
+			}
+			this.leave(conversation, "bye");
+		}
 	}
 
 	/** Runs a state change and sends what it caused, after the commit. */
@@ -275,8 +383,8 @@ export class Hub {
 		return { t: "welcome", address, member, joined, visiting, open: unsettled(this.store.db, conversation.deviceId), epoch: this.store.epoch(), vouched };
 	}
 
-	catalogPayload(memberId: string): string {
-		return JSON.stringify(catalogFor(this.store.db, memberId, this.store.now()));
+	catalogPayload(memberId: string, projects?: readonly ListedProject[]): string {
+		return JSON.stringify(catalogFor(this.store.db, memberId, this.store.now(), projects));
 	}
 
 	catalogFrame(payload: string): RelayFrameOf<"catalog"> {
@@ -325,18 +433,37 @@ export class Hub {
 	 * `projects` are those whose people or repositories changed; only they are told who is there again, so that a change
 	 * to a hidden project is not noticed outside it.
 	 */
-	refresh(affected: ReadonlySet<string>, projects: readonly string[]): void {
+	refresh(affected: ReadonlySet<string>, projects: readonly string[], everybody: boolean): void {
+		const listed = listProjects(this.store.db);
+		const payloads = new Map<string, string>();
+		// One transaction for every catalog version, which would otherwise each be written to disk by itself.
+		this.store.tx(() => {
+			for (const { conn, memberId } of this.live.values()) {
+				if (conn && (everybody || affected.has(memberId)) && !payloads.has(memberId)) payloads.set(memberId, this.catalogPayload(memberId, listed));
+			}
+		});
+		// A change everyone sees reaches every conversation: what they have in common is made once.
+		const catalogs = new Map<string, RelayFrameOf<"catalog">>();
+		const presence = new Map<string, RelayFrameOf<"presence"> | undefined>();
 		for (const conversation of this.live.values()) {
-			const conn = conversation.conn;
-			if (!conn) continue;
-			const payload = this.catalogPayload(conversation.memberId);
-			if (!affected.has(conversation.memberId) && payload === conversation.catalog) continue;
+			const { conn, memberId } = conversation;
+			const payload = payloads.get(memberId);
+			if (!conn || payload === undefined) continue;
+			const theirs = affected.has(memberId);
+			if (!theirs && payload === conversation.catalog) continue;
 			conversation.catalog = payload;
-			const before = conversation.welcomed;
-			const welcome = this.welcomeFrame(conversation);
-			if (conversation.welcomed !== before) this.send(conn, welcome);
-			this.send(conn, this.catalogFrame(payload));
-			this.sendPresenceTo(conversation);
+			const { joined, visiting } = splitProjects(this.store.db, memberId, conversation.declared);
+			if (JSON.stringify([joined, visiting]) !== conversation.welcomed) this.send(conn, this.welcomeFrame(conversation));
+			let catalog = catalogs.get(payload);
+			if (!catalog) catalogs.set(payload, (catalog = this.catalogFrame(payload)));
+			this.send(conn, catalog);
+			// Who is there changes only with somebody's access; what else changed of a project is marked below.
+			if (!theirs || !conversation.vouched) continue;
+			for (const project of joined) {
+				if (!presence.has(project)) presence.set(project, this.#presenceFrame(project));
+				const frame = presence.get(project);
+				if (frame) this.send(conn, frame);
+			}
 		}
 		this.markPresence(projects);
 		this.route();
@@ -371,13 +498,12 @@ export class Hub {
 		return frame;
 	}
 
-	#sendPresence(conn: Conn, project: string): void {
-		const frame = this.#presenceFrame(project);
-		if (frame) this.send(conn, frame);
-	}
-
 	sendPresenceTo(conversation: Conversation): void {
-		if (conversation.conn && conversation.vouched) for (const project of this.joined(conversation)) this.#sendPresence(conversation.conn, project);
+		if (!conversation.conn || !conversation.vouched) return;
+		for (const project of this.joined(conversation)) {
+			const frame = this.#presenceFrame(project);
+			if (frame) this.send(conversation.conn, frame);
+		}
 	}
 
 	markPresence(projects: readonly string[]): void {
@@ -393,7 +519,9 @@ export class Hub {
 			if (now - (this.#presenceSent.get(project) ?? -PRESENCE_INTERVAL_MS) < PRESENCE_INTERVAL_MS) continue;
 			this.#dirty.delete(project);
 			this.#presenceSent.set(project, now);
-			const listeners = [...this.live.values()].filter(c => c.conn && c.vouched && this.joined(c).includes(project));
+			const id = projectByName(this.store.db, project)?.id;
+			if (id === undefined) continue;
+			const listeners = [...this.live.values()].filter(c => c.conn && c.vouched && c.declared.includes(project) && isOnProject(this.store.db, c.memberId, id));
 			if (listeners.length === 0) continue;
 			const frame = this.#presenceFrame(project);
 			if (!frame) continue;
@@ -533,7 +661,7 @@ export class Hub {
 		const added = addedDevices(db, deviceId);
 		const removed = keepAdded ? [device] : [device, ...added];
 		for (const each of removed) this.#revoked.add(each.key);
-		writeRevoked(this.#revokedPath, this.#revoked);
+		writeRevoked(this.#revokedPath, this.#revoked, this.#people);
 		const ids = new Set(removed.map(d => d.id));
 		const gone = [...this.live.values()].filter(c => ids.has(c.deviceId));
 		const joined = gone.flatMap(c => this.joined(c));
@@ -549,7 +677,7 @@ export class Hub {
 			// One that is now the only one has nobody left to wait for.
 			settleVouched(db, device.member_id);
 		});
-		const because = why === "code_reused" ? "its join code was used a second time" : why === "left" ? "it left" : actor === "cli" ? "by command" : actor;
+		const because = why === "code_reused" ? "its join code was used a second time" : why === "left" ? "it left" : actor === "cli" ? "by command" : `by ${labelOf(db, actor)}`;
 		this.log(`removed ${memberName(db, device.member_id)}'s ${removed.map(d => d.name).join(", ")}: ${because}`);
 		for (const conversation of gone) {
 			this.live.delete(conversation.agentId);
@@ -575,8 +703,15 @@ export class Hub {
 
 	tick(): void {
 		if (this.stopped) return;
-		this.commit((fx, now) => sweep(this.store.db, fx, now));
+		this.commit((fx, now) => {
+			sweep(this.store.db, fx, now);
+			if (eraseText(this.store.db, now)) this.#erased = true;
+		});
 		const now = this.store.now();
+		if (this.#erased && now - this.#checkpointed >= MINUTE) {
+			this.#checkpointed = now;
+			this.#erased = !this.store.checkpoint();
+		}
 		for (const conversation of this.live.values()) {
 			if (conversation.conn || now - conversation.lostAt < GRACE_MS) continue;
 			const joined = this.joined(conversation);

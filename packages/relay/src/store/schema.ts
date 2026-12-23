@@ -146,4 +146,80 @@ ALTER TABLE meta DROP COLUMN catalog_version;
 -- 0 until another device of the person vouched for this one, or none other was left.
 ALTER TABLE devices ADD COLUMN vouched INTEGER NOT NULL DEFAULT 1;
 `,
+	`
+-- People: roles, suspension by an admin (the organization's reason will be its own column), and a version for If-Match.
+ALTER TABLE members ADD COLUMN role TEXT NOT NULL DEFAULT 'member' CHECK(role IN('owner','admin','member'));
+ALTER TABLE members ADD COLUMN suspended_at INTEGER;
+ALTER TABLE members ADD COLUMN version INTEGER NOT NULL DEFAULT 1;
+-- Names a person was called before; like a current one, never given out again.
+CREATE TABLE former_names(name TEXT PRIMARY KEY, member_id TEXT NOT NULL REFERENCES members) STRICT;
+
+ALTER TABLE projects ADD COLUMN archived_at INTEGER;
+ALTER TABLE projects ADD COLUMN version INTEGER NOT NULL DEFAULT 1;
+-- Who added a membership and when; null for what was there before.
+ALTER TABLE project_members ADD COLUMN added_by TEXT;
+ALTER TABLE project_members ADD COLUMN added_at INTEGER;
+CREATE INDEX project_members_member ON project_members(member_id);
+
+CREATE TABLE teams(id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, version INTEGER NOT NULL, created_at INTEGER NOT NULL) STRICT;
+CREATE TABLE team_members(
+	team_id TEXT NOT NULL REFERENCES teams ON DELETE CASCADE,
+	member_id TEXT NOT NULL REFERENCES members,
+	added_by TEXT NOT NULL,
+	added_at INTEGER NOT NULL,
+	PRIMARY KEY(team_id, member_id)
+) STRICT;
+CREATE INDEX team_members_member ON team_members(member_id);
+CREATE TABLE team_projects(
+	team_id TEXT NOT NULL REFERENCES teams ON DELETE CASCADE,
+	project_id TEXT NOT NULL REFERENCES projects ON DELETE CASCADE,
+	added_by TEXT NOT NULL,
+	added_at INTEGER NOT NULL,
+	PRIMARY KEY(team_id, project_id)
+) STRICT;
+CREATE INDEX team_projects_project ON team_projects(project_id);
+
+-- Who is on which project: their own membership and their teams', of people and projects that are in use.
+CREATE VIEW access(project_id, member_id) AS
+	SELECT x.project_id, x.member_id FROM project_members x
+		JOIN members m ON m.id = x.member_id AND m.removed_at IS NULL AND m.suspended_at IS NULL
+		JOIN projects p ON p.id = x.project_id AND p.archived_at IS NULL
+	UNION
+	SELECT x.project_id, y.member_id FROM team_projects x
+		JOIN team_members y ON y.team_id = x.team_id
+		JOIN members m ON m.id = y.member_id AND m.removed_at IS NULL AND m.suspended_at IS NULL
+		JOIN projects p ON p.id = x.project_id AND p.archived_at IS NULL;
+
+CREATE TABLE sessions(hash TEXT PRIMARY KEY, member_id TEXT NOT NULL REFERENCES members, created_at INTEGER NOT NULL, seen_at INTEGER NOT NULL) STRICT;
+-- The one-time links the relay's command line prints.
+CREATE TABLE owner_links(hash TEXT PRIMARY KEY, member_id TEXT NOT NULL REFERENCES members, expires_at INTEGER NOT NULL) STRICT;
+CREATE TABLE service_keys(
+	id TEXT PRIMARY KEY,
+	name TEXT NOT NULL,
+	hash TEXT NOT NULL UNIQUE,
+	scopes TEXT NOT NULL,
+	maker TEXT NOT NULL REFERENCES members,
+	created_at INTEGER NOT NULL,
+	expires_at INTEGER NOT NULL,
+	last_used_at INTEGER,
+	revoked_at INTEGER
+) STRICT;
+-- What each Idempotency-Key was used for, so that a repeat is told from another thing under the same id.
+CREATE TABLE creations(id TEXT PRIMARY KEY, input_hash TEXT NOT NULL, at INTEGER NOT NULL) STRICT;
+
+CREATE TABLE settings(id INTEGER PRIMARY KEY CHECK(id = 1), new_projects_hidden INTEGER NOT NULL, version INTEGER NOT NULL) STRICT;
+INSERT INTO settings(id, new_projects_hidden, version) VALUES(1, 1, 1);
+
+-- 1 for a code a browser session made: see the device it lets in.
+ALTER TABLE enroll_codes ADD COLUMN via_session INTEGER NOT NULL DEFAULT 0;
+-- 1 when only a certificate makes it count as the person's own, never that no other machine is left.
+ALTER TABLE devices ADD COLUMN strict INTEGER NOT NULL DEFAULT 0;
+
+ALTER TABLE audit ADD COLUMN result TEXT NOT NULL DEFAULT 'ok';
+ALTER TABLE audit ADD COLUMN address TEXT;
+-- The person it was done to.
+ALTER TABLE audit ADD COLUMN person TEXT;
+
+CREATE INDEX envelopes_text ON envelopes(expires_at) WHERE body <> '';
+`,
 ];

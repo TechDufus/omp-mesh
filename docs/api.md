@@ -1,0 +1,538 @@
+# API reference
+
+Generated from the table in `packages/api/src/operations.ts` by `bun packages/api/generate.ts`; do not edit. The same operations in OpenAPI form are in [`packages/api/openapi.json`](../packages/api/openapi.json).
+
+Everything is under `/api/v1`, in JSON. No operation returns the text of a message.
+
+- **Who.** A browser signed in with the link of `omp-mesh-relay console`, or `Authorization: Bearer ompm_sk_…` with a service key. A change made with the cookie must carry the `Origin` of the relay's `--public-url` or of its own machine.
+- **Roles.** `member`, `admin`, `owner`; each may do what those before it may. A service key needs the scope named, ranks below an admin and may never act on an admin or owner. **On** says whom an operation is done to: an admin or owner is changed only by an owner or themselves.
+- **Fresh.** Marked operations need a sign-in younger than 15 minutes.
+- **Versions.** A change marked `If-Match` names the version it saw, quoted, and fails if somebody was faster.
+- **Repeats.** A new thing takes its id from the `Idempotency-Key` header. A repeat returns the same thing, without its secret; the same id for something else is refused.
+- **The command line** runs any of these as `omp-mesh-relay api <operation> '<input>'`.
+
+## Operations
+
+### session
+
+#### session.open
+
+`POST /session` — Signs in with the one-time token that `omp-mesh-relay console` printed, and sets the session cookie.
+
+who: anyone.
+
+Body: `token: string`
+
+Returns: `Me`
+
+#### session.close
+
+`DELETE /session` — Signs this browser out.
+
+who: member.
+
+Returns: `{}`
+
+### me
+
+#### me.get
+
+`GET /me` — Who is signed in, and until when.
+
+who: member.
+
+Returns: `Me`
+
+#### me.access
+
+`GET /me/access` — The projects you are on, and why.
+
+who: member.
+
+Returns: `{items: [{project: Ref, reasons: [Reason]}]}`
+
+#### me.machines
+
+`GET /me/machines` — Your machines.
+
+who: member.
+
+Returns: `{items: [Machine]}`
+
+#### me.removeMachine
+
+`DELETE /me/machines/{machine}` — Removes a machine of yours, and unless `keep_added` also those that joined with a code from it.
+
+who: member.
+
+Query: `keep_added?: boolean`
+
+Returns: `{removed: [Ref], kept: [Ref]}`
+
+#### me.createCode
+
+`POST /me/codes` — Makes a code that joins one more machine of yours; it works once, for ten minutes, and is shown once.
+
+who: member; fresh sign-in; `Idempotency-Key`.
+
+Returns: `{id: uuid, code?: string, expires_at: integer}`
+
+### people
+
+#### people.list
+
+`GET /people` — Everyone, removed people included.
+
+who: admin; key: `people:read`.
+
+Returns: `{items: [Person]}`
+
+#### people.get
+
+`GET /people/{person}` — One person and their teams.
+
+who: admin; key: `people:read`.
+
+Returns: `PersonDetail`
+
+#### people.create
+
+`POST /people` — Adds a person under a name nobody has had.
+
+who: admin; key: `people:write`; `Idempotency-Key`.
+
+Body: `name: string`
+
+Returns: `Person`
+
+#### people.rename
+
+`PATCH /people/{person}` — Renames a person who has no machine; machines sign their person's name. The old name stays taken.
+
+who: admin; key: `people:write`; on: the person; `If-Match`.
+
+Body: `name: string`
+
+Returns: `Person`
+
+#### people.setRole
+
+`PUT /people/{person}/role` — Makes a person an owner, an admin or a member. The last owner stays one.
+
+who: owner; fresh sign-in when it gives more; `If-Match`.
+
+Body: `role: "member" \| "admin" \| "owner"`
+
+Returns: `Person`
+
+#### people.suspend
+
+`PUT /people/{person}/suspension` — Suspends a person: their browser and machines are out at once and their unread messages are withdrawn.
+
+who: admin; key: `people:write`; on: the person; `If-Match`.
+
+Returns: `Person`
+
+#### people.unsuspend
+
+`DELETE /people/{person}/suspension` — Lifts a suspension; their machines come back by themselves.
+
+who: admin; key: `people:write`; on: the person; fresh sign-in; `If-Match`.
+
+Returns: `Person`
+
+#### people.remove
+
+`DELETE /people/{person}` — Removes a person, their memberships and their machines. Their name is never given to anyone else.
+
+who: admin; key: `people:write`; on: the person; `If-Match`.
+
+Returns: `Person`
+
+#### people.restore
+
+`POST /people/{person}/restore` — Brings a removed person back, with no project and no machine.
+
+who: admin; key: `people:write`; on: the person; fresh sign-in; `If-Match`.
+
+Returns: `Person`
+
+#### people.access
+
+`GET /people/{person}/access` — The projects a person is on, and why.
+
+who: admin; key: `people:read`.
+
+Returns: `{items: [{project: Ref, reasons: [Reason]}]}`
+
+#### people.machines
+
+`GET /people/{person}/machines` — A person's machines, removed ones included.
+
+who: admin; key: `machines:read`.
+
+Returns: `{items: [Machine]}`
+
+### teams
+
+#### teams.list
+
+`GET /teams` — Every team.
+
+who: admin; key: `teams:read`.
+
+Returns: `{items: [Team]}`
+
+#### teams.get
+
+`GET /teams/{team}` — One team, its people and its projects.
+
+who: admin; key: `teams:read`.
+
+Returns: `TeamDetail`
+
+#### teams.create
+
+`POST /teams` — Creates an empty team.
+
+who: admin; key: `teams:write`; `Idempotency-Key`.
+
+Body: `name: string`
+
+Returns: `TeamDetail`
+
+#### teams.rename
+
+`PATCH /teams/{team}` — Renames a team.
+
+who: admin; key: `teams:write`; `If-Match`.
+
+Body: `name: string`
+
+Returns: `TeamDetail`
+
+#### teams.delete
+
+`DELETE /teams/{team}` — Deletes a team; access that only it gave ends.
+
+who: admin; key: `teams:write`; `If-Match`.
+
+Returns: `{}`
+
+#### teams.addMember
+
+`PUT /teams/{team}/members/{person}` — Puts a person on a team.
+
+who: admin; key: `teams:write`; on: the person; fresh sign-in.
+
+Returns: `TeamDetail`
+
+#### teams.removeMember
+
+`DELETE /teams/{team}/members/{person}` — Takes a person off a team.
+
+who: admin; key: `teams:write`; on: the person.
+
+Returns: `TeamDetail`
+
+#### teams.addProject
+
+`PUT /teams/{team}/projects/{project}` — Gives a team a project: everyone on the team is on it.
+
+who: admin; key: `teams:write`; fresh sign-in.
+
+Returns: `TeamDetail`
+
+#### teams.removeProject
+
+`DELETE /teams/{team}/projects/{project}` — Takes a project away from a team.
+
+who: admin; key: `teams:write`.
+
+Returns: `TeamDetail`
+
+### projects
+
+#### projects.list
+
+`GET /projects` — The projects you may know of; admins see all.
+
+who: member; key: `projects:read`.
+
+Returns: `{items: [Project]}`
+
+#### projects.get
+
+`GET /projects/{project}` — One project.
+
+who: member; key: `projects:read`.
+
+Returns: `Project`
+
+#### projects.access
+
+`GET /projects/{project}/access` — Everyone on a project, and why. For those on it, and admins.
+
+who: member; key: `projects:read`.
+
+Returns: `{items: [{person: PersonRef, reasons: [Reason]}]}`
+
+#### projects.presence
+
+`GET /projects/{project}/presence` — Who of a project is connected now, and on which issue. For those on it, and admins.
+
+who: member; key: `projects:read`.
+
+Returns: `{items: [{person: Ref, conversations: [Conversation]}]}`
+
+#### projects.create
+
+`POST /projects` — Creates a project. Unless `hidden` says otherwise, the relay's setting decides who sees it.
+
+who: admin; key: `projects:write`; `Idempotency-Key`.
+
+Body: `name: string`, `repositories: [string]`, `hidden?: boolean`
+
+Returns: `Project`
+
+#### projects.update
+
+`PATCH /projects/{project}` — Hides or opens a project, archives it or brings it back. Archiving ends everyone's access.
+
+who: admin; key: `projects:write`; fresh sign-in when it gives more; `If-Match`.
+
+Body: `hidden?: boolean`, `archived?: boolean`
+
+Returns: `Project`
+
+#### projects.delete
+
+`DELETE /projects/{project}` — Deletes a project and the messages sent for it.
+
+who: admin; key: `projects:write`; `If-Match`.
+
+Returns: `{}`
+
+#### projects.addRepositories
+
+`POST /projects/{project}/repositories` — Adds repositories to a project.
+
+who: admin; key: `projects:write`.
+
+Body: `repositories: [string]`
+
+Returns: `Project`
+
+#### projects.removeRepository
+
+`DELETE /projects/{project}/repositories` — Takes a repository off a project.
+
+who: admin; key: `projects:write`.
+
+Query: `repository: string`
+
+Returns: `Project`
+
+#### projects.addPerson
+
+`PUT /projects/{project}/people/{person}` — Puts a person on a project directly.
+
+who: admin; key: `projects:write`; on: the person; fresh sign-in.
+
+Returns: `{}`
+
+#### projects.removePerson
+
+`DELETE /projects/{project}/people/{person}` — Takes away a person's direct membership. `remains` lists what still gives them the project.
+
+who: admin; key: `projects:write`; on: the person.
+
+Returns: `{remains: [Reason]}`
+
+### machines
+
+#### machines.list
+
+`GET /machines` — Every machine that was not removed.
+
+who: admin; key: `machines:read`.
+
+Returns: `{items: [Machine]}`
+
+#### machines.get
+
+`GET /machines/{machine}` — One machine.
+
+who: admin; key: `machines:read`.
+
+Returns: `Machine`
+
+#### machines.remove
+
+`DELETE /machines/{machine}` — Removes a machine, and unless `keep_added` also those that joined with a code from it.
+
+who: admin; key: `machines:write`; on: the machine's person.
+
+Query: `keep_added?: boolean`
+
+Returns: `{removed: [Ref], kept: [Ref]}`
+
+### deliveries
+
+#### deliveries.list
+
+`GET /deliveries` — Who wrote to whom, when and what became of it, newest first. Never the text.
+
+who: admin; key: `deliveries:read`.
+
+Query: `state?: "open" \| "pending" \| "offered" \| "held" \| "granted" \| "unsure" \| "recorded" \| "answered" \| "refused" \| "expired" \| "unconfirmed"`, `person?: uuid`, `project?: uuid`, `before?: string`, `limit?: integer`
+
+Returns: `{items: [Delivery], next?: string}`
+
+### keys
+
+#### keys.list
+
+`GET /keys` — Service keys, ended ones included.
+
+who: admin.
+
+Returns: `{items: [ServiceKey]}`
+
+#### keys.create
+
+`POST /keys` — Makes a service key, for 90 days unless `days` says otherwise. The secret is shown once.
+
+who: admin; fresh sign-in; `Idempotency-Key`.
+
+Body: `name: string`, `scopes: ["people:read" \| "people:write" \| "teams:read" \| "teams:write" \| "projects:read" \| "projects:write" \| "machines:read" \| "machines:write" \| "deliveries:read" \| "audit:read" \| "health:read"]`, `days?: integer`
+
+Returns: `{key: ServiceKey, secret?: string}`
+
+#### keys.rotate
+
+`POST /keys/{key}/rotate` — Gives a key a new secret and lifetime, and makes you the one it answers for.
+
+who: admin; on: the key's maker; fresh sign-in.
+
+Returns: `{key: ServiceKey, secret?: string}`
+
+#### keys.revoke
+
+`DELETE /keys/{key}` — Ends a key at once.
+
+who: admin; on: the key's maker.
+
+Returns: `{}`
+
+### audit
+
+#### audit.list
+
+`GET /audit` — What was done, by whom, to whom and whether it was refused, newest first.
+
+who: admin; key: `audit:read`.
+
+Query: `person?: uuid`, `action?: string`, `result?: "ok" \| "refused"`, `from?: integer`, `to?: integer`, `before?: integer`, `limit?: integer`
+
+Returns: `{items: [AuditEntry], next?: integer}`
+
+#### audit.export
+
+`GET /audit/export` — The audit log as one JSON object per line, oldest first.
+
+who: admin; key: `audit:read`.
+
+Query: `from?: integer`, `to?: integer`
+
+Returns: one JSON object per line
+
+### health
+
+#### health.get
+
+`GET /health` — The relay's state.
+
+who: admin; key: `health:read`.
+
+Returns: `Health`
+
+### settings
+
+#### settings.get
+
+`GET /settings` — The relay's settings.
+
+who: admin.
+
+Returns: `Settings`
+
+#### settings.update
+
+`PATCH /settings` — Changes the relay's settings.
+
+who: owner; `If-Match`.
+
+Body: `new_projects_hidden: boolean`
+
+Returns: `Settings`
+
+### backups
+
+#### backups.list
+
+`GET /backups` — The backups made through the API, newest first.
+
+who: owner.
+
+Returns: `{items: [Backup]}`
+
+#### backups.create
+
+`POST /backups` — Writes a backup on the relay's machine, without message text or sessions. It cannot be downloaded.
+
+who: owner.
+
+Returns: `Backup`
+
+## Types
+
+- **Ref** `{id: uuid, name: string}`
+- **Reason** `{via: "direct" \| "team", team?: Ref, by?: string, at?: integer}`
+- **Person** `{id: uuid, name: string, role: "member" \| "admin" \| "owner", state: "active" \| "suspended" \| "removed", version: integer, created_at: integer, machine_count: integer, online: boolean}`
+- **PersonRef** `{id: uuid, name: string, role: "member" \| "admin" \| "owner", state: "active" \| "suspended" \| "removed"}`
+- **PersonDetail** `{id: uuid, name: string, role: "member" \| "admin" \| "owner", state: "active" \| "suspended" \| "removed", version: integer, created_at: integer, machine_count: integer, online: boolean, teams: [Ref]}`
+- **Conversation** `{address: string, state: "idle" \| "busy" \| "away", issue?: {repo: string, number: integer}}`
+- **Machine** `{id: uuid, name: string, person: Ref, vouched: boolean, created_at: integer, removed_at?: integer, removed_why?: "removed" \| "code_reused" \| "left", conversations: [Conversation], last_seen_at?: integer}`
+- **Team** `{id: uuid, name: string, version: integer, created_at: integer, member_count: integer, project_count: integer}`
+- **TeamDetail** `{id: uuid, name: string, version: integer, created_at: integer, members: [{id: uuid, name: string, role: "member" \| "admin" \| "owner", state: "active" \| "suspended" \| "removed", by?: string, at?: integer}], projects: [{id: uuid, name: string, hidden: boolean, by?: string, at?: integer}]}`
+- **Project** `{id: uuid, name: string, repositories: [string], hidden: boolean, archived: boolean, version: integer, created_at: integer, mine: boolean, people_count?: integer, teams?: [Ref]}`
+- **Delivery** `{id: uuid, sender: {person: Ref, address: string}, to: string, recipient?: Ref, project: Ref, kind: "message" \| "progress", state: "pending" \| "offered" \| "held" \| "granted" \| "unsure" \| "recorded" \| "answered" \| "refused" \| "expired" \| "unconfirmed", why?: string, sent_at: integer, size_kib: 1 \| 4 \| 16 \| 32}`
+- **ServiceKey** `{id: uuid, name: string, scopes: ["people:read" \| "people:write" \| "teams:read" \| "teams:write" \| "projects:read" \| "projects:write" \| "machines:read" \| "machines:write" \| "deliveries:read" \| "audit:read" \| "health:read"], maker: Ref, created_at: integer, expires_at: integer, last_used_at?: integer, revoked_at?: integer}`
+- **AuditEntry** `{id: integer, at: integer, actor: string, action: string, target: string, address?: string, result: "ok" \| "refused"}`
+- **Health** `{version: string, now: integer, started_at: integer, public_url?: string, connected: {people: integer, machines: integer, conversations: integer}, people: {active: integer, suspended: integer, removed: integer}, teams: integer, projects: integer, machines: {active: integer, unvouched: integer}, deliveries: {open: integer, held: integer, failed_24h: integer, oldest_open_s?: integer}, database_bytes: integer, backup?: {name: string, at: integer}}`
+- **Settings** `{new_projects_hidden: boolean, version: integer, public_url?: string}`
+- **Backup** `{name: string, at: integer, bytes: integer}`
+- **Me** `{id: uuid, name: string, role: "member" \| "admin" \| "owner", version: integer, signed_in_at: integer, expires_at: integer, fresh_until: integer}`
+
+## Errors
+
+RFC 9457 `application/problem+json` with `type`, `title`, `status`, `code` and `detail`, which says what happened and what to do.
+
+| `code` | Status | Meaning |
+|---|---|---|
+| `bad_request` | 400 | The request is not valid |
+| `unauthorized` | 401 | Sign in first |
+| `forbidden` | 403 | You may not do this |
+| `wrong_origin` | 403 | The request came from another site |
+| `fresh_sign_in` | 403 | Sign in again to do this |
+| `not_found` | 404 | Not found |
+| `id_conflict` | 409 | This id was used for something else |
+| `name_taken` | 409 | That name is taken |
+| `conflict` | 409 | This cannot be done as things are |
+| `last_owner` | 409 | The last owner stays |
+| `version_mismatch` | 412 | Somebody else changed this first |
+| `too_large` | 413 | The request is too large |
+| `version_required` | 428 | Say which version you saw |
+| `rate_limited` | 429 | Too many requests |
+| `internal` | 500 | The relay failed |

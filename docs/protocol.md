@@ -170,7 +170,7 @@ A frame that cannot be read (not JSON, an unknown `t`, a missing or bad field) o
 - **After `hello`** it gets `error` and is ignored; the connection stays. For a `send` whose `envelope.id` can be read the error carries that `id`, and the code is `too_large` for a body over 32 KiB, `unsupported` for a `kind` the relay does not know, else `bad_frame`.
 - A message of more than 64 KiB closes with 1009 and no `error`, at any time. A binary message closes with 4000.
 
-A refused `hi`, `enroll`, `catalog_get`, `leave` or `hello` closes after the `error`. In a conversation an `error` leaves the connection open, except `unavailable`, `removed` and `code_reused`.
+A refused `hi`, `enroll`, `catalog_get`, `leave` or `hello` closes after the `error`. In a conversation an `error` leaves the connection open, except `unavailable`, `removed`, `code_reused` and `suspended`.
 
 | Code | Meaning |
 |---|---|
@@ -190,6 +190,7 @@ A refused `hi`, `enroll`, `catalog_get`, `leave` or `hello` closes after the `er
 | `removed` | This device was removed |
 | `code_reused` | It was removed because its join code was used twice |
 | `unvouched` | No device of yours has vouched for this one yet |
+| `suspended` | An admin suspended you; the connection closes with 4011 and your devices stay known |
 
 ## Closing
 
@@ -205,6 +206,7 @@ A refused `hi`, `enroll`, `catalog_get`, `leave` or `hello` closes after the `er
 | `4008` | You read too slowly | yes |
 | `4009` | This conversation connected from another process | when a person types |
 | `4010` | Another protocol version | no |
+| `4011` | You are suspended; the `error` says so | yes, with a growing pause |
 
 ## Limits
 

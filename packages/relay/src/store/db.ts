@@ -1,4 +1,4 @@
-import { Database } from "bun:sqlite";
+import { Database, SQLiteError } from "bun:sqlite";
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync } from "node:fs";
 import { join } from "node:path";
 import { BACKUP_SCHEMA, BACKUP_TABLE } from "./backup";
@@ -54,9 +54,11 @@ export class Store {
 			if (db.query("SELECT 1 FROM sqlite_master WHERE name = ?").get(BACKUP_TABLE)) {
 				throw new Error(`${path} is a backup; move it elsewhere and run \`omp-mesh-relay restore <file>\``);
 			}
-			db.run("PRAGMA journal_mode = WAL");
+			useWal(db);
 			db.run("PRAGMA synchronous = FULL");
 			db.run("PRAGMA foreign_keys = ON");
+			// Erased text is overwritten, not only unlinked.
+			db.run("PRAGMA secure_delete = ON");
 			migrate(db);
 			db.run("INSERT OR IGNORE INTO meta(id, epoch, restored, clock) VALUES(1, ?, 0, 0)", [crypto.randomUUID()]);
 			const store = new Store(db, now);
@@ -93,21 +95,15 @@ export class Store {
 	}
 
 	/**
-	 * Writes a consistent copy that knows it is one: serving it, once restored, starts a new epoch. `files` are the
-	 * relay's other files by name, carried inside so that one file restores everything.
+	 * Empties the write-ahead log, which still holds what was erased, into the database. False when a reader is in the
+	 * way; it is not waited for, since messages would wait with it.
 	 */
-	backup(file: string, files: Readonly<Record<string, string>>): void {
-		if (existsSync(file)) throw new Error(`${file} exists already; choose another name`);
-		closeSync(openSync(file, "wx", 0o600));
-		this.db.run("VACUUM INTO ?", [file]);
-		chmodSync(file, 0o600);
-		const copy = new Database(file);
+	checkpoint(): boolean {
+		this.db.run("PRAGMA busy_timeout = 0");
 		try {
-			copy.run("UPDATE meta SET restored = 1");
-			copy.run(BACKUP_SCHEMA);
-			for (const [name, content] of Object.entries(files)) copy.query(`INSERT INTO ${BACKUP_TABLE}(name, content) VALUES(?, ?)`).run(name, content);
+			return this.db.query<{ busy: number }, []>("PRAGMA wal_checkpoint(TRUNCATE)").get()?.busy === 0;
 		} finally {
-			copy.close();
+			this.db.run(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
 		}
 	}
 
@@ -117,13 +113,28 @@ export class Store {
 	}
 }
 
-function migrate(db: Database): void {
-	const current = db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version ?? 0;
-	if (current > MIGRATIONS.length) throw new Error(`the database is version ${current}, newer than this relay's ${MIGRATIONS.length}; run a newer relay`);
-	for (let version = current; version < MIGRATIONS.length; version++) {
-		db.transaction(() => {
-			db.run(MIGRATIONS[version]);
-			db.run(`PRAGMA user_version = ${version + 1}`);
-		}).immediate();
+/** SQLite does not wait, as `busy_timeout` asks, when another process switches the same new file at this moment. */
+function useWal(db: Database): void {
+	for (const end = Date.now() + BUSY_TIMEOUT_MS; ; Bun.sleepSync(10)) {
+		try {
+			db.run("PRAGMA journal_mode = WAL");
+			return;
+		} catch (error) {
+			if (!(error instanceof SQLiteError) || error.code !== "SQLITE_BUSY" || Date.now() > end) throw error;
+		}
 	}
+}
+
+function migrate(db: Database): void {
+	const version = () => db.query<{ user_version: number }, []>("PRAGMA user_version").get()?.user_version ?? 0;
+	const step = db.transaction(() => {
+		// Read under the lock: another process may be upgrading the same file.
+		const current = version();
+		if (current >= MIGRATIONS.length) return;
+		db.run(MIGRATIONS[current]);
+		db.run(`PRAGMA user_version = ${current + 1}`);
+	});
+	while (version() < MIGRATIONS.length) step.immediate();
+	const current = version();
+	if (current > MIGRATIONS.length) throw new Error(`the database is version ${current}, newer than this relay's ${MIGRATIONS.length}; run a newer relay`);
 }

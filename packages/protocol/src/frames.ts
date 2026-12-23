@@ -137,6 +137,8 @@ const errorCode = oneOf(
 	"code_reused",
 	/** No device of this person has vouched for this one yet (`welcome.vouched`). */
 	"unvouched",
+	/** An admin suspended this person. Their machines stay known and are let back in when that is lifted. */
+	"suspended",
 );
 
 const peerConversation = object({
@@ -256,9 +258,9 @@ export const WIRE = {
 
 /**
  * Close codes of the relay; `oversize` is the WebSocket layer's own. The plugin does not retry `unauthorized`,
- * `revoked` and `version`, and `replaced` only once a person types.
+ * `revoked` and `version`, and `replaced` only once a person types; `suspended` it retries like a lost connection.
  */
-export const CLOSE = { done: 1000, oversize: 1009, failed: 1011, restart: 1012, bad: 4000, unauthorized: 4001, revoked: 4003, slow: 4008, replaced: 4009, version: 4010 } as const;
+export const CLOSE = { done: 1000, oversize: 1009, failed: 1011, restart: 1012, bad: 4000, unauthorized: 4001, revoked: 4003, slow: 4008, replaced: 4009, version: 4010, suspended: 4011 } as const;
 
 function parse(frames: Record<string, Check<object>>, data: string): { t: string } {
 	if (Buffer.byteLength(data) > MAX_FRAME_BYTES) throw new BadFrame("size");

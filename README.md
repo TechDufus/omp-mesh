@@ -46,11 +46,23 @@ That is all. omp connects by itself in the repositories the relay lists. `/mesh`
 
 A machine is called after its host name, and the people you work with see it. `/mesh connect <code> as <name>` gives it another.
 
+## The console
+
+```sh
+omp-mesh-relay console alice     # prints a link that works once, within a minute; the first time it makes alice the owner
+```
+
+It opens in a browser on the relay's machine: people, teams, projects and who has access to what and why, machines, deliveries without their text, audit log, service keys, health and settings. Behind a proxy start the relay with `--public-url https://mesh.example.org`. Everything it does goes through the [API](docs/api.md). Sign-in with GitHub and numbers per person are [not built yet](docs/console.md).
+
+To look around first: `bun packages/relay/src/seed-demo.ts <empty folder>` makes an invented company and prints how to open it.
+
 ## Run the relay
 
 `omp-mesh-relay --help` lists every command, `status` who is online, `audit` what was done. The relay prints a line when a machine joins, connects, leaves or is refused, never the text of a message. It keeps everything in `--dir`, else `OMP_MESH_RELAY_DIR`, else `~/.local/share/omp-mesh-relay`.
 
-**Backup:** `omp-mesh-relay backup <file>` writes one file. It contains the relay's private key, so store it like one. **Restore:** stop the relay, move `relay.db`, `relay.db-wal` and `relay.db-shm` away, leave `revoked.json`, run `omp-mesh-relay restore <file>`, start it again.
+Message text is erased 24 hours after sending. A new project is visible only to the people on it; `project add … --open` or the console shows it to everyone.
+
+**Backup:** `omp-mesh-relay backup <file>` writes one file, without message text. It contains the relay's private key, so store it like one. After a restore, service keys and browser sessions are void. **Restore:** stop the relay, move `relay.db`, `relay.db-wal` and `relay.db-shm` away, leave `revoked.json`, run `omp-mesh-relay restore <file>`, start it again.
 
 > A machine you removed after the backup was made stays removed only if `revoked.json` is still there. When you restore onto an empty disk, remove it again.
 
@@ -113,7 +125,8 @@ The relay serves its own admin console ([design](docs/console.md)): who is conne
 | [Isolation](docs/isolation.md) | Using several relays without mixing them |
 | [Phase 1](docs/phase-1.md) | How the relay and the plugin work, and what they do not protect against |
 | [Protocol](docs/protocol.md) | Writing another client |
-| [Management](docs/console.md) | Being built: teams, API, sign-in, console and metrics |
+| [Management](docs/console.md) | Teams, console and API; sign-in and metrics are planned |
+| [API](docs/api.md) | Every operation, generated from the code |
 | [Roadmap](docs/roadmap.md) | The order of work and how each phase is judged |
 
 ## Research

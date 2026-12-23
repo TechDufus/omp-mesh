@@ -159,7 +159,7 @@ function answersAnyone(hub: Hub, agentId: string, memberId: string, question: st
 		hub.store.db
 			.query(
 				`SELECT 1 FROM envelopes e JOIN deliveries d ON d.envelope_id = e.id
-				 JOIN project_members p ON p.project_id = d.project_id AND p.member_id = d.to_member
+				 JOIN access p ON p.project_id = d.project_id AND p.member_id = d.to_member
 				 WHERE e.id = ? AND e.from_agent = ? AND d.to_member = ? AND d.anyone = 1 AND e.answered_at IS NULL AND e.expires_at > ?
 				 AND d.state NOT IN ('pending','refused','expired')`,
 			)
@@ -219,7 +219,8 @@ function accept(hub: Hub, conversation: Conversation, envelope: SendEnvelope, no
 	const fingerprint = sha256(JSON.stringify([envelope.kind, envelope.to, envelope.project, envelope.body, envelope.reply_to ?? "", envelope.hops]));
 	const known = db.query<{ from_agent: string; fingerprint: string }, [string]>("SELECT from_agent, fingerprint FROM envelopes WHERE id = ?").get(envelope.id);
 	if (known) {
-		if (known.from_agent !== conversation.agentId || known.fingerprint !== fingerprint) return { error: "id_conflict" };
+		// Erased, only the sender's own id is left to go by.
+		if (known.from_agent !== conversation.agentId || (known.fingerprint !== fingerprint && known.fingerprint !== "")) return { error: "id_conflict" };
 		return { state: deliveryById(db, envelope.id)?.state ?? "unknown", stored: false };
 	}
 
@@ -326,9 +327,9 @@ function invite(hub: Hub, conn: Conn, conversation: Conversation): void {
 			.query<{ n: number; first: number | null }, [string, number]>("SELECT count(*) AS n, min(expires_at) AS first FROM enroll_codes WHERE member_id = ? AND device_id IS NULL AND expires_at > ?")
 			.get(conversation.memberId, now);
 		if (open?.first && open.n >= MAX_OPEN_CODES) return { retry_after_ms: open.first - now };
-		const made = createCode(db, conversation.memberId, conversation.deviceId, now);
-		audit(db, now, conversation.deviceId, "invite", made.id);
-		return made;
+		const { id, secret } = createCode(db, conversation.memberId, { device: conversation.deviceId }, now);
+		audit(db, now, conversation.deviceId, "invite", id);
+		return { id, secret };
 	});
 	if ("retry_after_ms" in reply) return hub.send(conn, { t: "error", code: "rate_limited", retry_after_ms: reply.retry_after_ms });
 	hub.log(`${conversation.address} made a join code`);

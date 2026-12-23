@@ -1,0 +1,524 @@
+/**
+ * Every operation of the relay's API, as data. The relay serves them, the console calls them, the command line maps to
+ * them and the reference page is generated from them.
+ */
+import { bool, type Check, choice, type Infer, int, list, object, type ObjectCheck, optional, raw, type Shape, text } from "./check";
+import * as t from "./types";
+
+export type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+
+/** The least a caller must be. `anyone` needs no sign-in; `member` is any person who signed in. */
+export type Level = "anyone" | "member" | "admin" | "owner";
+
+/**
+ * Whom the operation is done to. When that person is an admin or an owner, only an owner or they themselves may do it,
+ * and a service key never. `machine` means the person the machine belongs to. `key` means the person who made the
+ * key; there only an owner's keys are kept from other admins.
+ */
+export type Target = "person" | "machine" | "key";
+
+export interface Operation<I extends Shape = Shape, O = unknown> {
+	method: Method;
+	/** Under `/api/v1`; `{field}` is taken from the input. */
+	path: string;
+	role: Level;
+	/** What a service key needs. Without one, no key may call it. */
+	scope?: t.Scope;
+	/** The input field that says whom it is done to. */
+	target?: Target;
+	/** Needs a sign-in younger than 15 minutes: always, or when it gives more than there was. */
+	fresh?: true | "to raise";
+	/** `input.version` is sent as `If-Match`; a change made by somebody else in between fails it. */
+	versioned?: true;
+	/** `input.id` is sent as `Idempotency-Key` and becomes the new thing's id. */
+	creates?: true;
+	/** The answer is lines of JSON, not one JSON value. */
+	lines?: true;
+	about: string;
+	input: ObjectCheck<I>;
+	output: Check<O>;
+}
+
+function operation<const I extends Shape, O>(spec: Operation<I, O>): Operation<I, O> {
+	return spec;
+}
+
+const none = object({});
+const done = object({});
+const items = <T>(item: Check<T>) => object({ items: list(item) });
+const page = <T>(item: Check<T>) => object({ items: list(item), next: optional(text()) });
+const personAccess = object({ items: list(object({ project: t.ref, reasons: list(t.reason) })) });
+const newKey = object({ key: t.serviceKey, secret: optional(text()) });
+
+export const operations = {
+	"session.open": operation({
+		method: "POST",
+		path: "/session",
+		role: "anyone",
+		about: "Signs in with the one-time token that `omp-mesh-relay console` printed, and sets the session cookie.",
+		input: object({ token: text({ pattern: /^[A-Za-z0-9_-]{43}$/ }) }),
+		output: t.me,
+	}),
+	"session.close": operation({
+		method: "DELETE",
+		path: "/session",
+		role: "member",
+		about: "Signs this browser out.",
+		input: none,
+		output: done,
+	}),
+
+	"me.get": operation({ method: "GET", path: "/me", role: "member", about: "Who is signed in, and until when.", input: none, output: t.me }),
+	"me.access": operation({ method: "GET", path: "/me/access", role: "member", about: "The projects you are on, and why.", input: none, output: personAccess }),
+	"me.machines": operation({ method: "GET", path: "/me/machines", role: "member", about: "Your machines.", input: none, output: items(t.machine) }),
+	"me.removeMachine": operation({
+		method: "DELETE",
+		path: "/me/machines/{machine}",
+		role: "member",
+		about: "Removes a machine of yours, and unless `keep_added` also those that joined with a code from it.",
+		input: object({ machine: t.id, keep_added: optional(bool) }),
+		output: object({ removed: list(t.ref), kept: list(t.ref) }),
+	}),
+	"me.createCode": operation({
+		method: "POST",
+		path: "/me/codes",
+		role: "member",
+		fresh: true,
+		creates: true,
+		about: "Makes a code that joins one more machine of yours; it works once, for ten minutes, and is shown once.",
+		input: object({ id: t.id }),
+		output: object({ id: t.id, code: optional(text({ max: 1000 })), expires_at: t.time }),
+	}),
+
+	"people.list": operation({ method: "GET", path: "/people", role: "admin", scope: "people:read", about: "Everyone, removed people included.", input: none, output: items(t.person) }),
+	"people.get": operation({
+		method: "GET",
+		path: "/people/{person}",
+		role: "admin",
+		scope: "people:read",
+		about: "One person and their teams.",
+		input: object({ person: t.id }),
+		output: t.personDetail,
+	}),
+	"people.create": operation({
+		method: "POST",
+		path: "/people",
+		role: "admin",
+		scope: "people:write",
+		creates: true,
+		about: "Adds a person under a name nobody has had.",
+		input: object({ id: t.id, name: t.personName }),
+		output: t.person,
+	}),
+	"people.rename": operation({
+		method: "PATCH",
+		path: "/people/{person}",
+		role: "admin",
+		scope: "people:write",
+		target: "person",
+		versioned: true,
+		about: "Renames a person who has no machine; machines sign their person's name. The old name stays taken.",
+		input: object({ person: t.id, name: t.personName, version: t.version }),
+		output: t.person,
+	}),
+	"people.setRole": operation({
+		method: "PUT",
+		path: "/people/{person}/role",
+		role: "owner",
+		fresh: "to raise",
+		versioned: true,
+		about: "Makes a person an owner, an admin or a member. The last owner stays one.",
+		input: object({ person: t.id, role: t.role, version: t.version }),
+		output: t.person,
+	}),
+	"people.suspend": operation({
+		method: "PUT",
+		path: "/people/{person}/suspension",
+		role: "admin",
+		scope: "people:write",
+		target: "person",
+		versioned: true,
+		about: "Suspends a person: their browser and machines are out at once and their unread messages are withdrawn.",
+		input: object({ person: t.id, version: t.version }),
+		output: t.person,
+	}),
+	"people.unsuspend": operation({
+		method: "DELETE",
+		path: "/people/{person}/suspension",
+		role: "admin",
+		scope: "people:write",
+		target: "person",
+		fresh: true,
+		versioned: true,
+		about: "Lifts a suspension; their machines come back by themselves.",
+		input: object({ person: t.id, version: t.version }),
+		output: t.person,
+	}),
+	"people.remove": operation({
+		method: "DELETE",
+		path: "/people/{person}",
+		role: "admin",
+		scope: "people:write",
+		target: "person",
+		versioned: true,
+		about: "Removes a person, their memberships and their machines. Their name is never given to anyone else.",
+		input: object({ person: t.id, version: t.version }),
+		output: t.person,
+	}),
+	"people.restore": operation({
+		method: "POST",
+		path: "/people/{person}/restore",
+		role: "admin",
+		scope: "people:write",
+		target: "person",
+		fresh: true,
+		versioned: true,
+		about: "Brings a removed person back, with no project and no machine.",
+		input: object({ person: t.id, version: t.version }),
+		output: t.person,
+	}),
+	"people.access": operation({
+		method: "GET",
+		path: "/people/{person}/access",
+		role: "admin",
+		scope: "people:read",
+		about: "The projects a person is on, and why.",
+		input: object({ person: t.id }),
+		output: personAccess,
+	}),
+	"people.machines": operation({
+		method: "GET",
+		path: "/people/{person}/machines",
+		role: "admin",
+		scope: "machines:read",
+		about: "A person's machines, removed ones included.",
+		input: object({ person: t.id }),
+		output: items(t.machine),
+	}),
+
+	"teams.list": operation({ method: "GET", path: "/teams", role: "admin", scope: "teams:read", about: "Every team.", input: none, output: items(t.team) }),
+	"teams.get": operation({
+		method: "GET",
+		path: "/teams/{team}",
+		role: "admin",
+		scope: "teams:read",
+		about: "One team, its people and its projects.",
+		input: object({ team: t.id }),
+		output: t.teamDetail,
+	}),
+	"teams.create": operation({
+		method: "POST",
+		path: "/teams",
+		role: "admin",
+		scope: "teams:write",
+		creates: true,
+		about: "Creates an empty team.",
+		input: object({ id: t.id, name: t.name }),
+		output: t.teamDetail,
+	}),
+	"teams.rename": operation({
+		method: "PATCH",
+		path: "/teams/{team}",
+		role: "admin",
+		scope: "teams:write",
+		versioned: true,
+		about: "Renames a team.",
+		input: object({ team: t.id, name: t.name, version: t.version }),
+		output: t.teamDetail,
+	}),
+	"teams.delete": operation({
+		method: "DELETE",
+		path: "/teams/{team}",
+		role: "admin",
+		scope: "teams:write",
+		versioned: true,
+		about: "Deletes a team; access that only it gave ends.",
+		input: object({ team: t.id, version: t.version }),
+		output: done,
+	}),
+	"teams.addMember": operation({
+		method: "PUT",
+		path: "/teams/{team}/members/{person}",
+		role: "admin",
+		scope: "teams:write",
+		target: "person",
+		fresh: true,
+		about: "Puts a person on a team.",
+		input: object({ team: t.id, person: t.id }),
+		output: t.teamDetail,
+	}),
+	"teams.removeMember": operation({
+		method: "DELETE",
+		path: "/teams/{team}/members/{person}",
+		role: "admin",
+		scope: "teams:write",
+		target: "person",
+		about: "Takes a person off a team.",
+		input: object({ team: t.id, person: t.id }),
+		output: t.teamDetail,
+	}),
+	"teams.addProject": operation({
+		method: "PUT",
+		path: "/teams/{team}/projects/{project}",
+		role: "admin",
+		scope: "teams:write",
+		fresh: true,
+		about: "Gives a team a project: everyone on the team is on it.",
+		input: object({ team: t.id, project: t.id }),
+		output: t.teamDetail,
+	}),
+	"teams.removeProject": operation({
+		method: "DELETE",
+		path: "/teams/{team}/projects/{project}",
+		role: "admin",
+		scope: "teams:write",
+		about: "Takes a project away from a team.",
+		input: object({ team: t.id, project: t.id }),
+		output: t.teamDetail,
+	}),
+
+	"projects.list": operation({
+		method: "GET",
+		path: "/projects",
+		role: "member",
+		scope: "projects:read",
+		about: "The projects you may know of; admins see all.",
+		input: none,
+		output: items(t.project),
+	}),
+	"projects.get": operation({
+		method: "GET",
+		path: "/projects/{project}",
+		role: "member",
+		scope: "projects:read",
+		about: "One project.",
+		input: object({ project: t.id }),
+		output: t.project,
+	}),
+	"projects.access": operation({
+		method: "GET",
+		path: "/projects/{project}/access",
+		role: "member",
+		scope: "projects:read",
+		about: "Everyone on a project, and why. For those on it, and admins.",
+		input: object({ project: t.id }),
+		output: object({ items: list(object({ person: t.personRef, reasons: list(t.reason) })) }),
+	}),
+	"projects.presence": operation({
+		method: "GET",
+		path: "/projects/{project}/presence",
+		role: "member",
+		scope: "projects:read",
+		about: "Who of a project is connected now, and on which issue. For those on it, and admins.",
+		input: object({ project: t.id }),
+		output: object({ items: list(object({ person: t.ref, conversations: list(t.conversation) })) }),
+	}),
+	"projects.create": operation({
+		method: "POST",
+		path: "/projects",
+		role: "admin",
+		scope: "projects:write",
+		creates: true,
+		about: "Creates a project. Unless `hidden` says otherwise, the relay's setting decides who sees it.",
+		input: object({ id: t.id, name: t.name, repositories: list(t.repository, 256), hidden: optional(bool) }),
+		output: t.project,
+	}),
+	"projects.update": operation({
+		method: "PATCH",
+		path: "/projects/{project}",
+		role: "admin",
+		scope: "projects:write",
+		fresh: "to raise",
+		versioned: true,
+		about: "Hides or opens a project, archives it or brings it back. Archiving ends everyone's access.",
+		input: object({ project: t.id, hidden: optional(bool), archived: optional(bool), version: t.version }),
+		output: t.project,
+	}),
+	"projects.delete": operation({
+		method: "DELETE",
+		path: "/projects/{project}",
+		role: "admin",
+		scope: "projects:write",
+		versioned: true,
+		about: "Deletes a project and the messages sent for it.",
+		input: object({ project: t.id, version: t.version }),
+		output: done,
+	}),
+	"projects.addRepositories": operation({
+		method: "POST",
+		path: "/projects/{project}/repositories",
+		role: "admin",
+		scope: "projects:write",
+		about: "Adds repositories to a project.",
+		input: object({ project: t.id, repositories: list(t.repository, 256) }),
+		output: t.project,
+	}),
+	"projects.removeRepository": operation({
+		method: "DELETE",
+		path: "/projects/{project}/repositories",
+		role: "admin",
+		scope: "projects:write",
+		about: "Takes a repository off a project.",
+		input: object({ project: t.id, repository: t.repository }),
+		output: t.project,
+	}),
+	"projects.addPerson": operation({
+		method: "PUT",
+		path: "/projects/{project}/people/{person}",
+		role: "admin",
+		scope: "projects:write",
+		target: "person",
+		fresh: true,
+		about: "Puts a person on a project directly.",
+		input: object({ project: t.id, person: t.id }),
+		output: done,
+	}),
+	"projects.removePerson": operation({
+		method: "DELETE",
+		path: "/projects/{project}/people/{person}",
+		role: "admin",
+		scope: "projects:write",
+		target: "person",
+		about: "Takes away a person's direct membership. `remains` lists what still gives them the project.",
+		input: object({ project: t.id, person: t.id }),
+		output: object({ remains: list(t.reason) }),
+	}),
+
+	"machines.list": operation({ method: "GET", path: "/machines", role: "admin", scope: "machines:read", about: "Every machine that was not removed.", input: none, output: items(t.machine) }),
+	"machines.get": operation({
+		method: "GET",
+		path: "/machines/{machine}",
+		role: "admin",
+		scope: "machines:read",
+		about: "One machine.",
+		input: object({ machine: t.id }),
+		output: t.machine,
+	}),
+	"machines.remove": operation({
+		method: "DELETE",
+		path: "/machines/{machine}",
+		role: "admin",
+		scope: "machines:write",
+		target: "machine",
+		about: "Removes a machine, and unless `keep_added` also those that joined with a code from it.",
+		input: object({ machine: t.id, keep_added: optional(bool) }),
+		output: object({ removed: list(t.ref), kept: list(t.ref) }),
+	}),
+
+	"deliveries.list": operation({
+		method: "GET",
+		path: "/deliveries",
+		role: "admin",
+		scope: "deliveries:read",
+		about: "Who wrote to whom, when and what became of it, newest first. Never the text.",
+		input: object({
+			state: optional(choice("open", ...t.DELIVERY_STATES)),
+			person: optional(t.id),
+			project: optional(t.id),
+			before: optional(text({ max: 80 })),
+			limit: optional(int(1, 500)),
+		}),
+		output: page(t.delivery),
+	}),
+
+	"keys.list": operation({ method: "GET", path: "/keys", role: "admin", about: "Service keys, ended ones included.", input: none, output: items(t.serviceKey) }),
+	"keys.create": operation({
+		method: "POST",
+		path: "/keys",
+		role: "admin",
+		fresh: true,
+		creates: true,
+		about: "Makes a service key, for 90 days unless `days` says otherwise. The secret is shown once.",
+		input: object({ id: t.id, name: t.label, scopes: list(t.scope, t.SCOPES.length), days: optional(int(1, 365)) }),
+		output: newKey,
+	}),
+	"keys.rotate": operation({
+		method: "POST",
+		path: "/keys/{key}/rotate",
+		role: "admin",
+		target: "key",
+		fresh: true,
+		about: "Gives a key a new secret and lifetime, and makes you the one it answers for.",
+		input: object({ key: t.id }),
+		output: newKey,
+	}),
+	"keys.revoke": operation({
+		method: "DELETE",
+		path: "/keys/{key}",
+		role: "admin",
+		target: "key",
+		about: "Ends a key at once.",
+		input: object({ key: t.id }),
+		output: done,
+	}),
+
+	"audit.list": operation({
+		method: "GET",
+		path: "/audit",
+		role: "admin",
+		scope: "audit:read",
+		about: "What was done, by whom, to whom and whether it was refused, newest first.",
+		input: object({
+			person: optional(t.id),
+			action: optional(text({ max: 64 })),
+			result: optional(choice("ok", "refused")),
+			from: optional(t.time),
+			to: optional(t.time),
+			before: optional(int(1)),
+			limit: optional(int(1, 500)),
+		}),
+		output: object({ items: list(t.auditEntry), next: optional(int(1)) }),
+	}),
+	"audit.export": operation({
+		method: "GET",
+		path: "/audit/export",
+		role: "admin",
+		scope: "audit:read",
+		lines: true,
+		about: "The audit log as one JSON object per line, oldest first.",
+		input: object({ from: optional(t.time), to: optional(t.time) }),
+		output: raw,
+	}),
+
+	"health.get": operation({ method: "GET", path: "/health", role: "admin", scope: "health:read", about: "The relay's state.", input: none, output: t.health }),
+	"settings.get": operation({ method: "GET", path: "/settings", role: "admin", about: "The relay's settings.", input: none, output: t.settings }),
+	"settings.update": operation({
+		method: "PATCH",
+		path: "/settings",
+		role: "owner",
+		versioned: true,
+		about: "Changes the relay's settings.",
+		input: object({ new_projects_hidden: bool, version: t.version }),
+		output: t.settings,
+	}),
+	"backups.list": operation({ method: "GET", path: "/backups", role: "owner", about: "The backups made through the API, newest first.", input: none, output: items(t.backup) }),
+	"backups.create": operation({
+		method: "POST",
+		path: "/backups",
+		role: "owner",
+		about: "Writes a backup on the relay's machine, without message text or sessions. It cannot be downloaded.",
+		input: none,
+		output: t.backup,
+	}),
+} satisfies Record<string, Operation<Shape, unknown>>;
+
+export type OperationId = keyof typeof operations;
+export type Input<K extends OperationId> = Infer<(typeof operations)[K]["input"]>;
+export type Output<K extends OperationId> = Infer<(typeof operations)[K]["output"]>;
+
+export const OPERATION_IDS = Object.keys(operations) as OperationId[];
+
+/**
+ * What the audit log names besides operations: what machines do, and the command line's join codes and owner links.
+ * The relay can write no other action.
+ */
+export const AUDIT_EVENTS = ["enroll", "certify", "invite", "console_link", "revoke", "left", "code_reused"] as const;
+export type AuditEvent = (typeof AUDIT_EVENTS)[number];
+
+/** Actions that only rows written by a phase 1 relay carry, so that they still read after an upgrade. */
+export const PHASE_ONE_ACTIONS = ["project_add", "project_remove_remote", "project_remove", "project_hide", "project_show", "member_add", "member_remove", "member_restore"] as const;
+
+/** The names a path takes from the input. */
+export function pathFields(path: string): string[] {
+	return [...path.matchAll(/\{(\w+)\}/g)].map(match => match[1]);
+}

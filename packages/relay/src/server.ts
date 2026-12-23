@@ -2,7 +2,8 @@ import { chmodSync, existsSync, readFileSync, unlinkSync, writeFileSync } from "
 import { join, resolve } from "node:path";
 import { BadFrame, CLOSE, type ErrorCode, exportKey, generateKey, importKey, isUuid, type KeyPair, MAX_BODY_BYTES, MAX_FRAME_BYTES, parseClientFrame } from "@omp-mesh/protocol";
 import type { Server, ServerWebSocket } from "bun";
-import { parseAdminCommand, runAdmin } from "./admin";
+import { type AdminEnv, parseAdminCommand, runAdmin } from "./admin";
+import { createWeb, isLoopback, MAX_REQUEST_BYTES } from "./api/http";
 import { handle } from "./handlers";
 import { handshake } from "./handshake";
 import { type Conn, Hub, type SocketData } from "./hub";
@@ -28,6 +29,8 @@ export interface RelayOptions {
 	tls?: { cert: string; key: string };
 	/** A reverse proxy ends TLS in front of the relay and names the client in `X-Forwarded-For`. */
 	behindProxy?: boolean;
+	/** `https://…` as browsers and machines reach the relay: whom the console accepts, and the address in join codes. */
+	publicUrl?: string;
 	now?: () => number;
 	log?: (line: string) => void;
 }
@@ -41,8 +44,14 @@ export interface Relay {
 	tick(): void;
 }
 
-export function isLoopback(host: string): boolean {
-	return host === "localhost" || host === "::1" || host === "[::1]" || /^127(\.\d{1,3}){3}$/.test(host);
+/** The origin of a public address; plain `http://` only where nobody else can listen. */
+function originOf(text: string): string {
+	const url = URL.parse(text);
+	const secure = url?.protocol === "https:" || (url?.protocol === "http:" && isLoopback(url.hostname));
+	if (!url || !secure || url.username || url.password || url.search || url.hash || url.pathname !== "/") {
+		throw new Error(`the public address must be https://host[:port] (http:// only on loopback), not ${text}`);
+	}
+	return url.origin;
 }
 
 function relayKey(dir: string): KeyPair {
@@ -67,6 +76,7 @@ export async function claimSocket(path: string): Promise<void> {
 export async function startRelay(options: RelayOptions): Promise<Relay> {
 	const { host, tls, behindProxy } = options;
 	if (!tls && !behindProxy && !isLoopback(host)) throw new Error(`refusing to listen on ${host} without TLS; give --tls-cert and --tls-key, or --behind-proxy when a proxy ends TLS`);
+	const publicUrl = options.publicUrl === undefined ? undefined : originOf(options.publicUrl);
 	const dir = resolve(options.dir);
 	const log = options.log ?? (() => {});
 	prepareDir(dir);
@@ -105,15 +115,16 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
 	};
 
 	// Bound before the public port, so that whoever finds the port open finds the operator's socket too. Nothing is
-	// asked of it before this function first yields, by which time `defaultUrl` is set.
-	let defaultUrl: string | undefined;
+	// asked of either before this function first yields, by which time `env` and `web` are set.
+	let env: AdminEnv;
+	let web: (request: Request, source: string) => Promise<Response>;
 	const admin = Bun.serve({
 		unix: socketPath,
 		async fetch(request) {
 			if (new URL(request.url).pathname !== "/admin") return new Response("ok\n");
 			const command = parseAdminCommand(await request.json().catch(() => undefined));
 			if (!command || hub.stopped) return Response.json({ ok: false, error: "the relay does not understand this command; use the same version for both" });
-			return Response.json(runAdmin(hub, command, defaultUrl));
+			return Response.json(await runAdmin(env, command));
 		},
 	});
 
@@ -124,13 +135,14 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
 			hostname: host.replace(/^\[|\]$/g, ""),
 			port: options.port,
 			tls,
+			maxRequestBodySize: MAX_REQUEST_BYTES,
 			fetch(request, server) {
 				const { pathname } = new URL(request.url);
 				if (pathname === "/healthz") return new Response("ok\n");
-				if (pathname !== "/v1/connect") return new Response("not found\n", { status: 404 });
 				// The proxy appends the address it saw, so only the last entry is its own word.
 				const forwarded = behindProxy ? request.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim() : undefined;
 				const source = forwarded || server.requestIP(request)?.address || "unknown";
+				if (pathname !== "/v1/connect") return web(request, source);
 				if (server.upgrade(request, { data: { source } })) return undefined;
 				return new Response("a WebSocket upgrade is required\n", { status: 426 });
 			},
@@ -166,9 +178,20 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
 		throw error;
 	}
 
-	const address = `${host.includes(":") && !host.startsWith("[") ? `[${host}]` : host}:${server.port}`;
+	const bare = host.replace(/^\[|\]$/g, "");
+	const address = `${bare.includes(":") ? `[${bare}]` : bare}:${server.port}`;
 	const url = `${tls ? "wss" : "ws"}://${address}`;
-	if (isLoopback(host) && !behindProxy) defaultUrl = url;
+	// Without TLS the relay's own machine reaches it by loopback wherever it also listens there.
+	const local = isLoopback(bare) ? address : bare === "0.0.0.0" || bare === "::" ? `${bare === "::" ? "[::1]" : "127.0.0.1"}:${server.port}` : undefined;
+	env = {
+		hub,
+		dir,
+		publicUrl,
+		codeUrl: publicUrl ? publicUrl.replace(/^http/, "ws") : isLoopback(bare) && !behindProxy ? url : undefined,
+		startedAt: store.now(),
+		consoleUrl: local && !tls ? `http://${local}` : (publicUrl ?? `${tls ? "https" : "http"}://${address}`),
+	};
+	web = createWeb({ env, tls: tls !== undefined, log });
 
 	const tick = () => hub.tick();
 	const timer = setInterval(() => {

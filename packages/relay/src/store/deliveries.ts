@@ -38,6 +38,8 @@ export interface DeliveryRow {
 	was_held: number;
 	/** A side turn answered it. */
 	side_answered: number;
+	/** 1 once its text is gone, a day after sending or by way of a backup: it can be handed to nobody. */
+	erased: number;
 	reason: Reason | null;
 	deadline: number | null;
 	passed_agent: string | null;
@@ -102,9 +104,9 @@ const TOLD: Record<DeliveryState, boolean> = {
 	unknown: false,
 };
 
-/** No body: whoever hands one over loads it by id. */
+/** No body: whoever hands one over loads it by id. The fingerprint comes before it in the row and is erased with it. */
 const SELECT = `SELECT d.envelope_id, d.to_member, d.anyone, d.project_id, d.want_agent, d.agent_id, d.device_id, d.instance, d.attempt,
-	d.state, d.was_held, d.side_answered, d.reason, d.deadline, d.passed_agent, d.expires_at, d.bytes, d.from_member, d.from_agent, e.from_device, e.from_address,
+	d.state, d.was_held, d.side_answered, e.fingerprint = '' AS erased, d.reason, d.deadline, d.passed_agent, d.expires_at, d.bytes, d.from_member, d.from_agent, e.from_device, e.from_address,
 	e.from_project, e.on_project, e.issue, e.kind, e.to_text, e.project, e.reply_to, e.hops, e.accepted_at
 	FROM deliveries d JOIN envelopes e ON e.id = d.envelope_id`;
 const OPEN = "d.state IN ('pending','offered','held','granted','unsure')";
@@ -205,7 +207,9 @@ function end(db: Database, fx: Effects, id: string, state: DeliveryState, reason
  */
 function back(db: Database, fx: Effects, row: DeliveryRow, now: number, to: { held?: Reason; passed?: string | null }): void {
 	const held = to.held ?? (row.side_answered ? "waiting" : undefined);
-	const state: DeliveryState = row.expires_at <= now ? (row.side_answered ? "answered" : "expired") : held ? "held" : "pending";
+	// Without its text, after a restore, there is nothing left to hand on.
+	const state: DeliveryState =
+		row.expires_at <= now ? (row.side_answered ? "answered" : "expired") : row.erased ? (row.side_answered ? "answered" : "unconfirmed") : held ? "held" : "pending";
 	// A question for anyone that is free again has nobody chosen.
 	db.query(
 		`UPDATE deliveries SET state = ?1, reason = ?2, agent_id = NULL, device_id = NULL, instance = NULL, deadline = ?3, passed_agent = ?4,
@@ -393,6 +397,19 @@ export function refuseMember(db: Database, fx: Effects, memberId: string, projec
 	}
 }
 
+/** A person is out, suspended or removed: nothing unread of theirs, or for them, is delivered. */
+export function refusePerson(db: Database, fx: Effects, memberId: string, now: number): void {
+	for (const row of rows(db, "d.from_member = ? AND d.state IN ('pending','offered','held')", memberId)) {
+		withdraw(fx, row);
+		end(db, fx, row.envelope_id, "refused", "revoked");
+	}
+	for (const row of rows(db, "d.to_member = ? AND d.state IN ('pending','offered','held')", memberId)) {
+		withdraw(fx, row);
+		if (row.anyone && row.state === "offered") back(db, fx, row, now, {});
+		else end(db, fx, row.envelope_id, "refused", "not_member");
+	}
+}
+
 /** A project is gone: nothing unread for it is delivered, and what was taken is no longer followed. */
 export function refuseProject(db: Database, fx: Effects, projectId: string): void {
 	for (const row of rows(db, `${OPEN} AND d.project_id = ?`, projectId)) {
@@ -433,6 +450,14 @@ export function revokeDeliveries(db: Database, fx: Effects, deviceId: string, no
 /** The database came from a backup: what was open in it may have been delivered since. */
 export function abandonOpen(db: Database, fx: Effects): void {
 	for (const row of rows(db, OPEN)) end(db, fx, row.envelope_id, "unconfirmed", "restored");
+}
+
+/**
+ * A day after sending, the text, its signature and its hash go, whatever became of the message: either of the last two
+ * lets a holder of the database confirm a guessed short text. The row stays, so that a repeat is still recognised.
+ */
+export function eraseText(db: Database, now: number): boolean {
+	return db.query("UPDATE envelopes SET body = '', sig = '', fingerprint = '' WHERE expires_at <= ? AND body <> ''").run(now).changes > 0;
 }
 
 export function sweep(db: Database, fx: Effects, now: number): void {
