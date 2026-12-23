@@ -24,7 +24,7 @@ export const MEASURES = {
 	refused: { label: "Messages refused", unit: "count", group: "Where it stopped", about: "They were not accepted." },
 	limits: { label: "Limits reached", unit: "count", group: "Where it stopped", about: "Sends or runs a limit stopped." },
 	secrets: { label: "Secrets stopped", unit: "count", group: "Where it stopped", about: "Sends stopped because they held a secret." },
-	gated: { label: "Tool calls blocked", unit: "count", group: "Where it stopped", about: "The plugin’s gate refused them." },
+	gated: { label: "Tool calls blocked", unit: "count", group: "Where it stopped", about: "Their person turned them down when asked. Newer plugins do not ask, so they count none." },
 	expired: { label: "Messages expired", unit: "count", group: "Where it stopped", about: "Sent, and nobody’s conversation took them in time." },
 	sent: { label: "Messages sent", unit: "count", group: "Messages", about: "To another person." },
 	received: { label: "Messages received", unit: "count", group: "Messages", about: "Delivered to a conversation. Not the same as read." },

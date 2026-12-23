@@ -36,7 +36,7 @@ Relay memory stayed near 60 MiB, and near 90 MiB with 200 connections or 10,000 
 
 - The limits of D19 stop two agents after about three exchanges in ten minutes, since questions and answers both count.
 - A stolen key can steer an agent at work until it is removed (D44), and taking someone's messages shows only in `/mesh`.
-- The push gate recognises text; encodings and scripts get past it.
+- The push gate recognises text; encodings and scripts get past it. (Removed since: D52.)
 - A machine is named after its host unless told otherwise.
 
 ## Not tested

@@ -44,13 +44,12 @@ export interface Delta {
 	started?: number;
 	joined?: number;
 	secrets?: number;
-	gated?: number;
 	tool?: ToolKind;
 	agent?: AgentKind;
 	call?: Call;
 }
 
-const SUMS = ["prompts", "runs", "run_s", "started", "joined", "secrets", "gated"] as const;
+const SUMS = ["prompts", "runs", "run_s", "started", "joined", "secrets"] as const;
 
 /** What one writer counted on one local day, for `/mesh`. */
 export interface Totals {
@@ -119,6 +118,7 @@ export class Tally {
 				started: 0,
 				joined: 0,
 				secrets: 0,
+				// Nothing is refused any more (D52), but relays require the field.
 				gated: 0,
 				tools: [],
 				agents: [],
