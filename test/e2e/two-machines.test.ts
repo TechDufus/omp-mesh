@@ -267,8 +267,9 @@ export default pi => pi.registerCommand("first-main", { handler: async (_args, c
 		expect(await connected(laptop)).toBe(lap);
 		// Nobody has typed in this process: the relay chooses the conversation by when its person typed before.
 		await until("the time its person typed", async () => {
-			const agents = JSON.parse((await desktop.tool("read", { path: "agent://peers?json" })).text).flatMap((peer: { agents?: object[] }) => peer.agents ?? []);
-			return agents.some((one: { address: string; typed_ago_s?: number }) => one.address === lap && one.typed_ago_s !== undefined) ? true : undefined;
+			// Not parsed: what became of an earlier message may follow the list.
+			const { text } = await desktop.tool("read", { path: "agent://peers?json" });
+			return new RegExp(`"address":"${RegExp.escape(lap)}"[^}]*"typed_ago_s":`).test(text) ? true : undefined;
 		});
 		await until("it waits", async () => ((await command(laptop, "/mesh")).includes("wait for your next prompt") ? true : undefined), 40_000);
 		await laptop.turn([], "after the crash\n").done();
