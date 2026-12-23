@@ -520,6 +520,19 @@ describe("a message that waits for the person", () => {
 		expect([inbound.waiting, inbound.answered.length, redrawn - before]).toEqual([1, 1, 1]);
 	});
 
+	test("does not enter again when omp shows it only after it was taken for lost", async () => {
+		const message = envelope();
+		await deliver(message);
+		drops = true;
+		await prompt();
+		setSystemTime(Date.now() + 10_000);
+		await inbound.settle();
+		expect(inbound.waiting).toBe(1);
+		recorded.add(message.id);
+		expect(acks(await prompt())).toEqual(["recorded"]);
+		expect([handed.length, inbound.waiting]).toEqual([1, 0]);
+	});
+
 	test("is no longer listed once it has entered the conversation", async () => {
 		answer = "NOTED";
 		const message = envelope();
