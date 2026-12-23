@@ -57,7 +57,10 @@ function heldText(address: string, reason?: Reason): string {
 			? ", because the limit on messages between agents was reached"
 			: reason === "held_conversation"
 				? ", because that conversation does not answer by itself"
-				: "";
+				: // A note, an old message, one to an earlier conversation, or a side turn that failed: the relay does not say which.
+					reason === "waiting"
+					? ". It got no automatic answer, which is normal when it needs none"
+					: "";
 	return `Your message to ${address} waits until ${who(address)} types there${because}. Not lost; do not resend. Go on without the answer.`;
 }
 
@@ -153,10 +156,10 @@ function reachablePeople({ joined, member }: Roster) {
 			const issues = [...new Set(peer.conversations.flatMap(one => (one.issue ? [one.issue.number] : [])))].sort((a, b) => a - b).slice(0, 3);
 			const here = peer.conversations.filter(one => one.state !== "away").length;
 			const away = peer.conversations.length - here;
-			const busy = peer.conversations.filter(one => one.state === "busy").length;
 			const notes = [
 				"your person's other agents",
-				here === 0 ? "not there now" : `${count(here, "agent")}${busy ? `, ${busy} busy` : ""}`,
+				// Not how many are busy: that changes all the time, and the line is told again whenever it differs.
+				here === 0 ? "not there now" : count(here, "agent"),
 				...(away ? [`${away} away (connection lost)`] : []),
 				...(issues.length ? [`issue ${issues.join(", ")}`] : []),
 			];
@@ -180,12 +183,19 @@ function some(items: string[]): string {
 
 /** The one line an agent is told about who is around; undefined when there is nobody to speak of. */
 export function rosterLine(roster: Roster): string | undefined {
-	const names = reachablePeople(roster).map(({ address, notes }) => `\`${address}\` (${notes})`);
+	const people = reachablePeople(roster);
+	const names = people.map(({ address, notes }) => `\`${address}\` (${notes})`);
+	const choice = people.some(({ conversations }) => conversations.length > 1) ? " agent://peers lists each conversation, to pick the one that knows." : "";
 	const rest = others(roster);
 	if (names.length === 0 && rest.length === 0) return undefined;
 	const parts = ["Teammates' agents, over omp-mesh."];
-	if (names.length) parts.push(`Message one via \`write\` to \`agent://<address>\`: ${some(names)}. agent://peers lists each conversation, to pick the one that knows.`);
+	if (names.length) parts.push(`Message one via \`write\` to \`agent://<address>\`: ${some(names)}.${choice}`);
 	return [...parts, ...rest].join(" ");
+}
+
+function typedText(ago_s: number | undefined): string {
+	if (ago_s === undefined) return "nobody has typed there since it was opened";
+	return ago_s < 60 ? "its person typed less than a minute ago" : `its person typed ${Math.floor(ago_s / 60)} min ago`;
 }
 
 /** What is added to `read agent://peers`. */
@@ -195,6 +205,8 @@ export function rosterText(roster: Roster): string {
 		"",
 		`You are \`${roster.self}\`. Message an address below via \`write\` to \`agent://<address>\`. A person's address reaches whichever of their conversations they used last, which may know nothing of your question; a conversation's address reaches that one.`,
 		"",
+		"An idle agent can only answer, from what its conversation knows and without tools: a message starts no work there, unless it answers a question of that agent. A busy one reads it at its next step. Either may be left to its person instead; you are told when it is.",
+		"",
 	];
 	for (const { address, notes, conversations } of reachablePeople(roster)) {
 		lines.push(`- \`${address}\` (${notes})`);
@@ -202,7 +214,7 @@ export function rosterText(roster: Roster): string {
 			const facts = [
 				one.state === "away" ? "away (connection lost)" : one.state,
 				...(one.issue ? [`issue ${one.issue.number}`] : []),
-				...(one.typed_ago_s === undefined ? [] : [`its person typed ${Math.floor(one.typed_ago_s / 60)} min ago`]),
+				typedText(one.typed_ago_s),
 			];
 			lines.push(`  - \`${one.address}\`: ${facts.join(", ")}`);
 		}

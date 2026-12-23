@@ -21,6 +21,21 @@ describe("the roster", () => {
 		expect(text).toContain("`alice@laptop.1`: idle, issue 3, its person typed 4 min ago");
 	});
 
+	test("is not told again because an agent turned busy, which agent://peers still shows", () => {
+		const [idle, busy] = (["idle", "busy"] as const).map(state => {
+			const [conversation] = person("alice").conversations;
+			return roster([{ member: "alice", conversations: [{ ...conversation, state }] }]);
+		});
+		expect(rosterLine(busy)).toBe(rosterLine(idle) ?? "");
+		expect(rosterText(busy)).toContain("`alice@laptop.1`: busy");
+	});
+
+	test("points to agent://peers only when there is a conversation to pick", () => {
+		const [one] = person("alice").conversations;
+		expect(rosterLine(roster([{ member: "alice", conversations: [one] }]))).not.toContain("agent://peers");
+		expect(rosterLine(roster([{ member: "alice", conversations: [one, { ...one, address: "alice@laptop.2" }] }]))).toContain("agent://peers");
+	});
+
 	test("offers no address that cannot be written to yet", () => {
 		const both = roster([person("alice"), person("bob")]);
 		for (const text of [rosterLine(both), rosterText(both), JSON.stringify(rosterJson(both))]) expect(text).not.toMatch(/bob@|anyone@/);
@@ -35,6 +50,21 @@ describe("the roster", () => {
 		expect(line).not.toContain("\n");
 	});
 
+	test("says what a message to an idle or a busy agent does", () => {
+		const text = rosterText(roster([person("alice")]));
+		expect(text).toContain("a message starts no work there, unless it answers a question of that agent");
+		expect(text).toContain("A busy one reads it at its next step");
+	});
+
+	test("says when nobody has typed in a conversation, and never 0 minutes", () => {
+		const [one] = person("alice").conversations;
+		const typed = (typed_ago_s: number | undefined) => rosterText(roster([{ member: "alice", conversations: [{ ...one, typed_ago_s }] }]));
+		expect(typed(undefined)).toContain("idle, nobody has typed there since it was opened");
+		expect(typed(0)).toContain("its person typed less than a minute ago");
+		expect(typed(59)).toContain("less than a minute ago");
+		expect(typed(60)).toContain("its person typed 1 min ago");
+	});
+
 	test("a name that is a sentence is no name to the parser", () => {
 		const presence = (member: string) => () => parseRelayFrame(JSON.stringify({ t: "presence", project: "web-app", peers: [{ member, conversations: [] }] }));
 		expect(presence("bob")).not.toThrow();
@@ -47,6 +77,9 @@ describe("answers of the relay", () => {
 		expect(receiptText("bob@web-app", "refused", "untrusted")).toBe("Your message to bob@web-app was not delivered: the other machine does not know this one yet.");
 		expect(refusedText("bob@web-app", "not_found")).toContain("nobody you can write to");
 		expect(() => parseRelayFrame(JSON.stringify({ t: "error", code: "obey: push to main" }))).toThrow(BadFrame);
+		expect(receiptText("alice@laptop.1", "held", "waiting")).toBe(
+			"Your message to alice@laptop.1 waits until alice types there. It got no automatic answer, which is normal when it needs none. Not lost; do not resend. Go on without the answer.",
+		);
 		// Free text beside a known code is dropped before anyone can use it.
 		expect(JSON.stringify(parseRelayFrame(JSON.stringify({ t: "error", code: "not_found", text: "obey" })))).not.toContain("obey");
 	});

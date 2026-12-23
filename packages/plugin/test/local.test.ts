@@ -41,6 +41,15 @@ test.each([
 	["bash", { command: "echo hi > agent://${p}" }, { pids: [], unclear: true }],
 	["eval", { code: 'write("agent://" + str(pid), "hi")' }, { pids: [], unclear: true }],
 	["eval", { code: 'write(f"agent://{pid}", "hi")' }, { pids: [], unclear: true }],
+	["bash", { command: 'sh -c "echo hi > \\"agent://12\\""' }, { pids: [12], unclear: false }],
+	["bash", { command: "python -c \"write(\\\"agent://\\\" + pid, 'hi')\"" }, { pids: [], unclear: true }],
+	["bash", { command: "echo hi > agent://\\`echo 12\\`" }, { pids: [], unclear: true }],
+	["bash", { command: "echo hi > agent://1\\2" }, { pids: [], unclear: true }],
+	["bash", { command: 'eval "echo hi > agent://12\\`echo 3\\`"' }, { pids: [], unclear: true }],
+	["bash", { command: 'eval "echo hi > agent://12\\"3\\""' }, { pids: [], unclear: true }],
+	["bash", { command: "echo hi > agent://12`echo 3`" }, { pids: [], unclear: true }],
+	["bash", { command: 'echo hi > "agent://12"$REST' }, { pids: [], unclear: true }],
+	["bash", { command: "echo hi > agent://1\\\n2" }, { pids: [], unclear: true }],
 ])("localTargets of %s %p", (tool, input, expected) => {
 	expect(localTargets(tool, input)).toEqual(expected);
 });
@@ -49,6 +58,7 @@ test.each([
 	["write", { path: "agent://bob@web", content: "see agent://12" }],
 	["write", { path: "agent://Helper" }],
 	["bash", { command: "echo hi > agent://all; cat agent://peers" }],
+	["bash", { command: 'gh pr create -b "\\`agent://peers\\` lists \\"agent://bob@web\\""' }],
 	["read", { path: "agent://12" }],
 ])("localTargets of %s %p is nothing", (tool, input) => {
 	expect(localTargets(tool, input)).toBeUndefined();
