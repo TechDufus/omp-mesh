@@ -308,6 +308,16 @@ describe("URLs", () => {
 		expect(await read(url)).toBeUndefined();
 	});
 
+	test("a host the person stopped being asked about does not hold, and no other host with it", async () => {
+		const allowed = { allowed: ["ssh://build-box"] };
+		expect(await read("ssh://build-box/var/log/app.log:1-20", allowed)).toBeUndefined();
+		expect(await readReason("bash", { command: "cat ssh://build-box/etc/hosts" }, scope(allowed))).toBeUndefined();
+		expect(await read("ssh://other-box/etc/hosts", allowed)).toMatchObject({ kind: "url" });
+		expect(await readReason("bash", { command: "cat ssh://build-box/a ssh://other-box/b" }, scope(allowed))).toMatchObject({ kind: "url" });
+		// No host is named, so there is nothing that could have been allowed.
+		expect(await read("ssh://", allowed)).toMatchObject({ kind: "url" });
+	});
+
 	test("an allowed transcript does not hold", async () => {
 		expect(await read("session://s1", { transcriptAllowed: id => id === "s1" })).toBeUndefined();
 	});

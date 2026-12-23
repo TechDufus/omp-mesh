@@ -23,7 +23,7 @@ function textsOf(elements: Element[]): string[] {
 export type NativeOmp = Awaited<ReturnType<typeof startNativeOmp>>;
 
 /** omp, not in RPC mode, in the one pane of a new Tern. `env` is the omp's own; `machine` is where it keeps its files. */
-export async function startNativeOmp({ tern, omp, machine, project, extension, env }: { tern: string; omp: string; machine: string; project: string; extension: string; env: Record<string, string> }) {
+export async function startNativeOmp({ tern, omp, machine, project, extension, env, args = [] }: { tern: string; omp: string; machine: string; project: string; extension: string; env: Record<string, string>; args?: string[] }) {
 	const dir = join(machine, "tern");
 	const ternEnv: Record<string, string> = {
 		...isolatedEnv(dir, env.PATH),
@@ -46,7 +46,7 @@ export async function startNativeOmp({ tern, omp, machine, project, extension, e
 			"#!/bin/sh",
 			...Object.entries(env).map(([name, value]) => `export ${name}='${value}'`),
 			`cd '${project}'`,
-			`'${omp}' --auto-approve --no-extensions --no-skills --no-rules --model fake/fake-model -e '${extension}' 2>'${stderr}'`,
+			`'${omp}' --auto-approve --no-extensions --no-skills --no-rules --model fake/fake-model -e '${extension}' ${args.map(arg => `'${arg}'`).join(" ")} 2>'${stderr}'`,
 			`echo $? >'${exit}'`,
 			"",
 		].join("\n"),

@@ -86,10 +86,10 @@ export function handle(hub: Hub, conn: Conn, conversation: Conversation, frame: 
 		case "retire":
 		case "bye":
 			hub.leave(conversation, frame.t);
-			return hub.close(conn, 1000);
+			return hub.close(conn, CLOSE.done);
 		default:
+			// Out of place after `hello`: answered and ignored.
 			hub.send(conn, { t: "error", code: "bad_frame" });
-			return hub.close(conn, CLOSE.bad);
 	}
 }
 

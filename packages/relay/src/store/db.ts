@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync } from "node:fs";
 import { join } from "node:path";
-import { BACKUP_TABLE } from "./backup";
+import { BACKUP_SCHEMA, BACKUP_TABLE } from "./backup";
 import { MIGRATIONS } from "./schema";
 
 export const DB_FILE = "relay.db";
@@ -10,6 +10,26 @@ const BUSY_TIMEOUT_MS = 5000;
 export function prepareDir(dir: string): void {
 	mkdirSync(dir, { recursive: true, mode: 0o700 });
 	chmodSync(dir, 0o700);
+}
+
+/** Every table, index, trigger and view, as SQLite wrote it down; spacing aside, which it changes by itself. */
+export function schemaOf(db: Database): string[] {
+	return db
+		.query<{ type: string; name: string; sql: string | null }, []>("SELECT type, name, sql FROM sqlite_master ORDER BY type, name")
+		.all()
+		.map(({ type, name, sql }) => `${type} ${name} ${sql?.replace(/\s+/g, " ") ?? ""}`);
+}
+
+/** What a backup made by a relay of this database version holds. */
+export function backupSchema(version: number): string[] {
+	const db = new Database(":memory:");
+	try {
+		for (const migration of MIGRATIONS.slice(0, version)) db.run(migration);
+		db.run(BACKUP_SCHEMA);
+		return schemaOf(db);
+	} finally {
+		db.close();
+	}
 }
 
 export class Store {
@@ -84,7 +104,7 @@ export class Store {
 		const copy = new Database(file);
 		try {
 			copy.run("UPDATE meta SET restored = 1");
-			copy.run(`CREATE TABLE ${BACKUP_TABLE}(name TEXT PRIMARY KEY, content TEXT NOT NULL) STRICT`);
+			copy.run(BACKUP_SCHEMA);
 			for (const [name, content] of Object.entries(files)) copy.query(`INSERT INTO ${BACKUP_TABLE}(name, content) VALUES(?, ?)`).run(name, content);
 		} finally {
 			copy.close();

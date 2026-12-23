@@ -25,11 +25,12 @@ export function createWorld(): World {
 	const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "omp-mesh-test-")));
 	const home = path.join(dir, "home");
 	mkdirSync(home);
-	const saved = { HOME: process.env.HOME, XDG_DATA_HOME: process.env.XDG_DATA_HOME, XDG_STATE_HOME: process.env.XDG_STATE_HOME, PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR };
+	const cleared = ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "PI_CODING_AGENT_DIR", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_COUNT"];
+	const saved = Object.fromEntries(["HOME", "GIT_CONFIG_NOSYSTEM", ...cleared].map(name => [name, process.env[name]]));
+	for (const name of cleared) delete process.env[name];
 	process.env.HOME = home;
-	delete process.env.XDG_DATA_HOME;
-	delete process.env.XDG_STATE_HOME;
-	delete process.env.PI_CODING_AGENT_DIR;
+	// The plugin reads the person's and the system's git configuration; a test reads neither.
+	process.env.GIT_CONFIG_NOSYSTEM = "1";
 	let checks = 0;
 
 	const world: World = {

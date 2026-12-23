@@ -105,18 +105,18 @@ function guard(pi: ExtensionAPI, mesh: Mesh): void {
 			// What became of a message reaches the run that waits for it at its next step.
 			facts = mesh.takeFacts();
 		}
-		const result = replaced(mesh, event);
+		const result = replaced(mesh, event, ctx.agent.kind === "main");
 		return result || facts ? { ...result, ...(facts ? { additionalContext: facts } : {}) } : undefined;
 	});
 }
 
 /** A result that omp words for its own agents, saying of a teammate what it cannot know. */
-function replaced(mesh: Mesh, event: ToolResultEvent): Pick<ToolResultEvent, "content"> & { details?: object } | undefined {
+function replaced(mesh: Mesh, event: ToolResultEvent, main: boolean): Pick<ToolResultEvent, "content"> & { details?: object } | undefined {
 	const path = typeof event.input.path === "string" ? event.input.path : "";
 	const last = event.content.findLastIndex(part => part.type === "text");
 	const part = event.content[last];
 	if (part?.type !== "text") return undefined;
-	const remote = event.toolName === "read" ? mesh.remoteRead(path) : undefined;
+	const remote = event.toolName === "read" ? mesh.remoteRead(path, main) : undefined;
 	// The person's card draws `details.displayContent` where there is one, so omp's details go too.
 	if (remote) return { content: [{ type: "text", text: remote }], details: {} };
 	if (event.isError || !path.startsWith("agent://")) return undefined;

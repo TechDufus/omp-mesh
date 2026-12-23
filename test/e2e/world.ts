@@ -5,6 +5,7 @@
  */
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Relay, startRelay } from "../../packages/relay/src/server";
 import { textOf } from "../harness/fake-provider";
@@ -76,7 +77,7 @@ export class World {
 		this.laptop = laptop;
 	}
 	static async create(): Promise<World> {
-		const root = await mkdtemp("/tmp/mesh-e2e-");
+		const root = await mkdtemp(join(tmpdir(), "mesh-e2e-"));
 		if (!LAPTOP) return new World(root);
 		const laptop = await SshHost.connect(LAPTOP, root);
 		await laptop.mkdir([root]);
@@ -188,7 +189,7 @@ export async function connected(omp: Omp): Promise<string> {
 }
 
 /** Every message of every model request since `from`, as one text. */
-export function heard(omp: Omp, from = 0): string {
+export function heard(omp: Pick<Omp, "requests">, from = 0): string {
 	return omp.requests
 		.slice(from)
 		.flatMap(request => request.messages.map(message => textOf(message.content)))

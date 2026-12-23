@@ -1,6 +1,6 @@
 /**
- * Teammates as agents of omp's own registry. Every way a model can write to `agent://bob@web-app` ends in
- * {@link StandIn.deliverIrcMessage}, so what must not leave is stopped there and nowhere else.
+ * Teammates as agents of omp's own registry. Every way a model can write to `agent://bob@web-app` ends in the stand-in
+ * session's `deliverIrcMessage` on the main thread, so what must not leave is stopped there and nowhere else.
  */
 import type { IrcBusApi } from "@oh-my-pi/pi-coding-agent/irc/bus";
 import type { IrcMessage } from "@oh-my-pi/pi-coding-agent/irc/irc-types";
@@ -10,6 +10,9 @@ import type { AgentSessionHandle } from "@oh-my-pi/pi-coding-agent/session/agent
 
 /** omp's name for the person among those an agent can wait for. */
 const PERSON = "@user";
+
+/** Starts the `instanceKey` of every stand-in: no thread of omp's, so none takes one for a complete session of its own. */
+const REMOTE = "mesh:";
 
 /** Sends one message; rejects with the words the model should read. */
 export type Deliver = (address: string, message: IrcMessage) => Promise<void>;
@@ -25,45 +28,48 @@ function settle(address: string): void {
 	bus.recordReply(address, MAIN_AGENT_ID);
 }
 
-/** What a person who tries to run a teammate's conversation from omp's screens reads. */
-class NotHere extends Error {
-	constructor(address: string) {
-		super(`${address} is a conversation on another machine. Ask your agent to write to it.`);
-	}
+interface StandIn {
+	readonly session: AgentSessionHandle;
+	/** `soon`: someone is there to answer. `later`: it needs the person, which omp's `wait` tells the model. */
+	set(answer: "soon" | "later" | "none"): void;
+	/**
+	 * No listener is told: an open `wait` looks again the moment one is, before it has seen the reply, and ends saying
+	 * that none came. It ends on the reply itself instead.
+	 */
+	answered(): void;
 }
 
 /**
- * The session omp sees of a teammate. omp's screens read every registered agent (Tern's tray subscribes to each), so
- * this has all of the interface and no cast: a member omp adds must fail the type check, not the person's session.
- * There is no transcript: a later conversation must not find one.
+ * The session omp sees of a teammate, and how the plugin says whether an answer is coming. omp's screens read every
+ * registered agent (Tern's tray subscribes to each), so the session has all of the interface and no cast: a member omp
+ * adds must fail the type check, not the person's session. There is no transcript: a later conversation must not find one.
+ *
+ * The session is a plain object on purpose. Subagents on worker threads read the registry through a bridge that refuses
+ * any instance of a class it does not know, which made them fail at their start; of a plain object it sends the values,
+ * and the functions as calls back to this thread.
  */
-class StandIn implements AgentSessionHandle {
-	/** Without one, or with this thread's, omp takes the object for a complete session of its own. */
-	readonly instanceKey: string;
-	readonly messages: never[] = [];
-	readonly agent = { isPaused: false, state: { messages: this.messages, streamMessage: null, pendingToolCalls: new Set<string>() } };
-	readonly sessionManager: AgentSessionHandle["sessionManager"];
-	readonly hasPendingWake = false;
-	readonly ircWakesPending = false;
-	readonly sessionFile = undefined;
-	readonly model = undefined;
-	readonly thinkingLevel = undefined;
-	readonly servingModel = undefined;
-	readonly effectiveExtensionRoots: AgentSessionHandle["effectiveExtensionRoots"] = { explicit: [], mode: "explicit-only", configured: [], configuredLevel: "user" };
-	readonly hindsightActive = false;
-	readonly #address: string;
-	readonly #deliver: Deliver;
-	readonly #listeners = new Set<(state: "running" | "idle") => void>();
-	#asked = 0;
-	#release: (() => void) | undefined;
-
-	constructor(address: string, deliver: Deliver) {
-		this.#address = address;
-		this.#deliver = deliver;
-		this.instanceKey = `mesh:${address}`;
-		this.sessionManager = {
+function standIn(address: string, deliver: Deliver): StandIn {
+	const instanceKey = `${REMOTE}${address}`;
+	const messages: never[] = [];
+	const listeners = new Set<(state: "running" | "idle") => void>();
+	let asked = 0;
+	let release: (() => void) | undefined;
+	const forget = () => {
+		release?.();
+		release = undefined;
+		asked = 0;
+	};
+	/** What a person who tries to run a teammate's conversation from omp's screens reads. */
+	const notHere = async (): Promise<never> => {
+		throw new Error(`${address} is a conversation on another machine. Ask your agent to write to it.`);
+	};
+	const session: AgentSessionHandle = {
+		instanceKey,
+		messages,
+		agent: { isPaused: false, state: { messages, streamMessage: null, pendingToolCalls: new Set<string>() } },
+		sessionManager: {
 			getCwd: () => process.cwd(),
-			getSessionId: () => this.instanceKey,
+			getSessionId: () => instanceKey,
 			getSessionFile: () => undefined,
 			getArtifactsDir: () => null,
 			getUsageStatistics: () => ({
@@ -82,63 +88,39 @@ class StandIn implements AgentSessionHandle {
 				aiuUnknownCalls: 0,
 			}),
 			getForkBaseline: () => undefined,
-		};
-	}
-
-	/** True while an answer may come soon: this is what makes omp's `wait` wait. */
-	get isStreaming(): boolean {
-		return this.#asked > 0;
-	}
-	get runStartedAt(): number | undefined {
-		return this.#asked > 0 ? this.#asked : undefined;
-	}
-
-	/** `soon`: someone is there to answer. `later`: it needs the person, which omp's `wait` tells the model. */
-	set(answer: "soon" | "later" | "none"): void {
-		this.#forget();
-		if (answer === "later") this.#release = AgentRegistry.global().awaits.hold(this.#address, [PERSON], { interruptible: false });
-		if (answer === "soon") this.#asked = Date.now();
-		for (const listener of this.#listeners) listener(answer === "soon" ? "running" : "idle");
-	}
-
-	/**
-	 * No listener is told: an open `wait` looks again the moment one is, before it has seen the reply, and ends saying
-	 * that none came. It ends on the reply itself instead.
-	 */
-	answered(): void {
-		this.#forget();
-	}
-
-	#forget(): void {
-		this.#release?.();
-		this.#release = undefined;
-		this.#asked = 0;
-	}
-
-	async deliverIrcMessage(message: IrcMessage): Promise<"woken"> {
-		await this.#deliver(this.#address, message);
-		return "woken";
-	}
-	hasQueuedIrcFrom(): boolean {
-		return false;
-	}
-	async waitForIrcReplies(): Promise<void> {}
-	subscribeRunState(listener: (state: "running" | "idle") => void): () => void {
-		this.#listeners.add(listener);
-		return () => this.#listeners.delete(listener);
-	}
-	hasIrcInterrupts(): boolean {
-		return false;
-	}
-	emitIrcRelayObservation(): void {}
-	/** No event of a teammate's run is known here. */
-	subscribe(): () => void {
-		return () => {};
-	}
-	getSessionStats(): ReturnType<AgentSessionHandle["getSessionStats"]> {
-		return {
+		},
+		/** True while an answer may come soon: this is what makes omp's `wait` wait. */
+		get isStreaming() {
+			return asked > 0;
+		},
+		get runStartedAt() {
+			return asked > 0 ? asked : undefined;
+		},
+		hasPendingWake: false,
+		ircWakesPending: false,
+		sessionFile: undefined,
+		model: undefined,
+		thinkingLevel: undefined,
+		servingModel: undefined,
+		effectiveExtensionRoots: { explicit: [], mode: "explicit-only", configured: [], configuredLevel: "user" },
+		hindsightActive: false,
+		deliverIrcMessage: async message => {
+			await deliver(address, message);
+			return "woken";
+		},
+		hasQueuedIrcFrom: () => false,
+		waitForIrcReplies: async () => {},
+		subscribeRunState: listener => {
+			listeners.add(listener);
+			return () => listeners.delete(listener);
+		},
+		hasIrcInterrupts: () => false,
+		emitIrcRelayObservation: () => {},
+		/** No event of a teammate's run is known here. */
+		subscribe: () => () => {},
+		getSessionStats: () => ({
 			sessionFile: undefined,
-			sessionId: this.instanceKey,
+			sessionId: instanceKey,
 			userMessages: 0,
 			assistantMessages: 0,
 			toolCalls: 0,
@@ -147,29 +129,35 @@ class StandIn implements AgentSessionHandle {
 			tokens: { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 			premiumRequests: 0,
 			cost: 0,
-		};
-	}
-	getAdvisorStatusOverview(): ReturnType<AgentSessionHandle["getAdvisorStatusOverview"]> {
-		return { configured: false, advisors: [] };
-	}
-	getSessionAgents(): never[] {
-		return [];
-	}
-	async prompt(): Promise<never> {
-		throw new NotHere(this.#address);
-	}
-	async steer(): Promise<never> {
-		throw new NotHere(this.#address);
-	}
-	async applyAgentModelChange(): Promise<never> {
-		throw new NotHere(this.#address);
-	}
-	async setWorkPoolYieldItems(): Promise<void> {}
-	async reloadContext(): Promise<boolean> {
-		return false;
-	}
-	async abort(): Promise<void> {}
-	async dispose(): Promise<void> {}
+		}),
+		getAdvisorStatusOverview: () => ({ configured: false, advisors: [] }),
+		getSessionAgents: () => [],
+		prompt: notHere,
+		steer: notHere,
+		applyAgentModelChange: notHere,
+		setWorkPoolYieldItems: async () => {},
+		reloadContext: async () => false,
+		abort: async () => {},
+		dispose: async () => {},
+	};
+	return {
+		session,
+		set(answer) {
+			forget();
+			if (answer === "later") release = AgentRegistry.global().awaits.hold(address, [PERSON], { interruptible: false });
+			if (answer === "soon") asked = Date.now();
+			for (const listener of listeners) listener(answer === "soon" ? "running" : "idle");
+		},
+		answered: forget,
+	};
+}
+
+/**
+ * Whether omp's registry holds a teammate under this address, asked from any thread: a worker thread has its own copy
+ * of this plugin, which made none of the stand-ins it sees there.
+ */
+export function isTeammate(address: string): boolean {
+	return AgentRegistry.global().get(address)?.session?.instanceKey.startsWith(REMOTE) ?? false;
 }
 
 export class StandIns {
@@ -188,8 +176,8 @@ export class StandIns {
 		const registry = AgentRegistry.global();
 		let peer = this.#peers.get(address);
 		// omp's hub can kill any agent it lists, which would leave the address dead until the teammate came back.
-		if (peer && registry.get(address)?.session === peer) return;
-		peer ??= new StandIn(address, this.#deliver);
+		if (peer && registry.get(address)?.session === peer.session) return;
+		peer ??= standIn(address, this.#deliver);
 		this.#peers.set(address, peer);
 		registry.register({
 			id: address,
@@ -197,7 +185,7 @@ export class StandIns {
 			// What omp calls a session that no other spawned. A `sub` gets a card in Tern's tray, finished and counting up
 			// for ever, which fails to open and whose Kill takes the address away.
 			kind: "main",
-			session: peer,
+			session: peer.session,
 			// With a file, other omp processes here could write to the teammate around this plugin.
 			sessionFile: null,
 			// Parked agents get direct messages and no broadcasts.

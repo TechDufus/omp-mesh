@@ -4,7 +4,7 @@ A self-hosted relay and [omp](https://github.com/can1357/oh-my-pi) plugin that l
 
 omp agents on one machine can already message each other through `agent://`. omp-mesh extends that to teammates: if you and Bob are both on issue 3, you both find out, and your agent can ask his a question with `write agent://bob@api`.
 
-**Status: phase 1.** The relay and the plugin work between your own machines. Messages between different people are built and tested in the relay but switched off in the plugin until the [team gate](docs/roadmap.md) passes. Tested on omp 19.8.9 and 19.8.10, on Linux.
+**Status: phase 1.** The relay and the plugin work between your own machines. Messages between different people are built and tested in the relay but switched off in the plugin until the [team gate](docs/roadmap.md) passes. Tested on omp 19.8.0 and 19.8.8 to 19.8.11, on Linux, in Tern and in a plain terminal.
 
 ## Set it up
 
@@ -107,7 +107,8 @@ Run the other commands as that user with the same `--dir`. `GET /healthz` on the
 
 ```sh
 bun run check && bun test packages     # seconds
-bun run test:e2e                       # about two minutes: isolated omps with a real relay
+bun run test:e2e                       # about four minutes: isolated omps with a real relay, and omp in Tern if installed
+MESH_LAPTOP=<ssh host> MESH_LAPTOP_OMP=<its omp> bun run test:e2e   # the same between two real machines; MESH_REAL_OUTAGE=1 waits out ten minutes
 cd spikes/native-refs && bun install && bun run probe     # about nine minutes: what the plugin relies on in omp
 ```
 

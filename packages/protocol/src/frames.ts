@@ -5,6 +5,9 @@ import { parseRepo } from "./remotes";
 /** Checks one value and returns it with only the fields it knows, or throws {@link BadFrame}. */
 type Check<T> = (value: unknown) => T;
 type Shape = Record<string, Check<unknown>>;
+/** A check that can still say what it checks for, which {@link WIRE} hands to the protocol page's test. */
+type ObjectCheck<S extends Shape> = Check<Checked<S>> & { readonly shape: S };
+type OneOf<T extends string> = Check<T> & { readonly values: readonly T[] };
 type Result<C> = C extends Check<infer T> ? T : never;
 type Checked<S extends Shape> = { [K in keyof S as undefined extends Result<S[K]> ? never : K]: Result<S[K]> } & {
 	[K in keyof S as undefined extends Result<S[K]> ? K : never]?: Result<S[K]>;
@@ -26,12 +29,13 @@ function int(min: number, max: number): Check<number> {
 	};
 }
 
-function oneOf<const T extends string>(...allowed: T[]): Check<T> {
-	return value => {
+function oneOf<const T extends string>(...allowed: T[]): OneOf<T> {
+	const check = (value: unknown): T => {
 		const found = allowed.find(item => item === value);
 		if (found === undefined) throw new BadFrame(`one of ${allowed.join(", ")}`);
 		return found;
 	};
+	return Object.assign(check, { values: allowed });
 }
 
 function optional<T>(check: Check<T>): Check<T | undefined> {
@@ -45,13 +49,14 @@ function list<T>(check: Check<T>, max: number): Check<T[]> {
 	};
 }
 
-function object<S extends Shape>(shape: S): Check<Checked<S>> {
+function object<S extends Shape>(shape: S): ObjectCheck<S> {
 	const fields = Object.entries(shape);
-	return value => {
+	const check = (value: unknown): Checked<S> => {
 		if (typeof value !== "object" || value === null || Array.isArray(value)) throw new BadFrame("object");
 		// The mapped type is what the loop builds, which the compiler cannot follow.
 		return Object.fromEntries(fields.map(([key, check]) => [key, check(Reflect.get(value, key))])) as Checked<S>;
 	};
+	return Object.assign(check, { shape });
 }
 
 const bool: Check<boolean> = value => {
@@ -91,6 +96,7 @@ const sendEnvelope = {
 	sent_at: time,
 	sig: signature,
 };
+const signed = object(sendEnvelope);
 /** Who sent a message, stamped by the relay from the connection. `project` is where the sender works. */
 const sender = object({ member, address: conversation, device: uuid, project: name, on_project: bool });
 const envelope = object({ ...sendEnvelope, sender, accepted_at: time, expires_at: time });
@@ -98,6 +104,12 @@ const envelope = object({ ...sendEnvelope, sender, accepted_at: time, expires_at
 /** `held` always means that nothing happens until the recipient types. */
 const deliveryState = oneOf("pending", "offered", "held", "granted", "unsure", "recorded", "answered", "refused", "expired", "unconfirmed", "unknown");
 const reason = oneOf("not_member", "untrusted", "own_devices_only", "held_conversation", "limit", "waiting", "restored", "revoked", "unsupported");
+/**
+ * `held`: it waits for the person, at the relay; after a grant the plugin forgets its copy and gets it again with
+ * `take_held`. `side_answered`: a side turn answered it but the text has not entered a conversation yet; the grant
+ * stays open, and `recorded` once it has entered ends it as `answered`.
+ */
+const ackState = oneOf("held", "recorded", "answered", "side_answered", "released", "queued", "refused");
 const errorCode = oneOf(
 	"bad_frame",
 	"unauthorized",
@@ -125,32 +137,35 @@ const errorCode = oneOf(
 	"code_reused",
 );
 
+const peerConversation = object({
+	address: conversation,
+	state: peerState,
+	branch: optional(text("branch", isBranch)),
+	issue: optional(issue),
+	/** Seconds since its person last typed there; absent when they have not. */
+	typed_ago_s: optional(int(0, 1_000_000_000)),
+});
 const peer = object({
 	member,
 	/** Empty for someone on the project who is not there now. */
-	conversations: list(
-		object({
-			address: conversation,
-			state: peerState,
-			branch: optional(text("branch", isBranch)),
-			issue: optional(issue),
-			/** Seconds since its person last typed there; absent when they have not. */
-			typed_ago_s: optional(int(0, 1_000_000_000)),
-		}),
-		64,
-	),
+	conversations: list(peerConversation, 64),
 });
+const cert = object({ by: key, sig: signature });
+const vouch = object({ code: uuid, mac: key });
 const device = object({
 	id: uuid,
 	name,
 	key,
 	/** Statements by other devices of the same person that this key is theirs (`["device", …]`). */
-	certs: list(object({ by: key, sig: signature }), 64),
+	certs: list(cert, 64),
 	/** Set until the device that made the code has checked it. */
-	vouch: optional(object({ code: uuid, mac: key })),
+	vouch: optional(vouch),
 });
-const catalog = object({ version: int(0, Number.MAX_SAFE_INTEGER), projects: list(object({ name, remotes: list(repo, 256) }), 512) });
+const catalogProject = object({ name, remotes: list(repo, 256) });
+const catalog = object({ version: int(0, Number.MAX_SAFE_INTEGER), projects: list(catalogProject, 512) });
 const outcome = oneOf("read", "answered", "refused", "unknown");
+const openDelivery = object({ delivery: uuid, attempt });
+const landedItem = object({ delivery: uuid, from: conversation, by: conversation, sent_ago_s: int(0, 1_000_000_000), outcome });
 
 const clientFrames = {
 	hi: object({ proto: int(1, 1000), nonce: key, code: optional(uuid) }),
@@ -167,16 +182,11 @@ const clientFrames = {
 	/** A device removes itself. Needs no conversation: a short connection, like `catalog_get`. */
 	leave: object({ device: uuid, sig: signature }),
 	hello: object({ device: uuid, instance: uuid, agent_key: key, projects: list(name, 64), opened: bool, sig: signature }),
-	send: object({ envelope: object(sendEnvelope) }),
+	send: object({ envelope: signed }),
 	query: object({ ids: list(uuid, 100) }),
 	take: object({ delivery: uuid, attempt, run: bool }),
 	take_held: object({ max_bytes: int(1, 1024 * 1024) }),
-	/**
-	 * `held`: it waits for the person, at the relay; after a grant the plugin forgets its copy and gets it again with
-	 * `take_held`. `side_answered`: a side turn answered it but the text has not entered a conversation yet; the grant
-	 * stays open, and `recorded` once it has entered ends it as `answered`.
-	 */
-	ack: object({ delivery: uuid, attempt, state: oneOf("held", "recorded", "answered", "side_answered", "released", "queued", "refused"), reason: optional(reason) }),
+	ack: object({ delivery: uuid, attempt, state: ackState, reason: optional(reason) }),
 	status: object({ state: agentState, branch: optional(text("branch", isBranch)), issue: optional(issue), typed_ago_s: optional(int(0, 1_000_000_000)) }),
 	projects: object({ names: list(name, 64) }),
 	invite: object({}),
@@ -191,7 +201,7 @@ const relayFrames = {
 	enrolled: object({ device: uuid, member, name, others: int(0, 1000) }),
 	left: object({}),
 	catalog: object({ payload: text("catalog", value => value.length <= MAX_FRAME_BYTES), sig: signature }),
-	welcome: object({ address: conversation, member, joined: list(name, 64), visiting: list(name, 64), open: list(object({ delivery: uuid, attempt }), 256), epoch: uuid }),
+	welcome: object({ address: conversation, member, joined: list(name, 64), visiting: list(name, 64), open: list(openDelivery, 256), epoch: uuid }),
 	devices: object({ devices: list(device, 64) }),
 	presence: object({ project: name, peers: list(peer, 256) }),
 	accepted: object({ id: uuid, state: deliveryState }),
@@ -203,7 +213,7 @@ const relayFrames = {
 	grant: object({ delivery: uuid, attempt, envelope, age_s: int(0, 1_000_000_000), may_run: bool }),
 	gone: object({ delivery: uuid }),
 	/** What was sent to this person in the last day, and which of their conversations took it: how a stolen key shows. */
-	landed: object({ items: list(object({ delivery: uuid, from: conversation, by: conversation, sent_ago_s: int(0, 1_000_000_000), outcome }), 20) }),
+	landed: object({ items: list(landedItem, 20) }),
 	code: object({ id: uuid, secret: key }),
 	drain: object({ retry_after_ms: int(0, 600_000) }),
 	pong: object({}),
@@ -228,8 +238,20 @@ export type MeshDevice = RelayFrameOf<"devices">["devices"][number];
 export type Issue = NonNullable<ClientFrameOf<"status">["issue"]>;
 export type Catalog = Result<typeof catalog>;
 
-/** Close codes of the relay. The plugin does not retry `revoked` and `version`, and `replaced` only once a person types. */
-export const CLOSE = { restart: 1012, bad: 4000, unauthorized: 4001, revoked: 4003, slow: 4008, replaced: 4009, version: 4010 } as const;
+/** Every shape and fixed list on the wire, for `docs/protocol.md`: its test holds the page to these. */
+export const WIRE = {
+	clientFrames,
+	relayFrames,
+	shapes: { signed, envelope, sender, open: openDelivery, device, cert, vouch, peer, conversation: peerConversation, issue, item: landedItem, catalog, project: catalogProject },
+	values: { kind, "agent state": agentState, "conversation state": peerState, "delivery state": deliveryState, "ack state": ackState, reason, outcome },
+	errorCodes: errorCode.values,
+};
+
+/**
+ * Close codes of the relay; `oversize` is the WebSocket layer's own. The plugin does not retry `unauthorized`,
+ * `revoked` and `version`, and `replaced` only once a person types.
+ */
+export const CLOSE = { done: 1000, oversize: 1009, failed: 1011, restart: 1012, bad: 4000, unauthorized: 4001, revoked: 4003, slow: 4008, replaced: 4009, version: 4010 } as const;
 
 function parse(frames: Record<string, Check<object>>, data: string): { t: string } {
 	if (Buffer.byteLength(data) > MAX_FRAME_BYTES) throw new BadFrame("size");

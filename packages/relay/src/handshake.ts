@@ -22,7 +22,7 @@ const NO_HASH = sha256("");
 const ANSWER_MS = 30_000;
 
 function refuse(hub: Hub, conn: Conn, code: ErrorCode, close: number, extra?: Pick<RelayFrameOf<"error">, "proto" | "retry_after_ms">): void {
-	hub.log(`refused a connection from ${conn.source}: ${code}`);
+	hub.quiet.say(`refused: ${code}`, `refused a connection from ${conn.source}: ${code}`, hub.store.now());
 	hub.send(conn, { t: "error", code, ...extra });
 	hub.close(conn, close);
 }
@@ -127,7 +127,7 @@ function enroll(hub: Hub, limiter: SourceLimiter, conn: Conn, frame: ClientFrame
 	const others = activeDevices(db, code.member_id).filter(other => other.id !== device.id).length;
 	hub.send(conn, { t: "enrolled", device: device.id, member: member.name, name: device.name, others });
 	hub.send(conn, hub.catalogFrame(hub.catalogPayload(code.member_id)));
-	hub.close(conn, 1000);
+	hub.close(conn, CLOSE.done);
 }
 
 function catalogGet(hub: Hub, conn: Conn, frame: ClientFrameOf<"catalog_get">): void {
@@ -135,9 +135,9 @@ function catalogGet(hub: Hub, conn: Conn, frame: ClientFrameOf<"catalog_get">): 
 	if (!device || !verifyStatement(device.key, ["catalog-get", hub.key.publicKey, conn.clientNonce, conn.relayNonce, frame.device], frame.sig)) {
 		return refuse(hub, conn, "unauthorized", CLOSE.unauthorized);
 	}
-	if (device.revoked_at !== null) return refuseRemoved(hub, conn, device);
+	if (device.revoked_at !== null || hub.isRevokedKey(device.key)) return refuseRemoved(hub, conn, device);
 	hub.send(conn, hub.catalogFrame(hub.catalogPayload(device.member_id)));
-	hub.close(conn, 1000);
+	hub.close(conn, CLOSE.done);
 }
 
 /** A device removes itself. What it added stays, and what it had taken but never settled goes to the person's others. */
@@ -146,10 +146,10 @@ function leave(hub: Hub, conn: Conn, frame: ClientFrameOf<"leave">): void {
 	if (!device || !verifyStatement(device.key, ["leave", hub.key.publicKey, conn.clientNonce, conn.relayNonce, frame.device], frame.sig)) {
 		return refuse(hub, conn, "unauthorized", CLOSE.unauthorized);
 	}
-	if (device.revoked_at !== null) return refuseRemoved(hub, conn, device);
+	if (device.revoked_at !== null || hub.isRevokedKey(device.key)) return refuseRemoved(hub, conn, device);
 	hub.revoke(device.id, device.id, "left");
 	hub.send(conn, { t: "left" });
-	hub.close(conn, 1000);
+	hub.close(conn, CLOSE.done);
 }
 
 function hello(hub: Hub, conn: Conn, frame: ClientFrameOf<"hello">): void {
@@ -163,7 +163,8 @@ function hello(hub: Hub, conn: Conn, frame: ClientFrameOf<"hello">): void {
 			frame.sig,
 		);
 	if (!device || !signed) return refuse(hub, conn, "unauthorized", CLOSE.unauthorized);
-	if (device.revoked_at !== null) return refuseRemoved(hub, conn, device);
+	// The list of removed keys holds even if the database has been made to forget.
+	if (device.revoked_at !== null || hub.isRevokedKey(device.key)) return refuseRemoved(hub, conn, device);
 
 	const agent = hub.commit((fx, now) => {
 		let found = db.query<{ id: string; handle: string; opened_at: number }, [string, string]>("SELECT id, handle, opened_at FROM agents WHERE device_id = ? AND agent_key = ?").get(device.id, frame.agent_key);
@@ -223,7 +224,7 @@ function hello(hub: Hub, conn: Conn, frame: ClientFrameOf<"hello">): void {
 	if (replaced) {
 		// Its closing is not this conversation going away.
 		replaced.conversation = undefined;
-		hub.close(replaced, same ? 1000 : CLOSE.replaced);
+		hub.close(replaced, same ? CLOSE.done : CLOSE.replaced);
 	}
 
 	conn.stage = "live";

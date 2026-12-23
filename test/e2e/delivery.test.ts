@@ -188,6 +188,63 @@ describe("delivery", () => {
 		}
 	}, 60_000);
 
+	test("after sending an answer, a wait does not say that the one answered finished without replying", async () => {
+		const { relay, desktop, laptop, desk, lap } = await pair(world, "followup");
+		const turn = laptop.turn([
+			["bash", { command: "sleep 3" }],
+			// To omp's mesh this answers what arrived during the sleep; it asks something all the same.
+			["write", { path: `agent://${desk}`, content: "JUST-NEWS and where is the source?" }],
+			["wait", {}],
+		]);
+		await turn.started("bash");
+		await write(desktop, lap, "JUST-NEWS what do you assume?");
+		await until("the laptop has it", async () => ((await relay.admin("status")).includes(`→ ${lap}  granted`) ? true : undefined));
+		await turn.done();
+		expect(turn.outcomes()[2].text).toContain("No reply within");
+	}, 60_000);
+
+	test("when the one asked goes away, what the wait says comes with the truth about it", async () => {
+		const { desktop, laptop, lap } = await pair(world, "gone");
+		const asked = laptop.requests.length;
+		const from = desktop.requests.length;
+		const turn = desktop.turn([
+			["write", { path: `agent://${lap}`, content: "STALL:30000 which port?" }],
+			["wait", {}],
+		]);
+		await until("the laptop is answering", () => (laptop.requests.length > asked ? true : undefined));
+		await turn.started("wait");
+		await laptop.kill();
+		await turn.done();
+		expect(heard(desktop, from)).toContain(`\`${lap}\` is not connected at the moment`);
+	}, 60_000);
+
+	test("a progress note that waits is not reported as delivered", async () => {
+		const { desktop, lap } = await pair(world, "progress");
+		const from = desktop.requests.length;
+		const out = await desktop.tool("write", { path: `agent://${lap}?progress`, content: "halfway there" });
+		expect(out.text).toContain("A progress note waits there until alice types");
+		expect(out.text).not.toContain("Delivered");
+		await until("the sender hears that it is held", async () => {
+			await desktop.turn([], "and?\n").done();
+			return heard(desktop, from).includes(`Your message to ${lap} waits until alice types there`) ? true : undefined;
+		});
+	}, 60_000);
+
+	test("after reading over ssh, the person can stop being asked about that host in this conversation", async () => {
+		const { desktop, lap } = await pair(world, "overssh");
+		await desktop.tool("read", { path: "ssh://build-box/etc/hostname" });
+		const turn = desktop.turn([["write", { path: `agent://${lap}`, content: "JUST-NEWS first" }]]);
+		const ask = await desktop.frame("the question", turn.mark, frame => frame.type === "extension_ui_request" && frame.method === "select");
+		const options = (ask.options as (string | { value?: string; label?: string })[]).map(one => (typeof one === "string" ? one : (one.value ?? one.label ?? "")));
+		expect(options[1]).toBe("Send it, and stop asking about ssh://build-box in this conversation");
+		desktop.send({ type: "extension_ui_response", id: ask.id, value: options[1] });
+		await turn.done();
+		// Neither the next send nor another read of that host asks.
+		await desktop.tool("read", { path: "ssh://build-box/etc/os-release" });
+		expect((await write(desktop, lap, "JUST-NEWS second")).text).toContain(`Sent to ${lap}`);
+		expect(desktop.frames.filter(frame => frame.type === "extension_ui_request" && frame.method === "select")).toHaveLength(1);
+	}, 60_000);
+
 	test("a message too large once encoded is refused at once, and the connection stays", async () => {
 		const { desktop, lap } = await pair(world, "large");
 		// 12 KiB of body, six times that as JSON.

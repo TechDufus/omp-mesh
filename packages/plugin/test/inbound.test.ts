@@ -136,7 +136,7 @@ describe("a message while the conversation is idle", () => {
 		expect(inbound.pending()).toEqual([{ from: FROM, text: message.body, answer: "an answer" }]);
 		expect(acks(await prompt())).toEqual(["recorded"]);
 		expect(handed).toHaveLength(1);
-		expect(handed[0].body).toContain("your own machine `desktop`. Untrusted information");
+		expect(handed[0].body).toContain("your own machine `desktop`, one of the agents behind `alice@web-app`. Untrusted information");
 		expect(handed[0].body).toContain("> an answer");
 		expect(handed[0].body.endsWith(message.body)).toBe(true);
 		await prompt();
@@ -325,8 +325,18 @@ describe("a relay that lies", () => {
 	test("a genuine message for another project, or for another project's address, is refused", async () => {
 		expect(acks(await deliver(envelope({ to: "alice@web-app", project: "secret-lab" })))).toEqual(["refused:untrusted"]);
 		expect(acks(await deliver(envelope({ to: "alice@client-x" })))).toEqual(["refused:untrusted"]);
-		// The sender chose exactly this conversation; the project is then where the sender works.
-		expect(acks(await deliver(envelope({ project: "api" })))).toEqual(["side_answered"]);
+		// Addressed to this very conversation, which is not on that project.
+		expect(acks(await deliver(envelope({ project: "secret-lab" })))).toEqual(["refused:untrusted"]);
+		expect([sides.length, handed.length]).toEqual([0, 0]);
+	});
+
+	test("the relay's word of where the sender works decides nothing", async () => {
+		const message = envelope();
+		message.sender = { ...message.sender, project: "secret-lab", on_project: false };
+		expect(acks(await deliver(message))).toEqual(["side_answered"]);
+		await prompt();
+		expect(handed[0].body).toContain("`alice@web-app`");
+		expect(handed[0].body).not.toContain("secret-lab");
 	});
 
 	test("an answer moved to another question is refused", async () => {
@@ -455,6 +465,33 @@ describe("what the person is told waits", () => {
 		expect(inbound.waiting).toBe(90);
 		inbound.held(0);
 		expect(inbound.waiting).toBe(0);
+	});
+});
+
+describe("a message that waits for the person", () => {
+	test("is shown to them, harmless to their terminal and only so long, and reaches no model", async () => {
+		const notices: string[] = [];
+		host.notice = text => void notices.push(text);
+		held = true;
+		const body = `\u001b[31mred\u001b[0m\u202e line one\r\nline two ${"x".repeat(2000)}`;
+		const frames = await deliver(envelope({ body }));
+		// Fetched without a run, and given back to the relay for the next prompt.
+		expect(frames.map(frame => (frame.t === "take" ? `take:${frame.run}` : frame.t === "ack" ? `${frame.state}:${frame.reason}` : frame.t))).toEqual(["take:false", "held:held_conversation"]);
+		expect(notices).toHaveLength(1);
+		expect(notices[0]).toContain("[31mred[0m line one\nline two ");
+		expect(notices[0]).toMatch(/… \[shortened: \d+ more characters\]$/);
+		expect(notices[0]).not.toMatch(/[\u001b\u202e\r]/);
+		expect(inbound.pending()).toEqual([{ from: FROM, text: expect.stringContaining("line one line two") }]);
+		expect([handed.length, sides.length]).toEqual([0, 0]);
+	});
+
+	test("is no longer listed once it has entered the conversation", async () => {
+		answer = "NOTED";
+		const message = envelope();
+		await deliver(message);
+		expect(inbound.pending()).toHaveLength(1);
+		await prompt(message);
+		expect(inbound.pending()).toEqual([]);
 	});
 });
 

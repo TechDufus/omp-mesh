@@ -1,6 +1,6 @@
 # Phase 1: how it works
 
-Status: **built**. Passes its [tests](roadmap.md) with two isolated machines on one computer; not yet run between two real ones. Goals and tests: [roadmap](roadmap.md). Background: [architecture](architecture.md), [isolation](isolation.md). Rewritten after four independent reviews ([security](research/07-review-security.md), [native fit](research/08-review-native-fit.md), [delivery](research/09-review-delivery.md), [cross-team](research/10-review-cross-team.md)) and [probes 18 to 25](../spikes/native-refs/README.md).
+Status: **built**, and run between two real machines ([what three testers found](research/11-dogfood.md)). Goals and tests: [roadmap](roadmap.md). Background: [architecture](architecture.md), [isolation](isolation.md). Rewritten after four independent reviews ([security](research/07-review-security.md), [native fit](research/08-review-native-fit.md), [delivery](research/09-review-delivery.md), [cross-team](research/10-review-cross-team.md)) and [probes 18 to 25](../spikes/native-refs/README.md).
 
 ## What you do
 
@@ -21,7 +21,8 @@ Status: **built**. Passes its [tests](roadmap.md) with two isolated machines on 
 | Something private from elsewhere is read | Sends from that conversation are held |
 | A message contains a secret | It is refused, naming the kind of secret, never the value |
 | A message comes while your agent works | It joins that run at the next step, as a message of a local agent does (D44) |
-| A message comes while your agent is idle | A side turn without tools answers it. You see both at once; they enter the conversation with your next prompt |
+| A message comes while your agent is idle | A side turn without tools answers it, knowing the earlier messages that still wait. You see both at once; they enter the conversation with your next prompt |
+| A message waits for you | You see its text, shortened, and `/mesh` lists it. What waited at the relay while this machine was off shows only as a number |
 | Agents answer each other in circles, or old mail arrives | The limits hold it, and the sender is told why |
 
 You are asked in four cases: joining, a repository owner you have not accepted, a checkout that belongs partly to something else, and a send from a held conversation.
@@ -62,7 +63,7 @@ What this cannot promise: a path or process id assembled inside a script escapes
 
 Decided once per conversation and kept for its life ([isolation](isolation.md)).
 
-1. The plugin reads the remotes from the checkout's git configuration itself, without running git there. It follows `include`, and every `includeIf` whatever its condition, ten levels deep. A remote that is a folder on this machine counts with that repository's own remotes, but never identifies a checkout alone.
+1. The plugin reads the remotes from the git configuration git would use (system, yours, the environment, repository and worktree), with includes and address rewrites applied, and without running git there. Your own configuration can add a repository to a checkout but never identify one. A remote that is a folder on this machine, or a repository that objects are borrowed from, counts with its own remotes, and never identifies a checkout alone either.
 2. It connects by itself only when **every** remote is a repository of this relay or verified public. A mix, such as a client's private fork of a team library, asks once per checkout.
 3. **Verified public** means github.com, gitlab.com, bitbucket.org or codeberg.org served it over HTTPS without credentials or redirects. No other host is ever contacted. Remembered for a day.
 4. The list of projects and repositories comes from the relay, signed and cached. Matching is local, and a remote that does not match is never sent.
@@ -206,13 +207,14 @@ Open by design: an unpacked archive whose only planted remote is a project repos
 ## Known limits
 
 - A machine whose clock is more than ten minutes off gets no automatic answers: its messages look old and wait for the person. More than a day off, the relay refuses them.
-- omp moves subagents to worker threads when many run at once. The guards follow them there through files, and refuse what they would otherwise ask; no test runs that many.
+- When nine or more subagents run at once, omp moves some to worker threads. The guards follow them there: a repository they read holds the conversation from its next send, what would ask you is refused, and only the main agent writes to teammates. Tested with twelve; in Tern only that they start and finish. Not tested there: holds from omp URLs, messages of local sessions, revived subagents.
 - Process start times, which tell a reused process id apart, are tested on Linux only.
 - A message that enters a conversation while a tool runs counts as read only at the end of that run.
 - If a message is queued when a run is aborted, and something else of omp's starts the next run, the message comes along in it, with the gate on.
 - A backup does not know of machines removed after it was made. `restore` keeps those that the folder's `revoked.json` still names.
 - A suspended machine looks present for up to two minutes, until the relay misses it.
 - Git aliases and local tag messages in a public clone are not recognised as unpublished text.
+- Settings given to git another way are not seen: `git -c`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, a system configuration elsewhere than `/etc/gitconfig`. An SSH host alias is an unknown host, so its repositories do not match a project.
 
 ## Not in phase 1
 

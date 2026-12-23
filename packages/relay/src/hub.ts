@@ -13,6 +13,7 @@ import {
 	signStatement,
 } from "@omp-mesh/protocol";
 import type { ServerWebSocket } from "bun";
+import { QuietLog } from "./limiter";
 import { KEY_FILE, parseRevoked, REVOKED_FILE, revokedText, writeRevoked } from "./store/backup";
 import type { Store } from "./store/db";
 import {
@@ -119,6 +120,8 @@ export class Hub {
 	readonly store: Store;
 	readonly key: KeyPair;
 	readonly log: (line: string) => void;
+	/** For what need not prove who it is, or could repeat itself without end. */
+	readonly quiet: QuietLog;
 	/** Conversations by agent id. */
 	readonly live = new Map<string, Conversation>();
 	/** Times of each member's sends in the last minute, over all their conversations. */
@@ -135,6 +138,7 @@ export class Hub {
 		this.store = store;
 		this.key = key;
 		this.log = log;
+		this.quiet = new QuietLog(log);
 		this.#revokedPath = join(dir, REVOKED_FILE);
 	}
 
@@ -526,6 +530,11 @@ export class Hub {
 		this.markPresence(joined);
 		this.pushDevices(device.member_id);
 		this.route();
+		// A database that does not behave as this relay made it must not be reported as having done it.
+		const still = removed.filter(each => deviceById(db, each.id)?.revoked_at === null);
+		if (still.length > 0) {
+			throw new Error(`the database did not record the removal of ${still.map(d => d.name).join(", ")}. They cannot connect while this relay runs; stop it and restore a good backup`);
+		}
 		return { removed, kept: keepAdded ? added : [] };
 	}
 
@@ -541,5 +550,6 @@ export class Hub {
 		}
 		this.route();
 		this.flushPresence();
+		this.quiet.flush(now);
 	}
 }

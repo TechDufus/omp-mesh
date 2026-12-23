@@ -3,6 +3,39 @@ const WINDOW_MS = 60_000;
 /** Sources tracked at once; the one whose last failure is oldest goes first. */
 const MAX_SOURCES = 4096;
 
+/**
+ * Log lines anyone can cause without saying who they are. Of each kind, the first in a minute is written and the rest
+ * are only counted, so that nobody can grow the log as fast as they can connect.
+ */
+export class QuietLog {
+	/** By kind, which is one of a fixed few. */
+	readonly #kinds = new Map<string, { since: number; more: number }>();
+	readonly #log: (line: string) => void;
+
+	constructor(log: (line: string) => void) {
+		this.#log = log;
+	}
+
+	say(kind: string, line: string, now: number): void {
+		this.flush(now);
+		const seen = this.#kinds.get(kind);
+		if (seen) seen.more++;
+		else {
+			this.#kinds.set(kind, { since: now, more: 0 });
+			this.#log(line);
+		}
+	}
+
+	/** Writes the count of every minute that is over. */
+	flush(now: number): void {
+		for (const [kind, { since, more }] of this.#kinds) {
+			if (now - since < WINDOW_MS) continue;
+			this.#kinds.delete(kind);
+			if (more > 0) this.#log(`${more} more (${kind}) in the minute from ${new Date(since).toISOString()}`);
+		}
+	}
+}
+
 /** Counts failed enrollments per source address in a sliding window. Successes never count. */
 export class SourceLimiter {
 	readonly #failures = new Map<string, number[]>();

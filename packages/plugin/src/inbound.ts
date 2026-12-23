@@ -138,7 +138,8 @@ export class Unasked {
 export class Inbound {
 	readonly #host: InboundHost;
 	readonly #journal: Journal;
-	readonly #taking = new Map<string, { lane: Lane; at: number; from: string; reply_to?: string }>();
+	/** `lane`: what it was taken to do; a reason when it is only fetched, to show the person and give back. */
+	readonly #taking = new Map<string, { lane: Lane | Reason; at: number; from: string; reply_to?: string }>();
 	/** Granted, to join the run going on at its next step. */
 	readonly #ready = new Map<string, Item>();
 	/** Being answered in a side turn, or next in line for one. */
@@ -184,9 +185,12 @@ export class Inbound {
 		return this.#kept.size + this.#waiting.size + this.#held;
 	}
 
-	/** What waits here, oldest first, for the person to see. */
+	/** What waits for the person, here or back at the relay, oldest first, for them to see. */
 	pending(): { from: string; text: string; answer?: string }[] {
-		return this.#due().map(({ envelope, answer }) => ({ from: envelope.sender.address, text: firstLine(envelope.body), ...(answer === undefined ? {} : { answer: firstLine(answer) }) }));
+		const line = (text: string) => shown(text, 200).replaceAll("\n", " ");
+		return [...this.#due(), ...this.#parked.values()]
+			.sort((a, b) => a.envelope.sent_at - b.envelope.sent_at)
+			.map(({ envelope, answer }) => ({ from: envelope.sender.address, text: line(envelope.body), ...(answer === undefined ? {} : { answer: line(answer) }) }));
 	}
 
 	/** The relay's count of messages held for this person. */
@@ -202,13 +206,9 @@ export class Inbound {
 		if (entry?.kept) return this.#ack(delivery, attempt, "side_answered");
 		if (this.#tracked(delivery)) return this.#ack(delivery, attempt, "queued");
 		const lane = this.#lane({ member: sender.member, kind: offer.kind, to: offer.to, reply_to: offer.reply_to, hops: offer.hops, ageMs: offer.age_s * 1000 });
-		if (!isLane(lane)) {
-			this.#host.notice(`A message from ${sender.address} waits${BECAUSE[lane] ?? ""}. It comes with your next prompt.`);
-			this.#heldAnswer(offer.reply_to, sender.address, lane);
-			return this.#ack(delivery, attempt, "held", lane);
-		}
 		this.#taking.set(delivery, { lane, at: Date.now(), from: sender.address, reply_to: offer.reply_to });
-		this.#host.send({ t: "take", delivery, attempt, run: offer.kind === "message" });
+		// One that may not act is fetched all the same, without a run: the person is shown what waits for them.
+		this.#host.send({ t: "take", delivery, attempt, run: isLane(lane) && offer.kind === "message" });
 	}
 
 	#tracked(id: string): boolean {
@@ -254,6 +254,7 @@ export class Inbound {
 			if (this.#fetching) this.#prompted.add(delivery);
 			return;
 		}
+		if (!isLane(taking.lane)) return this.#park(item, taking.lane);
 		const { kind, to, reply_to, hops, sent_at, sender } = envelope;
 		// The relay says how old a message is; the signed time is what it cannot change. One from the future is no fresher.
 		const ageMs = Math.max(age_s * 1000, Math.abs(Date.now() - sent_at));
@@ -298,11 +299,12 @@ export class Inbound {
 		);
 	}
 
-	/** Whether a genuine message was written for this conversation: a relay must not move it to another project. */
+	/**
+	 * Whether a genuine message was written for a place this conversation is in. The project is signed, so a relay cannot
+	 * change it, but it can hand over what was written for elsewhere; a sender names a project both sides serve.
+	 */
 	#here({ to, project }: Envelope): boolean {
 		const target = parseAddress(to);
-		// The sender chose exactly this conversation; the project is then where the sender works.
-		if (to === this.#host.address) return true;
 		return this.#host.projects().includes(project) && (target?.kind === "conversation" || target?.project === project);
 	}
 
@@ -317,7 +319,7 @@ export class Inbound {
 		const { envelope, attempt } = item;
 		this.#answering.delete(envelope.id);
 		this.#ready.delete(envelope.id);
-		this.#host.notice(`A message from ${envelope.sender.address} waits${BECAUSE[reason] ?? ""}. It comes with your next prompt: ${firstLine(envelope.body)}`);
+		this.#host.notice(`A message from ${envelope.sender.address} waits${BECAUSE[reason] ?? ""}. It comes with your next prompt:\n${shown(envelope.body)}`);
 		this.#heldAnswer(envelope.reply_to, envelope.sender.address, reason);
 		// Without a connection to say so, it stays here.
 		if (this.#host.send({ t: "ack", delivery: envelope.id, attempt, state: "held", reason })) {
@@ -411,7 +413,7 @@ export class Inbound {
 		}
 		if (this.#left.signal.aborted) return;
 		this.#ack(id, attempt, "side_answered");
-		this.#host.notice(`Answered ${sender.address} automatically. It asked: ${firstLine(body)}\nThe answer: ${firstLine(answer)}\nBoth enter this conversation with your next prompt.`);
+		this.#host.notice(`Answered ${sender.address} automatically. It asked:\n${shown(body)}\nThe answer:\n${shown(answer)}\nBoth enter this conversation with your next prompt.`);
 	}
 
 	async #hand(item: Item, how: Entry): Promise<void> {
@@ -426,7 +428,7 @@ export class Inbound {
 		if (how !== "answer") this.#host.unasked.add(id);
 		const answers = reply_to === undefined ? undefined : this.#host.asked(reply_to);
 		const sentTo = parseAddress(to)?.kind === "conversation" && to !== this.#host.address ? to : undefined;
-		const text = framed(body, { from: sender.address, member: this.#host.member, answers, sentTo, answered: answer });
+		const text = framed(body, { from: sender.address, project: envelope.project, member: this.#host.member, answers, sentTo, answered: answer });
 		this.#host.entering(envelope, how, answer !== undefined);
 		await this.#host.hand(envelope, text);
 		this.#host.entered(envelope);
@@ -584,9 +586,11 @@ const BECAUSE: Partial<Record<Reason, string>> = {
 	held_conversation: " because this conversation does not answer by itself",
 };
 
-/** Shown on the person's terminal, so nothing that could move the cursor or change colours. */
-function firstLine(text: string): string {
-	const line = text.split("\n", 1)[0];
-	const plain = line.replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "");
-	return plain.length > 200 ? `${plain.slice(0, 199)}…` : plain;
+/**
+ * Someone else's text as the person's terminal shows it: nothing that could move the cursor, change colours or turn the
+ * reading order, and only so much of it, saying how much is left out.
+ */
+function shown(text: string, max = 600): string {
+	const plain = text.replace(/\r\n?|\t/g, found => (found === "\t" ? " " : "\n")).replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, "");
+	return plain.length <= max ? plain : `${plain.slice(0, max).toWellFormed()}… [shortened: ${plain.length - max} more characters]`;
 }

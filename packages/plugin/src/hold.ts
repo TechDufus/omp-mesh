@@ -299,12 +299,20 @@ async function forgeReason(scheme: string, rest: string, url: string, scope: Hol
 	return repo === undefined ? { kind: "url", what: url } : repoReason(repo, scope, "url");
 }
 
+/** `ssh://host` of an address that names a host: what a person can stop being asked about, for one conversation. */
+export function sshOrigin(url: string): string | undefined {
+	const host = /^ssh:\/\/([^/?#]*)/i.exec(url)?.[1].replace(SELECTOR, "");
+	return host ? `ssh://${host}` : undefined;
+}
+
 async function urlReason(url: string, scope: HoldScope, writing = false): Promise<HoldReason | undefined> {
 	const match = /^([a-z][a-z0-9+.-]*):\/\/(.*)$/is.exec(url);
 	if (!match) return { kind: "url", what: url };
 	const scheme = match[1].toLowerCase();
 	const host = match[2].split(/[/?#]/, 1)[0].replace(SELECTOR, "");
 	if (HARMLESS[scheme] === true) return undefined;
+	const origin = sshOrigin(url);
+	if (origin !== undefined && scope.allowed.includes(origin)) return undefined;
 	if (scheme === "http" || scheme === "https") {
 		const repo = webRepo(url, scope);
 		return repo === undefined ? undefined : repoReason(repo, scope, "url");

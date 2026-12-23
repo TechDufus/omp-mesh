@@ -191,9 +191,31 @@ describe("connections", () => {
 		await second.next("offer");
 	});
 
-	test("a malformed or early frame closes only its own connection; an unknown kind closes nothing", async () => {
+	test("after hello a bad frame is answered and ignored; an oversize message closes the connection", async () => {
+		const alice = await mesh.open(await mesh.device("alice"));
+		for (const data of ["{", '{"t":"nope"}', '{"t":"take"}', '{"t":"hi","proto":1,"nonce":"' + newNonce() + '"}']) {
+			alice.raw(data);
+			expect((await alice.next("error")).code).toBe("bad_frame");
+		}
+		const good = alice.envelope(toBob);
+		const answer = async (change: object) => {
+			alice.raw(JSON.stringify({ t: "send", envelope: { ...good, ...change } }));
+			const { code, id } = await alice.next("error");
+			return [code, id];
+		};
+		expect(await answer({ body: "x".repeat(32 * 1024 + 1) })).toEqual(["too_large", good.id]);
+		expect(await answer({ hops: -1 })).toEqual(["bad_frame", good.id]);
+		expect(await answer({ id: "not-a-uuid" })).toEqual(["bad_frame", undefined]);
+		expect((await alice.post(good)).state).toBeDefined();
+
+		alice.raw(" ".repeat(64 * 1024 + 1));
+		expect(await alice.closed).toBe(CLOSE.oversize);
+		expect(alice.frames.filter(frame => frame.t === "error")).toEqual([]);
+	});
+
+	test("before hello a malformed or early frame closes only its own connection; an unknown kind closes nothing", async () => {
 		const bob = await mesh.open(await mesh.device("bob"));
-		const bad = await mesh.open(await mesh.device("alice"));
+		const bad = await mesh.connect();
 		bad.raw("{");
 		expect(await errorThenClose(bad)).toEqual(["bad_frame", CLOSE.bad]);
 		const early = await mesh.connect();

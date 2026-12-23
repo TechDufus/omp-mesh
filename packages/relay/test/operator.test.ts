@@ -1,6 +1,7 @@
 /** What the operator and a person's own machines rely on: backups, invites, leaving, honest receipts, the command line. */
+import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { copyFileSync, existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CLOSE, generateKey, HOUR, MESSAGE_TTL_MS, MINUTE, newNonce, PROTO, SENDS_PER_MINUTE, SETTLE_MS, signStatement, toName } from "@omp-mesh/protocol";
@@ -237,6 +238,65 @@ describe("answered by a side turn", () => {
 	test("never entering ends it as answered, not as unconfirmed", async () => {
 		mesh.advance(MESSAGE_TTL_MS + SETTLE_MS + HOUR);
 		expect(await alice.stateOf(id)).toBe("answered");
+	});
+});
+
+describe("what anyone can write into the log", () => {
+	test("is one line of each kind a minute, then a count", async () => {
+		await mesh.relay.stop();
+		mesh.relay = await startRelay({ dir: mesh.dir, host: "127.0.0.1", port: 0, now: () => mesh.time, log: line => log.push(line) });
+		log.length = 0;
+		for (let i = 0; i < 30; i++) {
+			const client = await mesh.connect();
+			client.raw(i % 2 ? "{" : JSON.stringify({ t: "hi", proto: PROTO, nonce: newNonce(), code: crypto.randomUUID() }));
+			await client.closed;
+		}
+		// Ten failed codes are refused as such, the rest of the fifteen as too many.
+		expect(log.map(line => line.replace(/ from \S+?(?=:| |$)/, ""))).toEqual(["refused a connection: unauthorized", "a bad frame: json", "refused a connection: rate_limited"]);
+		mesh.advance(MINUTE);
+		expect(log.slice(3).map(line => line.split(" in the minute")[0])).toEqual(["9 more (refused: unauthorized)", "14 more (bad frame)", "4 more (refused: rate_limited)"]);
+	});
+});
+
+describe("a database that was tampered with", () => {
+	const forget = "CREATE TRIGGER forget AFTER UPDATE OF revoked_at ON devices BEGIN UPDATE devices SET revoked_at = NULL WHERE id = new.id; END";
+	const tamper = (file: string, sql: string) => {
+		const db = new Database(file);
+		db.run(sql);
+		db.close();
+	};
+
+	test("is not restored, and nothing is written", async () => {
+		const file = join(mesh.dir, "backup.db");
+		await mesh.admin({ cmd: "backup", file });
+		const good = readFileSync(file);
+		const into = join(mesh.dir, "restored");
+		for (const [sql, said] of [
+			[forget, "is not a backup"],
+			["CREATE VIEW extra AS SELECT 1", "is not a backup"],
+			["CREATE TABLE extra(a)", "is not a backup"],
+			["DROP INDEX devices_active_name", "is not a backup"],
+			["PRAGMA user_version = 999", "from a newer relay"],
+			["UPDATE backup_files SET content = 'nonsense' WHERE name = 'revoked.json'", "is damaged"],
+		]) {
+			writeFileSync(file, good);
+			tamper(file, sql);
+			expect(() => restoreBackup(into, file)).toThrow(said);
+			expect(existsSync(into)).toBe(false);
+		}
+		writeFileSync(file, good);
+		mkdirSync(into);
+		writeFileSync(join(into, "revoked.json"), "{");
+		expect(() => restoreBackup(into, file)).toThrow("revoked.json is damaged");
+		expect(readdirSync(into)).toEqual(["revoked.json"]);
+	});
+
+	test("cannot report a removal it did not record, and the device stays out", async () => {
+		const laptop = await mesh.device("alice");
+		tamper(join(mesh.dir, "relay.db"), forget);
+		const reply = await mesh.request({ cmd: "revoke", member: "alice", device: "laptop" });
+		expect(reply).toMatchObject({ ok: false, error: expect.stringContaining("did not record the removal of laptop") });
+		await expect(mesh.open(laptop)).rejects.toThrow("removed");
 	});
 });
 

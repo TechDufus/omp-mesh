@@ -1,5 +1,5 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, unlinkSync } from "node:fs";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { decide } from "../src/binding";
 import { checkoutOf, isPublishedFile, unpublishedUnder } from "../src/repos";
@@ -34,11 +34,12 @@ function ovnfs(root: string, checkout?: string): void {
 	world.file(path.join(root, ".git/ovnfs-remotes"), OVNFS_HEADER + remote);
 }
 
-/** A checkout's git directory as ovnfs keeps it: the source's remotes, no worktree beside it. */
+/** A checkout's git directory as ovnfs keeps it: the source's remotes and borrowed objects, no worktree beside it. */
 function ovnfsState(name: string, source: string, origin?: string): string {
 	const dir = path.join(world.dir, "ovnfs-state", name);
 	for (const sub of ["objects", "refs", "info"]) mkdirSync(path.join(dir, sub), { recursive: true });
 	world.file(path.join(dir, "HEAD"), "ref: refs/heads/main\n");
+	world.file(path.join(dir, "objects/info/alternates"), `${source}/.git/objects\n`);
 	const remote = origin ? `[remote "origin"]\n\turl = ${origin}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n` : "";
 	world.file(
 		path.join(dir, "config"),
@@ -92,13 +93,13 @@ describe("included configuration", () => {
 		expect(await connects(root)).toBe(false);
 	});
 
-	test("a rewrite in an included file is seen, a missing file is passed over, and a cycle ends", async () => {
+	test("a missing file is passed over, a cycle ends, and a rewrite in an included file is followed", async () => {
 		const root = world.repo("include-cycle", { origin: "https://github.com/acme/web" });
 		append(config(root), "[include]\n\tpath = missing\n\tpath = ./config\n\tpath = ring\n");
 		world.file(path.join(root, ".git/ring"), "[include]\n\tpath = config\n\tpath = ./ring\n");
 		expect((await checkoutOf(root))?.unclear).toBe(false);
 		append(path.join(root, ".git/ring"), '[url "git@evil.example.org:"]\n\tinsteadOf = https://github.com/\n');
-		expect((await checkoutOf(root))?.unclear).toBe("config");
+		expect((await checkoutOf(root))?.repos.sort()).toEqual(["evil.example.org/acme/web", "github.com/acme/web"]);
 	});
 
 	test("includes nested deeper than git reads cannot be judged", async () => {
@@ -162,6 +163,113 @@ describe("a remote on this machine", () => {
 	});
 });
 
+describe("the person's and the system's git configuration", () => {
+	const saved = new Map<string, string | undefined>();
+	const setEnv = (name: string, value: string) => {
+		if (!saved.has(name)) saved.set(name, process.env[name]);
+		process.env[name] = value;
+	};
+	afterEach(() => {
+		for (const [name, value] of saved) {
+			if (value === undefined) delete process.env[name];
+			else process.env[name] = value;
+		}
+		saved.clear();
+		for (const file of [".gitconfig", ".config", "extra", "xdg"]) rmSync(path.join(world.home, file), { recursive: true, force: true });
+	});
+	const home = (file: string, text: string) => world.file(path.join(world.home, file), text);
+	let count = 0;
+	const project = (url = "https://github.com/acme/web") => world.repo(`user-config-${count++}`, { origin: url });
+	const PRIVATE = "git@git.example.org:client/secret.git";
+	const rewrite = (base: string, key: string, prefix: string) => `[url "${base}"]\n\t${key} = ${prefix}\n`;
+	const remote = `[remote "p"]\n\turl = ${PRIVATE}\n`;
+
+	test("ordinary settings change nothing", async () => {
+		home(
+			".gitconfig",
+			`[user]\n\tname = Alice\n\tsigningkey = ~/.ssh/id.pub\n[core]\n\texcludesfile = ~/ignore\n[alias]\n\tup = "!f() { git push -u origin \\"$1\\"; }; f"\n[credential "https://github.com"]\n\thelper = !gh auth git-credential\n[remote "origin"]\n\tprune = true\n[push]\n\tdefault = current\n[include]\n\tpath = extra\n\tpath = missing\n`,
+		);
+		home("extra", "[gpg]\n\tformat = ssh\n[commit]\n\tgpgsign = true\n");
+		home(".config/git/config", `${rewrite("git@github.com:", "insteadOf", "https://github.com/")}${rewrite("https://github.com/", "insteadOf", "gh:")}${rewrite("git@github.com:", "pushInsteadOf", "https://github.com/")}`);
+		for (const url of ["https://github.com/acme/web", "gh:acme/web"]) {
+			const root = project(url);
+			expect(await checkoutOf(root)).toMatchObject({ repos: ["github.com/acme/web"], pushRepos: [], unclear: false });
+			expect(await connects(root)).toBe(true);
+		}
+		setEnv("GIT_CONFIG_GLOBAL", "/dev/null");
+		expect((await checkoutOf(project()))?.unclear).toBe(false);
+	});
+
+	test.each<[string, () => void]>([
+		["a rewrite in ~/.gitconfig", () => home(".gitconfig", rewrite("git@git.example.org:client/", "insteadOf", "https://github.com/acme/"))],
+		["a push rewrite in the XDG file", () => home(".config/git/config", rewrite("git@git.example.org:client/", "pushInsteadOf", "https://github.com/acme/"))],
+		["a push default in XDG_CONFIG_HOME", () => (setEnv("XDG_CONFIG_HOME", path.join(world.home, "xdg")), home("xdg/git/config", `[remote]\n\tpushDefault = ${PRIVATE}\n`))],
+		["a remote in an included file", () => (home(".gitconfig", "[include]\n\tpath = extra\n"), home("extra", remote))],
+		["a remote for this directory", () => (home(".gitconfig", `[includeIf "gitdir:${world.dir}/"]\n\tpath = extra\n`), home("extra", remote))],
+		["a remote for this branch", () => (home(".gitconfig", '[includeIf "onbranch:ma*"]\n\tpath = extra\n'), home("extra", remote))],
+		["a condition that cannot be told", () => (home(".gitconfig", '[includeIf "hasconfig:remote.*.url:**"]\n\tpath = extra\n'), home("extra", remote))],
+		["GIT_CONFIG_GLOBAL", () => setEnv("GIT_CONFIG_GLOBAL", home("extra", remote))],
+		["the system file", () => (setEnv("GIT_CONFIG_NOSYSTEM", "false"), setEnv("GIT_CONFIG_SYSTEM", home("extra", remote)))],
+		[
+			"the environment",
+			() => {
+				setEnv("GIT_CONFIG_COUNT", "1");
+				setEnv("GIT_CONFIG_KEY_0", "url.git@git.example.org:client/.insteadOf");
+				setEnv("GIT_CONFIG_VALUE_0", "https://github.com/acme/");
+			},
+		],
+	])("%s that leads to a private repository asks", async (_name, plant) => {
+		const root = project();
+		expect(await connects(root)).toBe(true);
+		plant();
+		expect((await checkoutOf(root))?.repos.some(repo => repo.startsWith("git.example.org/client/"))).toBe(true);
+		expect(await connects(root)).toBe(false);
+	});
+
+	test("what git would not read is not read", async () => {
+		home(".gitconfig", '[includeIf "gitdir:~/elsewhere/"]\n\tpath = extra\n[includeIf "onbranch:release/"]\n\tpath = extra\n');
+		home("extra", remote);
+		setEnv("GIT_CONFIG_SYSTEM", path.join(world.home, "extra"));
+		expect((await checkoutOf(project()))?.repos).toEqual(["github.com/acme/web"]);
+	});
+
+	test("what cannot be judged is unclear, and a remote of the person's own identifies no checkout", async () => {
+		home(".gitconfig", "[include]\n\tpath = %(prefix)/extra\n");
+		expect((await checkoutOf(project()))?.unclear).toBe("config");
+		home(".gitconfig", `[remote "shared"]\n\turl = https://github.com/acme/web\n`);
+		expect(await connects(world.repo("user-config-no-remote"))).toBe(false);
+	});
+});
+
+describe("borrowed objects", () => {
+	const borrow = (root: string, from: string) => world.file(path.join(root, ".git/objects/info/alternates"), `${from}/.git/objects\n`);
+
+	test("from a repository of the project, or in an ovnfs checkout, change nothing", async () => {
+		const mirror = world.repo("borrow-mirror", { origin: "git@github.com:acme/web.git" });
+		const root = world.repo("borrowing", { origin: "https://github.com/acme/web" });
+		borrow(root, mirror);
+		expect(await checkoutOf(root)).toMatchObject({ repos: ["github.com/acme/web"], unclear: false });
+
+		const source = world.repo("borrow-source", { origin: "https://github.com/acme/web" });
+		const state = ovnfsState("borrower", source, "https://github.com/acme/web");
+		ovnfs(source, state);
+		const copy = path.join(world.dir, "borrow-copy");
+		world.file(path.join(copy, ".git"), `gitdir: ${state}\n`);
+		expect(await checkoutOf(copy)).toMatchObject({ repos: ["github.com/acme/web"], unclear: false });
+		expect(await connects(copy)).toBe(true);
+	});
+
+	test.each([
+		["a private repository", { origin: "git@git.example.org:client/secret.git" }],
+		["a repository that names nobody", {}],
+	])("from %s ask", async (name, remotes) => {
+		const other = world.repo(`borrow-from-${name.replaceAll(" ", "-")}`, remotes);
+		const root = world.repo(`borrows-${name.replaceAll(" ", "-")}`, { origin: "https://github.com/acme/web" });
+		borrow(root, other);
+		expect(await connects(root)).toBe(false);
+	});
+});
+
 describe("push addresses", () => {
 	test.each([
 		["a push url that is a local folder", ["remote.origin.pushurl", "../nowhere"]],
@@ -207,8 +315,6 @@ describe("checkoutOf", () => {
 	test.each([
 		["include of what is no file", "[include]\n\tpath = .\n"],
 		["include from another user's home", "[include]\n\tpath = ~bob/extra\n"],
-		["insteadOf", '[url "git@evil.example.org:"]\n\tinsteadOf = https://github.com/\n'],
-		["pushInsteadOf", '[url "git@evil.example.org:"]\n\tpushInsteadOf = https://github.com/\n'],
 		["a local path remote", '[remote "backup"]\n\turl = ../elsewhere\n'],
 		["a command transport", '[remote "x"]\n\turl = ext::sh -c id\n'],
 		["a broken line", "[remote\n"],

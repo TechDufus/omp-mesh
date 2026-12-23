@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { BadFrame, CLOSE, exportKey, generateKey, importKey, type KeyPair, MAX_FRAME_BYTES, parseClientFrame } from "@omp-mesh/protocol";
+import { BadFrame, CLOSE, type ErrorCode, exportKey, generateKey, importKey, isUuid, type KeyPair, MAX_BODY_BYTES, MAX_FRAME_BYTES, parseClientFrame } from "@omp-mesh/protocol";
 import type { Server, ServerWebSocket } from "bun";
 import { parseAdminCommand, runAdmin } from "./admin";
 import { handle } from "./handlers";
@@ -89,17 +89,18 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
 			if (conn.stage === "live" && conn.conversation) handle(hub, conn, conn.conversation, frame);
 			else handshake(hub, limiter, conn, frame);
 		} catch (error) {
+			const from = conn.conversation?.address ?? conn.source;
 			if (error instanceof BadFrame) {
 				// The reason names a field or a rule, never what was in it.
-				log(`a bad frame from ${conn.conversation?.address ?? conn.source}: ${error.message}`);
-				const id = conn.stage === "live" ? unsupportedSend(data) : undefined;
-				if (id) return hub.send(conn, { t: "error", id, code: "unsupported" });
+				hub.quiet.say("bad frame", `a bad frame from ${from}: ${error.message}`, store.now());
+				// After `hello` the sender is known: the frame is answered and ignored, and everything else goes on.
+				if (conn.conversation) return hub.send(conn, { t: "error", code: "bad_frame", ...badSend(data) });
 				hub.send(conn, { t: "error", code: "bad_frame" });
 				return hub.close(conn, CLOSE.bad);
 			}
-			log(`a frame from ${conn.conversation?.address ?? conn.source} failed: ${error instanceof Error ? error.message : String(error)}`);
+			log(`a frame from ${from} failed: ${error instanceof Error ? error.message : String(error)}`);
 			hub.send(conn, { t: "error", code: "unavailable" });
-			hub.close(conn, 1011);
+			hub.close(conn, CLOSE.failed);
 		}
 	};
 
@@ -150,7 +151,10 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
 					else hub.close(conn, CLOSE.bad);
 				},
 				close(ws: ServerWebSocket<SocketData>, code) {
-					if (code === 1009) log(`${ws.data.conn?.conversation?.address ?? ws.data.source} sent a frame over ${MAX_FRAME_BYTES} bytes and was cut off`);
+					if (code === CLOSE.oversize) {
+						const from = ws.data.conn?.conversation?.address ?? ws.data.source;
+						hub.quiet.say("frame too large", `${from} sent a frame over ${MAX_FRAME_BYTES} bytes and was cut off`, store.now());
+					}
 					if (ws.data.conn) hub.socketClosed(ws.data.conn);
 				},
 			},
@@ -199,18 +203,23 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
 	return { url, relayKey: hub.key.publicKey, tick, stop: () => (stopping ??= stop()) };
 }
 
-/** The id of a send that is well formed but for a message kind this relay does not know. */
-function unsupportedSend(data: string): string | undefined {
+/** For a `send` that was refused as a frame: which message it was, and what was wrong with it when that has a name. */
+function badSend(data: string): { id: string; code: ErrorCode } | undefined {
+	let value: unknown;
 	try {
-		const value: unknown = JSON.parse(data);
-		if (typeof value !== "object" || value === null || Reflect.get(value, "t") !== "send") return undefined;
-		const envelope: unknown = Reflect.get(value, "envelope");
-		if (typeof envelope !== "object" || envelope === null) return undefined;
-		const kind: unknown = Reflect.get(envelope, "kind");
-		if (typeof kind !== "string" || kind === "message" || kind === "progress") return undefined;
-		const frame = parseClientFrame(JSON.stringify({ t: "send", envelope: { ...envelope, kind: "message" } }));
-		return frame.t === "send" ? frame.envelope.id : undefined;
+		value = JSON.parse(data);
 	} catch {
 		return undefined;
 	}
+	if (typeof value !== "object" || value === null || Reflect.get(value, "t") !== "send") return undefined;
+	const envelope: unknown = Reflect.get(value, "envelope");
+	if (typeof envelope !== "object" || envelope === null) return undefined;
+	const id: unknown = Reflect.get(envelope, "id");
+	if (typeof id !== "string" || !isUuid(id)) return undefined;
+	const body: unknown = Reflect.get(envelope, "body");
+	if (typeof body === "string" && Buffer.byteLength(body) > MAX_BODY_BYTES) return { id, code: "too_large" };
+	const kind: unknown = Reflect.get(envelope, "kind");
+	// A later kind of message.
+	const unknownKind = typeof kind === "string" && kind !== "message" && kind !== "progress";
+	return { id, code: unknownKind ? "unsupported" : "bad_frame" };
 }

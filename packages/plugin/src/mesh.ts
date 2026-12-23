@@ -26,18 +26,19 @@ import {
 } from "@omp-mesh/protocol";
 import { askOwners, catchUp, currentEnv, decide, inheritedRecord } from "./binding";
 import { RelayStore } from "./config";
-import type { HoldScope } from "./hold";
+import { type HoldScope, sshOrigin } from "./hold";
 import { Inbound, type InboundHost, Unasked } from "./inbound";
 import { Journal } from "./journal";
 import { Link, type LinkState } from "./link";
 import { LocalSessions } from "./local";
-import { mainSession, StandIns } from "./peers";
+import { isTeammate, mainSession, StandIns } from "./peers";
 import { PublicRepos } from "./public";
 import { type Checkout, checkoutOf } from "./repos";
 import { type HoldReason, type SessionRecord, Sessions } from "./sessions";
 import {
 	automaticBody,
 	CUT,
+	goneText,
 	issueOf,
 	NOT_CONNECTED,
 	neverAnsweredText,
@@ -121,6 +122,13 @@ export class Mesh {
 	readonly #asked = new Map<string, string>();
 	/** Those of them whose message or answer waits for a person. */
 	readonly #held = new Set<string>();
+	/** Those of them whose conversation was connected when last looked. */
+	readonly #there = new Set<string>();
+	/**
+	 * Addresses this run sent an answer to. It asks nothing by the plugin's count, but omp's `wait` counts every message
+	 * as one to be answered, and more may well follow: it waits for them like for an answer.
+	 */
+	readonly #followUps = new Set<string>();
 	/** Answers this conversation sent, to hear what became of them: message id to address. */
 	readonly #replies = new Map<string, string>();
 	/** `me@…` addresses the agent has used, each an agent of omp's for as long as the address it stands for is. */
@@ -227,6 +235,8 @@ export class Mesh {
 		this.#sent.clear();
 		this.#asked.clear();
 		this.#held.clear();
+		this.#there.clear();
+		this.#followUps.clear();
 		this.#replies.clear();
 		this.#aliases.clear();
 		this.#owed.clear();
@@ -410,15 +420,18 @@ export class Mesh {
 		const why = `This conversation ${HOLD_WORDS[held.kind]}: ${held.what}`;
 		const store = this.#store;
 		const turn = this.#turn;
-		if (held.kind !== "repository" || !store || !ctx?.hasUI) return (await this.#confirm(`Send this to ${to}?`, `${why}\n\n${text}`, ctx)) === true;
-		const [once, always, no] = ["Send it", `Send it, and stop asking about ${held.what} on this relay`, "Do not send it"];
+		// A repository can be allowed on the relay for good; a host read over ssh, for this conversation only.
+		const host = held.kind === "url" ? sshOrigin(held.what) : undefined;
+		if ((held.kind !== "repository" && !host) || !store || !ctx?.hasUI) return (await this.#confirm(`Send this to ${to}?`, `${why}\n\n${text}`, ctx)) === true;
+		const about = host ? `${host} in this conversation` : `${held.what} on this relay`;
+		const [once, always, no] = ["Send it", `Send it, and stop asking about ${about}`, "Do not send it"];
 		const answer = await ctx.ui.select(`Send this to ${to}? ${why}\n\n${text}`, [once, always, no]);
 		if (answer === always) {
-			store.update(now => ({ allowed: [...new Set([...(now.allowed ?? []), held.what])] }));
+			if (!host) store.update(now => ({ allowed: [...new Set([...(now.allowed ?? []), held.what])] }));
 			// Something else may have been read, or another conversation opened, while the question was on screen.
 			const same = turn === this.#turn && this.#record.held === held && this.sessions.get(this.#sessionId)?.held?.what === held.what;
 			if (same) {
-				this.#record = { ...this.#record, held: undefined };
+				this.#record = { ...this.#record, held: undefined, ...(host ? { allowed: [...(this.#record.allowed ?? []), host] } : {}) };
 				this.#save(true);
 				this.#publishLocal();
 				this.#showStatus();
@@ -488,7 +501,7 @@ export class Mesh {
 		if (state === "replaced") this.notice("omp-mesh: this conversation is open in another omp, which has the connection now. Type here to take it back.");
 		if (state !== "up") {
 			this.#inbound?.disconnected();
-			for (const to of this.#asked.values()) this.#standIns.expect(to, "later");
+			for (const to of [...this.#followUps, ...this.#asked.values()]) this.#standIns.expect(to, "later");
 		}
 		this.#showStatus();
 	}
@@ -628,7 +641,7 @@ export class Mesh {
 
 	#syncPeers(): void {
 		const { member } = this.#store?.settings ?? { member: "" };
-		const addresses = new Set<string>([...this.#asked.values(), ...this.#owed.keys()]);
+		const addresses = new Set<string>([...this.#asked.values(), ...this.#owed.keys(), ...this.#followUps]);
 		// Only what can be written to is an agent here: an address that always fails is not offered.
 		for (const project of this.#joined) {
 			addresses.add(`${member}@${project}`);
@@ -639,7 +652,15 @@ export class Mesh {
 		if (this.#address) addresses.delete(this.#address);
 		for (const written of this.#aliases) if (addresses.has(this.#real(written))) addresses.add(written);
 		this.#standIns.keep(addresses);
-		for (const [id, to] of this.#asked) if (!this.#sending.has(id)) this.#standIns.expect(to, this.#online(this.#real(to)) && !this.#held.has(id) ? "soon" : "later");
+		for (const to of this.#followUps) this.#standIns.expect(to, this.#online(this.#real(to)) ? "soon" : "later");
+		for (const [id, to] of this.#asked) {
+			if (this.#sending.has(id)) continue;
+			const online = this.#online(this.#real(to));
+			if (online) this.#there.add(id);
+			// Told before the wait ends, so that it is read with what omp says.
+			else if (this.#there.delete(id) && !this.#held.has(id)) this.#tell(goneText(to));
+			this.#standIns.expect(to, online && !this.#held.has(id) ? "soon" : "later");
+		}
 		this.#showStatus();
 	}
 
@@ -714,9 +735,9 @@ export class Mesh {
 	}
 
 	/** What to answer in place of a `read` of a teammate's conversation. */
-	remoteRead(path: string): string | undefined {
+	remoteRead(path: string, main: boolean): string | undefined {
 		const address = REMOTE_READ.exec(path)?.[1];
-		return address !== undefined && this.#standIns.has(address) ? remoteReadText(address) : undefined;
+		return address !== undefined && isTeammate(address) ? remoteReadText(address, main) : undefined;
 	}
 
 	toolStarted(callId: string, tool: string): void {
@@ -733,6 +754,8 @@ export class Mesh {
 	}
 	runEnded(): void {
 		this.#runOver = true;
+		for (const to of this.#followUps) if (!this.#open(to)) this.#standIns.expect(to, "none");
+		this.#followUps.clear();
 		this.#unasked.runEnded(() => this.#recorded());
 		this.#inbound?.runEnded();
 	}
@@ -774,7 +797,12 @@ export class Mesh {
 		if (!reachable(real, this.#store?.settings.member ?? "")) throw new Error(`not sent: ${SWITCHED_OFF}`);
 		const question = this.#owed.get(real);
 		const parsed = parseAddress(real);
-		const project = parsed && parsed.kind !== "conversation" ? parsed.project : (question?.sender.project ?? this.#joined[0] ?? this.#projects[0]);
+		// A conversation takes only what is written for a project it serves: one it is listed on, or the one its question
+		// was signed for. The relay's own word of where the asker works is not used.
+		const project =
+			parsed && parsed.kind !== "conversation"
+				? parsed.project
+				: (question?.project ?? this.#joined.find(one => this.#peers.get(one)?.some(peer => peer.conversations.some(there => there.address === real))) ?? this.#joined[0] ?? this.#projects[0]);
 		if (!project) throw new Error("not sent: this conversation is on no project of the relay");
 		const state = await this.#deliver(
 			{
@@ -788,17 +816,29 @@ export class Mesh {
 			},
 			to,
 		);
-		if (message.progress) return;
-		if (question) {
+		const online = this.#online(real);
+		const coming = state.state !== "held" && online ? "soon" : "later";
+		if (message.progress) {
+			// Followed so that its sender hears when it waits.
+			this.#replies.set(state.id, to);
+		} else if (question) {
 			this.#owed.delete(real);
 			this.#replies.set(state.id, to);
+			this.#followUps.add(to);
+			if (!this.#open(to)) this.#standIns.expect(to, coming);
 		} else {
 			this.#asked.set(state.id, to);
 			this.#note({ asked: state.id, to, by: this.#sessionId });
 			if (state.state === "held") this.#held.add(state.id);
-			this.#standIns.expect(to, state.state !== "held" && this.#online(real) ? "soon" : "later");
+			if (online) this.#there.add(state.id);
+			this.#standIns.expect(to, coming);
 		}
-		this.#sent.set(to, { to, text: sentText(to, state.state, this.#online(real)) });
+		this.#sent.set(to, { to, text: sentText(to, state.state, online, message.progress === true) });
+	}
+
+	/** Whether a question to this address is still open. */
+	#open(to: string): boolean {
+		return [...this.#asked.values()].includes(to);
 	}
 
 	/** The address as the relay knows it: `me@…` is the person's own name. */
@@ -898,6 +938,7 @@ export class Mesh {
 		if (text) this.#tell(text);
 		if (state === "held") {
 			this.notice(`omp-mesh: ${text}`);
+			if (this.#followUps.has(to) && !this.#open(to)) this.#standIns.expect(to, "later");
 			if (!this.#asked.has(id)) return;
 			this.#held.add(id);
 			this.#standIns.expect(to, "later");
@@ -922,8 +963,9 @@ export class Mesh {
 		if (!to) return;
 		this.#asked.delete(id);
 		this.#held.delete(id);
+		this.#there.delete(id);
 		this.#note({ answered: id });
-		if ([...this.#asked.values()].includes(to)) return;
+		if (this.#open(to)) return;
 		if (entered) this.#standIns.answered(to);
 		else this.#standIns.expect(to, "none");
 	}
@@ -991,7 +1033,13 @@ export class Mesh {
 			},
 			entered: envelope => {
 				// After the hand-over: a `wait` ends on the message, not on an agent that seems to have finished.
-				if (envelope.kind === "message" && envelope.reply_to) this.#close(envelope.reply_to, true);
+				if (envelope.kind !== "message") return;
+				if (envelope.reply_to) this.#close(envelope.reply_to, true);
+				for (const to of this.#followUps) {
+					if (this.#real(to) !== envelope.sender.address) continue;
+					this.#followUps.delete(to);
+					if (!this.#open(to)) this.#standIns.answered(to);
+				}
 			},
 			queued: from => mainSession()?.hasQueuedIrcFrom(from) ?? false,
 			unasked: this.#unasked,
@@ -1005,8 +1053,8 @@ export class Mesh {
 			},
 			reply: async (question, text) => {
 				if (turn !== this.#turn) throw new Error("another conversation is open");
-				const { address, project } = question.sender;
-				const draft = { id: crypto.randomUUID(), kind: "message" as const, to: address, project, reply_to: question.id, hops: question.hops + 1 };
+				const { address } = question.sender;
+				const draft = { id: crypto.randomUUID(), kind: "message" as const, to: address, project: question.project, reply_to: question.id, hops: question.hops + 1 };
 				const room = { ...draft, from: this.#address ?? "", sent_at: Date.now() };
 				const body = automaticBody(text, body => Buffer.byteLength(body) <= MAX_BODY_BYTES && fitsFrame({ ...room, body }));
 				const state = await this.#deliver({ ...draft, body }, address, true);

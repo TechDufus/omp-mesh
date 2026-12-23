@@ -12,10 +12,7 @@ export interface Checkout {
 	repos: string[];
 	/** Those of `repos` that only a push goes to. */
 	pushRepos: string[];
-	/**
-	 * Something cannot be judged: a url rewrite, an unreadable include, or an address that names no repository. "push" when only
-	 * where it pushes to is affected.
-	 */
+	/** Something cannot be judged: an unreadable include, or an address that names no repository. "push" when only pushing is affected. */
 	unclear: Doubt;
 	branch?: string;
 }
@@ -27,6 +24,29 @@ interface ConfigEntry {
 	sub: string;
 	key: string;
 	value: string;
+}
+
+/**
+ * A setting git may read for a repository. `own` is from the repository's files, which can only make it more foreign; `certain` is
+ * false behind an `includeIf` that may not apply.
+ */
+interface Setting extends ConfigEntry {
+	own: boolean;
+	certain: boolean;
+}
+
+interface Reading {
+	settings: Setting[];
+	complete: boolean;
+	gitDir: string;
+	branch: string | undefined;
+}
+
+/** A `url.<base>.insteadOf`; `certain` when git is sure to apply it and it is not the repository's own doing. */
+interface Rewrite {
+	base: string;
+	prefix: string;
+	certain: boolean;
 }
 
 interface Repository {
@@ -175,40 +195,118 @@ function parseConfig(text: string): { entries: ConfigEntry[]; ok: boolean } {
 }
 
 /** The file an `include.path` names, relative to the file that names it; undefined when that cannot be told. */
-function includePath(from: string, value: string): string | undefined {
+function includePath(from: string | undefined, value: string): string | undefined {
 	// git's own installation, or another user's home.
 	if (value.startsWith("%(") || /^~[^/]/.test(value)) return undefined;
 	const target = expandHome(value);
-	// Not normalized: `..` after a symlink is the filesystem's business, as it is git's.
-	return path.isAbsolute(target) ? target : `${path.dirname(from)}/${target}`;
+	if (path.isAbsolute(target)) return target;
+	// Not normalized: `..` after a symlink is the filesystem's business, as it is git's. The environment has no directory.
+	return from === undefined ? undefined : `${path.dirname(from)}/${target}`;
 }
 
-/**
- * Collects the entries of a configuration file and of what it includes; false when some of it cannot be read. An `includeIf` is
- * followed whatever its condition says: what it adds can only make a checkout more foreign.
- */
-async function readConfig(file: string, into: ConfigEntry[], seen = new Set<string>(), depth = 0): Promise<boolean> {
+/** Whether git reads what an `includeIf` names; undefined when that cannot be told here. */
+async function conditionHolds(condition: string, file: string | undefined, { gitDir, branch }: Reading): Promise<boolean | undefined> {
+	const match = /^(gitdir|gitdir\/i|onbranch):(.+)$/.exec(condition);
+	// Bun's globs read braces and backslashes differently than git.
+	if (!match || /[\\{}]/.test(match[2])) return undefined;
+	const kind = match[1];
+	let pattern = match[2].endsWith("/") ? `${match[2]}**` : match[2];
+	if (kind === "onbranch") return branch !== undefined && new Bun.Glob(pattern).match(branch);
+	if (pattern.startsWith("~/")) pattern = expandHome(pattern);
+	else if (pattern.startsWith("./")) {
+		if (file === undefined) return undefined;
+		pattern = `${path.dirname(await realish(file))}/${pattern.slice(2)}`;
+	} else if (!path.isAbsolute(pattern)) pattern = `**/${pattern}`;
+	const patterns = [pattern];
+	// The git directory is compared with every symlink resolved, so the pattern's fixed part is offered that way too.
+	const wild = pattern.search(/[*?[]/);
+	const fixed = pattern.slice(0, pattern.lastIndexOf("/", wild < 0 ? pattern.length : wild));
+	if (path.isAbsolute(fixed)) patterns.push((await realish(fixed)) + pattern.slice(fixed.length));
+	const fold = kind === "gitdir/i" ? (text: string) => text.toLowerCase() : (text: string) => text;
+	return patterns.some(one => new Bun.Glob(fold(one)).match(fold(gitDir)));
+}
+
+/** Takes one setting, and what it includes. */
+async function take(reading: Reading, entry: ConfigEntry, file: string | undefined, own: boolean, certain: boolean, seen: Set<string>, depth: number): Promise<void> {
+	reading.settings.push({ ...entry, own, certain });
+	const { section, sub, key, value } = entry;
+	if (key !== "path" || !(section === "includeif" || (section === "include" && sub === ""))) return;
+	const applies = section === "include" ? true : await conditionHolds(sub, file, reading);
+	// git reads no file whose condition fails. The repository's own are counted regardless: they only add, and branches change.
+	if (applies === false && !own) return;
+	const target = includePath(file, value);
+	if (target === undefined || depth === INCLUDE_DEPTH) {
+		reading.complete = false;
+		return;
+	}
+	const identity = path.join(await realish(path.dirname(target)), path.basename(target));
+	if (seen.has(identity)) return;
+	seen.add(identity);
+	await readConfig(reading, target, own, certain && applies === true, seen, depth + 1);
+}
+
+async function readConfig(reading: Reading, file: string, own: boolean, certain = true, seen = new Set<string>(), depth = 0): Promise<void> {
 	const text = await textOf(file);
 	// git passes over a file that is not there.
-	if (text === undefined) return true;
-	if (text === null) return false;
+	if (text === undefined) return;
+	if (text === null) {
+		reading.complete = false;
+		return;
+	}
 	const { entries, ok } = parseConfig(text);
-	let complete = ok;
-	for (const entry of entries) {
-		into.push(entry);
-		const { section, sub, key, value } = entry;
-		if (key !== "path" || !(section === "includeif" || (section === "include" && sub === ""))) continue;
-		const target = includePath(file, value);
-		if (target === undefined || depth === INCLUDE_DEPTH) {
-			complete = false;
+	if (!ok) reading.complete = false;
+	for (const entry of entries) await take(reading, entry, file, own, certain, seen, depth);
+}
+
+/** The system's and the person's configuration files, as git picks them from the environment. */
+function userConfigFiles(): string[] {
+	const env = process.env;
+	const system = /^(?:0|false|no|off)?$/i.test(env.GIT_CONFIG_NOSYSTEM ?? "") ? [env.GIT_CONFIG_SYSTEM ?? "/etc/gitconfig"] : [];
+	const global =
+		env.GIT_CONFIG_GLOBAL !== undefined
+			? [env.GIT_CONFIG_GLOBAL]
+			: [path.join(env.XDG_CONFIG_HOME || path.join(homeDir(), ".config"), "git/config"), path.join(homeDir(), ".gitconfig")];
+	// `/dev/null` is how a configuration is switched off.
+	return [...system, ...global].filter(file => file !== "" && file !== "/dev/null");
+}
+
+/** `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>`, which git reads like a configuration file. */
+async function readEnvConfig(reading: Reading): Promise<void> {
+	const count = Number(process.env.GIT_CONFIG_COUNT || 0);
+	if (!Number.isInteger(count) || count < 0 || count > 1000) {
+		reading.complete = false;
+		return;
+	}
+	const seen = new Set<string>();
+	for (let at = 0; at < count; at++) {
+		const name = process.env[`GIT_CONFIG_KEY_${at}`];
+		const value = process.env[`GIT_CONFIG_VALUE_${at}`];
+		const parts = /^([^.]+)(?:\.(.*))?\.([^.]+)$/s.exec(name ?? "");
+		if (!parts || value === undefined) {
+			reading.complete = false;
 			continue;
 		}
-		const identity = path.join(await realish(path.dirname(target)), path.basename(target));
-		if (seen.has(identity)) continue;
-		seen.add(identity);
-		if (!(await readConfig(target, into, seen, depth + 1))) complete = false;
+		await take(reading, { section: parts[1].toLowerCase(), sub: parts[2] ?? "", key: parts[3].toLowerCase(), value }, undefined, false, true, seen, 0);
 	}
-	return complete;
+}
+
+/** What an address may stand for once rewritten; `keep` adds the address itself where no rewrite is sure to apply. */
+function rewritten(address: string, rules: readonly Rewrite[], keep: boolean): string[] {
+	const matching = rules.filter(rule => address.startsWith(rule.prefix));
+	// git applies the longest prefix. A rule it may not be using is followed beside what happens without it.
+	const least = Math.max(-1, ...matching.filter(rule => rule.certain).map(rule => rule.prefix.length));
+	const results = matching.filter(rule => rule.prefix.length >= least).map(rule => rule.base + address.slice(rule.prefix.length));
+	if (least < 0 && keep) results.push(address);
+	return results;
+}
+
+/** Object directories a repository borrows from; `null` for one that cannot be told. */
+async function alternatesOf(commonDir: string): Promise<(string | null)[]> {
+	const objects = await realish(path.join(commonDir, "objects"));
+	const text = await textOf(path.join(objects, "info/alternates"));
+	if (typeof text !== "string") return text === null ? [null] : [];
+	const lines = text.split("\n").filter(line => line !== "" && !line.startsWith("#"));
+	return lines.map(line => (line.startsWith('"') ? null : path.resolve(objects, line)));
 }
 
 /** The path a remote's address names on this machine; undefined for a host, a transport helper or nothing. */
@@ -249,22 +347,40 @@ async function repositoryAt(address: string): Promise<Repository | undefined> {
 		if (gitDir === undefined || !(await statOf(path.join(gitDir, "HEAD")))) continue;
 		const commonDir = await commonDirOf(gitDir);
 		if (!looksBare(await readdir(commonDir).catch(() => []))) continue;
-		return { root: suffix.endsWith("/.git") ? path.dirname(at) : gitDir, gitDir, commonDir };
+		return { root: path.basename(at) === ".git" ? path.dirname(at) : gitDir, gitDir, commonDir };
 	}
 	return undefined;
 }
 
+/** An address as the configuration spells it. */
+interface Spelled {
+	address: string;
+	/** An explicit `pushurl`, or else whether only pushes use it. */
+	pushurl: boolean;
+	push: boolean;
+	own: boolean;
+	name?: string;
+}
+
 /**
- * What a repository's configuration says it belongs to. A remote that is another repository on this machine, as ovnfs adds for
- * each of its checkouts, is judged by that one's remotes; `visited` ends the cycles.
+ * What the configuration git would read says a repository belongs to. Another repository on this machine that is a remote of it, as
+ * ovnfs adds for each of its checkouts, or that it borrows objects from, is judged by that one's remotes; `visited` ends the cycles.
  */
 async function remotesOf({ root, gitDir, commonDir }: Repository, visited = new Set([commonDir])): Promise<Remotes> {
-	const entries: ConfigEntry[] = [];
+	const head = await textOf(path.join(gitDir, "HEAD"));
+	const reading: Reading = { settings: [], complete: true, gitDir, branch: typeof head === "string" ? /^ref: refs\/heads\/(.+)$/.exec(head.trim())?.[1] : undefined };
+	for (const file of userConfigFiles()) await readConfig(reading, file, false);
+	await readEnvConfig(reading);
+	for (const file of [path.join(commonDir, "config"), path.join(gitDir, "config.worktree")]) await readConfig(reading, file, true);
+
 	const names = new Set<string>();
 	const published = new Set<string>();
 	const unpublished = new Set<string>();
-	const addresses: { address: string; push: boolean }[] = [];
-	const elsewhere: { address: string; push: boolean }[] = [];
+	const spelled: Spelled[] = [];
+	const elsewhere: Spelled[] = [];
+	const insteadOf: Rewrite[] = [];
+	const pushInsteadOf: Rewrite[] = [];
+	const pushurls = new Set<string>();
 	const repos = new Map<string, boolean>();
 	let unclear: Doubt = false;
 	const doubt = (push: boolean) => {
@@ -272,53 +388,66 @@ async function remotesOf({ root, gitDir, commonDir }: Repository, visited = new 
 		else unclear ||= "push";
 	};
 	const found = (repo: string, push: boolean) => repos.set(repo, push && (repos.get(repo) ?? true));
-	for (const file of [path.join(commonDir, "config"), path.join(gitDir, "config.worktree")]) {
-		if (!(await readConfig(file, entries))) doubt(false);
-	}
-	for (const { section, sub, key, value } of entries) {
-		if (section === "url" && key === "insteadof") doubt(false);
-		else if (section === "url" && key === "pushinsteadof") doubt(true);
-		else if (section === "remote") {
+	if (!reading.complete) doubt(false);
+	for (const { section, sub, key, value, own, certain } of reading.settings) {
+		if (section === "url" && (key === "insteadof" || key === "pushinsteadof")) {
+			(key === "insteadof" ? insteadOf : pushInsteadOf).push({ base: sub, prefix: value, certain: certain && !own });
+		} else if (section === "remote") {
 			if (sub === "") {
-				if (key === "pushdefault") elsewhere.push({ address: value, push: true });
+				if (key === "pushdefault") elsewhere.push({ address: value, pushurl: false, push: true, own });
 				continue;
 			}
 			names.add(sub);
-			if (key === "url" || key === "pushurl") addresses.push({ address: value, push: key === "pushurl" });
-			if (key === "url") (repoOf(value) === undefined ? unpublished : published).add(sub);
+			if (key === "url" || key === "pushurl") spelled.push({ address: value, pushurl: key === "pushurl", push: false, own, name: sub });
+			if (key === "pushurl" && certain) pushurls.add(sub);
 			else if (key === "vcs") doubt(false);
-		} else if (section === "branch" && (key === "remote" || key === "pushremote")) elsewhere.push({ address: value, push: key === "pushremote" });
+		} else if (section === "branch" && (key === "remote" || key === "pushremote")) elsewhere.push({ address: value, pushurl: false, push: key === "pushremote", own });
 	}
 	// A branch may push to or pull from an address written where a remote's name belongs.
-	for (const other of elsewhere) if (!names.has(other.address) && other.address !== "." && /[:/]/.test(other.address)) addresses.push(other);
+	for (const other of elsewhere) if (!names.has(other.address) && other.address !== "." && /[:/]/.test(other.address)) spelled.push(other);
+
+	const addresses: { address: string; push: boolean; own: boolean }[] = [];
+	for (const { address, pushurl, push, own, name } of spelled) {
+		for (const target of rewritten(address, insteadOf, true)) {
+			addresses.push({ address: target, push: pushurl || push, own });
+			if (!pushurl && name !== undefined) (repoOf(target) === undefined ? unpublished : published).add(name);
+		}
+		// git rewrites where it pushes to only for a remote that has no `pushurl`.
+		if (pushurl || (name !== undefined && pushurls.has(name))) continue;
+		for (const target of rewritten(address, pushInsteadOf, false)) addresses.push({ address: target, push: true, own });
+	}
 	// The pre-config way to define a remote.
 	for (const legacy of ["remotes", "branches"]) {
 		try {
 			if ((await readdir(path.join(commonDir, legacy))).length > 0) doubt(false);
 		} catch {}
 	}
-	// What is fetched from first, so that a repository met twice is not taken for a mere push address.
-	addresses.sort((a, b) => Number(a.push) - Number(b.push));
-	let named = false;
-	for (const { address, push } of addresses) {
-		const repo = repoOf(address);
-		if (repo !== undefined) {
-			named = true;
-			found(repo, push);
-			continue;
-		}
-		const local = localPath(address, root);
-		const target = local === undefined ? undefined : await repositoryAt(local);
-		if (!target) {
-			doubt(push);
-			continue;
-		}
-		if (visited.has(target.commonDir)) continue;
+	const follow = async (target: Repository | undefined, push: boolean) => {
+		if (!target) return doubt(push);
+		if (visited.has(target.commonDir)) return;
 		visited.add(target.commonDir);
 		const theirs = await remotesOf(target, visited);
 		// A repository that names nobody could be anyone's.
 		if (theirs.unclear || theirs.addresses === 0) doubt(push);
 		for (const [name, pushOnly] of theirs.repos) found(name, push || pushOnly);
+	};
+	// What is fetched from first, so that a repository met twice is not taken for a mere push address.
+	addresses.sort((a, b) => Number(a.push) - Number(b.push));
+	let named = false;
+	for (const { address, push, own } of addresses) {
+		const repo = repoOf(address);
+		if (repo !== undefined) {
+			named ||= own;
+			found(repo, push);
+			continue;
+		}
+		const local = localPath(address, root);
+		await follow(local === undefined ? undefined : await repositoryAt(local), push);
+	}
+	for (const borrowed of await alternatesOf(commonDir)) {
+		if (borrowed === null) doubt(false);
+		// Nothing can be read from a directory that is not there.
+		else if (await statOf(borrowed)) await follow(await repositoryAt(path.dirname(await realish(borrowed))), false);
 	}
 	const fetched = [...published].filter(name => !unpublished.has(name));
 	return { published: fetched, other: [...names].filter(name => !fetched.includes(name)), repos, addresses: addresses.length, named, unclear };
@@ -330,8 +459,8 @@ async function checkoutAt(root: string, gitDir: string): Promise<Checkout> {
 	if (typeof head !== "string") return { root, gitDir, commonDir, repos: [], pushRepos: [], unclear: "config" };
 	const remotes = await remotesOf({ root, gitDir, commonDir });
 	const { repos } = remotes;
-	// A directory on this machine adds to what a checkout is, but is never all of it: a private repository that pulls from a
-	// project's clone would otherwise pass for the project.
+	// A directory on this machine, or a remote from the person's own settings, adds to what a checkout is but is never all of it: a
+	// private repository that pulls from a project's clone would otherwise pass for the project.
 	const unclear = !remotes.named && repos.size > 0 ? "config" : remotes.unclear;
 	const pushRepos = [...repos].filter(([, pushOnly]) => pushOnly).map(([repo]) => repo);
 	const branch = /^ref: refs\/heads\/(.+)$/.exec(head.trim())?.[1];
