@@ -53,6 +53,7 @@ import {
 	remoteReadText,
 	type Roster,
 	rosterLine,
+	sameIssueText,
 	sentText,
 	storedText,
 	SWITCHED_OFF,
@@ -117,6 +118,9 @@ export class Mesh {
 	/** Where the agent last changed a file, and the last checkout of this conversation's projects that it did so in. */
 	#edited: string | undefined;
 	#work: Checkout | undefined;
+	/** The issue others see this conversation on, and the conversations it was said of that they are on it too. */
+	#issue: Issue | undefined;
+	readonly #sameIssue = new Set<string>();
 	#store: RelayStore | undefined;
 	#link: Link | undefined;
 	#inbound: Inbound | undefined;
@@ -346,6 +350,8 @@ export class Mesh {
 		this.#checkout = undefined;
 		this.#edited = undefined;
 		this.#work = undefined;
+		this.#issue = undefined;
+		this.#sameIssue.clear();
 		this.#link = undefined;
 		this.#inbound = undefined;
 		this.#store = undefined;
@@ -648,6 +654,7 @@ export class Mesh {
 			case "presence":
 				this.#peers.set(frame.project, frame.peers);
 				this.#syncPeers();
+				this.#compareIssues();
 				break;
 			case "accepted":
 				this.#sending.get(frame.id)?.settle(frame.state);
@@ -780,8 +787,33 @@ export class Mesh {
 		// A branch is free text an agent can choose, so a held conversation publishes none.
 		const shown = branch && repo && !this.#record.held && isBranch(branch);
 		const elsewhere = this.#issueElsewhere();
-		const work = elsewhere ? { issue: elsewhere } : shown ? { branch, issue: issueOf(branch, repo) } : {};
+		const work: { branch?: string; issue?: Issue } = elsewhere ? { issue: elsewhere } : shown ? { branch, issue: issueOf(branch, repo) } : {};
 		this.#link?.send({ t: "status", state, typed_ago_s, ...(this.#record.held ? { private: true } : {}), ...work });
+		if (work.issue?.repo !== this.#issue?.repo || work.issue?.number !== this.#issue?.number) this.#sameIssue.clear();
+		this.#issue = work.issue;
+		this.#compareIssues();
+	}
+
+	/**
+	 * Tells the person and the agent of a conversation on the same issue, once until either works on something else. It
+	 * starts no run. One that is gone may come back to the issue, which is no news; one on this machine is in plain sight.
+	 */
+	#compareIssues(): void {
+		const own = this.#issue;
+		const { member, deviceName } = this.#store?.settings ?? {};
+		if (!own || member === undefined) return;
+		const there = [...this.#peers.values()].flatMap(peers => peers.flatMap(peer => peer.conversations));
+		// A project that does not have the repository shows the conversation without its issue.
+		const same = new Set(there.filter(({ issue }) => issue?.repo === own.repo && issue.number === own.number).map(({ address }) => address));
+		for (const { address } of there) if (!same.has(address)) this.#sameIssue.delete(address);
+		for (const address of same) {
+			const parsed = parseAddress(address);
+			if (parsed?.kind !== "conversation" || (parsed.member === member && parsed.device === deviceName) || this.#sameIssue.has(address)) continue;
+			this.#sameIssue.add(address);
+			const text = sameIssueText(address, member, own);
+			this.#tell(text);
+			this.notice(`omp-mesh: ${text}`);
+		}
 	}
 
 	roster(): Roster | undefined {

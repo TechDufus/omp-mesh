@@ -165,6 +165,29 @@ describe("safety", () => {
 		expect(await shown()).not.toContain("#");
 	}, 60_000);
 
+	test("two machines on one issue are both told, once until one of them leaves it, and no model starts", async () => {
+		const again = await world.checkout("laptop", "again", WEB_APP, "issue-3-again");
+		const edits = (dir: string) => laptop.tool("write", { path: join(dir, "note.md"), content: "note\n" });
+		const told = (omp: Omp, address: string) =>
+			omp.frames.filter(frame => frame.type === "extension_ui_request" && frame.method === "notify" && String(frame.message).includes(`${address} works on issue 3 of github.com/acme/web-app too`)).length;
+		const both = (times: number) => until(`both are told ${times} time(s)`, () => (told(desktop, lap) === times && told(laptop, desk) === times ? true : undefined));
+		const before = desktop.requests.length;
+		await edits(again);
+		await both(1);
+		expect(desktop.requests).toHaveLength(before);
+		await desktop.turn([], "anything new?\n").done();
+		expect(heard(desktop, before)).toContain(`${lap} works on issue 3 of github.com/acme/web-app too`);
+		// Both turned busy and idle meanwhile, which is no news.
+		await laptop.turn([], "and here?\n").done();
+		await Bun.sleep(1000);
+		await both(1);
+		await edits(lapDir);
+		await until("the laptop left it", async () => ((await command(desktop, "/mesh")).split("\n").find(line => line.includes(lap))?.includes("#3") ? undefined : true));
+		await edits(again);
+		await both(2);
+		await edits(lapDir);
+	}, 60_000);
+
 	test("after reading a foreign repository every send asks, and shows the text", async () => {
 		const foreign = await world.checkout("desktop", "client", "git@github.com:other/client.git");
 		const omp = await world.omp("desktop", deskDir);
