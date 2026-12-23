@@ -215,7 +215,7 @@ describe("safety", () => {
 	}, 60_000);
 
 	test("work in a checkout whose branch names no issue is not shown as the folder's issue", async () => {
-		const plain = await world.checkout("desktop", "plain", WEB_APP, "fix-login");
+		const plain = await world.checkout("desktop", "no-issue", WEB_APP, "fix-login");
 		const shown = async () => (await command(laptop, "/mesh")).split("\n").find(line => line.includes(desk)) ?? "";
 		const edits = (dir: string) => desktop.tool("write", { path: join(dir, "note.md"), content: "note\n" });
 		await until("the folder's issue", async () => ((await shown()).includes("#3") ? true : undefined));
