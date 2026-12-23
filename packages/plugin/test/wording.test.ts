@@ -21,6 +21,21 @@ describe("the roster", () => {
 		expect(text).toContain("`alice@laptop.1`: idle, issue 3, its person typed 4 min ago");
 	});
 
+	test("is not told again because an agent turned busy, which agent://peers still shows", () => {
+		const [idle, busy] = (["idle", "busy"] as const).map(state => {
+			const [conversation] = person("alice").conversations;
+			return roster([{ member: "alice", conversations: [{ ...conversation, state }] }]);
+		});
+		expect(rosterLine(busy)).toBe(rosterLine(idle) ?? "");
+		expect(rosterText(busy)).toContain("`alice@laptop.1`: busy");
+	});
+
+	test("points to agent://peers only when there is a conversation to pick", () => {
+		const [one] = person("alice").conversations;
+		expect(rosterLine(roster([{ member: "alice", conversations: [one] }]))).not.toContain("agent://peers");
+		expect(rosterLine(roster([{ member: "alice", conversations: [one, { ...one, address: "alice@laptop.2" }] }]))).toContain("agent://peers");
+	});
+
 	test("offers no address that cannot be written to yet", () => {
 		const both = roster([person("alice"), person("bob")]);
 		for (const text of [rosterLine(both), rosterText(both), JSON.stringify(rosterJson(both))]) expect(text).not.toMatch(/bob@|anyone@/);

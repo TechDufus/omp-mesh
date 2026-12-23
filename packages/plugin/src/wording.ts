@@ -156,10 +156,10 @@ function reachablePeople({ joined, member }: Roster) {
 			const issues = [...new Set(peer.conversations.flatMap(one => (one.issue ? [one.issue.number] : [])))].sort((a, b) => a - b).slice(0, 3);
 			const here = peer.conversations.filter(one => one.state !== "away").length;
 			const away = peer.conversations.length - here;
-			const busy = peer.conversations.filter(one => one.state === "busy").length;
 			const notes = [
 				"your person's other agents",
-				here === 0 ? "not there now" : `${count(here, "agent")}${busy ? `, ${busy} busy` : ""}`,
+				// Not how many are busy: that changes all the time, and the line is told again whenever it differs.
+				here === 0 ? "not there now" : count(here, "agent"),
 				...(away ? [`${away} away (connection lost)`] : []),
 				...(issues.length ? [`issue ${issues.join(", ")}`] : []),
 			];
@@ -183,11 +183,13 @@ function some(items: string[]): string {
 
 /** The one line an agent is told about who is around; undefined when there is nobody to speak of. */
 export function rosterLine(roster: Roster): string | undefined {
-	const names = reachablePeople(roster).map(({ address, notes }) => `\`${address}\` (${notes})`);
+	const people = reachablePeople(roster);
+	const names = people.map(({ address, notes }) => `\`${address}\` (${notes})`);
+	const choice = people.some(({ conversations }) => conversations.length > 1) ? " agent://peers lists each conversation, to pick the one that knows." : "";
 	const rest = others(roster);
 	if (names.length === 0 && rest.length === 0) return undefined;
 	const parts = ["Teammates' agents, over omp-mesh."];
-	if (names.length) parts.push(`Message one via \`write\` to \`agent://<address>\`: ${some(names)}. agent://peers lists each conversation, to pick the one that knows.`);
+	if (names.length) parts.push(`Message one via \`write\` to \`agent://<address>\`: ${some(names)}.${choice}`);
 	return [...parts, ...rest].join(" ");
 }
 
