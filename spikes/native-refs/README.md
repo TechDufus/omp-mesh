@@ -232,6 +232,27 @@ can disclose anything in it to the remote asker.
 7. Answer questions with a side turn by default: no history, no tools, nothing interrupted.
 8. Unregister every peer and close the connection on `session_shutdown`; omp will not.
 
+## Where each model call shows (`bun run probe:usage`, omp 19.8.11)
+
+What the plugin's numbers are counted from. The fake model reports an input count of its own for every request, so each
+observation names its request.
+
+| Call | `message_end` | `model_usage` entry (`purpose`) |
+|---|---|---|
+| Main agent, subagents, subagents on worker threads | yes, in that agent's own extension instance and thread | no |
+| Side turn of an extension, `/btw` | no | `extension` or what the caller names, `btw` |
+| Compaction, thinking-level judgment in subagents | no | `compaction:<method>`, `auto-thinking` |
+| Titles and composer prediction (native interface only) | no | `title`, `title-fork`, `composer-prediction` |
+| A reply omp removes and asks for again | yes | yes, again, `discarded-turn` |
+| A reply cut off after the provider billed it | yes | no |
+| A request answered 529 | no | no; nothing was billed |
+| Advisor | no | no |
+| omp trying a model's thinking levels out when it is first chosen | no | no |
+
+A resume or a fork copies the earlier entries with their ids and times. A model without a rate card reports cost 0 and
+`getModelPricingStatus` says `unknown`. `bun run probe:catalog <omp binary>...` proves that a compiled omp serves
+`@oh-my-pi/pi-catalog/models` to a plugin: 19.8.0, 19.8.9, 19.8.10 and 19.8.11 do.
+
 ## Not covered
 
 - The interactive TUI: what the status line, Agent Hub and focus view read of the shim (omp-cloud implements many more members). The HUD statement is from source.

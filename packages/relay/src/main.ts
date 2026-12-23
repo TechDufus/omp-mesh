@@ -21,9 +21,9 @@ interface Spec {
 
 const COMMANDS: Record<string, Spec> = {
 	serve: {
-		takes: "--host <host> --port <port> [--tls-cert <file> --tls-key <file>] [--behind-proxy] [--public-url https://host[:port]]",
-		about: "run the relay; without TLS or a proxy that ends it, only on a loopback address. --public-url is where browsers and machines reach it",
-		options: ["host", "port", "tls-cert", "tls-key", "behind-proxy", "public-url"],
+		takes: "--host <host> --port <port> [--tls-cert <file> --tls-key <file>] [--behind-proxy] [--public-url https://host[:port]] [--time-zone <zone>]",
+		about: "run the relay; without TLS or a proxy that ends it, only on a loopback address. --public-url is where browsers and machines reach it. --time-zone names the days of the numbers, chosen at the first start, else this machine's",
+		options: ["host", "port", "tls-cert", "tls-key", "behind-proxy", "public-url", "time-zone"],
 		words: [0, 0],
 	},
 	console: {
@@ -125,6 +125,7 @@ interface Values {
 	"tls-key"?: string;
 	"behind-proxy"?: boolean;
 	"public-url"?: string;
+	"time-zone"?: string;
 	member?: string[];
 	url?: string;
 	hidden?: boolean;
@@ -148,6 +149,7 @@ function parse(argv: string[]): { values: Values; positionals: string[] } {
 				"tls-key": { type: "string" },
 				"behind-proxy": { type: "boolean" },
 				"public-url": { type: "string" },
+				"time-zone": { type: "string" },
 				member: { type: "string", multiple: true },
 				url: { type: "string" },
 				hidden: { type: "boolean" },
@@ -303,7 +305,7 @@ async function serve(dir: string, values: Values): Promise<void> {
 	const key = values["tls-key"];
 	if (!cert !== !key) throw new Usage("--tls-cert and --tls-key go together", "serve");
 	const tls = cert && key ? { cert: pem("tls-cert", cert), key: pem("tls-key", key) } : undefined;
-	const relay = await startRelay({ dir, host, port, tls, behindProxy: values["behind-proxy"], publicUrl: values["public-url"], log: line => console.log(`${new Date().toISOString()} ${line}`) });
+	const relay = await startRelay({ dir, host, port, tls, behindProxy: values["behind-proxy"], publicUrl: values["public-url"], timeZone: values["time-zone"], log: line => console.log(`${new Date().toISOString()} ${line}`) });
 	const stop = () => {
 		relay.stop().then(
 			() => process.exit(0),

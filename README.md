@@ -52,7 +52,7 @@ A machine is called after its host name, and the people you work with see it. `/
 omp-mesh-relay console alice     # prints a link that works once, within a minute; the first time it makes alice the owner
 ```
 
-It opens in a browser on the relay's machine: people, teams, projects and who has access to what and why, machines, deliveries without their text, audit log, service keys, health and settings. Behind a proxy start the relay with `--public-url https://mesh.example.org`. Everything it does goes through the [API](docs/api.md). Sign-in with GitHub and numbers per person are [not built yet](docs/console.md).
+Open it on the relay's machine and press "Sign in". It shows people, teams, projects and who has access to what and why, machines, deliveries without their text, audit log, service keys, health and settings, and [metrics](docs/console.md#metrics) per person, team and project: activity, runs, tokens, estimated cost, models, tools, and where something got stuck. Never text, only from conversations of the relay's projects, and everybody sees their own. `serve --time-zone Europe/Berlin` sets what a day is; one setting turns numbers per person off for good. Behind a proxy start the relay with `--public-url https://mesh.example.org`. Everything it does goes through the [API](docs/api.md). Sign-in with GitHub is [not built yet](docs/console.md).
 
 To look around first: `bun packages/relay/src/seed-demo.ts <empty folder>` makes an invented company and prints how to open it.
 
@@ -114,7 +114,7 @@ The relay serves its own admin console ([design](docs/console.md)): who is conne
 - **Information, not control.** Agents share what they know and coordinate. Nobody runs commands on anyone else's machine.
 - **People decide.** The mesh never approves, merges or pushes. GitHub stays the record.
 - **Never in the way.** If the relay is down, your local session carries on.
-- **No hidden surveillance.** Admins will see numbers per person, never text; everyone sees what is recorded about them ([being built](docs/console.md)).
+- **No hidden surveillance.** Admins see numbers per person, never text; everyone is told first and sees what is recorded about them ([how](docs/console.md#metrics)).
 
 ## Read this first
 
@@ -125,7 +125,7 @@ The relay serves its own admin console ([design](docs/console.md)): who is conne
 | [Isolation](docs/isolation.md) | Using several relays without mixing them |
 | [Phase 1](docs/phase-1.md) | How the relay and the plugin work, and what they do not protect against |
 | [Protocol](docs/protocol.md) | Writing another client |
-| [Management](docs/console.md) | Teams, console and API; sign-in and metrics are planned |
+| [Management](docs/console.md) | Teams, console, API and metrics; sign-in with GitHub is planned |
 | [API](docs/api.md) | Every operation, generated from the code |
 | [Roadmap](docs/roadmap.md) | The order of work and how each phase is judged |
 

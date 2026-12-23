@@ -1,7 +1,7 @@
 /** What this machine knows about each relay it joined. One folder per relay, named by the relay's key. */
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Catalog, exportKey, importKey, type KeyPair, type MeshDevice, ownerOf, parseCatalog, sameText, signStatement, verifyStatement, vouchMac } from "@omp-mesh/protocol";
+import { type Catalog, exportKey, importKey, type KeyPair, type MeshDevice, ownerOf, parseCatalog, sameText, signStatement, type UsageMode, verifyStatement, vouchMac } from "@omp-mesh/protocol";
 import type { RelayScope } from "./binding";
 
 export interface RelaySettings {
@@ -25,6 +25,14 @@ export interface RelaySettings {
 	/** Set by hand to keep this relay to one omp profile and daemon directory. */
 	profile?: string;
 	daemonDir?: string;
+	/** Absent until the person was told that this relay records numbers. */
+	numbers?: NumbersSettings;
+}
+
+/** What the person was told the relay records, and whether it wants numbers now. */
+export interface NumbersSettings {
+	told: UsageMode;
+	on: boolean;
 }
 
 export function writePrivate(file: string, text: string): void {
@@ -49,7 +57,8 @@ export class RelayStore {
 	static create(root: string, settings: RelaySettings, key: KeyPair): RelayStore {
 		const dir = join(root, "relays", settings.key);
 		mkdirSync(dir, { recursive: true, mode: 0o700 });
-		// Written whole: what an earlier membership left there belongs to a key that is gone.
+		// Written whole: what an earlier membership left there belongs to a key that is gone, and so do its numbers.
+		rmSync(join(dir, "numbers"), { recursive: true, force: true });
 		writePrivate(join(dir, "device.key"), exportKey(key));
 		writePrivate(join(dir, "relay.json"), JSON.stringify(settings, null, "\t"));
 		return new RelayStore(dir, settings, key, { version: 0, projects: [] });

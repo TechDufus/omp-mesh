@@ -73,12 +73,13 @@ A field with `?` may be left out or be `null`.
 | `catalog_get` | `device`, `sig` | `catalog` |
 | `leave` | `device`, `sig` | `left` |
 | `hello` | `device`, `instance`, `agent_key`, `projects`, `opened`, `sig` | `welcome` and what follows it |
-| `send` | `envelope` | `accepted` or `error`, both with the envelope's `id` |
+| `send` | `envelope`, `auto?` | `accepted` or `error`, both with the envelope's `id`. `auto`: written without the person having typed since the message it answers arrived |
 | `query` | `ids` | a `receipt` for each, up to 100; `unknown` for what you did not send |
 | `take` | `delivery`, `attempt`, `run` | `grant`, or `gone`. `run`: you would start a model run for it; over the limits it is held instead |
 | `take_held` | `max_bytes` | a `grant` for each message that waits, with no `offer` before it, up to 64 KiB of bodies; nothing when nothing waits |
 | `ack` | `delivery`, `attempt`, `state`, `reason?` | none; one that no longer applies is ignored |
-| `status` | `state`, `branch?`, `issue?`, `typed_ago_s?` | `pong` |
+| `status` | `state`, `branch?`, `issue?`, `typed_ago_s?`, `private?` | `pong`. `private`: the conversation is held because it read something private; nothing of it is counted |
+| `usage` | `instance`, `seq`, `age_s`, `projects`, `omp?`, `plugin?`, `system?`, `prompts`, `runs`, `run_s`, `started`, `joined`, `secrets`, `gated`, `tools`, `agents`, `models` | `usage_ok`; see [numbers](#numbers) |
 | `projects` | `names` | `welcome` and `presence`, for the projects this conversation now serves |
 | `invite` | none | `code`, a join code of your own |
 | `certify` | `about`, `sig` | none. `about` is the public key of another device of yours, `sig` your `device` statement about it |
@@ -93,7 +94,8 @@ A field with `?` may be left out or be `null`.
 | `enrolled` | `device`, `member`, `name`, `others` | joined; `others` counts your other devices |
 | `left` | none | this device was removed at its own request |
 | `catalog` | `payload`, `sig` | the projects, as JSON in `payload`; sent again when they change |
-| `welcome` | `address`, `member`, `joined`, `visiting`, `open`, `epoch`, `vouched` | on connecting, when your projects change and when this device is vouched for. A new `epoch`: the relay was restored from a backup |
+| `welcome` | `address`, `member`, `joined`, `visiting`, `open`, `epoch`, `vouched`, `usage?` | on connecting, when your projects change, when this device is vouched for and when `usage` changes. A new `epoch`: the relay was restored from a backup |
+| `usage_ok` | `instance`, `seq` | the batch is counted, or was before; forget it |
 | `devices` | `devices` | on connecting and when your devices change |
 | `presence` | `project`, `peers` | who is on a project and there now, at most once a second |
 | `accepted` | `id`, `state` | the message is stored |
@@ -125,6 +127,9 @@ A field with `?` may be left out or be `null`.
 | `item` | `delivery`, `from`, `by`, `sent_ago_s`, `outcome` | `landed.items` |
 | `catalog` | `version`, `projects` | the JSON in `catalog.payload` |
 | `project` | `name`, `remotes` | the catalog's `projects` |
+| `tool` | `kind`, `n` | `usage.tools`: calls of one kind of tool |
+| `agent` | `kind`, `n` | `usage.agents`: subagents of one kind |
+| `model` | `model`, `caused`, `calls`, `input`, `output`, `cache_read`, `cache_write`, `cost_microusd`, `unpriced` | `usage.models` |
 
 - Names are 1 to 24 of `a-z`, `0-9` and `-`, not starting or ending with `-`. Member and device names are not `anyone`, `all`, `peers`, `parent`, `main` or `me`.
 - Addresses are `member@project`, `anyone@project`, or `member@device.number` for one conversation.
@@ -141,6 +146,20 @@ A field with `?` may be left out or be `null`.
 | `ack state` | `held`, `recorded`, `answered`, `side_answered`, `released`, `queued`, `refused` |
 | `reason` | `not_member`, `untrusted`, `own_devices_only`, `held_conversation`, `limit`, `waiting`, `restored`, `revoked`, `unsupported` |
 | `outcome` | `read`, `answered`, `refused`, `unknown` |
+| `usage mode` | `people`, `groups` |
+| `tool kind` | `read`, `search`, `edit`, `shell`, `eval`, `task`, `web`, `code`, `forge`, `session`, `memory`, `mcp`, `other` |
+| `agent kind` | `task`, `sonic`, `scout`, `reviewer`, `security-reviewer`, `other` |
+| `system` | `linux`, `darwin`, `windows`, `other` |
+
+## Numbers
+
+The relay wants them when `welcome.usage` is set: `people` keeps them per person, `groups` only as sums of groups. Never send text: a tool is one of `tool kind` (`toolKind` in `usage.ts`), a subagent one of `agent kind`, a model `provider/model` as omp's public catalog names it, else `other`. Say before the first batch what is recorded. While a conversation is `private`, count nothing.
+
+- A batch adds up what one process counted for one set of `projects` within one clock hour at most. `age_s` is the time since the first thing in it; the relay says from that which day it was.
+- Each process numbers its batches from 1 under its own `instance`, has one unconfirmed at a time, and sends it again unchanged, but for `age_s`, until `usage_ok` names it. Keep it in a file meanwhile.
+- Any later process on the same machine sends what was left. The relay knows an `instance` by the device that first used it, in `hello` or here; from another device it gets `error` `forbidden` with the `instance` as `id`: drop it.
+- A batch already counted, or older than 30 days, is answered with `usage_ok` and not counted.
+- A device that is not vouched for gets no `usage` in `welcome`; a batch from it gets `error` `unvouched` with the `instance` as `id`. Keep it for later.
 
 ## Messages
 

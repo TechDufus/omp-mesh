@@ -30,7 +30,9 @@ export function handle(hub: Hub, conn: Conn, conversation: Conversation, frame: 
 	const holder: Holder = { agentId: conversation.agentId, deviceId: conversation.deviceId, memberId: conversation.memberId, instance: conversation.instance };
 	switch (frame.t) {
 		case "send":
-			return send(hub, conn, conversation, frame.envelope);
+			return send(hub, conn, conversation, frame.envelope, frame.auto === true);
+		case "usage":
+			return usage(hub, conn, conversation, frame);
 		case "query":
 			for (const id of frame.ids) {
 				const row = deliveryById(db, id);
@@ -93,12 +95,41 @@ export function handle(hub: Hub, conn: Conn, conversation: Conversation, frame: 
 	}
 }
 
-type Accepted = { error: ErrorCode } | { state: DeliveryState; stored: boolean };
+function usage(hub: Hub, conn: Conn, conversation: Conversation, frame: ClientFrameOf<"usage">): void {
+	const { instance, seq } = frame;
+	// A machine that does not count as the person's own yet says nothing about them.
+	if (!conversation.vouched) return hub.send(conn, { t: "error", id: instance, code: "unvouched" });
+	hub.meter.batch(conversation.deviceId, conversation.memberId, frame, mine => {
+		if (mine) return hub.send(conn, { t: "usage_ok", instance, seq });
+		hub.log(`${conversation.address} sent numbers as another machine's process`);
+		hub.send(conn, { t: "error", id: instance, code: "forbidden" });
+	});
+}
 
-function send(hub: Hub, conn: Conn, conversation: Conversation, envelope: SendEnvelope): void {
+/** What a reply closed, for the numbers. */
+interface Reply {
+	sender: string;
+	project: string;
+	took_ms: number;
+	/** A side turn answered the message. */
+	side: boolean;
+}
+
+type Accepted = { error: ErrorCode } | { state: DeliveryState; stored: false } | { state: DeliveryState; stored: true; to: string | null; project: string; reply?: Reply };
+
+/** Counts a send the relay turned down, unless its conversation is held and so reports nothing. */
+function turnedDown(hub: Hub, conversation: Conversation, envelope: SendEnvelope, code: ErrorCode): void {
+	if (!conversation.vouched || conversation.private) return;
+	const limit = code === "rate_limited" || code === "too_many_open" || code === "question_open";
+	const project = conversation.joined.includes(envelope.project) ? hub.meter.projectIds([envelope.project]) : [];
+	hub.meter.count(conversation.memberId, project, limit ? { limits: 1 } : { refused: 1 });
+}
+
+function send(hub: Hub, conn: Conn, conversation: Conversation, envelope: SendEnvelope, auto: boolean): void {
 	const now = hub.store.now();
 	const fail = (code: ErrorCode) => {
 		hub.log(`${conversation.address}: a send to ${envelope.to} was refused (${code})`);
+		turnedDown(hub, conversation, envelope, code);
 		hub.send(conn, { t: "error", id: envelope.id, code });
 	};
 
@@ -117,6 +148,7 @@ function send(hub: Hub, conn: Conn, conversation: Conversation, envelope: SendEn
 			conversation.limitLoggedAt = now;
 			hub.log(`${conversation.address} is over the send limit`);
 		}
+		turnedDown(hub, conversation, envelope, "rate_limited");
 		return hub.send(conn, { t: "error", id: envelope.id, code: "rate_limited", retry_after_ms: free - now });
 	}
 	conversation.sends.push(now);
@@ -136,6 +168,12 @@ function send(hub: Hub, conn: Conn, conversation: Conversation, envelope: SendEn
 	const result = hub.store.tx(at => accept(hub, conversation, envelope, at));
 	if ("error" in result) return fail(result.error);
 	if (!result.stored) return hub.send(conn, { t: "accepted", id: envelope.id, state: result.state });
+	// Only between different people, and nothing of a held conversation.
+	if (!conversation.private && result.to !== conversation.memberId) {
+		hub.meter.count(conversation.memberId, [result.project], { sent: 1 });
+		const { reply } = result;
+		if (reply) hub.meter.replied(reply.sender, conversation.memberId, reply.project, reply.took_ms, auto || reply.side);
+	}
 	const row = deliveryById(hub.store.db, envelope.id);
 	const offers = row && hub.offerPending([row]);
 	hub.send(conn, { t: "accepted", id: envelope.id, state: deliveryById(hub.store.db, envelope.id)?.state ?? "pending" });
@@ -271,13 +309,24 @@ function accept(hub: Hub, conversation: Conversation, envelope: SendEnvelope, no
 		expires,
 	);
 	// A reply closes the question it answers; a progress note does not.
+	let reply: Reply | undefined;
 	if (envelope.reply_to && envelope.kind === "message" && target.toMember) {
-		db.query(
-			`UPDATE envelopes SET answered_at = ?1 WHERE id = ?2 AND from_member = ?3 AND answered_at IS NULL
-			 AND EXISTS(SELECT 1 FROM deliveries d WHERE d.envelope_id = envelopes.id AND d.to_member = ?4 AND d.state <> 'pending')`,
-		).run(now, envelope.reply_to, target.toMember, conversation.memberId);
+		const closed = db
+			.query(
+				`UPDATE envelopes SET answered_at = ?1 WHERE id = ?2 AND from_member = ?3 AND answered_at IS NULL
+				 AND EXISTS(SELECT 1 FROM deliveries d WHERE d.envelope_id = envelopes.id AND d.to_member = ?4 AND d.state <> 'pending')`,
+			)
+			.run(now, envelope.reply_to, target.toMember, conversation.memberId);
+		if (closed.changes > 0) {
+			const asked = db
+				.query<{ accepted_at: number; side_answered: number; project_id: string }, [string]>(
+					"SELECT e.accepted_at, d.side_answered, d.project_id FROM envelopes e JOIN deliveries d ON d.envelope_id = e.id WHERE e.id = ?",
+				)
+				.get(envelope.reply_to);
+			if (asked) reply = { sender: target.toMember, project: asked.project_id, took_ms: now - asked.accepted_at, side: asked.side_answered === 1 };
+		}
 	}
-	return { state: "pending", stored: true };
+	return { state: "pending", stored: true, to: target.toMember, project: target.projectId, reply };
 }
 
 function status(hub: Hub, conversation: Conversation, frame: ClientFrameOf<"status">): void {
@@ -299,6 +348,19 @@ function status(hub: Hub, conversation: Conversation, frame: ClientFrameOf<"stat
 	if (frame.typed_ago_s !== undefined) conversation.typedAt = now - frame.typed_ago_s * 1000;
 	conversation.activeAt = now;
 	if (changed) hub.markPresence(hub.joined(conversation));
+	conversation.private = frame.private === true;
+	if (conversation.private || !conversation.vouched) return;
+	hub.meter.heartbeat(conversation, frame.state === "busy", frame.typed_ago_s);
+	if (changed && issue) sameIssue(hub, conversation, issueText(issue));
+}
+
+/** Two people on one issue: detected for both. */
+function sameIssue(hub: Hub, conversation: Conversation, issue: string): void {
+	for (const other of hub.live.values()) {
+		if (other.memberId === conversation.memberId || other.private || !other.vouched || !other.issue || issueText(other.issue) !== issue) continue;
+		hub.meter.sameIssue(conversation, issue);
+		hub.meter.sameIssue(other, issue);
+	}
 }
 
 function projects(hub: Hub, conn: Conn, conversation: Conversation, names: string[]): void {

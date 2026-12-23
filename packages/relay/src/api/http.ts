@@ -3,12 +3,13 @@
  * and errors as problem documents. `/v1/connect` is not here: machines sign what they send and cookies mean nothing
  * to it.
  */
-import { API_BASE, ApiError, OPERATION_IDS, type Operation, type OperationId, operations, pathFields, type Problem, PROBLEMS, type Shape } from "@omp-mesh/api";
+import { API_BASE, ApiError, type MetricsReport, type MetricsTable, OPERATION_IDS, type Operation, type OperationId, operations, pathFields, type Problem, PROBLEMS, type Shape } from "@omp-mesh/api";
 import { consoleFiles } from "@omp-mesh/console";
 import { MINUTE, sha256 } from "@omp-mesh/protocol";
 import { SourceLimiter } from "../limiter";
 import { audit } from "../store/directory";
 import type { Caller, Env } from "./context";
+import { csvOf } from "./csv";
 import { type Answer, dispatch } from "./dispatch";
 import { KEY_PREFIX } from "./keys";
 import { SESSION_MS, sessionOf } from "./session";
@@ -220,6 +221,12 @@ export function createWeb({ env, tls, log }: WebOptions): (request: Request, sou
 				headers.set("content-type", "application/x-ndjson");
 				headers.set("content-disposition", 'attachment; filename="audit.ndjson"');
 				return new Response(String(output), { headers });
+			}
+			if (route.op.csv && input.format === "csv") {
+				headers.set("content-type", "text/csv; charset=utf-8");
+				headers.set("content-disposition", `attachment; filename="${route.id.replace(".", "-")}.csv"`);
+				// An operation marked `csv` answers with a report or a table.
+				return new Response(csvOf(output as MetricsReport | MetricsTable, input.group_by), { headers });
 			}
 			const version: unknown = typeof output === "object" && output !== null ? Reflect.get(output, "version") : undefined;
 			if (typeof version === "number") headers.set("etag", `"${version}"`);

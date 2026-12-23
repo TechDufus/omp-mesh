@@ -10,6 +10,8 @@ Everything is under `/api/v1`, in JSON. No operation returns the text of a messa
 - **Versions.** A change marked `If-Match` names the version it saw, quoted, and fails if somebody was faster.
 - **Repeats.** A new thing takes its id from the `Idempotency-Key` header. A repeat returns the same thing, without its secret; the same id for something else is refused.
 - **The command line** runs any of these as `omp-mesh-relay api <operation> '<input>'`.
+- **Numbers.** `from` and `to` are dates in the relay's time zone, both included; left out, `to` is today and `from` is `days` before it, 7 unless said. `previous` is as many days right before, summed in `before`. Days older than 13 months are kept as months, so a range that reaches into them starts with a whole one. With `format=csv` the answer is a CSV table with the JSON's names as columns; `group_by` says what a report's rows are.
+- **Sums.** Whoever is no admin sees their own numbers, and sums only over days on which five people or more were at work; `too_few_people` says there is nothing that may be shown. With `metrics: "groups"` nothing is recorded per person, and nobody sees a sum of a group of fewer than five.
 
 ## Operations
 
@@ -76,6 +78,16 @@ Returns: `{removed: [Ref], kept: [Ref]}`
 who: member; fresh sign-in; `Idempotency-Key`.
 
 Returns: `{id: uuid, code?: string, expires_at: integer}`
+
+#### me.metrics
+
+`GET /me/metrics` — Everything recorded about you: the same numbers an admin sees.
+
+who: member.
+
+Query: `from?: string`, `to?: string`, `days?: integer`, `format?: "json" \| "csv"`, `group_by?: "day" \| "model" \| "tool" \| "agent" \| "project"`
+
+Returns: `MetricsReport`
 
 ### people
 
@@ -173,6 +185,24 @@ who: admin; key: `machines:read`.
 
 Returns: `{items: [Machine]}`
 
+#### people.metrics
+
+`GET /people/{person}/metrics` — One person's numbers.
+
+who: admin; key: `metrics:read`.
+
+Query: `from?: string`, `to?: string`, `days?: integer`, `format?: "json" \| "csv"`, `group_by?: "day" \| "model" \| "tool" \| "agent" \| "project"`
+
+Returns: `MetricsReport`
+
+#### people.deleteMetrics
+
+`DELETE /people/{person}/metrics` — Deletes everything recorded about a person; what stays is in the sums of projects and the relay, without their name.
+
+who: owner.
+
+Returns: `{}`
+
 ### teams
 
 #### teams.list
@@ -210,6 +240,16 @@ who: admin; key: `teams:write`; `If-Match`.
 Body: `name: string`
 
 Returns: `TeamDetail`
+
+#### teams.metrics
+
+`GET /teams/{team}/metrics` — The numbers of a team's people as one sum; a member sees their own teams of five people or more.
+
+who: member; key: `metrics:read`.
+
+Query: `from?: string`, `to?: string`, `days?: integer`, `format?: "json" \| "csv"`, `group_by?: "day" \| "model" \| "tool" \| "agent" \| "project"`
+
+Returns: `MetricsReport`
 
 #### teams.delete
 
@@ -268,6 +308,16 @@ Returns: `{items: [Project]}`
 who: member; key: `projects:read`.
 
 Returns: `Project`
+
+#### projects.metrics
+
+`GET /projects/{project}/metrics` — The numbers of the work on a project as one sum; a member sees their own projects, over days with five people or more.
+
+who: member; key: `metrics:read`.
+
+Query: `from?: string`, `to?: string`, `days?: integer`, `format?: "json" \| "csv"`, `group_by?: "day" \| "model" \| "tool" \| "agent" \| "project"`
+
+Returns: `MetricsReport`
 
 #### projects.access
 
@@ -405,7 +455,7 @@ Returns: `{items: [ServiceKey]}`
 
 who: admin; fresh sign-in; `Idempotency-Key`.
 
-Body: `name: string`, `scopes: ["people:read" \| "people:write" \| "teams:read" \| "teams:write" \| "projects:read" \| "projects:write" \| "machines:read" \| "machines:write" \| "deliveries:read" \| "audit:read" \| "health:read"]`, `days?: integer`
+Body: `name: string`, `scopes: ["people:read" \| "people:write" \| "teams:read" \| "teams:write" \| "projects:read" \| "projects:write" \| "machines:read" \| "machines:write" \| "deliveries:read" \| "audit:read" \| "health:read" \| "metrics:read"]`, `days?: integer`
 
 Returns: `{key: ServiceKey, secret?: string}`
 
@@ -447,6 +497,48 @@ Query: `from?: integer`, `to?: integer`
 
 Returns: one JSON object per line
 
+### metrics
+
+#### metrics.people
+
+`GET /metrics/people` — Everyone's numbers, one row a person.
+
+who: admin; key: `metrics:read`.
+
+Query: `from?: string`, `to?: string`, `days?: integer`, `format?: "json" \| "csv"`
+
+Returns: `MetricsTable`
+
+#### metrics.teams
+
+`GET /metrics/teams` — The teams' numbers, one row a team.
+
+who: member; key: `metrics:read`.
+
+Query: `from?: string`, `to?: string`, `days?: integer`, `format?: "json" \| "csv"`
+
+Returns: `MetricsTable`
+
+#### metrics.projects
+
+`GET /metrics/projects` — The projects' numbers, one row a project.
+
+who: member; key: `metrics:read`.
+
+Query: `from?: string`, `to?: string`, `days?: integer`, `format?: "json" \| "csv"`
+
+Returns: `MetricsTable`
+
+#### metrics.relay
+
+`GET /metrics/relay` — Everyone's numbers as one sum; someone who is no admin sees days with five people or more.
+
+who: member; key: `metrics:read`.
+
+Query: `from?: string`, `to?: string`, `days?: integer`, `format?: "json" \| "csv"`, `group_by?: "day" \| "model" \| "tool" \| "agent" \| "project"`
+
+Returns: `MetricsReport`
+
 ### health
 
 #### health.get
@@ -473,7 +565,7 @@ Returns: `Settings`
 
 who: owner; `If-Match`.
 
-Body: `new_projects_hidden: boolean`
+Body: `new_projects_hidden?: boolean`, `metrics?: "people" \| "groups"`, `time_zone?: string`
 
 Returns: `Settings`
 
@@ -508,10 +600,21 @@ Returns: `Backup`
 - **TeamDetail** `{id: uuid, name: string, version: integer, created_at: integer, members: [{id: uuid, name: string, role: "member" \| "admin" \| "owner", state: "active" \| "suspended" \| "removed", by?: string, at?: integer}], projects: [{id: uuid, name: string, hidden: boolean, by?: string, at?: integer}]}`
 - **Project** `{id: uuid, name: string, repositories: [string], hidden: boolean, archived: boolean, version: integer, created_at: integer, mine: boolean, people_count?: integer, teams?: [Ref]}`
 - **Delivery** `{id: uuid, sender: {person: Ref, address: string}, to: string, recipient?: Ref, project: Ref, kind: "message" \| "progress", state: "pending" \| "offered" \| "held" \| "granted" \| "unsure" \| "recorded" \| "answered" \| "refused" \| "expired" \| "unconfirmed", why?: string, sent_at: integer, size_kib: 1 \| 4 \| 16 \| 32}`
-- **ServiceKey** `{id: uuid, name: string, scopes: ["people:read" \| "people:write" \| "teams:read" \| "teams:write" \| "projects:read" \| "projects:write" \| "machines:read" \| "machines:write" \| "deliveries:read" \| "audit:read" \| "health:read"], maker: Ref, created_at: integer, expires_at: integer, last_used_at?: integer, revoked_at?: integer}`
+- **ServiceKey** `{id: uuid, name: string, scopes: ["people:read" \| "people:write" \| "teams:read" \| "teams:write" \| "projects:read" \| "projects:write" \| "machines:read" \| "machines:write" \| "deliveries:read" \| "audit:read" \| "health:read" \| "metrics:read"], maker: Ref, created_at: integer, expires_at: integer, last_used_at?: integer, revoked_at?: integer}`
 - **AuditEntry** `{id: integer, at: integer, actor: string, action: string, target: string, address?: string, result: "ok" \| "refused"}`
 - **Health** `{version: string, now: integer, started_at: integer, public_url?: string, connected: {people: integer, machines: integer, conversations: integer}, people: {active: integer, suspended: integer, removed: integer}, teams: integer, projects: integer, machines: {active: integer, unvouched: integer}, deliveries: {open: integer, held: integer, failed_24h: integer, oldest_open_s?: integer}, database_bytes: integer, backup?: {name: string, at: integer}}`
-- **Settings** `{new_projects_hidden: boolean, version: integer, public_url?: string}`
+- **Settings** `{new_projects_hidden: boolean, metrics: "people" \| "groups", time_zone: string, version: integer, public_url?: string}`
+- **Numbers** `{open_s: integer, conversations: integer, prompts: integer, runs: integer, run_s: integer, started_by_message: integer, joined_by_message: integer, secrets: integer, gated: integer, sent: integer, received: integer, got_reply: integer, expired: integer, refused: integer, held: integer, limits: integer, same_issue: integer, tool_calls: integer, subagents: integer, calls: integer, input_tokens: integer, output_tokens: integer, cache_read_tokens: integer, cache_write_tokens: integer, cost_microusd: integer, unpriced_calls: integer}`
+- **MetricsDay** `{date: string, first_at?: integer, last_at?: integer, open_s: integer, conversations: integer, prompts: integer, runs: integer, run_s: integer, started_by_message: integer, joined_by_message: integer, secrets: integer, gated: integer, sent: integer, received: integer, got_reply: integer, expired: integer, refused: integer, held: integer, limits: integer, same_issue: integer, tool_calls: integer, subagents: integer, calls: integer, input_tokens: integer, output_tokens: integer, cache_read_tokens: integer, cache_write_tokens: integer, cost_microusd: integer, unpriced_calls: integer}`
+- **ModelNumbers** `{model: string, caused: boolean, calls: integer, input_tokens: integer, output_tokens: integer, cache_read_tokens: integer, cache_write_tokens: integer, cost_microusd: integer, unpriced_calls: integer}`
+- **KindCount** `{kind: string, n: integer}`
+- **ProjectNumbers** `{id?: uuid, name: string, open_s: integer, conversations: integer, prompts: integer, runs: integer, run_s: integer, started_by_message: integer, joined_by_message: integer, secrets: integer, gated: integer, sent: integer, received: integer, got_reply: integer, expired: integer, refused: integer, held: integer, limits: integer, same_issue: integer, tool_calls: integer, subagents: integer, calls: integer, input_tokens: integer, output_tokens: integer, cache_read_tokens: integer, cache_write_tokens: integer, cost_microusd: integer, unpriced_calls: integer}`
+- **ReplyBucket** `{upto_s?: integer, auto: integer, other: integer}`
+- **Exchanged** `{id?: uuid, name: string, to_them: integer, from_them: integer}`
+- **MachineNumbers** `{id: uuid, name: string, omp?: string, plugin?: string, system?: string, last_day: string}`
+- **MetricsReport** `{of: {kind: "person" \| "team" \| "project" \| "relay", id?: uuid, name: string}, from: string, to: string, previous: {from: string, to: string}, time_zone: string, collecting: "people" \| "groups", totals: Numbers, before: Numbers, active_days: integer, days: [MetricsDay], models: [ModelNumbers], tools: [KindCount], agents: [KindCount], projects: [ProjectNumbers], replies: [ReplyBucket], auto_reply_median_s?: integer, reply_median_s?: integer, exchanged: [Exchanged], machines: [MachineNumbers]}`
+- **MetricsRow** `{id?: uuid, name: string, totals: Numbers, before: Numbers, active_days: integer, last_at?: integer}`
+- **MetricsTable** `{from: string, to: string, previous: {from: string, to: string}, time_zone: string, collecting: "people" \| "groups", rows: [MetricsRow]}`
 - **Backup** `{name: string, at: integer, bytes: integer}`
 - **Me** `{id: uuid, name: string, role: "member" \| "admin" \| "owner", version: integer, signed_in_at: integer, expires_at: integer, fresh_until: integer}`
 
@@ -531,6 +634,7 @@ RFC 9457 `application/problem+json` with `type`, `title`, `status`, `code` and `
 | `name_taken` | 409 | That name is taken |
 | `conflict` | 409 | This cannot be done as things are |
 | `last_owner` | 409 | The last owner stays |
+| `too_few_people` | 409 | Too few people to show their numbers |
 | `version_mismatch` | 412 | Somebody else changed this first |
 | `too_large` | 413 | The request is too large |
 | `version_required` | 428 | Say which version you saw |

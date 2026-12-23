@@ -23,6 +23,7 @@ const SCOPE_WORDS: Readonly<Record<Scope, string>> = {
 	"deliveries:read": "See who wrote to whom, never the text",
 	"audit:read": "Read the audit log",
 	"health:read": "Read the relay’s health",
+	"metrics:read": "See numbers, per person too",
 };
 
 const DAY_MS = 86_400_000;

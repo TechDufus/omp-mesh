@@ -189,6 +189,8 @@ function describe(mesh: Mesh, store: RelayStore): string {
 	if (record.held) lines.push(`Asks before sending: this conversation read ${record.held.what}.`);
 	if (record.mesh) lines.push("Messages from the mesh are part of this conversation: pushes, GitHub writes and deploys ask first.");
 	if (mesh.waiting) lines.push(`${mesh.waiting} message(s) wait for your next prompt.`);
+	const numbers = mesh.numbers();
+	if (numbers) lines.push(numbers);
 	const preview = (text: string) => (text.length > PREVIEW ? `${text.slice(0, PREVIEW)}…` : text);
 	for (const { from, text, answer } of mesh.pending()) {
 		lines.push(`  from ${from}: ${preview(text)}`);

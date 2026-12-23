@@ -222,4 +222,71 @@ ALTER TABLE audit ADD COLUMN person TEXT;
 
 CREATE INDEX envelopes_text ON envelopes(expires_at) WHERE body <> '';
 `,
+	`
+-- Numbers (docs/console.md, Metrics). The zone is chosen on the first start and names the day of every number.
+ALTER TABLE settings ADD COLUMN metrics TEXT NOT NULL DEFAULT 'people' CHECK(metrics IN('people','groups'));
+ALTER TABLE settings ADD COLUMN time_zone TEXT;
+-- The last day whose rows were added into its month.
+ALTER TABLE meta ADD COLUMN rolled INTEGER NOT NULL DEFAULT 0;
+-- After a switch to only groups: the next and the last day whose rows per person still wait to go into the sums.
+ALTER TABLE meta ADD COLUMN folding INTEGER;
+ALTER TABLE meta ADD COLUMN folding_to INTEGER;
+-- 1 once a conversation has been counted; those from before are not new ones.
+ALTER TABLE agents ADD COLUMN counted INTEGER NOT NULL DEFAULT 0;
+UPDATE agents SET counted = 1;
+-- What of a delivery has been counted once: 1 held, 2 received.
+ALTER TABLE deliveries ADD COLUMN metered INTEGER NOT NULL DEFAULT 0;
+
+-- Small ids for who and what. No key refers to people or projects, so that deleting one keeps the sums.
+CREATE TABLE metric_ids(
+	id INTEGER PRIMARY KEY,
+	kind TEXT NOT NULL CHECK(kind IN('person','team','project','device','model')),
+	ref TEXT NOT NULL,
+	name TEXT NOT NULL,
+	UNIQUE(kind, ref)
+) STRICT;
+-- A deleted project's numbers keep the name it had last.
+CREATE TRIGGER metric_project_renamed AFTER UPDATE OF name ON projects BEGIN
+	UPDATE metric_ids SET name = NEW.name WHERE kind = 'project' AND ref = NEW.id;
+END;
+
+-- In all of these: day is days since 1970 in the relay's zone, and after 13 months the first of its month. who is a
+-- person, 0 for nobody, or a team, negated, when only groups are recorded. project 0 is none. Exactly one row of a
+-- thing has prim = 1, so that sums over prim = 1 count it once and sums over one project count it in each.
+CREATE TABLE activity_days(
+	day INTEGER NOT NULL, who INTEGER NOT NULL, project INTEGER NOT NULL, prim INTEGER NOT NULL,
+	open_s INTEGER NOT NULL, conversations INTEGER NOT NULL, prompts INTEGER NOT NULL, runs INTEGER NOT NULL, run_s INTEGER NOT NULL,
+	started_by_message INTEGER NOT NULL, joined_by_message INTEGER NOT NULL, secrets INTEGER NOT NULL, gated INTEGER NOT NULL,
+	sent INTEGER NOT NULL, received INTEGER NOT NULL, got_reply INTEGER NOT NULL, expired INTEGER NOT NULL, refused INTEGER NOT NULL,
+	held INTEGER NOT NULL, limits INTEGER NOT NULL, same_issue INTEGER NOT NULL,
+	tool_read INTEGER NOT NULL, tool_search INTEGER NOT NULL, tool_edit INTEGER NOT NULL, tool_shell INTEGER NOT NULL, tool_eval INTEGER NOT NULL,
+	tool_task INTEGER NOT NULL, tool_web INTEGER NOT NULL, tool_code INTEGER NOT NULL, tool_forge INTEGER NOT NULL, tool_session INTEGER NOT NULL,
+	tool_memory INTEGER NOT NULL, tool_mcp INTEGER NOT NULL, tool_other INTEGER NOT NULL,
+	agent_task INTEGER NOT NULL, agent_sonic INTEGER NOT NULL, agent_scout INTEGER NOT NULL, agent_reviewer INTEGER NOT NULL,
+	agent_security_reviewer INTEGER NOT NULL, agent_other INTEGER NOT NULL,
+	first_at INTEGER, last_at INTEGER,
+	PRIMARY KEY(day, who, project, prim)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE usage_days(
+	day INTEGER NOT NULL, who INTEGER NOT NULL, project INTEGER NOT NULL, prim INTEGER NOT NULL, model INTEGER NOT NULL, caused INTEGER NOT NULL,
+	calls INTEGER NOT NULL, input INTEGER NOT NULL, output INTEGER NOT NULL, cache_read INTEGER NOT NULL, cache_write INTEGER NOT NULL,
+	cost_microusd INTEGER NOT NULL, unpriced INTEGER NOT NULL,
+	PRIMARY KEY(day, who, project, prim, model, caused)
+) STRICT, WITHOUT ROWID;
+-- How long replies took, in fixed steps: the one who replied.
+CREATE TABLE reply_days(
+	day INTEGER NOT NULL, who INTEGER NOT NULL, project INTEGER NOT NULL, auto INTEGER NOT NULL, bucket INTEGER NOT NULL, n INTEGER NOT NULL,
+	PRIMARY KEY(day, who, project, auto, bucket)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE exchange_days(
+	day INTEGER NOT NULL, sender INTEGER NOT NULL, recipient INTEGER NOT NULL, project INTEGER NOT NULL, n INTEGER NOT NULL,
+	PRIMARY KEY(day, sender, recipient, project)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE machine_days(
+	day INTEGER NOT NULL, who INTEGER NOT NULL, device INTEGER NOT NULL, omp TEXT, plugin TEXT, system TEXT,
+	PRIMARY KEY(day, who, device)
+) STRICT, WITHOUT ROWID;
+-- The last batch counted of each omp process, and which machine that process is on.
+CREATE TABLE usage_batches(instance TEXT PRIMARY KEY, device_id TEXT NOT NULL, seq INTEGER NOT NULL, at INTEGER NOT NULL) STRICT, WITHOUT ROWID;
+`,
 ];

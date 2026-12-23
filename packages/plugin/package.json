@@ -6,6 +6,9 @@
 	"dependencies": {
 		"@omp-mesh/protocol": "workspace:*"
 	},
+	"devDependencies": {
+		"@oh-my-pi/pi-catalog": "19.8.9"
+	},
 	"omp": {
 		"extensions": ["./dist/index.js"]
 	}

@@ -6,6 +6,7 @@ import { gateReason } from "./gate";
 import { mentionReason, readReason } from "./hold";
 import { localTargets } from "./local";
 import { Mesh } from "./mesh";
+import { BATCH_MS } from "./numbers";
 import { rosterJson, rosterText } from "./wording";
 
 const LOADED = Symbol.for("omp-mesh.loaded");
@@ -15,6 +16,8 @@ export default function ompMesh(pi: ExtensionAPI): void {
 	const shared = globalThis as { [LOADED]?: Mesh };
 	const mesh = (shared[LOADED] ??= new Mesh(getAgentDir()));
 
+	// Ahead of everything else: a session's calls are looked at before the conversation is bound anew or closed.
+	numbers(pi, mesh);
 	guard(pi, mesh);
 	registerCommands(pi, mesh);
 
@@ -42,13 +45,11 @@ export default function ompMesh(pi: ExtensionAPI): void {
 			return mesh.changed();
 		}),
 	);
-	pi.on(
-		"agent_end",
-		main(() => {
-			mesh.runEnded();
-			return mesh.changed();
-		}),
-	);
+	pi.on("agent_end", (event, ctx) => {
+		if (ctx.agent.kind !== "main") return undefined;
+		mesh.runEnded(event.willContinue === true);
+		return mesh.changed();
+	});
 	pi.on("turn_start", main(() => mesh.stepStarted()));
 	pi.on("message_end", main(() => mesh.changed()));
 	// Awaited before every model call: the last moment to stop a run that no person asked for.
@@ -74,6 +75,34 @@ export default function ompMesh(pi: ExtensionAPI): void {
 	});
 }
 
+/** What every agent of this process does, counted. Never anything of what it says. */
+function numbers(pi: ExtensionAPI, mesh: Mesh): void {
+	const { meter } = mesh;
+	pi.on("message_end", (event, ctx) => meter.reply(ctx, event.message));
+	pi.on("turn_end", (_event, ctx) => {
+		meter.scan(ctx);
+		// Only the main thread has a timer that does this.
+		if (!Bun.isMainThread) meter.tally.freeze(BATCH_MS);
+	});
+	pi.on("agent_end", (_event, ctx) => {
+		meter.scan(ctx);
+		if (!Bun.isMainThread) meter.tally.freeze();
+	});
+	pi.on("session_compact", (_event, ctx) => meter.scan(ctx));
+	pi.on("session_before_switch", (_event, ctx) => meter.scan(ctx));
+	pi.on("session_before_branch", (_event, ctx) => meter.scan(ctx));
+	pi.on("session_switch", (_event, ctx) => meter.baseline(ctx));
+	pi.on("session_branch", (_event, ctx) => meter.baseline(ctx));
+	pi.on("session_start", (_event, ctx) => {
+		meter.baseline(ctx);
+		if (ctx.agent.kind === "sub") meter.subagent(ctx);
+	});
+	pi.on("session_shutdown", (_event, ctx) => {
+		meter.scan(ctx);
+		if (!Bun.isMainThread) meter.tally.freeze();
+	});
+}
+
 /** The checks around every tool call of every agent in this process. omp blocks the call when one of them fails. */
 function guard(pi: ExtensionAPI, mesh: Mesh): void {
 	pi.on("tool_call", async (event, ctx) => {
@@ -91,9 +120,11 @@ function guard(pi: ExtensionAPI, mesh: Mesh): void {
 		if (mesh.record.mesh) {
 			const what = gateReason(event.toolName, input);
 			if (what && !(await mesh.confirmGate(what, describe(event.toolName, input), ctx))) {
+				mesh.meter.gated();
 				return { block: true, reason: `This ${what}. A message from the mesh is part of this conversation, so its person has to allow it, and did not.` };
 			}
 		}
+		mesh.meter.tool(event.toolName);
 		if (ctx.agent.kind === "main") mesh.toolStarted(event.toolCallId, event.toolName);
 		return undefined;
 	});

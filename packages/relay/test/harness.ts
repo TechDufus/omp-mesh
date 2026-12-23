@@ -233,7 +233,7 @@ export class Mesh {
 	}
 
 	async boot(): Promise<void> {
-		this.relay = await startRelay({ dir: this.dir, host: "127.0.0.1", port: 0, now: () => this.time });
+		this.relay = await startRelay({ dir: this.dir, host: "127.0.0.1", port: 0, now: () => this.time, timeZone: "UTC" });
 	}
 
 	async restart(): Promise<void> {

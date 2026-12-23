@@ -320,6 +320,228 @@ code,
 	letter-spacing: -0.01em;
 }
 
+/* ---- Numbers ----------------------------------------------------------- */
+
+/* A report inside a section, spaced as on a page of its own. */
+.report {
+	display: flex;
+	flex-direction: column;
+	gap: 26px;
+	margin-top: 8px;
+	min-width: 0;
+}
+
+.summary {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+
+.summary .figures {
+	margin: 0;
+}
+
+.figure-sub {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 2px 10px;
+	font-size: 12.5px;
+	font-weight: 450;
+	letter-spacing: 0;
+	color: var(--ink-3);
+}
+
+.figure-name {
+	font-family: var(--mono);
+	font-size: 14px;
+	overflow-wrap: anywhere;
+}
+
+.delta {
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+	white-space: nowrap;
+}
+
+.stuck {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px 22px;
+	font-size: 13px;
+}
+
+.stuck li {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+}
+
+.stuck svg {
+	color: var(--warn);
+}
+
+.stuck .delta {
+	color: var(--ink-3);
+}
+
+.stuck .delta svg {
+	color: inherit;
+}
+
+.daily {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.daily-pick {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	font-size: 13px;
+	font-weight: 580;
+}
+
+.daily-pick .input {
+	width: auto;
+}
+
+.chart-figure {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+
+.chart-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 4px 12px;
+	font-size: 13px;
+	color: var(--ink-2);
+}
+
+.chart {
+	position: relative;
+	width: 100%;
+	min-width: 0;
+	user-select: none;
+}
+
+.chart svg {
+	display: block;
+}
+
+.chart-axis {
+	fill: var(--ink-3);
+	font-size: 11px;
+}
+
+.chart-grid {
+	stroke: var(--line);
+	shape-rendering: crispEdges;
+}
+
+.chart-baseline {
+	stroke: var(--line-control);
+	shape-rendering: crispEdges;
+}
+
+.chart-cursor {
+	fill: color-mix(in oklab, var(--ink) 7%, transparent);
+}
+
+.chart-bar {
+	fill: var(--link);
+}
+
+.chart-empty {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	color: var(--ink-3);
+	font-size: 13px;
+}
+
+.chart-tooltip {
+	position: absolute;
+	top: 0;
+	display: flex;
+	flex-direction: column;
+	padding: 6px 10px;
+	border: 1px solid var(--line-control);
+	border-radius: var(--radius);
+	background: var(--raised);
+	font-size: 12.5px;
+	white-space: nowrap;
+	pointer-events: none;
+}
+
+.chart-table {
+	max-height: 320px;
+	overflow-y: auto;
+}
+
+.chart-table .table td {
+	padding-top: 4px;
+	padding-bottom: 4px;
+}
+
+/* How much of the largest this row is; the number beside it says it too. */
+.share {
+	display: block;
+	width: 72px;
+	height: 4px;
+	margin: 3px 0 0 auto;
+	border-radius: 2px;
+	background: var(--hover);
+}
+
+.share span {
+	display: block;
+	height: 100%;
+	border-radius: 2px;
+	background: var(--link);
+}
+
+.two {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr));
+	gap: 30px;
+}
+
+.two > .section {
+	min-width: 0;
+}
+
+.table .group-row th {
+	padding-top: 18px;
+	font-size: 14px;
+	font-weight: 650;
+	color: var(--ink);
+}
+
+.all-numbers .cell-sub {
+	font-weight: 400;
+}
+
+.recorded {
+	margin-bottom: 6px;
+}
+
+/* Sections within a section read as its parts. */
+.section .section h2 {
+	font-size: 14px;
+}
+
+fieldset .check input[type="radio"] {
+	border-radius: 50%;
+}
+
 .page-head {
 	display: flex;
 	flex-wrap: wrap;
@@ -519,6 +741,7 @@ textarea.input {
 
 .check span span {
 	display: block;
+	max-width: 72ch;
 	color: var(--ink-3);
 	font-size: 12.5px;
 }
@@ -561,6 +784,7 @@ legend {
 }
 
 .segmented button {
+	white-space: nowrap;
 	flex: 1;
 	min-height: 26px;
 	padding: 0 8px;
@@ -1073,6 +1297,39 @@ dialog.drawer {
 
 	.table td .btn {
 		margin: 4px 0 0;
+	}
+
+	.table .group-row,
+	.table .group-row th {
+		display: block;
+	}
+
+	.table .share {
+		display: none;
+	}
+
+	.table-figures tbody tr:not(.group-row) {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		column-gap: 14px;
+	}
+
+	.table-figures tbody td:first-child {
+		grid-column: 1 / -1;
+	}
+
+	.table-figures td .cell-sub {
+		display: inline;
+		margin-left: 6px;
+	}
+
+	.table-figures td:first-child .cell-sub {
+		display: block;
+		margin: 0;
+	}
+
+	.all-numbers tbody tr:not(.group-row) {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
 	}
 
 	.facts {

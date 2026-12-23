@@ -4,7 +4,9 @@
 	"type": "module",
 	"scripts": {
 		"probe": "bun probe.ts",
-		"probe:phase1": "bun probe.ts --phase1"
+		"probe:phase1": "bun probe.ts --phase1",
+		"probe:usage": "bun usage.ts",
+		"probe:catalog": "bun catalog.ts"
 	},
 	"dependencies": {
 		"@oh-my-pi/pi-coding-agent": "19.8.9"

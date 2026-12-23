@@ -88,6 +88,32 @@ export class Effects {
 	readonly gone: { agentId: string; delivery: string }[] = [];
 	/** People one of whose conversations took a message. */
 	readonly landed = new Set<string>();
+	/** What happened that the numbers count, noted once. */
+	readonly counted: Counted[] = [];
+}
+
+export type Counted =
+	| { what: "held" | "expired" | "refused" | "limits"; member: string; project: string }
+	| { what: "delivered"; sender: string; recipient: string; project: string };
+
+/** Who a delivery is between, as the counting needs it. */
+type Parties = Pick<DeliveryRow, "envelope_id" | "from_member" | "to_member" | "project_id">;
+
+/** Sets `bit` of what was counted of a delivery; false when it was set already. */
+function once(db: Database, id: string, bit: 1 | 2): boolean {
+	return db.query("UPDATE deliveries SET metered = metered | ?1 WHERE envelope_id = ?2 AND metered & ?1 = 0").run(bit, id).changes > 0;
+}
+
+/** A message reached another person's conversation, or was answered by it. */
+function reached(db: Database, fx: Effects, row: Parties): void {
+	if (row.to_member && row.to_member !== row.from_member && once(db, row.envelope_id, 2)) {
+		fx.counted.push({ what: "delivered", sender: row.from_member, recipient: row.to_member, project: row.project_id });
+	}
+}
+
+/** Expired counts for the sender, of a message to somebody else. */
+function expired(fx: Effects, row: Parties): void {
+	if (row.to_member !== row.from_member) fx.counted.push({ what: "expired", member: row.from_member, project: row.project_id });
 }
 
 const TOLD: Record<DeliveryState, boolean> = {
@@ -192,12 +218,16 @@ export function unsettled(db: Database, deviceId: string): { delivery: string; a
  */
 function end(db: Database, fx: Effects, id: string, state: DeliveryState, reason: Reason | null): void {
 	const row = db
-		.query<{ state: DeliveryState }, [DeliveryState, Reason | null, string]>(
+		.query<Parties & { state: DeliveryState }, [DeliveryState, Reason | null, string]>(
 			`UPDATE deliveries SET state = CASE WHEN side_answered AND ?1 IN ('expired','unconfirmed') THEN 'answered' ELSE ?1 END,
-			 reason = ?2, deadline = NULL, passed_agent = NULL WHERE envelope_id = ?3 RETURNING state`,
+			 reason = ?2, deadline = NULL, passed_agent = NULL WHERE envelope_id = ?3 RETURNING state, envelope_id, from_member, to_member, project_id`,
 		)
 		.get(state, reason, id);
-	if (row && TOLD[row.state]) fx.receipts.add(id);
+	if (!row) return;
+	if (TOLD[row.state]) fx.receipts.add(id);
+	if (row.state === "refused") fx.counted.push({ what: "refused", member: row.from_member, project: row.project_id });
+	else if (row.state === "expired") expired(fx, row);
+	else if (row.state === "recorded" || row.state === "answered") reached(db, fx, row);
 }
 
 /**
@@ -223,6 +253,10 @@ function back(db: Database, fx: Effects, row: DeliveryRow, now: number, to: { he
 	);
 	// Its sender has the answer already; "it waits" would read as if there were none.
 	if (TOLD[state] && !(state === "held" && row.side_answered)) fx.receipts.add(row.envelope_id);
+	if (state === "expired") expired(fx, row);
+	if (state !== "held" || !row.to_member) return;
+	if (once(db, row.envelope_id, 1)) fx.counted.push({ what: "held", member: row.to_member, project: row.project_id });
+	if (held === "limit") fx.counted.push({ what: "limits", member: row.to_member, project: row.project_id });
 }
 
 function withdraw(fx: Effects, row: DeliveryRow): void {
@@ -335,6 +369,7 @@ export function ack(db: Database, fx: Effects, holder: Holder, frame: ClientFram
 				row.envelope_id,
 			);
 			fx.landed.add(holder.memberId);
+			reached(db, fx, row);
 			return;
 		case "refused":
 			if (!offeredHere && !taken) return;

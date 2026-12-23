@@ -11,6 +11,7 @@ export const PROBLEMS = {
 	name_taken: { status: 409, title: "That name is taken" },
 	conflict: { status: 409, title: "This cannot be done as things are" },
 	last_owner: { status: 409, title: "The last owner stays" },
+	too_few_people: { status: 409, title: "Too few people to show their numbers" },
 	version_mismatch: { status: 412, title: "Somebody else changed this first" },
 	too_large: { status: 413, title: "The request is too large" },
 	version_required: { status: 428, title: "Say which version you saw" },

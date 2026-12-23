@@ -1,6 +1,7 @@
 import { MAX_BODY_BYTES, MAX_FRAME_BYTES } from "./limits";
 import { isBranch, isMemberName, isName, isUuid, parseAddress } from "./names";
 import { parseRepo } from "./remotes";
+import { AGENT_KINDS, TOOL_KINDS } from "./usage";
 
 /** Checks one value and returns it with only the fields it knows, or throws {@link BadFrame}. */
 type Check<T> = (value: unknown) => T;
@@ -167,6 +168,33 @@ const device = object({
 });
 const catalogProject = object({ name, remotes: list(repo, 256) });
 const catalog = object({ version: int(0, Number.MAX_SAFE_INTEGER), projects: list(catalogProject, 512) });
+
+/** How the relay keeps numbers: per person, or only as sums of groups. */
+const usageMode = oneOf("people", "groups");
+const toolKind = oneOf(...TOOL_KINDS);
+const agentKind = oneOf(...AGENT_KINDS);
+const system = oneOf("linux", "darwin", "windows", "other");
+/** omp's or the plugin's version, and nothing that could be a name. */
+const version = text("version", value => /^\d{1,4}(\.\d{1,4}){1,3}(-[a-z]{1,8}\.?\d{0,4})?$/.test(value));
+/** `provider/model` by omp's public catalog, else `other`; the characters its ids use. */
+const model = text("model", value => /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$/.test(value));
+const count = int(0, 1_000_000_000_000);
+const toolCount = object({ kind: toolKind, n: count });
+const agentCount = object({ kind: agentKind, n: count });
+const modelUsage = object({
+	model,
+	/** Of a run a message started. */
+	caused: bool,
+	calls: count,
+	input: count,
+	output: count,
+	cache_read: count,
+	cache_write: count,
+	/** At list price, in millionths of a dollar. */
+	cost_microusd: count,
+	/** Calls of these that have no price. */
+	unpriced: count,
+});
 const outcome = oneOf("read", "answered", "refused", "unknown");
 const openDelivery = object({ delivery: uuid, attempt });
 const landedItem = object({ delivery: uuid, from: conversation, by: conversation, sent_ago_s: int(0, 1_000_000_000), outcome });
@@ -186,12 +214,46 @@ const clientFrames = {
 	/** A device removes itself. Needs no conversation: a short connection, like `catalog_get`. */
 	leave: object({ device: uuid, sig: signature }),
 	hello: object({ device: uuid, instance: uuid, agent_key: key, projects: list(name, 64), opened: bool, sig: signature }),
-	send: object({ envelope: signed }),
+	/** `auto`: written without the person having typed since the message it answers arrived. */
+	send: object({ envelope: signed, auto: optional(bool) }),
 	query: object({ ids: list(uuid, 100) }),
 	take: object({ delivery: uuid, attempt, run: bool }),
 	take_held: object({ max_bytes: int(1, 1024 * 1024) }),
 	ack: object({ delivery: uuid, attempt, state: ackState, reason: optional(reason) }),
-	status: object({ state: agentState, branch: optional(text("branch", isBranch)), issue: optional(issue), typed_ago_s: optional(int(0, 1_000_000_000)) }),
+	/** `private`: the conversation read something private and is held; nothing of it is counted. */
+	status: object({ state: agentState, branch: optional(text("branch", isBranch)), issue: optional(issue), typed_ago_s: optional(int(0, 1_000_000_000)), private: optional(bool) }),
+	/**
+	 * Numbers one omp process added up, never text. Batches are numbered from 1 per `instance`, sent one at a time and
+	 * repeated unchanged, but for `age_s`, until `usage_ok`. One batch covers at most one clock hour.
+	 */
+	usage: object({
+		instance: uuid,
+		seq: int(1, 1_000_000_000),
+		/** Seconds since the first thing counted in it; the relay says from this which day it was. */
+		age_s: int(0, 1_000_000_000),
+		/** The projects its conversation served; the first one the person is on counts it in sums. */
+		projects: list(name, 64),
+		omp: optional(version),
+		plugin: optional(version),
+		system: optional(system),
+		/** Prompts received, commands left out. */
+		prompts: count,
+		/** Main-agent runs that ended with no continuation. */
+		runs: count,
+		/** Seconds a run of the main agent was open. */
+		run_s: count,
+		/** Runs a message started. */
+		started: count,
+		/** Runs a message joined. */
+		joined: count,
+		/** Sends stopped because they held a secret. */
+		secrets: count,
+		/** Tool calls the plugin's gate refused. */
+		gated: count,
+		tools: list(toolCount, 32),
+		agents: list(agentCount, 16),
+		models: list(modelUsage, 96),
+	}),
 	projects: object({ names: list(name, 64) }),
 	invite: object({}),
 	certify: object({ about: key, sig: signature }),
@@ -210,7 +272,10 @@ const relayFrames = {
 	 * `vouched` is false while the person has other devices and none has vouched for this one: it gets no mail, nobody's
 	 * presence and no `landed`, and cannot send. A new `welcome` says when that is over.
 	 */
-	welcome: object({ address: conversation, member, joined: list(name, 64), visiting: list(name, 64), open: list(openDelivery, 256), epoch: uuid, vouched: bool }),
+	/** `usage`: the relay wants numbers, and keeps them this way. Absent: send none. */
+	welcome: object({ address: conversation, member, joined: list(name, 64), visiting: list(name, 64), open: list(openDelivery, 256), epoch: uuid, vouched: bool, usage: optional(usageMode) }),
+	/** The batch is counted, now or before, or is too old to be: forget it. */
+	usage_ok: object({ instance: uuid, seq: int(1, 1_000_000_000) }),
 	devices: object({ devices: list(device, 64) }),
 	presence: object({ project: name, peers: list(peer, 256) }),
 	accepted: object({ id: uuid, state: deliveryState }),
@@ -246,13 +311,16 @@ export type Outcome = RelayFrameOf<"landed">["items"][number]["outcome"];
 export type MeshDevice = RelayFrameOf<"devices">["devices"][number];
 export type Issue = NonNullable<ClientFrameOf<"status">["issue"]>;
 export type Catalog = Result<typeof catalog>;
+export type UsageBatch = ClientFrameOf<"usage">;
+export type ModelUsage = UsageBatch["models"][number];
+export type UsageMode = NonNullable<RelayFrameOf<"welcome">["usage"]>;
 
 /** Every shape and fixed list on the wire, for `docs/protocol.md`: its test holds the page to these. */
 export const WIRE = {
 	clientFrames,
 	relayFrames,
-	shapes: { signed, envelope, sender, open: openDelivery, device, cert, vouch, peer, conversation: peerConversation, issue, item: landedItem, catalog, project: catalogProject },
-	values: { kind, "agent state": agentState, "conversation state": peerState, "delivery state": deliveryState, "ack state": ackState, reason, outcome },
+	shapes: { signed, envelope, sender, open: openDelivery, device, cert, vouch, peer, conversation: peerConversation, issue, item: landedItem, catalog, project: catalogProject, tool: toolCount, agent: agentCount, model: modelUsage },
+	values: { kind, "agent state": agentState, "conversation state": peerState, "delivery state": deliveryState, "ack state": ackState, reason, outcome, "usage mode": usageMode, "tool kind": toolKind, "agent kind": agentKind, system },
 	errorCodes: errorCode.values,
 };
 

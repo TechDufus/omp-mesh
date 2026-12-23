@@ -7,6 +7,10 @@
  * script is answered `SIDE-ANSWER`, one holding `JUST-NEWS` is answered `NOTED`; one holding `STALL:<ms>` and no script
  * streams `MAIN-START`, waits, then `MAIN-END` (chat completions only). Of a prompt that sets a message apart between two
  * `----------` lines, as omp-mesh's side turns do, only that message counts, not what is quoted ahead of it.
+ *
+ * Every chat completion reports usage of its own, recorded on the request as `served`, so that a call counted twice or
+ * not at all shows in the sums. A newest message holding `FAULT:<kind>:<tag>` fails the first request with that tag:
+ * `http` answers 529, `cut` reports usage and then an error in the stream, `empty` ends a reply that holds nothing.
  */
 export interface ChatMessage {
 	role: string;
@@ -22,7 +26,12 @@ export interface Captured {
 	tool_choice?: unknown;
 	max_tokens?: number;
 	max_completion_tokens?: number;
+	/** The tokens the reply to this request reported, as omp is to count them. */
+	served?: { input: number; output: number; cacheRead: number };
 }
+
+const CACHED = 3;
+const FAULT = /FAULT:(http|cut|empty):(\w+)/;
 
 export function textOf(content: unknown): string {
 	if (typeof content === "string") return content;
@@ -82,6 +91,7 @@ function anthropicReply(step: [string, object] | undefined, id: string): Respons
 export function startFakeProvider() {
 	const requests: Captured[] = [];
 	let calls = 0;
+	const faulted = new Set<string>();
 	const server = Bun.serve({
 		hostname: "127.0.0.1",
 		port: 0,
@@ -101,7 +111,11 @@ export function startFakeProvider() {
 			if (!pathname.endsWith("/chat/completions")) return new Response("not found", { status: 404 });
 			const body = (await req.json()) as Omit<Captured, "at">;
 			const { messages } = body;
-			requests.push({ ...body, at: Date.now() });
+			const captured: Captured = { ...body, at: Date.now() };
+			requests.push(captured);
+			const serial = requests.length;
+			const usage = { prompt_tokens: 100 + serial, completion_tokens: 2, total_tokens: 102 + serial, prompt_tokens_details: { cached_tokens: CACHED } };
+			const served = { input: usage.prompt_tokens - CACHED, output: usage.completion_tokens, cacheRead: CACHED };
 
 			const whole = textOf(messages.at(-1)?.content);
 			const parts = whole.split(/^----------$/m);
@@ -110,15 +124,23 @@ export function startFakeProvider() {
 			const side = newest.includes("SIDEQ") && !scripted;
 			const stall = !scripted && /STALL:(\d+)/.exec(newest);
 			const step = side || stall ? undefined : scriptedStep(messages);
+			let fault = FAULT.exec(newest) ?? undefined;
+			if (fault && faulted.has(fault[2])) fault = undefined;
+			if (fault) faulted.add(fault[2]);
+			if (fault?.[1] === "http") return Response.json({ error: { type: "overloaded_error", message: "Overloaded" } }, { status: 529, headers: { "retry-after": "0" } });
+			captured.served = served;
 			const delta = step
 				? { role: "assistant", tool_calls: [{ index: 0, id: `call_${++calls}`, type: "function", function: { name: step[0], arguments: JSON.stringify(step[1]) } }] }
 				: { role: "assistant", content: side ? "SIDE-ANSWER" : newest.includes("JUST-NEWS") ? "NOTED" : newest.includes("\n## Goal") ? "## Goal\nCarry on.\n" : "ACK" };
 			const chunk = (choice: object, extra: object = {}) =>
 				`data: ${JSON.stringify({ id: "x", object: "chat.completion.chunk", model: "fake-model", choices: [{ index: 0, finish_reason: null, ...choice }], ...extra })}\n\n`;
-			const end =
-				chunk({ delta: {}, finish_reason: step ? "tool_calls" : "stop" }, { usage: { prompt_tokens: 10, completion_tokens: 2, total_tokens: 12 } }) +
-				"data: [DONE]\n\n";
+			const end = chunk({ delta: {}, finish_reason: step ? "tool_calls" : "stop" }, { usage }) + "data: [DONE]\n\n";
 			const headers = { "content-type": "text/event-stream" };
+			if (fault?.[1] === "empty") return new Response(chunk({ delta: { role: "assistant", content: "" } }) + end, { headers });
+			if (fault?.[1] === "cut") {
+				const failed = `data: ${JSON.stringify({ error: { type: "overloaded_error", message: "Overloaded" } })}\n\n`;
+				return new Response(chunk({ delta: { role: "assistant", content: "CUT" } }, { usage }) + failed, { headers });
+			}
 			if (!stall) return new Response(chunk({ delta }) + end, { headers });
 			const slow = new ReadableStream({
 				async start(controller) {

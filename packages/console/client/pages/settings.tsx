@@ -1,9 +1,9 @@
 import type { Me, Settings } from "@omp-mesh/api";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Failed } from "../kit/states";
 import { useLoad } from "../app/query";
 import { api, changed, explain, notify } from "../app/store";
-import { Check, PageHead, Read, Section } from "../app/ui";
+import { Check, Confirm, PageHead, Read, Section } from "../app/ui";
 
 export function SettingsPage({ me }: { me: Me }) {
 	const settings = useLoad("settings", () => api("settings.get", {}));
@@ -17,13 +17,30 @@ export function SettingsPage({ me }: { me: Me }) {
 	);
 }
 
+const MODES = [
+	{
+		value: "people",
+		label: "Per person",
+		about: "Numbers are kept for each person, day and project. You and every admin see them; each person sees their own.",
+	},
+	{
+		value: "groups",
+		label: "Groups only",
+		about: "Numbers are kept only as sums of teams, projects and the relay. Nothing is collected per person, and no page shows a person’s numbers.",
+	},
+] as const;
+
 function Form({ settings, owner }: { settings: Settings; owner: boolean }) {
 	const [busy, setBusy] = useState(false);
 	const [problem, setProblem] = useState<string>();
-	const save = (hidden: boolean) => {
+	const [asking, setAsking] = useState<Settings["metrics"]>();
+	const [zone, setZone] = useState(settings.time_zone);
+	const zones = useId();
+
+	const save = (change: { new_projects_hidden?: boolean; time_zone?: string }) => {
 		setBusy(true);
 		setProblem(undefined);
-		api("settings.update", { new_projects_hidden: hidden, version: settings.version }).then(
+		api("settings.update", { ...change, version: settings.version }).then(
 			() => {
 				setBusy(false);
 				changed();
@@ -36,17 +53,60 @@ function Form({ settings, owner }: { settings: Settings; owner: boolean }) {
 			},
 		);
 	};
+
 	return (
 		<>
+			{problem && <Failed message={problem} />}
 			<Section title="New projects">
-				{problem && <Failed message={problem} />}
 				<Check
 					label="A new project is visible only to the people on it"
 					hint="Whoever creates a project can still choose otherwise. This changes no project that already exists."
 					checked={settings.new_projects_hidden}
 					disabled={!owner || busy}
-					onChange={save}
+					onChange={hidden => save({ new_projects_hidden: hidden })}
 				/>
+			</Section>
+			<Section title="Numbers about people">
+				<fieldset disabled={!owner}>
+					<legend className="sr-only">How numbers are collected</legend>
+					{MODES.map(mode => (
+						<label key={mode.value} className="check">
+							<input type="radio" name="metrics" checked={settings.metrics === mode.value} onChange={() => setAsking(mode.value)} />
+							<span>
+								{mode.label}
+								<span>{mode.about}</span>
+							</span>
+						</label>
+					))}
+				</fieldset>
+				<p className="section-note">
+					Numbers are counts, never the text of anything. Before per-person numbers are used: in many places staff have to be told about them first, and in some a works council has to agree.
+				</p>
+			</Section>
+			<Section title="Time zone">
+				<form
+					className="filters"
+					onSubmit={event => {
+						event.preventDefault();
+						save({ time_zone: zone.trim() });
+					}}
+				>
+					<div className="field">
+						<label htmlFor={`${zones}-input`}>Days are counted in</label>
+						<input id={`${zones}-input`} className="input" list={zones} value={zone} disabled={!owner} autoComplete="off" spellCheck={false} onChange={event => setZone(event.target.value)} />
+						<datalist id={zones}>
+							{Intl.supportedValuesOf("timeZone").map(name => (
+								<option key={name} value={name} />
+							))}
+						</datalist>
+					</div>
+					{owner && (
+						<button type="submit" className="btn" disabled={busy || zone.trim() === "" || zone.trim() === settings.time_zone}>
+							Save time zone
+						</button>
+					)}
+				</form>
+				<p className="section-note">It decides which day a number belongs to, and so what “first and last activity” of a day means. Days already recorded stay as they are when you change it.</p>
 			</Section>
 			<Section title="Address">
 				<dl className="facts">
@@ -57,6 +117,30 @@ function Form({ settings, owner }: { settings: Settings; owner: boolean }) {
 					Set when the relay starts, with <code>omp-mesh-relay serve --public-url</code>. It cannot be changed here.
 				</p>
 			</Section>
+			{asking && (
+				<Confirm
+					title={asking === "groups" ? "Collect only sums of groups?" : "Collect numbers per person?"}
+					confirm={asking === "groups" ? "Collect only sums" : "Collect per person"}
+					onClose={() => setAsking(undefined)}
+					effects={async () =>
+						asking === "groups"
+							? [
+									"Nothing more is collected per person, from anybody.",
+									"Everything already recorded per person is folded into the sums of groups. This cannot be undone, not even by switching back.",
+									"No page shows a person’s numbers any more.",
+								]
+							: [
+									"From now on numbers are kept for each person, and every admin sees them.",
+									"Nothing is filled in for the time only sums were kept.",
+									"Tell the people first: in many places they have a right to know, and in some a works council has to agree.",
+								]
+					}
+					onConfirm={async () => {
+						await api("settings.update", { metrics: asking, version: settings.version });
+						return asking === "groups" ? "Only sums of groups are collected now." : "Numbers are now collected per person.";
+					}}
+				/>
+			)}
 		</>
 	);
 }

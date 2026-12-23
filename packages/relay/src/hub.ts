@@ -17,7 +17,10 @@ import type { ServerWebSocket } from "bun";
 import { type Change, compare, snapshot } from "./access";
 import type { BackupJob, BackupResult } from "./backup-worker";
 import { QuietLog } from "./limiter";
+import { ReportThread } from "./report-thread";
 import { KEY_FILE, parseRevoked, type Revoked, REVOKED_FILE, revokedText, writeRevoked } from "./store/backup";
+import { zoneName } from "./store/days";
+import { Meter } from "./store/meter";
 import { DB_FILE, type Store } from "./store/db";
 import {
 	abandonOpen,
@@ -43,6 +46,7 @@ import {
 import {
 	labelOf,
 	addedDevices,
+	anyMember,
 	audit,
 	catalogFor,
 	deviceById,
@@ -116,6 +120,12 @@ export interface Conversation {
 	limitLoggedAt: number;
 	/** Whether its device counts as the person's own yet; until then nothing of theirs or anyone's reaches it. */
 	vouched: boolean;
+	/** The projects its last `welcome` listed as joined. */
+	joined: string[];
+	/** It is held because it read something private, so that nothing of it is counted. */
+	private: boolean;
+	/** It has been counted as a conversation. */
+	counted: boolean;
 }
 
 /** Offers a conversation may have unanswered; more wait, so that a backlog cannot overrun its socket. */
@@ -141,6 +151,8 @@ export class Hub {
 	/** Times of each member's sends in the last minute, over all their conversations. */
 	readonly memberSends = new Map<string, number[]>();
 	readonly conns = new Set<Conn>();
+	readonly meter: Meter;
+	readonly reports: ReportThread;
 	stopped = false;
 	#startedAt = 0;
 	#database: string;
@@ -161,11 +173,17 @@ export class Hub {
 		this.quiet = new QuietLog(log);
 		this.#revokedPath = join(dir, REVOKED_FILE);
 		this.#database = join(dir, DB_FILE);
+		this.meter = new Meter(store);
+		this.reports = new ReportThread(this.#database);
 	}
 
-	/** Brings the database in line with a relay that has no connections yet. */
-	start(): void {
+	/**
+	 * Brings the database in line with a relay that has no connections yet. `timeZone` is taken when none was chosen
+	 * before, else this machine's own.
+	 */
+	start(timeZone?: string): void {
 		const db = this.store.db;
+		this.#chooseZone(timeZone);
 		if (existsSync(this.#revokedPath)) {
 			const revoked = parseRevoked(readFileSync(this.#revokedPath, "utf8"), this.#revokedPath);
 			this.#revoked = new Set(revoked.keys);
@@ -184,6 +202,7 @@ export class Hub {
 				db.run("DELETE FROM owner_links");
 				db.query("UPDATE service_keys SET revoked_at = ? WHERE revoked_at IS NULL").run(now);
 				this.#takeAgain(now);
+				for (const [id, { erased }] of Object.entries(this.#people)) if (erased !== undefined) this.meter.fold([id], erased);
 			});
 			this.log("serving a restored backup: new epoch, open messages are unconfirmed, unused codes, sessions and service keys are void");
 		}
@@ -202,6 +221,51 @@ export class Hub {
 
 	isRevokedKey(key: string): boolean {
 		return this.#revoked.has(key);
+	}
+
+	/** Days are named in one zone, chosen once, so that a day's numbers never move. */
+	#chooseZone(wanted: string | undefined): void {
+		const name = wanted === undefined ? undefined : zoneName(wanted);
+		if (wanted !== undefined && name === undefined) throw new Error(`${wanted} is not a time zone; name one such as Europe/Berlin`);
+		const chosen = this.store.db.query<{ time_zone: string | null }, []>("SELECT time_zone FROM settings").get()?.time_zone;
+		if (chosen == null) {
+			this.store.db.query("UPDATE settings SET time_zone = ?").run(name ?? zoneName(Intl.DateTimeFormat().resolvedOptions().timeZone) ?? "UTC");
+			this.meter.configure();
+		} else if (name !== undefined && name !== chosen) {
+			this.log(`the time zone stays ${chosen}, chosen before; change it with \`api settings.update\``);
+		}
+	}
+
+	/**
+	 * Changes the relay's settings. With only groups recorded from now on, what was recorded per person goes into the
+	 * sums, and every connection hears how numbers are kept.
+	 */
+	changeSettings(change: () => void): void {
+		this.meter.flush();
+		const before = this.meter.mode;
+		this.store.tx(() => {
+			change();
+			const mode = this.store.db.query<{ metrics: string }, []>("SELECT metrics FROM settings").get()?.metrics;
+			if (mode === "groups" && before === "people") this.meter.foldEveryone();
+		});
+		this.meter.configure();
+		if (this.meter.mode === before) return;
+		for (const conversation of this.live.values()) {
+			if (conversation.conn && conversation.vouched) this.send(conversation.conn, this.welcomeFrame(conversation));
+		}
+	}
+
+	/** Takes a person's numbers out, and notes it beside the database so that restoring an older copy cannot undo it. */
+	eraseNumbers(memberId: string, record: () => void): void {
+		this.meter.flush();
+		const member = anyMember(this.store.db, memberId);
+		if (!member) return;
+		this.#people[memberId] = { role: member.role, suspended: member.suspended_at !== null, removed: member.removed_at !== null, erased: this.meter.day() };
+		writeRevoked(this.#revokedPath, this.#revoked, this.#people);
+		this.store.tx(() => {
+			this.meter.fold([memberId]);
+			record();
+		});
 	}
 
 	/** Writes a backup of the database, the relay's key and what was taken away into `file`, beside the relay. */
@@ -269,7 +333,7 @@ export class Hub {
 		let marked = false;
 		for (const [member, { mark, less }] of change.changed) {
 			if (!less && !Object.hasOwn(this.#people, member)) continue;
-			this.#people[member] = mark;
+			this.#people[member] = { ...mark, erased: this.#people[member]?.erased };
 			marked = true;
 		}
 		// Before the commit, so that the database never holds less than the file says it should.
@@ -300,6 +364,10 @@ export class Hub {
 	}
 
 	flush(fx: Effects): void {
+		for (const event of fx.counted) {
+			if (event.what === "delivered") this.meter.delivered(event.sender, event.recipient, event.project);
+			else this.meter.count(event.member, [event.project], { [event.what]: 1 });
+		}
 		for (const { agentId, delivery } of fx.gone) this.sendTo(agentId, { t: "gone", delivery });
 		for (const id of fx.receipts) {
 			const row = deliveryById(this.store.db, id);
@@ -379,8 +447,10 @@ export class Hub {
 	welcomeFrame(conversation: Conversation): RelayFrameOf<"welcome"> {
 		const { joined, visiting } = splitProjects(this.store.db, conversation.memberId, conversation.declared);
 		conversation.welcomed = JSON.stringify([joined, visiting]);
+		conversation.joined = joined;
 		const { address, member, vouched } = conversation;
-		return { t: "welcome", address, member, joined, visiting, open: unsettled(this.store.db, conversation.deviceId), epoch: this.store.epoch(), vouched };
+		const usage = vouched ? this.meter.mode : undefined;
+		return { t: "welcome", address, member, joined, visiting, open: unsettled(this.store.db, conversation.deviceId), epoch: this.store.epoch(), vouched, usage };
 	}
 
 	catalogPayload(memberId: string, projects?: readonly ListedProject[]): string {
@@ -721,5 +791,7 @@ export class Hub {
 		this.route();
 		this.flushPresence();
 		this.quiet.flush(now);
+		this.meter.flush();
+		this.meter.maintain();
 	}
 }

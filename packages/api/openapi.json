@@ -612,6 +612,967 @@
 				}
 			}
 		},
+		"/me/metrics": {
+			"get": {
+				"operationId": "me.metrics",
+				"summary": "Everything recorded about you: the same numbers an admin sees.",
+				"x-role": "member",
+				"security": [
+					{
+						"session": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "from",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+						}
+					},
+					{
+						"name": "to",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+						}
+					},
+					{
+						"name": "days",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "integer",
+							"minimum": 1,
+							"maximum": 1500
+						}
+					},
+					{
+						"name": "format",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"enum": [
+								"json",
+								"csv"
+							]
+						}
+					},
+					{
+						"name": "group_by",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"enum": [
+								"day",
+								"model",
+								"tool",
+								"agent",
+								"project"
+							]
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"of": {
+											"type": "object",
+											"properties": {
+												"kind": {
+													"type": "string",
+													"enum": [
+														"person",
+														"team",
+														"project",
+														"relay"
+													]
+												},
+												"id": {
+													"type": "string",
+													"maxLength": 36,
+													"format": "uuid"
+												},
+												"name": {
+													"type": "string",
+													"maxLength": 512
+												}
+											},
+											"required": [
+												"kind",
+												"name"
+											],
+											"additionalProperties": false
+										},
+										"from": {
+											"type": "string",
+											"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+										},
+										"to": {
+											"type": "string",
+											"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+										},
+										"previous": {
+											"type": "object",
+											"properties": {
+												"from": {
+													"type": "string",
+													"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+												},
+												"to": {
+													"type": "string",
+													"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+												}
+											},
+											"required": [
+												"from",
+												"to"
+											],
+											"additionalProperties": false
+										},
+										"time_zone": {
+											"type": "string",
+											"maxLength": 64
+										},
+										"collecting": {
+											"type": "string",
+											"enum": [
+												"people",
+												"groups"
+											]
+										},
+										"totals": {
+											"type": "object",
+											"properties": {
+												"open_s": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"conversations": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"prompts": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"runs": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"run_s": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"started_by_message": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"joined_by_message": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"secrets": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"gated": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"sent": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"received": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"got_reply": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"expired": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"refused": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"held": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"limits": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"same_issue": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"tool_calls": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"subagents": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"calls": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"input_tokens": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"output_tokens": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"cache_read_tokens": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"cache_write_tokens": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"cost_microusd": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"unpriced_calls": {
+													"type": "integer",
+													"minimum": 0
+												}
+											},
+											"required": [
+												"open_s",
+												"conversations",
+												"prompts",
+												"runs",
+												"run_s",
+												"started_by_message",
+												"joined_by_message",
+												"secrets",
+												"gated",
+												"sent",
+												"received",
+												"got_reply",
+												"expired",
+												"refused",
+												"held",
+												"limits",
+												"same_issue",
+												"tool_calls",
+												"subagents",
+												"calls",
+												"input_tokens",
+												"output_tokens",
+												"cache_read_tokens",
+												"cache_write_tokens",
+												"cost_microusd",
+												"unpriced_calls"
+											],
+											"additionalProperties": false
+										},
+										"before": {
+											"type": "object",
+											"properties": {
+												"open_s": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"conversations": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"prompts": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"runs": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"run_s": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"started_by_message": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"joined_by_message": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"secrets": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"gated": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"sent": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"received": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"got_reply": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"expired": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"refused": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"held": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"limits": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"same_issue": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"tool_calls": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"subagents": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"calls": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"input_tokens": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"output_tokens": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"cache_read_tokens": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"cache_write_tokens": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"cost_microusd": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"unpriced_calls": {
+													"type": "integer",
+													"minimum": 0
+												}
+											},
+											"required": [
+												"open_s",
+												"conversations",
+												"prompts",
+												"runs",
+												"run_s",
+												"started_by_message",
+												"joined_by_message",
+												"secrets",
+												"gated",
+												"sent",
+												"received",
+												"got_reply",
+												"expired",
+												"refused",
+												"held",
+												"limits",
+												"same_issue",
+												"tool_calls",
+												"subagents",
+												"calls",
+												"input_tokens",
+												"output_tokens",
+												"cache_read_tokens",
+												"cache_write_tokens",
+												"cost_microusd",
+												"unpriced_calls"
+											],
+											"additionalProperties": false
+										},
+										"active_days": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"days": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"date": {
+														"type": "string",
+														"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+													},
+													"first_at": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"last_at": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"open_s": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"conversations": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"prompts": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"runs": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"run_s": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"started_by_message": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"joined_by_message": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"secrets": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"gated": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"sent": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"received": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"got_reply": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"expired": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"refused": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"held": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"limits": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"same_issue": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"tool_calls": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"subagents": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"calls": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"input_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"output_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cache_read_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cache_write_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cost_microusd": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"unpriced_calls": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"date",
+													"open_s",
+													"conversations",
+													"prompts",
+													"runs",
+													"run_s",
+													"started_by_message",
+													"joined_by_message",
+													"secrets",
+													"gated",
+													"sent",
+													"received",
+													"got_reply",
+													"expired",
+													"refused",
+													"held",
+													"limits",
+													"same_issue",
+													"tool_calls",
+													"subagents",
+													"calls",
+													"input_tokens",
+													"output_tokens",
+													"cache_read_tokens",
+													"cache_write_tokens",
+													"cost_microusd",
+													"unpriced_calls"
+												],
+												"additionalProperties": false
+											}
+										},
+										"models": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"model": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"caused": {
+														"type": "boolean"
+													},
+													"calls": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"input_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"output_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cache_read_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cache_write_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cost_microusd": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"unpriced_calls": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"model",
+													"caused",
+													"calls",
+													"input_tokens",
+													"output_tokens",
+													"cache_read_tokens",
+													"cache_write_tokens",
+													"cost_microusd",
+													"unpriced_calls"
+												],
+												"additionalProperties": false
+											}
+										},
+										"tools": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"kind": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"n": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"kind",
+													"n"
+												],
+												"additionalProperties": false
+											}
+										},
+										"agents": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"kind": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"n": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"kind",
+													"n"
+												],
+												"additionalProperties": false
+											}
+										},
+										"projects": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"open_s": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"conversations": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"prompts": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"runs": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"run_s": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"started_by_message": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"joined_by_message": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"secrets": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"gated": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"sent": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"received": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"got_reply": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"expired": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"refused": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"held": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"limits": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"same_issue": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"tool_calls": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"subagents": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"calls": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"input_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"output_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cache_read_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cache_write_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cost_microusd": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"unpriced_calls": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"name",
+													"open_s",
+													"conversations",
+													"prompts",
+													"runs",
+													"run_s",
+													"started_by_message",
+													"joined_by_message",
+													"secrets",
+													"gated",
+													"sent",
+													"received",
+													"got_reply",
+													"expired",
+													"refused",
+													"held",
+													"limits",
+													"same_issue",
+													"tool_calls",
+													"subagents",
+													"calls",
+													"input_tokens",
+													"output_tokens",
+													"cache_read_tokens",
+													"cache_write_tokens",
+													"cost_microusd",
+													"unpriced_calls"
+												],
+												"additionalProperties": false
+											}
+										},
+										"replies": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"upto_s": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"auto": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"other": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"auto",
+													"other"
+												],
+												"additionalProperties": false
+											}
+										},
+										"auto_reply_median_s": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"reply_median_s": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"exchanged": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"to_them": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"from_them": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"name",
+													"to_them",
+													"from_them"
+												],
+												"additionalProperties": false
+											}
+										},
+										"machines": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"omp": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"plugin": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"system": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"last_day": {
+														"type": "string",
+														"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+													}
+												},
+												"required": [
+													"id",
+													"name",
+													"last_day"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"of",
+										"from",
+										"to",
+										"previous",
+										"time_zone",
+										"collecting",
+										"totals",
+										"before",
+										"active_days",
+										"days",
+										"models",
+										"tools",
+										"agents",
+										"projects",
+										"replies",
+										"exchanged",
+										"machines"
+									],
+									"additionalProperties": false
+								}
+							},
+							"text/csv": {
+								"schema": {
+									"type": "string"
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
 		"/people": {
 			"get": {
 				"operationId": "people.list",
@@ -1901,6 +2862,1020 @@
 				}
 			}
 		},
+		"/people/{person}/metrics": {
+			"get": {
+				"operationId": "people.metrics",
+				"summary": "One person's numbers.",
+				"x-role": "admin",
+				"x-scope": "metrics:read",
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "person",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					},
+					{
+						"name": "from",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+						}
+					},
+					{
+						"name": "to",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+						}
+					},
+					{
+						"name": "days",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "integer",
+							"minimum": 1,
+							"maximum": 1500
+						}
+					},
+					{
+						"name": "format",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"enum": [
+								"json",
+								"csv"
+							]
+						}
+					},
+					{
+						"name": "group_by",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"enum": [
+								"day",
+								"model",
+								"tool",
+								"agent",
+								"project"
+							]
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"of": {
+											"type": "object",
+											"properties": {
+												"kind": {
+													"type": "string",
+													"enum": [
+														"person",
+														"team",
+														"project",
+														"relay"
+													]
+												},
+												"id": {
+													"type": "string",
+													"maxLength": 36,
+													"format": "uuid"
+												},
+												"name": {
+													"type": "string",
+													"maxLength": 512
+												}
+											},
+											"required": [
+												"kind",
+												"name"
+											],
+											"additionalProperties": false
+										},
+										"from": {
+											"type": "string",
+											"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+										},
+										"to": {
+											"type": "string",
+											"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+										},
+										"previous": {
+											"type": "object",
+											"properties": {
+												"from": {
+													"type": "string",
+													"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+												},
+												"to": {
+													"type": "string",
+													"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+												}
+											},
+											"required": [
+												"from",
+												"to"
+											],
+											"additionalProperties": false
+										},
+										"time_zone": {
+											"type": "string",
+											"maxLength": 64
+										},
+										"collecting": {
+											"type": "string",
+											"enum": [
+												"people",
+												"groups"
+											]
+										},
+										"totals": {
+											"type": "object",
+											"properties": {
+												"open_s": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"conversations": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"prompts": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"runs": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"run_s": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"started_by_message": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"joined_by_message": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"secrets": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"gated": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"sent": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"received": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"got_reply": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"expired": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"refused": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"held": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"limits": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"same_issue": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"tool_calls": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"subagents": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"calls": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"input_tokens": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"output_tokens": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"cache_read_tokens": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"cache_write_tokens": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"cost_microusd": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"unpriced_calls": {
+													"type": "integer",
+													"minimum": 0
+												}
+											},
+											"required": [
+												"open_s",
+												"conversations",
+												"prompts",
+												"runs",
+												"run_s",
+												"started_by_message",
+												"joined_by_message",
+												"secrets",
+												"gated",
+												"sent",
+												"received",
+												"got_reply",
+												"expired",
+												"refused",
+												"held",
+												"limits",
+												"same_issue",
+												"tool_calls",
+												"subagents",
+												"calls",
+												"input_tokens",
+												"output_tokens",
+												"cache_read_tokens",
+												"cache_write_tokens",
+												"cost_microusd",
+												"unpriced_calls"
+											],
+											"additionalProperties": false
+										},
+										"before": {
+											"type": "object",
+											"properties": {
+												"open_s": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"conversations": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"prompts": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"runs": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"run_s": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"started_by_message": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"joined_by_message": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"secrets": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"gated": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"sent": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"received": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"got_reply": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"expired": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"refused": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"held": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"limits": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"same_issue": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"tool_calls": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"subagents": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"calls": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"input_tokens": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"output_tokens": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"cache_read_tokens": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"cache_write_tokens": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"cost_microusd": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"unpriced_calls": {
+													"type": "integer",
+													"minimum": 0
+												}
+											},
+											"required": [
+												"open_s",
+												"conversations",
+												"prompts",
+												"runs",
+												"run_s",
+												"started_by_message",
+												"joined_by_message",
+												"secrets",
+												"gated",
+												"sent",
+												"received",
+												"got_reply",
+												"expired",
+												"refused",
+												"held",
+												"limits",
+												"same_issue",
+												"tool_calls",
+												"subagents",
+												"calls",
+												"input_tokens",
+												"output_tokens",
+												"cache_read_tokens",
+												"cache_write_tokens",
+												"cost_microusd",
+												"unpriced_calls"
+											],
+											"additionalProperties": false
+										},
+										"active_days": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"days": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"date": {
+														"type": "string",
+														"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+													},
+													"first_at": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"last_at": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"open_s": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"conversations": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"prompts": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"runs": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"run_s": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"started_by_message": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"joined_by_message": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"secrets": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"gated": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"sent": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"received": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"got_reply": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"expired": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"refused": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"held": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"limits": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"same_issue": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"tool_calls": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"subagents": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"calls": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"input_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"output_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cache_read_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cache_write_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cost_microusd": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"unpriced_calls": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"date",
+													"open_s",
+													"conversations",
+													"prompts",
+													"runs",
+													"run_s",
+													"started_by_message",
+													"joined_by_message",
+													"secrets",
+													"gated",
+													"sent",
+													"received",
+													"got_reply",
+													"expired",
+													"refused",
+													"held",
+													"limits",
+													"same_issue",
+													"tool_calls",
+													"subagents",
+													"calls",
+													"input_tokens",
+													"output_tokens",
+													"cache_read_tokens",
+													"cache_write_tokens",
+													"cost_microusd",
+													"unpriced_calls"
+												],
+												"additionalProperties": false
+											}
+										},
+										"models": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"model": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"caused": {
+														"type": "boolean"
+													},
+													"calls": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"input_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"output_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cache_read_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cache_write_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cost_microusd": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"unpriced_calls": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"model",
+													"caused",
+													"calls",
+													"input_tokens",
+													"output_tokens",
+													"cache_read_tokens",
+													"cache_write_tokens",
+													"cost_microusd",
+													"unpriced_calls"
+												],
+												"additionalProperties": false
+											}
+										},
+										"tools": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"kind": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"n": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"kind",
+													"n"
+												],
+												"additionalProperties": false
+											}
+										},
+										"agents": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"kind": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"n": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"kind",
+													"n"
+												],
+												"additionalProperties": false
+											}
+										},
+										"projects": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"open_s": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"conversations": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"prompts": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"runs": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"run_s": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"started_by_message": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"joined_by_message": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"secrets": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"gated": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"sent": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"received": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"got_reply": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"expired": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"refused": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"held": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"limits": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"same_issue": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"tool_calls": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"subagents": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"calls": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"input_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"output_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cache_read_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cache_write_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cost_microusd": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"unpriced_calls": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"name",
+													"open_s",
+													"conversations",
+													"prompts",
+													"runs",
+													"run_s",
+													"started_by_message",
+													"joined_by_message",
+													"secrets",
+													"gated",
+													"sent",
+													"received",
+													"got_reply",
+													"expired",
+													"refused",
+													"held",
+													"limits",
+													"same_issue",
+													"tool_calls",
+													"subagents",
+													"calls",
+													"input_tokens",
+													"output_tokens",
+													"cache_read_tokens",
+													"cache_write_tokens",
+													"cost_microusd",
+													"unpriced_calls"
+												],
+												"additionalProperties": false
+											}
+										},
+										"replies": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"upto_s": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"auto": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"other": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"auto",
+													"other"
+												],
+												"additionalProperties": false
+											}
+										},
+										"auto_reply_median_s": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"reply_median_s": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"exchanged": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"to_them": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"from_them": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"name",
+													"to_them",
+													"from_them"
+												],
+												"additionalProperties": false
+											}
+										},
+										"machines": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"omp": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"plugin": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"system": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"last_day": {
+														"type": "string",
+														"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+													}
+												},
+												"required": [
+													"id",
+													"name",
+													"last_day"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"of",
+										"from",
+										"to",
+										"previous",
+										"time_zone",
+										"collecting",
+										"totals",
+										"before",
+										"active_days",
+										"days",
+										"models",
+										"tools",
+										"agents",
+										"projects",
+										"replies",
+										"exchanged",
+										"machines"
+									],
+									"additionalProperties": false
+								}
+							},
+							"text/csv": {
+								"schema": {
+									"type": "string"
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			},
+			"delete": {
+				"operationId": "people.deleteMetrics",
+				"summary": "Deletes everything recorded about a person; what stays is in the sums of projects and the relay, without their name.",
+				"x-role": "owner",
+				"security": [
+					{
+						"session": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "person",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {},
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
 		"/teams": {
 			"get": {
 				"operationId": "teams.list",
@@ -2527,6 +4502,981 @@
 									"type": "object",
 									"properties": {},
 									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/teams/{team}/metrics": {
+			"get": {
+				"operationId": "teams.metrics",
+				"summary": "The numbers of a team's people as one sum; a member sees their own teams of five people or more.",
+				"x-role": "member",
+				"x-scope": "metrics:read",
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "team",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					},
+					{
+						"name": "from",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+						}
+					},
+					{
+						"name": "to",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+						}
+					},
+					{
+						"name": "days",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "integer",
+							"minimum": 1,
+							"maximum": 1500
+						}
+					},
+					{
+						"name": "format",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"enum": [
+								"json",
+								"csv"
+							]
+						}
+					},
+					{
+						"name": "group_by",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"enum": [
+								"day",
+								"model",
+								"tool",
+								"agent",
+								"project"
+							]
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"of": {
+											"type": "object",
+											"properties": {
+												"kind": {
+													"type": "string",
+													"enum": [
+														"person",
+														"team",
+														"project",
+														"relay"
+													]
+												},
+												"id": {
+													"type": "string",
+													"maxLength": 36,
+													"format": "uuid"
+												},
+												"name": {
+													"type": "string",
+													"maxLength": 512
+												}
+											},
+											"required": [
+												"kind",
+												"name"
+											],
+											"additionalProperties": false
+										},
+										"from": {
+											"type": "string",
+											"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+										},
+										"to": {
+											"type": "string",
+											"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+										},
+										"previous": {
+											"type": "object",
+											"properties": {
+												"from": {
+													"type": "string",
+													"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+												},
+												"to": {
+													"type": "string",
+													"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+												}
+											},
+											"required": [
+												"from",
+												"to"
+											],
+											"additionalProperties": false
+										},
+										"time_zone": {
+											"type": "string",
+											"maxLength": 64
+										},
+										"collecting": {
+											"type": "string",
+											"enum": [
+												"people",
+												"groups"
+											]
+										},
+										"totals": {
+											"type": "object",
+											"properties": {
+												"open_s": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"conversations": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"prompts": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"runs": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"run_s": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"started_by_message": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"joined_by_message": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"secrets": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"gated": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"sent": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"received": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"got_reply": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"expired": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"refused": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"held": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"limits": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"same_issue": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"tool_calls": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"subagents": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"calls": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"input_tokens": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"output_tokens": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"cache_read_tokens": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"cache_write_tokens": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"cost_microusd": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"unpriced_calls": {
+													"type": "integer",
+													"minimum": 0
+												}
+											},
+											"required": [
+												"open_s",
+												"conversations",
+												"prompts",
+												"runs",
+												"run_s",
+												"started_by_message",
+												"joined_by_message",
+												"secrets",
+												"gated",
+												"sent",
+												"received",
+												"got_reply",
+												"expired",
+												"refused",
+												"held",
+												"limits",
+												"same_issue",
+												"tool_calls",
+												"subagents",
+												"calls",
+												"input_tokens",
+												"output_tokens",
+												"cache_read_tokens",
+												"cache_write_tokens",
+												"cost_microusd",
+												"unpriced_calls"
+											],
+											"additionalProperties": false
+										},
+										"before": {
+											"type": "object",
+											"properties": {
+												"open_s": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"conversations": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"prompts": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"runs": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"run_s": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"started_by_message": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"joined_by_message": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"secrets": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"gated": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"sent": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"received": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"got_reply": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"expired": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"refused": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"held": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"limits": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"same_issue": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"tool_calls": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"subagents": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"calls": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"input_tokens": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"output_tokens": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"cache_read_tokens": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"cache_write_tokens": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"cost_microusd": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"unpriced_calls": {
+													"type": "integer",
+													"minimum": 0
+												}
+											},
+											"required": [
+												"open_s",
+												"conversations",
+												"prompts",
+												"runs",
+												"run_s",
+												"started_by_message",
+												"joined_by_message",
+												"secrets",
+												"gated",
+												"sent",
+												"received",
+												"got_reply",
+												"expired",
+												"refused",
+												"held",
+												"limits",
+												"same_issue",
+												"tool_calls",
+												"subagents",
+												"calls",
+												"input_tokens",
+												"output_tokens",
+												"cache_read_tokens",
+												"cache_write_tokens",
+												"cost_microusd",
+												"unpriced_calls"
+											],
+											"additionalProperties": false
+										},
+										"active_days": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"days": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"date": {
+														"type": "string",
+														"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+													},
+													"first_at": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"last_at": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"open_s": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"conversations": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"prompts": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"runs": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"run_s": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"started_by_message": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"joined_by_message": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"secrets": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"gated": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"sent": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"received": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"got_reply": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"expired": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"refused": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"held": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"limits": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"same_issue": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"tool_calls": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"subagents": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"calls": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"input_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"output_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cache_read_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cache_write_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cost_microusd": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"unpriced_calls": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"date",
+													"open_s",
+													"conversations",
+													"prompts",
+													"runs",
+													"run_s",
+													"started_by_message",
+													"joined_by_message",
+													"secrets",
+													"gated",
+													"sent",
+													"received",
+													"got_reply",
+													"expired",
+													"refused",
+													"held",
+													"limits",
+													"same_issue",
+													"tool_calls",
+													"subagents",
+													"calls",
+													"input_tokens",
+													"output_tokens",
+													"cache_read_tokens",
+													"cache_write_tokens",
+													"cost_microusd",
+													"unpriced_calls"
+												],
+												"additionalProperties": false
+											}
+										},
+										"models": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"model": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"caused": {
+														"type": "boolean"
+													},
+													"calls": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"input_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"output_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cache_read_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cache_write_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cost_microusd": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"unpriced_calls": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"model",
+													"caused",
+													"calls",
+													"input_tokens",
+													"output_tokens",
+													"cache_read_tokens",
+													"cache_write_tokens",
+													"cost_microusd",
+													"unpriced_calls"
+												],
+												"additionalProperties": false
+											}
+										},
+										"tools": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"kind": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"n": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"kind",
+													"n"
+												],
+												"additionalProperties": false
+											}
+										},
+										"agents": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"kind": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"n": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"kind",
+													"n"
+												],
+												"additionalProperties": false
+											}
+										},
+										"projects": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"open_s": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"conversations": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"prompts": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"runs": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"run_s": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"started_by_message": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"joined_by_message": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"secrets": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"gated": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"sent": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"received": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"got_reply": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"expired": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"refused": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"held": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"limits": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"same_issue": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"tool_calls": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"subagents": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"calls": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"input_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"output_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cache_read_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cache_write_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cost_microusd": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"unpriced_calls": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"name",
+													"open_s",
+													"conversations",
+													"prompts",
+													"runs",
+													"run_s",
+													"started_by_message",
+													"joined_by_message",
+													"secrets",
+													"gated",
+													"sent",
+													"received",
+													"got_reply",
+													"expired",
+													"refused",
+													"held",
+													"limits",
+													"same_issue",
+													"tool_calls",
+													"subagents",
+													"calls",
+													"input_tokens",
+													"output_tokens",
+													"cache_read_tokens",
+													"cache_write_tokens",
+													"cost_microusd",
+													"unpriced_calls"
+												],
+												"additionalProperties": false
+											}
+										},
+										"replies": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"upto_s": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"auto": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"other": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"auto",
+													"other"
+												],
+												"additionalProperties": false
+											}
+										},
+										"auto_reply_median_s": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"reply_median_s": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"exchanged": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"to_them": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"from_them": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"name",
+													"to_them",
+													"from_them"
+												],
+												"additionalProperties": false
+											}
+										},
+										"machines": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"omp": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"plugin": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"system": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"last_day": {
+														"type": "string",
+														"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+													}
+												},
+												"required": [
+													"id",
+													"name",
+													"last_day"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"of",
+										"from",
+										"to",
+										"previous",
+										"time_zone",
+										"collecting",
+										"totals",
+										"before",
+										"active_days",
+										"days",
+										"models",
+										"tools",
+										"agents",
+										"projects",
+										"replies",
+										"exchanged",
+										"machines"
+									],
+									"additionalProperties": false
+								}
+							},
+							"text/csv": {
+								"schema": {
+									"type": "string"
 								}
 							}
 						}
@@ -3749,6 +6699,981 @@
 									"type": "object",
 									"properties": {},
 									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/projects/{project}/metrics": {
+			"get": {
+				"operationId": "projects.metrics",
+				"summary": "The numbers of the work on a project as one sum; a member sees their own projects, over days with five people or more.",
+				"x-role": "member",
+				"x-scope": "metrics:read",
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "project",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					},
+					{
+						"name": "from",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+						}
+					},
+					{
+						"name": "to",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+						}
+					},
+					{
+						"name": "days",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "integer",
+							"minimum": 1,
+							"maximum": 1500
+						}
+					},
+					{
+						"name": "format",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"enum": [
+								"json",
+								"csv"
+							]
+						}
+					},
+					{
+						"name": "group_by",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"enum": [
+								"day",
+								"model",
+								"tool",
+								"agent",
+								"project"
+							]
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"of": {
+											"type": "object",
+											"properties": {
+												"kind": {
+													"type": "string",
+													"enum": [
+														"person",
+														"team",
+														"project",
+														"relay"
+													]
+												},
+												"id": {
+													"type": "string",
+													"maxLength": 36,
+													"format": "uuid"
+												},
+												"name": {
+													"type": "string",
+													"maxLength": 512
+												}
+											},
+											"required": [
+												"kind",
+												"name"
+											],
+											"additionalProperties": false
+										},
+										"from": {
+											"type": "string",
+											"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+										},
+										"to": {
+											"type": "string",
+											"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+										},
+										"previous": {
+											"type": "object",
+											"properties": {
+												"from": {
+													"type": "string",
+													"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+												},
+												"to": {
+													"type": "string",
+													"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+												}
+											},
+											"required": [
+												"from",
+												"to"
+											],
+											"additionalProperties": false
+										},
+										"time_zone": {
+											"type": "string",
+											"maxLength": 64
+										},
+										"collecting": {
+											"type": "string",
+											"enum": [
+												"people",
+												"groups"
+											]
+										},
+										"totals": {
+											"type": "object",
+											"properties": {
+												"open_s": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"conversations": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"prompts": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"runs": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"run_s": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"started_by_message": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"joined_by_message": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"secrets": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"gated": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"sent": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"received": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"got_reply": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"expired": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"refused": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"held": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"limits": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"same_issue": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"tool_calls": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"subagents": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"calls": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"input_tokens": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"output_tokens": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"cache_read_tokens": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"cache_write_tokens": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"cost_microusd": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"unpriced_calls": {
+													"type": "integer",
+													"minimum": 0
+												}
+											},
+											"required": [
+												"open_s",
+												"conversations",
+												"prompts",
+												"runs",
+												"run_s",
+												"started_by_message",
+												"joined_by_message",
+												"secrets",
+												"gated",
+												"sent",
+												"received",
+												"got_reply",
+												"expired",
+												"refused",
+												"held",
+												"limits",
+												"same_issue",
+												"tool_calls",
+												"subagents",
+												"calls",
+												"input_tokens",
+												"output_tokens",
+												"cache_read_tokens",
+												"cache_write_tokens",
+												"cost_microusd",
+												"unpriced_calls"
+											],
+											"additionalProperties": false
+										},
+										"before": {
+											"type": "object",
+											"properties": {
+												"open_s": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"conversations": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"prompts": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"runs": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"run_s": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"started_by_message": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"joined_by_message": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"secrets": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"gated": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"sent": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"received": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"got_reply": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"expired": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"refused": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"held": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"limits": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"same_issue": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"tool_calls": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"subagents": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"calls": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"input_tokens": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"output_tokens": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"cache_read_tokens": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"cache_write_tokens": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"cost_microusd": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"unpriced_calls": {
+													"type": "integer",
+													"minimum": 0
+												}
+											},
+											"required": [
+												"open_s",
+												"conversations",
+												"prompts",
+												"runs",
+												"run_s",
+												"started_by_message",
+												"joined_by_message",
+												"secrets",
+												"gated",
+												"sent",
+												"received",
+												"got_reply",
+												"expired",
+												"refused",
+												"held",
+												"limits",
+												"same_issue",
+												"tool_calls",
+												"subagents",
+												"calls",
+												"input_tokens",
+												"output_tokens",
+												"cache_read_tokens",
+												"cache_write_tokens",
+												"cost_microusd",
+												"unpriced_calls"
+											],
+											"additionalProperties": false
+										},
+										"active_days": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"days": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"date": {
+														"type": "string",
+														"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+													},
+													"first_at": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"last_at": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"open_s": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"conversations": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"prompts": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"runs": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"run_s": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"started_by_message": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"joined_by_message": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"secrets": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"gated": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"sent": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"received": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"got_reply": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"expired": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"refused": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"held": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"limits": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"same_issue": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"tool_calls": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"subagents": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"calls": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"input_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"output_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cache_read_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cache_write_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cost_microusd": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"unpriced_calls": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"date",
+													"open_s",
+													"conversations",
+													"prompts",
+													"runs",
+													"run_s",
+													"started_by_message",
+													"joined_by_message",
+													"secrets",
+													"gated",
+													"sent",
+													"received",
+													"got_reply",
+													"expired",
+													"refused",
+													"held",
+													"limits",
+													"same_issue",
+													"tool_calls",
+													"subagents",
+													"calls",
+													"input_tokens",
+													"output_tokens",
+													"cache_read_tokens",
+													"cache_write_tokens",
+													"cost_microusd",
+													"unpriced_calls"
+												],
+												"additionalProperties": false
+											}
+										},
+										"models": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"model": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"caused": {
+														"type": "boolean"
+													},
+													"calls": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"input_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"output_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cache_read_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cache_write_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cost_microusd": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"unpriced_calls": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"model",
+													"caused",
+													"calls",
+													"input_tokens",
+													"output_tokens",
+													"cache_read_tokens",
+													"cache_write_tokens",
+													"cost_microusd",
+													"unpriced_calls"
+												],
+												"additionalProperties": false
+											}
+										},
+										"tools": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"kind": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"n": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"kind",
+													"n"
+												],
+												"additionalProperties": false
+											}
+										},
+										"agents": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"kind": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"n": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"kind",
+													"n"
+												],
+												"additionalProperties": false
+											}
+										},
+										"projects": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"open_s": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"conversations": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"prompts": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"runs": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"run_s": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"started_by_message": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"joined_by_message": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"secrets": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"gated": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"sent": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"received": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"got_reply": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"expired": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"refused": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"held": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"limits": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"same_issue": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"tool_calls": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"subagents": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"calls": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"input_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"output_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cache_read_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cache_write_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cost_microusd": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"unpriced_calls": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"name",
+													"open_s",
+													"conversations",
+													"prompts",
+													"runs",
+													"run_s",
+													"started_by_message",
+													"joined_by_message",
+													"secrets",
+													"gated",
+													"sent",
+													"received",
+													"got_reply",
+													"expired",
+													"refused",
+													"held",
+													"limits",
+													"same_issue",
+													"tool_calls",
+													"subagents",
+													"calls",
+													"input_tokens",
+													"output_tokens",
+													"cache_read_tokens",
+													"cache_write_tokens",
+													"cost_microusd",
+													"unpriced_calls"
+												],
+												"additionalProperties": false
+											}
+										},
+										"replies": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"upto_s": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"auto": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"other": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"auto",
+													"other"
+												],
+												"additionalProperties": false
+											}
+										},
+										"auto_reply_median_s": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"reply_median_s": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"exchanged": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"to_them": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"from_them": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"name",
+													"to_them",
+													"from_them"
+												],
+												"additionalProperties": false
+											}
+										},
+										"machines": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"omp": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"plugin": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"system": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"last_day": {
+														"type": "string",
+														"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+													}
+												},
+												"required": [
+													"id",
+													"name",
+													"last_day"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"of",
+										"from",
+										"to",
+										"previous",
+										"time_zone",
+										"collecting",
+										"totals",
+										"before",
+										"active_days",
+										"days",
+										"models",
+										"tools",
+										"agents",
+										"projects",
+										"replies",
+										"exchanged",
+										"machines"
+									],
+									"additionalProperties": false
+								}
+							},
+							"text/csv": {
+								"schema": {
+									"type": "string"
 								}
 							}
 						}
@@ -5135,7 +9060,8 @@
 																"machines:write",
 																"deliveries:read",
 																"audit:read",
-																"health:read"
+																"health:read",
+																"metrics:read"
 															]
 														}
 													},
@@ -5249,10 +9175,11 @@
 												"machines:write",
 												"deliveries:read",
 												"audit:read",
-												"health:read"
+												"health:read",
+												"metrics:read"
 											]
 										},
-										"maxItems": 11
+										"maxItems": 12
 									},
 									"days": {
 										"type": "integer",
@@ -5304,7 +9231,8 @@
 															"machines:write",
 															"deliveries:read",
 															"audit:read",
-															"health:read"
+															"health:read",
+															"metrics:read"
 														]
 													}
 												},
@@ -5432,7 +9360,8 @@
 															"machines:write",
 															"deliveries:read",
 															"audit:read",
-															"health:read"
+															"health:read",
+															"metrics:read"
 														]
 													}
 												},
@@ -5753,6 +9682,2273 @@
 				}
 			}
 		},
+		"/metrics/people": {
+			"get": {
+				"operationId": "metrics.people",
+				"summary": "Everyone's numbers, one row a person.",
+				"x-role": "admin",
+				"x-scope": "metrics:read",
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "from",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+						}
+					},
+					{
+						"name": "to",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+						}
+					},
+					{
+						"name": "days",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "integer",
+							"minimum": 1,
+							"maximum": 1500
+						}
+					},
+					{
+						"name": "format",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"enum": [
+								"json",
+								"csv"
+							]
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"from": {
+											"type": "string",
+											"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+										},
+										"to": {
+											"type": "string",
+											"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+										},
+										"previous": {
+											"type": "object",
+											"properties": {
+												"from": {
+													"type": "string",
+													"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+												},
+												"to": {
+													"type": "string",
+													"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+												}
+											},
+											"required": [
+												"from",
+												"to"
+											],
+											"additionalProperties": false
+										},
+										"time_zone": {
+											"type": "string",
+											"maxLength": 64
+										},
+										"collecting": {
+											"type": "string",
+											"enum": [
+												"people",
+												"groups"
+											]
+										},
+										"rows": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"totals": {
+														"type": "object",
+														"properties": {
+															"open_s": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"conversations": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"prompts": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"runs": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"run_s": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"started_by_message": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"joined_by_message": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"secrets": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"gated": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"sent": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"received": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"got_reply": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"expired": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"refused": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"held": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"limits": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"same_issue": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"tool_calls": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"subagents": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"calls": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"input_tokens": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"output_tokens": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"cache_read_tokens": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"cache_write_tokens": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"cost_microusd": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"unpriced_calls": {
+																"type": "integer",
+																"minimum": 0
+															}
+														},
+														"required": [
+															"open_s",
+															"conversations",
+															"prompts",
+															"runs",
+															"run_s",
+															"started_by_message",
+															"joined_by_message",
+															"secrets",
+															"gated",
+															"sent",
+															"received",
+															"got_reply",
+															"expired",
+															"refused",
+															"held",
+															"limits",
+															"same_issue",
+															"tool_calls",
+															"subagents",
+															"calls",
+															"input_tokens",
+															"output_tokens",
+															"cache_read_tokens",
+															"cache_write_tokens",
+															"cost_microusd",
+															"unpriced_calls"
+														],
+														"additionalProperties": false
+													},
+													"before": {
+														"type": "object",
+														"properties": {
+															"open_s": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"conversations": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"prompts": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"runs": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"run_s": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"started_by_message": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"joined_by_message": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"secrets": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"gated": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"sent": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"received": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"got_reply": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"expired": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"refused": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"held": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"limits": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"same_issue": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"tool_calls": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"subagents": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"calls": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"input_tokens": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"output_tokens": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"cache_read_tokens": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"cache_write_tokens": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"cost_microusd": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"unpriced_calls": {
+																"type": "integer",
+																"minimum": 0
+															}
+														},
+														"required": [
+															"open_s",
+															"conversations",
+															"prompts",
+															"runs",
+															"run_s",
+															"started_by_message",
+															"joined_by_message",
+															"secrets",
+															"gated",
+															"sent",
+															"received",
+															"got_reply",
+															"expired",
+															"refused",
+															"held",
+															"limits",
+															"same_issue",
+															"tool_calls",
+															"subagents",
+															"calls",
+															"input_tokens",
+															"output_tokens",
+															"cache_read_tokens",
+															"cache_write_tokens",
+															"cost_microusd",
+															"unpriced_calls"
+														],
+														"additionalProperties": false
+													},
+													"active_days": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"last_at": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"name",
+													"totals",
+													"before",
+													"active_days"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"from",
+										"to",
+										"previous",
+										"time_zone",
+										"collecting",
+										"rows"
+									],
+									"additionalProperties": false
+								}
+							},
+							"text/csv": {
+								"schema": {
+									"type": "string"
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/metrics/teams": {
+			"get": {
+				"operationId": "metrics.teams",
+				"summary": "The teams' numbers, one row a team.",
+				"x-role": "member",
+				"x-scope": "metrics:read",
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "from",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+						}
+					},
+					{
+						"name": "to",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+						}
+					},
+					{
+						"name": "days",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "integer",
+							"minimum": 1,
+							"maximum": 1500
+						}
+					},
+					{
+						"name": "format",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"enum": [
+								"json",
+								"csv"
+							]
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"from": {
+											"type": "string",
+											"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+										},
+										"to": {
+											"type": "string",
+											"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+										},
+										"previous": {
+											"type": "object",
+											"properties": {
+												"from": {
+													"type": "string",
+													"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+												},
+												"to": {
+													"type": "string",
+													"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+												}
+											},
+											"required": [
+												"from",
+												"to"
+											],
+											"additionalProperties": false
+										},
+										"time_zone": {
+											"type": "string",
+											"maxLength": 64
+										},
+										"collecting": {
+											"type": "string",
+											"enum": [
+												"people",
+												"groups"
+											]
+										},
+										"rows": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"totals": {
+														"type": "object",
+														"properties": {
+															"open_s": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"conversations": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"prompts": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"runs": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"run_s": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"started_by_message": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"joined_by_message": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"secrets": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"gated": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"sent": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"received": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"got_reply": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"expired": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"refused": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"held": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"limits": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"same_issue": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"tool_calls": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"subagents": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"calls": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"input_tokens": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"output_tokens": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"cache_read_tokens": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"cache_write_tokens": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"cost_microusd": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"unpriced_calls": {
+																"type": "integer",
+																"minimum": 0
+															}
+														},
+														"required": [
+															"open_s",
+															"conversations",
+															"prompts",
+															"runs",
+															"run_s",
+															"started_by_message",
+															"joined_by_message",
+															"secrets",
+															"gated",
+															"sent",
+															"received",
+															"got_reply",
+															"expired",
+															"refused",
+															"held",
+															"limits",
+															"same_issue",
+															"tool_calls",
+															"subagents",
+															"calls",
+															"input_tokens",
+															"output_tokens",
+															"cache_read_tokens",
+															"cache_write_tokens",
+															"cost_microusd",
+															"unpriced_calls"
+														],
+														"additionalProperties": false
+													},
+													"before": {
+														"type": "object",
+														"properties": {
+															"open_s": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"conversations": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"prompts": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"runs": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"run_s": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"started_by_message": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"joined_by_message": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"secrets": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"gated": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"sent": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"received": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"got_reply": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"expired": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"refused": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"held": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"limits": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"same_issue": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"tool_calls": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"subagents": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"calls": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"input_tokens": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"output_tokens": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"cache_read_tokens": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"cache_write_tokens": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"cost_microusd": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"unpriced_calls": {
+																"type": "integer",
+																"minimum": 0
+															}
+														},
+														"required": [
+															"open_s",
+															"conversations",
+															"prompts",
+															"runs",
+															"run_s",
+															"started_by_message",
+															"joined_by_message",
+															"secrets",
+															"gated",
+															"sent",
+															"received",
+															"got_reply",
+															"expired",
+															"refused",
+															"held",
+															"limits",
+															"same_issue",
+															"tool_calls",
+															"subagents",
+															"calls",
+															"input_tokens",
+															"output_tokens",
+															"cache_read_tokens",
+															"cache_write_tokens",
+															"cost_microusd",
+															"unpriced_calls"
+														],
+														"additionalProperties": false
+													},
+													"active_days": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"last_at": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"name",
+													"totals",
+													"before",
+													"active_days"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"from",
+										"to",
+										"previous",
+										"time_zone",
+										"collecting",
+										"rows"
+									],
+									"additionalProperties": false
+								}
+							},
+							"text/csv": {
+								"schema": {
+									"type": "string"
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/metrics/projects": {
+			"get": {
+				"operationId": "metrics.projects",
+				"summary": "The projects' numbers, one row a project.",
+				"x-role": "member",
+				"x-scope": "metrics:read",
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "from",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+						}
+					},
+					{
+						"name": "to",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+						}
+					},
+					{
+						"name": "days",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "integer",
+							"minimum": 1,
+							"maximum": 1500
+						}
+					},
+					{
+						"name": "format",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"enum": [
+								"json",
+								"csv"
+							]
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"from": {
+											"type": "string",
+											"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+										},
+										"to": {
+											"type": "string",
+											"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+										},
+										"previous": {
+											"type": "object",
+											"properties": {
+												"from": {
+													"type": "string",
+													"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+												},
+												"to": {
+													"type": "string",
+													"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+												}
+											},
+											"required": [
+												"from",
+												"to"
+											],
+											"additionalProperties": false
+										},
+										"time_zone": {
+											"type": "string",
+											"maxLength": 64
+										},
+										"collecting": {
+											"type": "string",
+											"enum": [
+												"people",
+												"groups"
+											]
+										},
+										"rows": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"totals": {
+														"type": "object",
+														"properties": {
+															"open_s": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"conversations": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"prompts": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"runs": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"run_s": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"started_by_message": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"joined_by_message": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"secrets": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"gated": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"sent": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"received": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"got_reply": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"expired": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"refused": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"held": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"limits": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"same_issue": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"tool_calls": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"subagents": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"calls": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"input_tokens": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"output_tokens": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"cache_read_tokens": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"cache_write_tokens": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"cost_microusd": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"unpriced_calls": {
+																"type": "integer",
+																"minimum": 0
+															}
+														},
+														"required": [
+															"open_s",
+															"conversations",
+															"prompts",
+															"runs",
+															"run_s",
+															"started_by_message",
+															"joined_by_message",
+															"secrets",
+															"gated",
+															"sent",
+															"received",
+															"got_reply",
+															"expired",
+															"refused",
+															"held",
+															"limits",
+															"same_issue",
+															"tool_calls",
+															"subagents",
+															"calls",
+															"input_tokens",
+															"output_tokens",
+															"cache_read_tokens",
+															"cache_write_tokens",
+															"cost_microusd",
+															"unpriced_calls"
+														],
+														"additionalProperties": false
+													},
+													"before": {
+														"type": "object",
+														"properties": {
+															"open_s": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"conversations": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"prompts": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"runs": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"run_s": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"started_by_message": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"joined_by_message": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"secrets": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"gated": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"sent": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"received": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"got_reply": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"expired": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"refused": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"held": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"limits": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"same_issue": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"tool_calls": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"subagents": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"calls": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"input_tokens": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"output_tokens": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"cache_read_tokens": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"cache_write_tokens": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"cost_microusd": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"unpriced_calls": {
+																"type": "integer",
+																"minimum": 0
+															}
+														},
+														"required": [
+															"open_s",
+															"conversations",
+															"prompts",
+															"runs",
+															"run_s",
+															"started_by_message",
+															"joined_by_message",
+															"secrets",
+															"gated",
+															"sent",
+															"received",
+															"got_reply",
+															"expired",
+															"refused",
+															"held",
+															"limits",
+															"same_issue",
+															"tool_calls",
+															"subagents",
+															"calls",
+															"input_tokens",
+															"output_tokens",
+															"cache_read_tokens",
+															"cache_write_tokens",
+															"cost_microusd",
+															"unpriced_calls"
+														],
+														"additionalProperties": false
+													},
+													"active_days": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"last_at": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"name",
+													"totals",
+													"before",
+													"active_days"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"from",
+										"to",
+										"previous",
+										"time_zone",
+										"collecting",
+										"rows"
+									],
+									"additionalProperties": false
+								}
+							},
+							"text/csv": {
+								"schema": {
+									"type": "string"
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/metrics/relay": {
+			"get": {
+				"operationId": "metrics.relay",
+				"summary": "Everyone's numbers as one sum; someone who is no admin sees days with five people or more.",
+				"x-role": "member",
+				"x-scope": "metrics:read",
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "from",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+						}
+					},
+					{
+						"name": "to",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+						}
+					},
+					{
+						"name": "days",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "integer",
+							"minimum": 1,
+							"maximum": 1500
+						}
+					},
+					{
+						"name": "format",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"enum": [
+								"json",
+								"csv"
+							]
+						}
+					},
+					{
+						"name": "group_by",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"enum": [
+								"day",
+								"model",
+								"tool",
+								"agent",
+								"project"
+							]
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"of": {
+											"type": "object",
+											"properties": {
+												"kind": {
+													"type": "string",
+													"enum": [
+														"person",
+														"team",
+														"project",
+														"relay"
+													]
+												},
+												"id": {
+													"type": "string",
+													"maxLength": 36,
+													"format": "uuid"
+												},
+												"name": {
+													"type": "string",
+													"maxLength": 512
+												}
+											},
+											"required": [
+												"kind",
+												"name"
+											],
+											"additionalProperties": false
+										},
+										"from": {
+											"type": "string",
+											"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+										},
+										"to": {
+											"type": "string",
+											"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+										},
+										"previous": {
+											"type": "object",
+											"properties": {
+												"from": {
+													"type": "string",
+													"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+												},
+												"to": {
+													"type": "string",
+													"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+												}
+											},
+											"required": [
+												"from",
+												"to"
+											],
+											"additionalProperties": false
+										},
+										"time_zone": {
+											"type": "string",
+											"maxLength": 64
+										},
+										"collecting": {
+											"type": "string",
+											"enum": [
+												"people",
+												"groups"
+											]
+										},
+										"totals": {
+											"type": "object",
+											"properties": {
+												"open_s": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"conversations": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"prompts": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"runs": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"run_s": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"started_by_message": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"joined_by_message": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"secrets": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"gated": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"sent": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"received": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"got_reply": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"expired": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"refused": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"held": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"limits": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"same_issue": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"tool_calls": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"subagents": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"calls": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"input_tokens": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"output_tokens": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"cache_read_tokens": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"cache_write_tokens": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"cost_microusd": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"unpriced_calls": {
+													"type": "integer",
+													"minimum": 0
+												}
+											},
+											"required": [
+												"open_s",
+												"conversations",
+												"prompts",
+												"runs",
+												"run_s",
+												"started_by_message",
+												"joined_by_message",
+												"secrets",
+												"gated",
+												"sent",
+												"received",
+												"got_reply",
+												"expired",
+												"refused",
+												"held",
+												"limits",
+												"same_issue",
+												"tool_calls",
+												"subagents",
+												"calls",
+												"input_tokens",
+												"output_tokens",
+												"cache_read_tokens",
+												"cache_write_tokens",
+												"cost_microusd",
+												"unpriced_calls"
+											],
+											"additionalProperties": false
+										},
+										"before": {
+											"type": "object",
+											"properties": {
+												"open_s": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"conversations": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"prompts": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"runs": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"run_s": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"started_by_message": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"joined_by_message": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"secrets": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"gated": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"sent": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"received": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"got_reply": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"expired": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"refused": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"held": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"limits": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"same_issue": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"tool_calls": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"subagents": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"calls": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"input_tokens": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"output_tokens": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"cache_read_tokens": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"cache_write_tokens": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"cost_microusd": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"unpriced_calls": {
+													"type": "integer",
+													"minimum": 0
+												}
+											},
+											"required": [
+												"open_s",
+												"conversations",
+												"prompts",
+												"runs",
+												"run_s",
+												"started_by_message",
+												"joined_by_message",
+												"secrets",
+												"gated",
+												"sent",
+												"received",
+												"got_reply",
+												"expired",
+												"refused",
+												"held",
+												"limits",
+												"same_issue",
+												"tool_calls",
+												"subagents",
+												"calls",
+												"input_tokens",
+												"output_tokens",
+												"cache_read_tokens",
+												"cache_write_tokens",
+												"cost_microusd",
+												"unpriced_calls"
+											],
+											"additionalProperties": false
+										},
+										"active_days": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"days": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"date": {
+														"type": "string",
+														"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+													},
+													"first_at": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"last_at": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"open_s": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"conversations": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"prompts": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"runs": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"run_s": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"started_by_message": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"joined_by_message": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"secrets": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"gated": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"sent": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"received": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"got_reply": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"expired": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"refused": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"held": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"limits": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"same_issue": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"tool_calls": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"subagents": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"calls": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"input_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"output_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cache_read_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cache_write_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cost_microusd": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"unpriced_calls": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"date",
+													"open_s",
+													"conversations",
+													"prompts",
+													"runs",
+													"run_s",
+													"started_by_message",
+													"joined_by_message",
+													"secrets",
+													"gated",
+													"sent",
+													"received",
+													"got_reply",
+													"expired",
+													"refused",
+													"held",
+													"limits",
+													"same_issue",
+													"tool_calls",
+													"subagents",
+													"calls",
+													"input_tokens",
+													"output_tokens",
+													"cache_read_tokens",
+													"cache_write_tokens",
+													"cost_microusd",
+													"unpriced_calls"
+												],
+												"additionalProperties": false
+											}
+										},
+										"models": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"model": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"caused": {
+														"type": "boolean"
+													},
+													"calls": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"input_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"output_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cache_read_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cache_write_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cost_microusd": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"unpriced_calls": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"model",
+													"caused",
+													"calls",
+													"input_tokens",
+													"output_tokens",
+													"cache_read_tokens",
+													"cache_write_tokens",
+													"cost_microusd",
+													"unpriced_calls"
+												],
+												"additionalProperties": false
+											}
+										},
+										"tools": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"kind": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"n": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"kind",
+													"n"
+												],
+												"additionalProperties": false
+											}
+										},
+										"agents": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"kind": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"n": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"kind",
+													"n"
+												],
+												"additionalProperties": false
+											}
+										},
+										"projects": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"open_s": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"conversations": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"prompts": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"runs": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"run_s": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"started_by_message": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"joined_by_message": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"secrets": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"gated": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"sent": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"received": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"got_reply": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"expired": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"refused": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"held": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"limits": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"same_issue": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"tool_calls": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"subagents": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"calls": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"input_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"output_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cache_read_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cache_write_tokens": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"cost_microusd": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"unpriced_calls": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"name",
+													"open_s",
+													"conversations",
+													"prompts",
+													"runs",
+													"run_s",
+													"started_by_message",
+													"joined_by_message",
+													"secrets",
+													"gated",
+													"sent",
+													"received",
+													"got_reply",
+													"expired",
+													"refused",
+													"held",
+													"limits",
+													"same_issue",
+													"tool_calls",
+													"subagents",
+													"calls",
+													"input_tokens",
+													"output_tokens",
+													"cache_read_tokens",
+													"cache_write_tokens",
+													"cost_microusd",
+													"unpriced_calls"
+												],
+												"additionalProperties": false
+											}
+										},
+										"replies": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"upto_s": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"auto": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"other": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"auto",
+													"other"
+												],
+												"additionalProperties": false
+											}
+										},
+										"auto_reply_median_s": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"reply_median_s": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"exchanged": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"to_them": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"from_them": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"name",
+													"to_them",
+													"from_them"
+												],
+												"additionalProperties": false
+											}
+										},
+										"machines": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"omp": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"plugin": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"system": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"last_day": {
+														"type": "string",
+														"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+													}
+												},
+												"required": [
+													"id",
+													"name",
+													"last_day"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"of",
+										"from",
+										"to",
+										"previous",
+										"time_zone",
+										"collecting",
+										"totals",
+										"before",
+										"active_days",
+										"days",
+										"models",
+										"tools",
+										"agents",
+										"projects",
+										"replies",
+										"exchanged",
+										"machines"
+									],
+									"additionalProperties": false
+								}
+							},
+							"text/csv": {
+								"schema": {
+									"type": "string"
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
 		"/health": {
 			"get": {
 				"operationId": "health.get",
@@ -5957,6 +12153,17 @@
 										"new_projects_hidden": {
 											"type": "boolean"
 										},
+										"metrics": {
+											"type": "string",
+											"enum": [
+												"people",
+												"groups"
+											]
+										},
+										"time_zone": {
+											"type": "string",
+											"maxLength": 64
+										},
 										"version": {
 											"type": "integer",
 											"minimum": 1
@@ -5968,6 +12175,8 @@
 									},
 									"required": [
 										"new_projects_hidden",
+										"metrics",
+										"time_zone",
 										"version"
 									],
 									"additionalProperties": false
@@ -6009,11 +12218,19 @@
 								"properties": {
 									"new_projects_hidden": {
 										"type": "boolean"
+									},
+									"metrics": {
+										"type": "string",
+										"enum": [
+											"people",
+											"groups"
+										]
+									},
+									"time_zone": {
+										"type": "string",
+										"maxLength": 64
 									}
 								},
-								"required": [
-									"new_projects_hidden"
-								],
 								"additionalProperties": false
 							}
 						}
@@ -6030,6 +12247,17 @@
 										"new_projects_hidden": {
 											"type": "boolean"
 										},
+										"metrics": {
+											"type": "string",
+											"enum": [
+												"people",
+												"groups"
+											]
+										},
+										"time_zone": {
+											"type": "string",
+											"maxLength": 64
+										},
 										"version": {
 											"type": "integer",
 											"minimum": 1
@@ -6041,6 +12269,8 @@
 									},
 									"required": [
 										"new_projects_hidden",
+										"metrics",
+										"time_zone",
 										"version"
 									],
 									"additionalProperties": false
@@ -6202,6 +12432,7 @@
 										"name_taken",
 										"conflict",
 										"last_owner",
+										"too_few_people",
 										"version_mismatch",
 										"too_large",
 										"version_required",

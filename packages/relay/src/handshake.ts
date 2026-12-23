@@ -180,7 +180,15 @@ function hello(hub: Hub, conn: Conn, frame: ClientFrameOf<"hello">): void {
 	if (turnedOut(hub, conn, device.member_id)) return;
 
 	const agent = hub.commit((fx, now) => {
-		let found = db.query<{ id: string; handle: string; opened_at: number }, [string, string]>("SELECT id, handle, opened_at FROM agents WHERE device_id = ? AND agent_key = ?").get(device.id, frame.agent_key);
+		// Batches this process left may be sent by a later one; only from this machine.
+		db.query("INSERT INTO usage_batches(instance, device_id, seq, at) VALUES(?, ?, 0, ?) ON CONFLICT(instance) DO UPDATE SET at = excluded.at WHERE device_id = excluded.device_id").run(
+			frame.instance,
+			device.id,
+			now,
+		);
+		let found = db
+			.query<{ id: string; handle: string; opened_at: number; counted: number }, [string, string]>("SELECT id, handle, opened_at, counted FROM agents WHERE device_id = ? AND agent_key = ?")
+			.get(device.id, frame.agent_key);
 		if (found) {
 			// Whatever the previous connection held is settled before this one speaks.
 			dropAgent(db, fx, found.id, now);
@@ -190,7 +198,7 @@ function hello(hub: Hub, conn: Conn, frame: ClientFrameOf<"hello">): void {
 		} else {
 			const next = db.query<{ n: number }, [string]>("UPDATE devices SET next_handle = next_handle + 1 WHERE id = ? RETURNING next_handle - 1 AS n").get(device.id);
 			if (!next) throw new Error("device vanished");
-			found = { id: crypto.randomUUID(), handle: `${device.name}.${next.n}`, opened_at: now };
+			found = { id: crypto.randomUUID(), handle: `${device.name}.${next.n}`, opened_at: now, counted: 0 };
 			db.query("INSERT INTO agents(id, device_id, member_id, agent_key, handle, instance, online, opened_at, last_seen_at) VALUES(?, ?, ?, ?, ?, ?, 1, ?, ?)").run(
 				found.id,
 				device.id,
@@ -231,6 +239,10 @@ function hello(hub: Hub, conn: Conn, frame: ClientFrameOf<"hello">): void {
 		waiting: -1,
 		limitLoggedAt: previous?.limitLoggedAt ?? 0,
 		vouched: device.vouched === 1,
+		joined: [],
+		private: same?.private ?? false,
+		// The flag of one just counted may not be written yet.
+		counted: previous?.counted === true || agent.counted === 1,
 	};
 	const before = previous ? hub.joined(previous) : [];
 	hub.live.set(agent.id, conversation);

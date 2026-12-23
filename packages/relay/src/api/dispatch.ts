@@ -7,6 +7,7 @@ import { anyMember, audit, deviceById, type MemberRow } from "../store/directory
 import { actorOf, type Caller, type Ctx, type Env, type Handlers, rank, requireFresh } from "./context";
 import { keyById, keys } from "./keys";
 import { machines } from "./machines";
+import { metrics } from "./metrics";
 import { people } from "./people";
 import { projects } from "./projects";
 import { records } from "./records";
@@ -15,7 +16,7 @@ import { system } from "./system";
 import { teams } from "./teams";
 
 // A missing handler does not compile.
-const handlers: Handlers<OperationId> = { ...session, ...people, ...teams, ...projects, ...machines, ...records, ...keys, ...system };
+const handlers: Handlers<OperationId> = { ...session, ...people, ...teams, ...projects, ...machines, ...records, ...keys, ...system, ...metrics };
 
 function permit(op: Operation<Shape, unknown>, caller: Caller): void {
 	if (caller.kind === "cli" || op.role === "anyone") return;

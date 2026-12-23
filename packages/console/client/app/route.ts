@@ -1,7 +1,7 @@
 // Adapted from omp-cloud's dashboard hash router (MIT; see ../kit/LICENSE).
 import { useSyncExternalStore } from "react";
 
-export const PAGES = ["overview", "people", "teams", "projects", "machines", "deliveries", "audit", "keys", "health", "settings", "me"] as const;
+export const PAGES = ["overview", "metrics", "people", "teams", "projects", "machines", "deliveries", "audit", "keys", "health", "settings", "me"] as const;
 export type PageId = (typeof PAGES)[number];
 
 export interface Route {

@@ -1,7 +1,7 @@
 // Adapted from omp-cloud's dashboard shell (MIT; see ../kit/LICENSE): a rail of pages beside the content, and a drawer
 // on narrow screens.
 import type { Me } from "@omp-mesh/api";
-import { ArrowRightLeft, FolderGit2, HeartPulse, House, KeyRound, LayoutList, LogOut, type LucideIcon, Menu, MonitorSmartphone, ScrollText, Settings, User, Users, X } from "lucide-react";
+import { ArrowRightLeft, ChartColumn, FolderGit2, HeartPulse, House, KeyRound, LayoutList, LogOut, type LucideIcon, Menu, MonitorSmartphone, ScrollText, Settings, User, Users, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Dialog } from "../kit/Dialog";
 import { Segmented } from "../kit/Segmented";
@@ -17,7 +17,12 @@ interface NavItem {
 }
 
 const ADMIN_NAV: readonly { label?: string; items: readonly NavItem[] }[] = [
-	{ items: [{ page: "overview", label: "Overview", icon: LayoutList }] },
+	{
+		items: [
+			{ page: "overview", label: "Overview", icon: LayoutList },
+			{ page: "metrics", label: "Metrics", icon: ChartColumn },
+		],
+	},
 	{
 		label: "Who and what",
 		items: [

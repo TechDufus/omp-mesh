@@ -13,6 +13,7 @@ export const ACTIONS: Readonly<Record<string, readonly [done: string, tried: str
 	"people.unsuspend": ["Lifted a suspension", "Tried to lift a suspension"],
 	"people.remove": ["Removed a person", "Tried to remove a person"],
 	"people.restore": ["Restored a person", "Tried to restore a person"],
+	"people.deleteMetrics": ["Deleted a person’s numbers", "Tried to delete a person’s numbers"],
 	"teams.create": ["Created a team", "Tried to create a team"],
 	"teams.rename": ["Renamed a team", "Tried to rename a team"],
 	"teams.delete": ["Deleted a team", "Tried to delete a team"],

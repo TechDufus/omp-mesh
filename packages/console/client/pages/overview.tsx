@@ -7,6 +7,7 @@ import { day } from "../app/format";
 import { useLoad } from "../app/query";
 import { api } from "../app/store";
 import { Figures, PageHead, Read, Section } from "../app/ui";
+import { Week } from "./metrics";
 import { PersonLink, workText } from "./parts";
 
 interface Online {
@@ -144,6 +145,7 @@ export function OverviewPage({ me }: { me: Me }) {
 									<a href="#/projects">Create a project</a> with its repositories, <a href="#/people">add people</a> to it, and have each of them connect their machine.
 								</Empty>
 							)}
+							<Week />
 							<Section title="Needs attention" count={items.length}>
 								{items.length === 0 ? (
 									<Empty title="Nothing needs you right now" />

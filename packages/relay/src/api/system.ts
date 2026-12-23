@@ -1,9 +1,10 @@
 /** The relay itself: its state, settings and backups. */
 import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { type Backup, type Health, type Settings } from "@omp-mesh/api";
+import { ApiError, type Backup, type Health, type Settings } from "@omp-mesh/api";
 import pkg from "../../package.json";
 import { fileReason } from "../store/backup";
+import { zoneName } from "../store/days";
 import { prepareDir } from "../store/db";
 import { type Ctx, type Handlers, record, sameVersion } from "./context";
 
@@ -77,19 +78,30 @@ function health(ctx: Ctx): Health {
 }
 
 function settings(ctx: Ctx): Settings {
-	const row = ctx.db.query<{ new_projects_hidden: number; version: number }, []>("SELECT new_projects_hidden, version FROM settings").get();
+	const row = ctx.db
+		.query<{ new_projects_hidden: number; metrics: Settings["metrics"]; time_zone: string; version: number }, []>("SELECT new_projects_hidden, metrics, time_zone, version FROM settings")
+		.get();
 	if (!row) throw new Error("the relay database has no settings");
-	return { new_projects_hidden: row.new_projects_hidden === 1, version: row.version, public_url: ctx.publicUrl };
+	return { ...row, new_projects_hidden: row.new_projects_hidden === 1, public_url: ctx.publicUrl };
 }
 
 export const system: Handlers<"health.get" | "settings.get" | "settings.update" | "backups.list" | "backups.create"> = {
 	"health.get": health,
 	"settings.get": settings,
-	"settings.update": (ctx, { new_projects_hidden, version }) => {
-		ctx.hub.store.tx(() => {
+	"settings.update": (ctx, { new_projects_hidden, metrics, time_zone, version }) => {
+		const zone = time_zone === undefined ? undefined : zoneName(time_zone);
+		if (time_zone !== undefined && zone === undefined) throw new ApiError("bad_request", `${time_zone} is not a time zone; name one such as Europe/Berlin`);
+		ctx.hub.changeSettings(() => {
 			sameVersion(settings(ctx), version);
-			ctx.db.query("UPDATE settings SET new_projects_hidden = ?, version = version + 1").run(new_projects_hidden ? 1 : 0);
-			record(ctx, `new projects ${new_projects_hidden ? "hidden" : "listed"}`);
+			ctx.db
+				.query("UPDATE settings SET new_projects_hidden = coalesce(?, new_projects_hidden), metrics = coalesce(?, metrics), time_zone = coalesce(?, time_zone), version = version + 1")
+				.run(new_projects_hidden === undefined ? null : Number(new_projects_hidden), metrics ?? null, zone ?? null);
+			const changed = [
+				...(new_projects_hidden === undefined ? [] : [`new projects ${new_projects_hidden ? "hidden" : "listed"}`]),
+				...(metrics === undefined ? [] : [`numbers ${metrics === "groups" ? "only of groups" : "per person"}`]),
+				...(zone === undefined ? [] : [`time zone ${zone}`]),
+			];
+			record(ctx, changed.join(", "));
 		});
 		return settings(ctx);
 	},

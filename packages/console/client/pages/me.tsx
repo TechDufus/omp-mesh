@@ -9,12 +9,38 @@ import { moment } from "../app/format";
 import { useLoad } from "../app/query";
 import { api, changed, explain } from "../app/store";
 import { Check, PageHead, Read, Reasons, Section, Secret } from "../app/ui";
+import { type Days, FullReport, Period, useReport, Withheld } from "./numbers";
 import { Machines, ProjectLink, RoleTag } from "./parts";
 
 const columns = (history: boolean): Column<Access>[] => [
 	{ key: "project", header: "Project", cell: item => <ProjectLink project={item.project} />, sort: item => item.project.name },
 	{ key: "why", header: "Why", cell: item => <Reasons reasons={item.reasons} history={history} /> },
 ];
+
+/** The same numbers about you that an admin sees, and what they are made of. */
+function Recorded() {
+	const [days, setDays] = useState<Days>(30);
+	const report = useReport({ kind: "me" }, days);
+	return (
+		<Section title="Everything recorded about you" actions={<Period days={days} onChange={setDays} />}>
+			<dl className="facts recorded">
+				<dt>Recorded</dt>
+				<dd>Counts only, per day and project: when you typed or worked, runs and prompts, models, tokens and estimated cost, tool calls by kind, messages and with whom, what was held or refused, and your machines’ versions.</dd>
+				<dt>Never recorded</dt>
+				<dd>The text of a prompt, message, file, command, branch or title.</dd>
+				<dt>Who sees it</dt>
+				<dd>You, and the admins of this relay, the same numbers. More is not better.</dd>
+				<dt>How long</dt>
+				<dd>By day for 13 months, then by month for 3 years. Deleted 90 days after you leave, or at once by an owner.</dd>
+			</dl>
+			<div className="report">
+				<Read from={report} rows={4}>
+					{data => (data === null ? <Withheld /> : <FullReport scope={{ kind: "me" }} report={data} />)}
+				</Read>
+			</div>
+		</Section>
+	);
+}
 
 export function MePage({ me }: { me: Me }) {
 	const mine = useLoad(
@@ -46,8 +72,8 @@ export function MePage({ me }: { me: Me }) {
 	};
 
 	return (
-		<div className="page page-narrow">
-			<PageHead title="My mesh" about="What is yours on this relay: your machines, your projects and why you have them.">
+		<div className="page">
+			<PageHead title="My mesh" about="What is yours on this relay: your machines, your projects, and everything recorded about you.">
 				<span>
 					Signed in as <strong>{me.name}</strong>
 				</span>
@@ -89,6 +115,7 @@ export function MePage({ me }: { me: Me }) {
 									</>
 								)}
 							</Section>
+							<Recorded />
 						</>
 					);
 				}}

@@ -8,7 +8,16 @@ export interface Notice {
 	text: string;
 }
 
-export type SessionState = { status: "loading" } | { status: "in"; me: Me } | { status: "out"; why?: string } | { status: "unreachable" };
+/**
+ * `link`: a one-time link was opened and waits for the button, with `me` when somebody is signed in already. Its token
+ * lives only here and in `unreachable`, in memory, until it is sent or the page goes.
+ */
+export type SessionState =
+	| { status: "loading" }
+	| { status: "in"; me: Me }
+	| { status: "out"; why?: string }
+	| { status: "link"; token: string; me?: Me }
+	| { status: "unreachable"; token?: string };
 
 interface State {
 	/** Raised by every change made here, so that whatever is shown is read again. */
@@ -43,8 +52,12 @@ export function signedOut(why?: string): void {
 	set({ session: { status: "out", why } });
 }
 
-export function unreachable(): void {
-	set({ session: { status: "unreachable" } });
+export function unreachable(token?: string): void {
+	set({ session: { status: "unreachable", token } });
+}
+
+export function offerLink(token: string, me?: Me): void {
+	set({ session: { status: "link", token, me } });
 }
 
 export function notify(text: string): void {
@@ -82,7 +95,7 @@ export function explain(error: unknown): string {
 	if (!(error instanceof ApiError)) return "The relay could not be reached. Check that it is running, then try again.";
 	switch (error.code) {
 		case "fresh_sign_in":
-			return "This gives more access than before, so it needs a sign-in from the last 15 minutes. Run omp-mesh-relay console on the relay's machine, open the new link and do it again.";
+			return "This gives more access than before, so it needs a sign-in from the last 15 minutes. Run omp-mesh-relay console on the relay's machine, open the new link, sign in there and do it again.";
 		case "version_mismatch":
 			return "Somebody else changed this a moment ago. Close this, check what it says now, and try again.";
 		default:

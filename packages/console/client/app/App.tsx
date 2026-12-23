@@ -1,12 +1,13 @@
 import { ApiError, type Me } from "@omp-mesh/api";
-import { useEffect } from "react";
-import { Banner, Loading } from "../kit/states";
+import { useEffect, useRef, useState } from "react";
+import { Banner, Failed, Loading } from "../kit/states";
 import { AuditPage } from "../pages/audit";
 import { DeliveriesPage } from "../pages/deliveries";
 import { HealthPage } from "../pages/health";
 import { KeysPage } from "../pages/keys";
 import { MachinesPage } from "../pages/machines";
 import { MePage } from "../pages/me";
+import { MetricsPage } from "../pages/metrics";
 import { OverviewPage } from "../pages/overview";
 import { PeoplePage } from "../pages/people";
 import { PersonPage } from "../pages/person";
@@ -17,31 +18,69 @@ import { TeamPage } from "../pages/team";
 import { TeamsPage } from "../pages/teams";
 import { parseRoute, type Route, useHash } from "./route";
 import { Shell } from "./Shell";
-import { api, explain, signedIn, signedOut, unreachable, useStore } from "./store";
-
-/** Where the first letters of the last link sent are kept: enough to know it again, too few to use. */
-const SENT_LINK = "omp-mesh-link-sent";
+import { api, explain, notify, offerLink, signedIn, signedOut, unreachable, useStore } from "./store";
 
 /**
- * Asks the relay who is here; with the token of a one-time link, signs in first. A link is sent once: a reload, a
- * restored tab or a second pane that opens it again only asks who is here, and leaves no refused attempt behind.
+ * Asks the relay who is here. Opening a one-time link does not use it up, since a browser may open an address in more
+ * than one document, as prefetchers and link scanners do: it is sent only by the button. An owner whose sign-in is still
+ * fresh needs neither, and the token is dropped.
  */
 export function loadSession(token?: string): void {
-	const mark = token?.slice(0, 8);
-	const spent = mark !== undefined && localStorage.getItem(SENT_LINK) === mark;
-	if (mark !== undefined) localStorage.setItem(SENT_LINK, mark);
-	const asked = token === undefined || spent ? api("me.get", {}) : api("session.open", { token });
-	asked.then(signedIn, (cause: unknown) => {
-		if (!(cause instanceof ApiError)) {
-			// It never arrived, so it may still be sent.
-			if (!spent) localStorage.removeItem(SENT_LINK);
-			return unreachable();
-		}
-		if (spent) return signedOut("That link was already used. A link works once.");
-		if (token === undefined) return signedOut();
-		// A link that no longer works does not sign out a browser that already is in.
-		api("me.get", {}).then(signedIn, () => signedOut(explain(cause)));
-	});
+	api("me.get", {}).then(
+		me => (token === undefined || (me.role === "owner" && me.fresh_until > Date.now()) ? signedIn(me) : offerLink(token, me)),
+		(cause: unknown) => {
+			if (!(cause instanceof ApiError)) return unreachable(token);
+			if (token === undefined) return signedOut();
+			offerLink(token);
+		},
+	);
+}
+
+function LinkDoor({ token, me }: { token: string; me?: Me }) {
+	const [busy, setBusy] = useState(false);
+	const [problem, setProblem] = useState<string>();
+	// Set at once, before the button is drawn disabled: a double click sends once.
+	const sent = useRef(false);
+	const open = () => {
+		if (sent.current) return;
+		sent.current = true;
+		setBusy(true);
+		setProblem(undefined);
+		api("session.open", { token }).then(signedIn, (cause: unknown) => {
+			if (cause instanceof ApiError && cause.code === "unauthorized") {
+				// The link is no good any more. A browser that already is in stays in.
+				const why = explain(cause);
+				return api("me.get", {}).then(
+					still => {
+						signedIn(still);
+						notify(why);
+					},
+					() => signedOut(why),
+				);
+			}
+			// It was not used up, so it may be sent again.
+			sent.current = false;
+			setBusy(false);
+			setProblem(explain(cause));
+		});
+	};
+	return (
+		<>
+			<h1>Sign in to omp-mesh as owner</h1>
+			{me && (
+				<p>
+					You are signed in as <strong>{me.name}</strong>. This link signs you in afresh.
+				</p>
+			)}
+			<p className="muted">The link works once, and for a minute from when it was printed.</p>
+			{problem && <Failed message={problem} />}
+			<div className="actions">
+				<button type="button" className="btn btn-primary" onClick={open} disabled={busy} autoFocus>
+					{busy ? "Signing in…" : "Sign in"}
+				</button>
+			</div>
+		</>
+	);
 }
 
 export function App() {
@@ -50,12 +89,13 @@ export function App() {
 	return (
 		<main className="door">
 			{session.status === "loading" && <Loading rows={3} />}
+			{session.status === "link" && <LinkDoor key={session.token} token={session.token} me={session.me} />}
 			{session.status === "unreachable" && (
 				<>
 					<h1>The relay is not answering</h1>
 					<p>Check that it is running on its machine.</p>
 					<div className="actions">
-						<button type="button" className="btn btn-primary" onClick={() => loadSession()}>
+						<button type="button" className="btn btn-primary" onClick={() => loadSession(session.token)}>
 							Try again
 						</button>
 					</div>
@@ -88,9 +128,10 @@ function Console({ me }: { me: Me }) {
 	const allowed = named && (admin || named.page === "me" || (named.page === "projects" && named.id !== undefined));
 	const route: Route = allowed ? named : { page: admin ? "overview" : "me", query: new URLSearchParams() };
 
+	// On every address: two pages in a row that may not be shown are both sent on.
 	useEffect(() => {
 		if (!allowed) window.history.replaceState(null, "", `#/${route.page}`);
-	}, [allowed, route.page]);
+	}, [hash, allowed, route.page]);
 
 	return (
 		<Shell me={me} page={route.page} path={`${route.page}/${route.id ?? ""}`}>
@@ -104,6 +145,8 @@ function Page({ route, me }: { route: Route; me: Me }) {
 	switch (page) {
 		case "overview":
 			return <OverviewPage me={me} />;
+		case "metrics":
+			return <MetricsPage query={query} />;
 		case "people":
 			return id ? <PersonPage key={id} id={id} me={me} /> : <PeoplePage />;
 		case "teams":

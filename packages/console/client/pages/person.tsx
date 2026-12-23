@@ -8,6 +8,7 @@ import { useLoad } from "../app/query";
 import { api, changed, explain, notify } from "../app/store";
 import { Check, Confirm, Field, Figures, FormDialog, nameProblem, PageHead, Read, Reasons, Section, Select } from "../app/ui";
 import { AuditRows } from "./audit";
+import { NumbersSection } from "./numbers";
 import { Machines, mayTouch, PersonState, ProjectLink, RoleTag } from "./parts";
 
 export function PersonPage({ id, me }: { id: string; me: Me }) {
@@ -53,6 +54,7 @@ export function PersonPage({ id, me }: { id: string; me: Me }) {
 									]}
 								/>
 							)}
+							<NumbersSection scope={{ kind: "person", id: detail.id }} extra={me.role === "owner" && <DeleteNumbers person={detail} />} />
 							{gone ? (
 								<Empty title={`${detail.name} was removed`}>They have no project and no machine. The name stays taken. Restoring brings the person back with neither.</Empty>
 							) : (
@@ -87,6 +89,33 @@ export function PersonPage({ id, me }: { id: string; me: Me }) {
 					);
 				}}
 			</Read>
+		</div>
+	);
+}
+
+function DeleteNumbers({ person }: { person: PersonDetail }) {
+	const [asking, setAsking] = useState(false);
+	return (
+		<div className="actions">
+			<button type="button" className="btn btn-danger" onClick={() => setAsking(true)}>
+				Delete {person.name}’s numbers
+			</button>
+			{asking && (
+				<Confirm
+					title={`Delete everything recorded about ${person.name}?`}
+					confirm="Delete numbers"
+					onClose={() => setAsking(false)}
+					effects={async () => [
+						`Every number kept per person for ${person.name} is deleted at once. It cannot be brought back.`,
+						"What was counted stays in the sums of projects and of the relay, without their name.",
+						`Their access does not change. While they stay on, new numbers are recorded from now on.`,
+					]}
+					onConfirm={async () => {
+						await api("people.deleteMetrics", { person: person.id });
+						return `Deleted the numbers of ${person.name}.`;
+					}}
+				/>
+			)}
 		</div>
 	);
 }

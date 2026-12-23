@@ -23,10 +23,14 @@ export interface TableProps<T> {
 	rowKey: (row: T) => string;
 	/** Without it the rows keep the order they came in. */
 	initialSort?: string;
+	/** The first order is largest first. */
+	initialDown?: boolean;
+	/** Rows of figures, which on a narrow screen sit two beside each other and not one under another. */
+	figures?: boolean;
 }
 
-export function Table<T>({ label, columns, rows, rowKey, initialSort }: TableProps<T>) {
-	const [sort, setSort] = useState<{ key: string; down: boolean } | null>(initialSort ? { key: initialSort, down: false } : null);
+export function Table<T>({ label, columns, rows, rowKey, initialSort, initialDown = false, figures }: TableProps<T>) {
+	const [sort, setSort] = useState<{ key: string; down: boolean } | null>(initialSort ? { key: initialSort, down: initialDown } : null);
 	const by = sort && columns.find(column => column.key === sort.key)?.sort;
 	const sorted = by
 		? rows.toSorted((a, b) => {
@@ -38,7 +42,7 @@ export function Table<T>({ label, columns, rows, rowKey, initialSort }: TablePro
 		: rows;
 
 	return (
-		<table className="table" role="table" aria-label={label}>
+		<table className={figures ? "table table-figures" : "table"} role="table" aria-label={label}>
 			<thead role="rowgroup">
 				<tr role="row">
 					{columns.map(column => {

@@ -18,6 +18,8 @@ export interface PersonMark {
 	role: Role;
 	suspended: boolean;
 	removed: boolean;
+	/** The last day whose numbers an owner deleted. */
+	erased?: number;
 }
 
 export interface Revoked {
@@ -45,8 +47,10 @@ export function parseRevoked(text: string, path: string): Revoked {
 		const role = ROLES.find(each => each === Reflect.get(mark, "role"));
 		const suspended: unknown = Reflect.get(mark, "suspended");
 		const removed: unknown = Reflect.get(mark, "removed");
+		const erased: unknown = Reflect.get(mark, "erased");
 		if (role === undefined || typeof suspended !== "boolean" || typeof removed !== "boolean") throw damaged();
-		people[id] = { role, suspended, removed };
+		if (erased !== undefined && typeof erased !== "number") throw damaged();
+		people[id] = { role, suspended, removed, erased };
 	}
 	return { keys, people };
 }

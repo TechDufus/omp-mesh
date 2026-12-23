@@ -4,3 +4,4 @@ export * from "./limits";
 export * from "./names";
 export * from "./remotes";
 export * from "./sign";
+export * from "./usage";

@@ -97,6 +97,17 @@ const RULES: { [K in OperationId]: Rule & { input: (target: Target) => Input<K> 
 	"me.machines": { who: "member", key: false, input: () => ({}) },
 	"me.removeMachine": { who: "member", key: false, input: () => ({ machine: NOBODY }) },
 	"me.createCode": { who: "member", key: false, input: () => ({ id: id() }) },
+	"me.metrics": { who: "member", key: false, input: () => ({}) },
+	"people.metrics": { who: "admin", key: true, input: () => ({ person: targets.owner.person }) },
+	// Allowed, it deletes what was never recorded.
+	"people.deleteMetrics": { who: "owner", key: false, input: () => ({ person: targets.member.person }) },
+	// A member who is on neither is told it is not there; one of too small a group, that it is too small.
+	"teams.metrics": { who: "member", key: true, input: () => ({ team: NOBODY }) },
+	"projects.metrics": { who: "member", key: true, input: () => ({ project: webApp }) },
+	"metrics.people": { who: "admin", key: true, input: () => ({}) },
+	"metrics.teams": { who: "member", key: true, input: () => ({}) },
+	"metrics.projects": { who: "member", key: true, input: () => ({}) },
+	"metrics.relay": { who: "member", key: true, input: () => ({}) },
 	"people.list": { who: "admin", key: true, input: () => ({}) },
 	"people.get": { who: "admin", key: true, input: () => ({ person: targets.member.person }) },
 	"people.create": { who: "admin", key: true, input: () => ({ id: id(), name: fresh("new") }) },
@@ -141,7 +152,7 @@ const RULES: { [K in OperationId]: Rule & { input: (target: Target) => Input<K> 
 	"audit.export": { who: "admin", key: true, input: () => ({}) },
 	"health.get": { who: "admin", key: true, input: () => ({}) },
 	"settings.get": { who: "admin", key: false, input: () => ({}) },
-	"settings.update": { who: "owner", key: false, input: () => ({ new_projects_hidden: true, version: STALE }) },
+	"settings.update": { who: "owner", key: false, input: () => ({ metrics: "groups", version: STALE }) },
 	"backups.list": { who: "owner", key: false, input: () => ({}) },
 	"backups.create": { who: "owner", key: false, input: () => ({}) },
 };

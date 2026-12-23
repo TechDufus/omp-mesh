@@ -7,6 +7,7 @@ import { useLoad } from "../app/query";
 import { navigate } from "../app/route";
 import { api } from "../app/store";
 import { Check, Confirm, Field, Figures, FormDialog, PageHead, Read, Reasons, Section, Select } from "../app/ui";
+import { NumbersSection } from "./numbers";
 import { mayTouch, PersonLink, PersonState, repositoryList, RoleTag, Visibility, workText } from "./parts";
 
 interface Access {
@@ -60,6 +61,7 @@ export function ProjectPage({ id, me }: { id: string; me: Me }) {
 								{ label: "Repositories", value: detail.repositories.length },
 							]}
 						/>
+						{admin && <NumbersSection scope={{ kind: "project", id: detail.id }} />}
 						<People project={detail} access={access} people={people} me={me} />
 						{admin && <Teams project={detail} teams={teams} />}
 						<Repositories project={detail} admin={admin} />

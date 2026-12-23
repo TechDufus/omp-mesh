@@ -10,7 +10,7 @@ const result = await Bun.build({
 	outdir: join(import.meta.dir, "dist"),
 	target: "bun",
 	// Served by omp itself; a second copy would have a registry of its own.
-	external: ["@oh-my-pi/pi-coding-agent", "@oh-my-pi/pi-coding-agent/*", "@oh-my-pi/pi-utils", "@oh-my-pi/pi-utils/*"],
+	external: ["@oh-my-pi/pi-catalog", "@oh-my-pi/pi-catalog/*", "@oh-my-pi/pi-coding-agent", "@oh-my-pi/pi-coding-agent/*", "@oh-my-pi/pi-utils", "@oh-my-pi/pi-utils/*"],
 });
 if (!result.success) {
 	for (const log of result.logs) console.error(log);

@@ -60,7 +60,9 @@ export function openapi(): object {
 			responses: {
 				200: {
 					description: "Done",
-					content: op.lines ? { "application/x-ndjson": { schema: op.output.schema } } : { "application/json": { schema: op.output.schema } },
+					content: op.lines
+						? { "application/x-ndjson": { schema: op.output.schema } }
+						: { "application/json": { schema: op.output.schema }, ...(op.csv && { "text/csv": { schema: { type: "string" } } }) },
 				},
 				default: { $ref: "#/components/responses/Problem" },
 			},
@@ -113,6 +115,17 @@ const NAMED = new Map<Schema, string>(
 			["AuditEntry", types.auditEntry],
 			["Health", types.health],
 			["Settings", types.settings],
+			["Numbers", types.numbers],
+			["MetricsDay", types.metricsDay],
+			["ModelNumbers", types.modelNumbers],
+			["KindCount", types.kindCount],
+			["ProjectNumbers", types.projectNumbers],
+			["ReplyBucket", types.replyBucket],
+			["Exchanged", types.exchanged],
+			["MachineNumbers", types.machineNumbers],
+			["MetricsReport", types.metricsReport],
+			["MetricsRow", types.metricsRow],
+			["MetricsTable", types.metricsTable],
 			["Backup", types.backup],
 			["Me", types.me],
 		] as const
@@ -150,6 +163,8 @@ export function page(): string {
 		"- **Versions.** A change marked `If-Match` names the version it saw, quoted, and fails if somebody was faster.",
 		"- **Repeats.** A new thing takes its id from the `Idempotency-Key` header. A repeat returns the same thing, without its secret; the same id for something else is refused.",
 		"- **The command line** runs any of these as `omp-mesh-relay api <operation> '<input>'`.",
+		"- **Numbers.** `from` and `to` are dates in the relay's time zone, both included; left out, `to` is today and `from` is `days` before it, 7 unless said. `previous` is as many days right before, summed in `before`. Days older than 13 months are kept as months, so a range that reaches into them starts with a whole one. With `format=csv` the answer is a CSV table with the JSON's names as columns; `group_by` says what a report's rows are.",
+		"- **Sums.** Whoever is no admin sees their own numbers, and sums only over days on which five people or more were at work; `too_few_people` says there is nothing that may be shown. With `metrics: \"groups\"` nothing is recorded per person, and nobody sees a sum of a group of fewer than five.",
 		"",
 		"## Operations",
 	];

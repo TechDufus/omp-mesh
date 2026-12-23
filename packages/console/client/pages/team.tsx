@@ -8,6 +8,7 @@ import { useLoad } from "../app/query";
 import { navigate } from "../app/route";
 import { api } from "../app/store";
 import { addedText, Confirm, Field, Figures, FormDialog, nameProblem, PageHead, Read, Section, Select } from "../app/ui";
+import { activeAmong, NumbersSection } from "./numbers";
 import { mayTouch, PersonLink, PersonState, ProjectLink, RoleTag } from "./parts";
 
 type Member = TeamDetail["members"][number];
@@ -40,6 +41,13 @@ export function TeamPage({ id, me }: { id: string; me: Me }) {
 								{ label: "Projects", value: detail.projects.length },
 								{ label: "Connected now", value: people.filter(person => person.online && detail.members.some(member => member.id === person.id)).length },
 							]}
+						/>
+						<NumbersSection
+							scope={{ kind: "team", id: detail.id }}
+							people={async days => {
+								const table = await api("metrics.people", { days });
+								return table.collecting === "people" ? activeAmong(table.rows.filter(row => detail.members.some(member => member.id === row.id))) : undefined;
+							}}
 						/>
 						<Members team={detail} people={people} me={me} />
 						<Projects team={detail} projects={projects} />

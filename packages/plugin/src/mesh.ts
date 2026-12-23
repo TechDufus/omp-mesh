@@ -23,6 +23,7 @@ import {
 	RETRY_MS,
 	type SendEnvelope,
 	signStatement,
+	type UsageMode,
 } from "@omp-mesh/protocol";
 import { askOwners, catchUp, currentEnv, decide, inheritedRecord } from "./binding";
 import { RelayStore } from "./config";
@@ -30,7 +31,9 @@ import { type HoldScope, sshOrigin } from "./hold";
 import { Inbound, type InboundHost, Unasked } from "./inbound";
 import { Journal } from "./journal";
 import { Link, type LinkState } from "./link";
-import { LocalSessions } from "./local";
+import { type LocalSession, LocalSessions } from "./local";
+import { Meter, SIDE_PURPOSE, type Target } from "./meter";
+import { BATCH_MS, Courier, numbersLine, numbersNotice, today } from "./numbers";
 import { isTeammate, mainSession, StandIns } from "./peers";
 import { PublicRepos } from "./public";
 import { type Checkout, checkoutOf } from "./repos";
@@ -71,6 +74,8 @@ type Note = { record: SessionRecord } | { asked: string; to: string; by: string 
 
 interface Sending {
 	envelope: SendEnvelope;
+	/** Written without the person having typed since the message it answers arrived. */
+	auto: boolean;
 	/** The address as the agent wrote it. */
 	written: string;
 	firstAt: number;
@@ -153,6 +158,16 @@ export class Mesh {
 	/** Hops of the message that caused what the agent does now; undefined after a person typed. */
 	#cause: number | undefined;
 	#code: PromiseWithResolvers<{ id: string; secret: string }> | undefined;
+	/** For the life of the process, like what omp journals. */
+	readonly meter = new Meter(
+		() => this.#counting(),
+		error => this.#failed(error),
+	);
+	#courier: Courier | undefined;
+	/** Whether this connection's relay asked for numbers. */
+	#wanted = false;
+	/** What the other processes and threads of this omp were last told, to write it only when it changes. */
+	#published: string | undefined;
 
 	constructor(agentDir: string) {
 		this.#root = join(agentDir, "omp-mesh");
@@ -205,6 +220,8 @@ export class Mesh {
 		this.#ctx = ctx;
 		this.#opened = true;
 		this.#sessionId = ctx.sessionManager.getSessionId();
+		// What the conversation journaled before it was bound to a relay here is not that relay's to count.
+		this.meter.baseline(ctx);
 		if (unused) this.sessions.forget(this.#sessionId);
 		this.#ready = this.#bind(ctx, turn, unused).catch(error => {
 			// Without knowing what the conversation may do, it does nothing, and every guard stays up.
@@ -217,12 +234,69 @@ export class Mesh {
 	 * On a worker thread, where omp puts subagents when there are many, there is no conversation of its own: the guards
 	 * there follow the main thread's through the files both can read. Nobody can be asked there, so what would ask is refused.
 	 */
-	follow(): void {
+	follow(): LocalSession | undefined {
 		const own = this.locals.get(process.pid);
 		this.#sessionId = own?.sessionId ?? "";
 		this.#record = own ? (this.sessions.get(own.sessionId) ?? { relay: own.relay }) : { relay: null };
-		if (this.#store?.settings.key === this.#record.relay) return;
-		this.#store = RelayStore.all(this.#root, () => {}).find(store => store.settings.key === this.#record.relay);
+		if (this.#store?.settings.key !== this.#record.relay) {
+			this.#store = this.#record.relay === null ? undefined : RelayStore.all(this.#root, () => {}).find(store => store.settings.key === this.#record.relay);
+		}
+		return own;
+	}
+
+	/** Where numbers go now; undefined when nothing is to be counted. */
+	#counting(): Target | undefined {
+		if (Bun.isMainThread) {
+			this.#heed();
+			return this.#counted();
+		}
+		// A thread has no conversation of its own: it goes by what the main thread last published.
+		const count = this.follow()?.count;
+		return count && this.#store && !this.#record.held ? { dir: this.#store.dir, ...count } : undefined;
+	}
+
+	/**
+	 * Only of a conversation of a project of the relay, only while it is not held, and only after the person was told. A
+	 * relay that is away is counted for; one that does not let this machine in is not.
+	 */
+	#counted(): Target | undefined {
+		const store = this.#store;
+		const state = this.#link?.state;
+		if (!store?.settings.numbers?.on || this.#record.held || (state !== "up" && state !== "down" && state !== "connecting")) return undefined;
+		const projects = this.#joined.length > 0 ? this.#joined : this.#projects;
+		return projects.length > 0 ? { dir: store.dir, projects, caused: this.meter.caused } : undefined;
+	}
+
+	/** `mode`: how the relay of this connection keeps numbers; undefined when it wants none. */
+	#tellNumbers(mode: UsageMode | undefined): void {
+		const store = this.#store;
+		if (!store) return;
+		// What was journaled and timed while nothing was counted stays so.
+		if (!store.settings.numbers?.on) {
+			if (this.#ctx) this.meter.baseline(this.#ctx);
+			this.meter.tick();
+		}
+		let tell = false;
+		store.update(now => {
+			const told = now.numbers?.told;
+			if (!mode) return told ? { numbers: { told, on: false } } : {};
+			tell = told !== mode && this.#ctx?.hasUI === true;
+			if (tell || told === mode) return { numbers: { told: mode, on: true } };
+			return told ? { numbers: { told, on: false } } : {};
+		});
+		if (tell && mode) this.notice(numbersNotice(store.label, mode));
+	}
+
+	/** Sends what is frozen, of this omp and of any that left it behind. */
+	#sendNumbers(): void {
+		if (this.#wanted && this.#link?.state === "up") this.#courier?.flush();
+	}
+
+	/** What `/mesh` says of the numbers: that they are recorded, and today's of this machine. */
+	numbers(): string | undefined {
+		const store = this.#store;
+		const numbers = store?.settings.numbers;
+		return store && numbers?.on ? numbersLine(numbers.told, today(store.dir), this.#record.held !== undefined) : undefined;
 	}
 
 	/** Takes over a hold that a subagent on another thread found. */
@@ -234,6 +308,13 @@ export class Mesh {
 	/** Closes everything of the conversation, before anything of the next one exists. */
 	#leave(farewell: "bye" | "retire"): void {
 		this.#inbound?.close();
+		// Sent without waiting: what the relay does not confirm stays in its file for the next omp.
+		this.meter.tick();
+		this.meter.tally.freeze();
+		this.#sendNumbers();
+		this.meter.reset();
+		this.#courier = undefined;
+		this.#wanted = false;
 		this.#link?.stop(farewell);
 		this.#standIns.clear();
 		for (const sending of this.#sending.values()) sending.settle("silent");
@@ -270,6 +351,7 @@ export class Mesh {
 		this.#turn++;
 		this.#leave(farewell);
 		this.locals.withdraw();
+		this.#published = undefined;
 	}
 
 	/** Forgets the relay. The conversation still holds what it heard there, so its guards stay as they were. */
@@ -376,7 +458,12 @@ export class Mesh {
 	}
 
 	#publishLocal(): void {
-		this.locals.publish({ sessionId: this.#sessionId, relay: this.#record.relay, held: this.#record.held !== undefined });
+		const to = this.#counted();
+		const own = { sessionId: this.#sessionId, relay: this.#record.relay, held: this.#record.held !== undefined, count: to && { projects: to.projects, caused: to.caused } };
+		const text = JSON.stringify(own);
+		if (text === this.#published) return;
+		this.locals.publish(own);
+		this.#published = text;
 	}
 
 	holdScope(cwd: string): HoldScope | undefined {
@@ -438,9 +525,13 @@ export class Mesh {
 			// Something else may have been read, or another conversation opened, while the question was on screen.
 			const same = turn === this.#turn && this.#record.held === held && this.sessions.get(this.#sessionId)?.held?.what === held.what;
 			if (same) {
+				// What omp journaled while it was held is looked at while it still is.
+				if (this.#ctx) this.meter.scan(this.#ctx);
+				this.meter.tick();
 				this.#record = { ...this.#record, held: undefined, ...(host ? { allowed: [...(this.#record.allowed ?? []), host] } : {}) };
 				this.#save(true);
 				this.#publishLocal();
+				this.#publishStatus();
 				this.#showStatus();
 			}
 		}
@@ -490,6 +581,7 @@ export class Mesh {
 			failed: error => this.#failed(error),
 		});
 		this.#link = link;
+		this.#courier = new Courier(store.dir, frame => link.send(frame));
 		this.#inbound = new Inbound(this.#inboundHost(store, link, turn), journal);
 		link.start();
 	}
@@ -508,8 +600,10 @@ export class Mesh {
 		if (state === "replaced") this.notice("omp-mesh: this conversation is open in another omp, which has the connection now. Type here to take it back.");
 		if (state !== "up") {
 			this.#inbound?.disconnected();
+			this.#courier?.reset();
 			for (const to of [...this.#followUps, ...this.#asked.values()]) this.#standIns.expect(to, "later");
 		}
+		this.#publishLocal();
 		this.#showStatus();
 	}
 
@@ -523,12 +617,19 @@ export class Mesh {
 				this.#vouched = frame.vouched;
 				// Only the first connection counts as the person opening the conversation.
 				this.#opened = false;
+				this.#wanted = frame.usage !== undefined;
+				this.#tellNumbers(frame.usage);
+				this.#publishLocal();
 				this.#inbound?.reconcile(frame.open);
 				this.#resend();
 				this.#publishStatus();
 				this.#syncPeers();
+				this.#sendNumbers();
 				break;
 			}
+			case "usage_ok":
+				this.#courier?.confirmed(frame.instance, frame.seq);
+				break;
 			case "devices":
 				this.#devices = frame.devices;
 				this.#learnDevices(frame.devices);
@@ -546,7 +647,10 @@ export class Mesh {
 				this.#sending.get(frame.id)?.settle(frame.state);
 				break;
 			case "error":
-				if (frame.id) this.#sending.get(frame.id)?.settle({ code: frame.code, retry_after_ms: frame.retry_after_ms });
+				if (frame.id) {
+					this.#courier?.refused(frame.id, frame.code);
+					this.#sending.get(frame.id)?.settle({ code: frame.code, retry_after_ms: frame.retry_after_ms });
+				}
 				else this.#code?.reject(new Error(frame.code === "unvouched" ? UNVOUCHED : frame.code === "rate_limited" ? "you have too many unused codes; they expire within ten minutes" : "the relay refused it"));
 				break;
 			case "waiting":
@@ -599,6 +703,11 @@ export class Mesh {
 	heartbeat(): void {
 		this.#link?.check();
 		this.#giveUp();
+		// Titles, recaps and other calls between runs are journaled without an event.
+		if (this.#ctx) this.meter.scan(this.#ctx);
+		this.meter.tick();
+		this.meter.tally.freeze(BATCH_MS);
+		this.#sendNumbers();
 		this.#later(this.#inbound?.settle());
 		this.#later(this.#look());
 	}
@@ -622,6 +731,7 @@ export class Mesh {
 		if (names.length === 0 || names.join() === this.#projects.join()) return;
 		this.#projects = names;
 		this.#link?.send({ t: "projects", names });
+		this.#publishLocal();
 	}
 
 	#publishStatus(): void {
@@ -632,7 +742,7 @@ export class Mesh {
 		const repo = this.#checkout?.repos.find(one => Object.hasOwn(this.#store?.scope().repos ?? {}, one));
 		// A branch is free text an agent can choose, so a held conversation publishes none.
 		const shown = branch && repo && !this.#record.held && isBranch(branch);
-		this.#link?.send({ t: "status", state, typed_ago_s, ...(shown ? { branch, issue: issueOf(branch, repo) } : {}) });
+		this.#link?.send({ t: "status", state, typed_ago_s, ...(this.#record.held ? { private: true } : {}), ...(shown ? { branch, issue: issueOf(branch, repo) } : {}) });
 	}
 
 	roster(): Roster | undefined {
@@ -759,9 +869,18 @@ export class Mesh {
 	}
 	runStarted(): void {
 		this.#runOver = false;
+		this.meter.runStarted();
+		this.#publishLocal();
 	}
-	runEnded(): void {
+	/** `willContinue`: omp goes on by itself. */
+	runEnded(willContinue: boolean): void {
 		this.#runOver = true;
+		this.meter.runEnded(willContinue);
+		if (!willContinue) {
+			this.meter.tally.freeze();
+			this.#sendNumbers();
+		}
+		this.#publishLocal();
 		for (const to of this.#followUps) if (!this.#open(to)) this.#standIns.expect(to, "none");
 		this.#followUps.clear();
 		this.#unasked.runEnded(() => this.#recorded());
@@ -871,7 +990,10 @@ export class Mesh {
 		if (!store) throw new Error("not sent: this conversation has no relay");
 		if (Buffer.byteLength(draft.body) > MAX_BODY_BYTES) throw new Error(`not sent: ${refusedText(draft.to, "too_large")}`);
 		const secrets = secretsIn(draft.body);
-		if (secrets.length) throw new Error(`not sent: it contains what looks like a secret (${secrets.join(", ")}). Leave it out`);
+		if (secrets.length) {
+			this.meter.secret();
+			throw new Error(`not sent: it contains what looks like a secret (${secrets.join(", ")}). Leave it out`);
+		}
 		const down = () => new Error(`not sent: ${this.#link?.problem ?? "the relay is not reachable right now. Nothing was stored; try again later or go on without it"}`);
 		if (this.#link?.state !== "up" || !this.#address) throw down();
 		if (!fitsFrame({ ...draft, from: this.#address, sent_at: Date.now() })) throw new Error(`not sent: ${refusedText(draft.to, "frame_too_large")}`);
@@ -887,8 +1009,10 @@ export class Mesh {
 		const sig = signStatement(store.deviceKey, ["message", store.settings.key, id, kind, from, to, project, body, reply_to ?? "", hops, sent_at]);
 		const { promise, resolve } = Promise.withResolvers<Parameters<Sending["settle"]>[0]>();
 		const envelope: SendEnvelope = { ...draft, from, sent_at, sig };
+		const auto = automatic || this.#cause !== undefined;
 		const sending: Sending = {
 			envelope,
+			auto,
 			written,
 			firstAt: sent_at,
 			settle: result => {
@@ -898,7 +1022,7 @@ export class Mesh {
 			},
 		};
 		this.#sending.set(id, sending);
-		this.#link.send({ t: "send", envelope });
+		this.#link.send({ t: "send", envelope, ...(auto ? { auto } : {}) });
 		// No answer in time is not a failure: the message may be stored. It is sent again under the same id when the relay is back.
 		const result = await Promise.race([promise, Bun.sleep(ACCEPT_MS).then(() => "slow" as const)]);
 		if (result === "slow") {
@@ -921,7 +1045,7 @@ export class Mesh {
 	/** After a reconnect: repeats what had no answer while that is still recent, and asks about everything else. */
 	#resend(): void {
 		this.#giveUp();
-		for (const { envelope } of this.#sending.values()) this.#link?.send({ t: "send", envelope });
+		for (const { envelope, auto } of this.#sending.values()) this.#link?.send({ t: "send", envelope, ...(auto ? { auto } : {}) });
 		const ids = [...this.#asked.keys()].filter(id => !this.#sending.has(id)).slice(-100);
 		if (ids.length) this.#link?.send({ t: "query", ids });
 	}
@@ -1016,6 +1140,10 @@ export class Mesh {
 			},
 			idle: () => this.#runOver || !mainSession()?.isStreaming,
 			entering: (envelope, how, answered) => {
+				if (how !== "prompt" && turn === this.#turn) {
+					this.meter.message();
+					this.#publishLocal();
+				}
 				// What came along with a prompt did not cause what follows; the person did.
 				if (how !== "prompt") this.#cause = Math.max(this.#cause ?? 0, envelope.hops);
 				if (envelope.kind === "message" && !answered && !(envelope.reply_to && this.#asked.has(envelope.reply_to))) {
@@ -1054,10 +1182,15 @@ export class Mesh {
 			recorded: () => this.#recorded(),
 			persist: async () => sessionManager?.ensureOnDisk(),
 			sideTurn: async (promptText, signal) => {
-				if (turn !== this.#turn || !this.#ctx?.runEphemeralTurn) throw new Error("no side turns here");
-				// omp would cut a reply at 4 KiB without a word; what does not fit a message is cut below, and says so.
-				const { replyText, assistantMessage } = await this.#ctx.runEphemeralTurn({ promptText, tools: false, signal, dedupeReply: false });
-				return assistantMessage.stopReason === "length" ? `${replyText.trim()}\n${CUT}` : replyText;
+				const ctx = this.#ctx;
+				if (turn !== this.#turn || !ctx?.runEphemeralTurn) throw new Error("no side turns here");
+				try {
+					// omp would cut a reply at 4 KiB without a word; what does not fit a message is cut below, and says so.
+					const { replyText, assistantMessage } = await ctx.runEphemeralTurn({ promptText, tools: false, signal, dedupeReply: false, purpose: SIDE_PURPOSE });
+					return assistantMessage.stopReason === "length" ? `${replyText.trim()}\n${CUT}` : replyText;
+				} finally {
+					if (turn === this.#turn) this.meter.scan(ctx);
+				}
 			},
 			reply: async (question, text) => {
 				if (turn !== this.#turn) throw new Error("another conversation is open");
@@ -1093,6 +1226,7 @@ export class Mesh {
 	async typed(): Promise<void> {
 		this.#cause = undefined;
 		this.#typedAt = Date.now();
+		this.meter.prompt();
 		this.#unasked.prompted();
 		this.#link?.reclaim();
 		// `take_held` is followed by a heartbeat, whose answer says that all of it has come.

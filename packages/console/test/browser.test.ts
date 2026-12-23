@@ -1,144 +1,31 @@
 /**
  * The main things an owner does on the console, in a real browser against a real relay: by the same clicks and keys a
- * person uses, with nothing on the console's error log at the end. Skipped where no Chrome or Chromium is installed
- * (`BUN_CHROME_PATH` names one that is elsewhere).
+ * person uses, with nothing on the console's error log at the end.
  */
 import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { Mesh } from "../../relay/test/harness";
-
-const chrome = process.env.BUN_CHROME_PATH ?? ["chromium", "chromium-browser", "google-chrome", "google-chrome-stable"].map(name => Bun.which(name)).find(Boolean);
-if (!chrome) console.log("console browser tests skipped: no Chrome or Chromium found; set BUN_CHROME_PATH to one");
-
-const WAIT_MS = 5000;
-
-class Browser {
-	#marks = 0;
-
-	/** `errors`: everything the browser complained about since it was opened. */
-	private constructor(
-		readonly view: Bun.WebView,
-		readonly errors: string[],
-	) {}
-
-	static async open(): Promise<Browser> {
-		const said: string[] = [];
-		// `url: false`: always a fresh headless browser, never the one somebody has open. `console.*` calls arrive only
-		// through this option, everything else as a protocol event.
-		const view = new Bun.WebView({
-			backend: { type: "chrome", url: false, path: chrome ?? undefined },
-			width: 1280,
-			height: 900,
-			console: (type: string, ...args: unknown[]) => {
-				if (type === "error" || type === "warning" || type === "warn") said.push(args.join(" "));
-			},
-		});
-		const browser = new Browser(view, said);
-		await view.navigate("about:blank");
-		// A protocol event arrives as a MessageEvent, which without the DOM library has no type to name in the listener.
-		const on = <T>(name: string, handle: (data: T) => void) => view.addEventListener(name, (event: Event) => handle((event as Event & { data: T }).data));
-		on<{ exceptionDetails: { text: string } }>("Runtime.exceptionThrown", data => browser.errors.push(data.exceptionDetails.text));
-		// Failed loads and what the content security policy blocks are logged by the browser itself.
-		on<{ entry: { level: string; text: string; url?: string } }>("Log.entryAdded", data => {
-			if (data.entry.level === "error") browser.errors.push(`${data.entry.text} ${data.entry.url ?? ""}`);
-		});
-		await view.cdp("Runtime.enable");
-		await view.cdp("Log.enable");
-		return browser;
-	}
-
-	/** Waits, frame by frame in the page itself, until the expression is true there. */
-	async until(expression: string, what: string): Promise<void> {
-		const seen = await this.view.evaluate<boolean>(`new Promise(resolve => {
-			const end = performance.now() + ${WAIT_MS};
-			const look = () => (${expression}) ? resolve(true) : performance.now() > end ? resolve(false) : requestAnimationFrame(look);
-			look();
-		})`);
-		if (!seen) throw new Error(`never saw ${what}; the page says:\n${await this.view.evaluate("document.body.innerText")}`);
-	}
-
-	/** Loads `url` as a fresh page: a change of the fragment alone would load nothing. */
-	async load(url: string): Promise<void> {
-		await this.view.navigate("about:blank");
-		await this.view.navigate(url);
-	}
-
-	see(text: string): Promise<void> {
-		return this.until(`document.body.innerText.includes(${JSON.stringify(text)})`, `“${text}”`);
-	}
-
-	/** Clicks the button or link of this name, in the open dialog if there is one. */
-	async click(name: string): Promise<void> {
-		const mark = String(++this.#marks);
-		await this.until(
-			`(() => {
-				const scope = document.querySelector("dialog[open]") ?? document;
-				const found = [...scope.querySelectorAll("button, a, [role=radio]")].find(element => !element.disabled && element.checkVisibility() && element.textContent.trim() === ${JSON.stringify(name)});
-				found?.setAttribute("data-test", "${mark}");
-				return Boolean(found);
-			})()`,
-			`a button or link “${name}”`,
-		);
-		await this.view.click(`[data-test="${mark}"]`);
-	}
-
-	/** Focuses the field of this label, in the open dialog if there is one. */
-	async focus(label: string): Promise<void> {
-		await this.until(
-			`(() => {
-				const scope = document.querySelector("dialog[open]") ?? document;
-				const found = [...scope.querySelectorAll("label")].find(element => element.textContent.trim().startsWith(${JSON.stringify(label)}));
-				const control = found && (found.control ?? found.querySelector("input, select, textarea"));
-				control?.focus();
-				return Boolean(control);
-			})()`,
-			`a field “${label}”`,
-		);
-	}
-
-	async fill(label: string, text: string): Promise<void> {
-		await this.focus(label);
-		await this.view.type(text);
-	}
-
-	async choose(label: string, option: string): Promise<void> {
-		await this.focus(label);
-		await this.until(
-			`(() => {
-				const select = document.activeElement;
-				const found = [...select.options].find(each => each.textContent === ${JSON.stringify(option)});
-				if (!found) return false;
-				Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set.call(select, found.value);
-				select.dispatchEvent(new Event("change", { bubbles: true }));
-				return true;
-			})()`,
-			`an option “${option}”`,
-		);
-	}
-
-	/** Every dialog is closed: what it asked for was done. */
-	closed(): Promise<void> {
-		return this.until(`!document.querySelector("dialog[open]")`, "the dialog closing");
-	}
-
-	async go(page: string): Promise<void> {
-		await this.view.evaluate(`location.hash = ${JSON.stringify(page)}`);
-	}
-}
+import { Browser, chrome, inAnotherProfile, SIGNED_OUT } from "./browser";
 
 describe.skipIf(!chrome)("the console in a browser", () => {
 	let mesh: Mesh;
 	let browser: Browser;
 	let link: () => Promise<string>;
 
+	/** A relay whose clock starts at `time`. The pages go by the real time, and the relay's clock never goes back. */
+	const relayAt = async (time: number) => {
+		const started = new Mesh();
+		started.time = time;
+		await started.boot();
+		return started;
+	};
+
 	beforeAll(async () => {
-		mesh = await Mesh.start();
-		// The browser's cookie and the pages go by the real time.
-		mesh.time = Date.now();
+		mesh = await relayAt(Date.now());
 		link = async () => (await mesh.admin({ cmd: "console", name: "alice" })).message ?? "";
 		browser = await Browser.open();
-		await browser.load(await link());
+		await browser.signIn(await link());
 		await browser.see("Needs attention");
 	}, 30_000);
 
@@ -147,18 +34,101 @@ describe.skipIf(!chrome)("the console in a browser", () => {
 		await mesh?.stop();
 	});
 
-	test("opens from the one-time link, takes it out of the address, and does not send it twice", async () => {
-		const used = await link();
-		await browser.load(used);
-		await browser.see("Needs attention");
-		await browser.until(`!location.href.includes("link=")`, "the token leaving the address");
-		// The same link again, as a reload or a restored tab would.
-		await browser.load(used);
-		await browser.see("Needs attention");
+	/** What the relay holds of links and of attempts to sign in with one. */
+	const signIns = () => {
 		const db = new Database(join(mesh.dir, "relay.db"), { readonly: true });
-		expect(db.query("SELECT count(*) AS n FROM audit WHERE action = 'session.open' AND result = 'refused'").get()).toEqual({ n: 0 });
+		const count = (sql: string) => db.query<{ n: number }, []>(sql).get()?.n ?? 0;
+		const found = {
+			links: count("SELECT count(*) AS n FROM owner_links"),
+			done: count("SELECT count(*) AS n FROM audit WHERE action = 'session.open' AND result != 'refused'"),
+			refused: count("SELECT count(*) AS n FROM audit WHERE action = 'session.open' AND result = 'refused'"),
+		};
 		db.close();
+		return found;
+	};
+
+	const signOut = async () => {
+		await browser.click("Sign out");
+		await browser.see("You signed out.");
+	};
+
+	test("opening a link uses nothing up, in whatever browser; the button signs in, once", async () => {
+		await signOut();
+		const before = signIns();
+		const made = await link();
+		await browser.load(made);
+		await browser.see("Sign in to omp-mesh as owner");
+		await browser.until(`!location.href.includes("link=")`, "the token leaving the address");
+		// Again here, as a second document would, and in a browser that shares nothing with this one.
+		await browser.load(made);
+		await browser.see("Sign in to omp-mesh as owner");
+		expect(await inAnotherProfile(made, "Sign in to omp-mesh as owner")).toContain("works once");
+		expect(signIns()).toEqual({ ...before, links: before.links + 1 });
+		expect(await browser.view.evaluate<string>("JSON.stringify(localStorage)")).not.toContain(made.split("=")[1].slice(0, 8));
+
+		// Two clicks before the page can draw anything in between.
+		await browser.view.evaluate(`(button => (button.click(), button.click()))(document.querySelector("main button"))`);
+		await browser.see("Needs attention");
+		expect(signIns()).toEqual({ ...before, done: before.done + 1 });
+		browser.forgive(SIGNED_OUT);
+		expect(browser.errors).toEqual([]);
+	}, 30_000);
+
+	test("the button has the focus, so Enter signs in", async () => {
+		await signOut();
+		await browser.load(await link());
+		await browser.until(`document.activeElement.textContent === "Sign in"`, "focus on the button");
+		await browser.view.press("Enter");
+		await browser.see("Needs attention");
+		browser.forgive(SIGNED_OUT);
+		expect(browser.errors).toEqual([]);
 	}, 20_000);
+
+	test("a link that is too old says so, with the command for a new one", async () => {
+		await signOut();
+		await browser.load(await link());
+		await browser.see("Sign in to omp-mesh as owner");
+		mesh.time += 61_000;
+		await browser.click("Sign in");
+		await browser.see("is older than a minute");
+		await browser.see("omp-mesh-relay console");
+		// The refusal is the point, and nobody being signed in before and after it.
+		browser.forgive(SIGNED_OUT);
+		browser.forgive(/ 401 .*\/api\/v1\/session$/);
+		expect(browser.errors).toEqual([]);
+		await browser.signIn(await link());
+	}, 20_000);
+
+	test("a fresh sign-in drops a new link unused; an older one is offered to renew it", async () => {
+		const fresh = await link();
+		const before = signIns();
+		await browser.load(fresh);
+		await browser.see("Needs attention");
+		expect(signIns()).toEqual(before);
+
+		// A relay of its own, on which the sign-in is sixteen minutes old.
+		const earlier = await relayAt(Date.now() - 16 * 60_000);
+		try {
+			const linkThere = async () => (await earlier.admin({ cmd: "console", name: "alice" })).message ?? "";
+			// Cookies do not tell ports apart, so the one of the other relay goes first.
+			await browser.view.cdp("Network.clearBrowserCookies");
+			await browser.signIn(await linkThere());
+			earlier.time = Date.now();
+			await browser.load(await linkThere());
+			await browser.see("You are signed in as alice");
+			await browser.click("Sign in");
+			await browser.see("Needs attention");
+			const until = await browser.view.evaluate<number>(`fetch("/api/v1/me").then(answer => answer.json()).then(me => me.fresh_until)`);
+			expect(until).toBeGreaterThan(Date.now() + 14 * 60_000);
+			// Its pages ask by themselves, so they are left before it stops.
+			await browser.view.navigate("about:blank");
+		} finally {
+			await earlier.stop();
+		}
+		expect(browser.errors).toEqual([]);
+		await browser.view.cdp("Network.clearBrowserCookies");
+		await browser.signIn(await link());
+	}, 30_000);
 
 	test("a team, a project, people and why they have access, a machine removed, a key made and revoked, all in the audit log", async () => {
 		for (const name of ["bob", "carol"]) {
@@ -264,7 +234,7 @@ describe.skipIf(!chrome)("the console in a browser", () => {
 
 	test("no page is wider than a phone", async () => {
 		await browser.view.resize(390, 844);
-		const pages = ["overview", "people", "teams", "projects", "machines", "deliveries", "audit", "keys", "health", "settings", "me"];
+		const pages = ["overview", "metrics", "people", "teams", "projects", "machines", "deliveries", "audit", "keys", "health", "settings", "me"];
 		const wide: string[] = [];
 		for (const page of pages) {
 			await browser.go(`#/${page}`);

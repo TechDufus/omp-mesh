@@ -15,16 +15,33 @@ export interface ClientOptions {
 
 export type Call = <K extends OperationId>(id: K, input: Input<K>) => Promise<Output<K>>;
 
+/** Where a `GET` or `DELETE` operation is, query included: what a download link points at, such as a CSV table. */
+export function hrefOf<K extends OperationId>(id: K, input: Input<K>): string {
+	const op: Operation<Shape, unknown> = operations[id];
+	const { path, rest } = fill(op, input);
+	const query = new URLSearchParams();
+	for (const [name, value] of rest) if (value !== undefined) query.append(name, String(value));
+	return `${API_BASE}${path}${query.size > 0 ? `?${query}` : ""}`;
+}
+
+/** The path with its fields filled in, and the fields left over. */
+function fill(op: Operation<Shape, unknown>, input: object): { path: string; rest: Map<string, unknown> } {
+	const rest = new Map<string, unknown>(Object.entries(input));
+	let path = op.path;
+	for (const field of pathFields(op.path)) {
+		path = path.replace(`{${field}}`, encodeURIComponent(String(rest.get(field))));
+		rest.delete(field);
+	}
+	return { path, rest };
+}
+
 export function createClient({ base = "", fetch: send = globalThis.fetch, headers = {} }: ClientOptions = {}): Call {
 	return async <K extends OperationId>(id: K, input: Input<K>): Promise<Output<K>> => {
 		const op: Operation<Shape, unknown> = operations[id];
-		const rest = new Map<string, unknown>(Object.entries(input));
+		const filled = fill(op, input);
+		const { rest } = filled;
+		let { path } = filled;
 		const request: Record<string, string> = { accept: op.lines ? "application/x-ndjson" : "application/json", ...headers };
-		let path = op.path;
-		for (const field of pathFields(op.path)) {
-			path = path.replace(`{${field}}`, encodeURIComponent(String(rest.get(field))));
-			rest.delete(field);
-		}
 		if (op.versioned) {
 			request["if-match"] = `"${rest.get("version")}"`;
 			rest.delete("version");

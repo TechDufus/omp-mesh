@@ -17,6 +17,7 @@ export const SCOPES = [
 	"deliveries:read",
 	"audit:read",
 	"health:read",
+	"metrics:read",
 ] as const;
 export const DELIVERY_STATES = ["pending", "offered", "held", "granted", "unsure", "recorded", "answered", "refused", "expired", "unconfirmed"] as const;
 
@@ -165,12 +166,177 @@ export const health = object({
 	backup: optional(object({ name: text(), at: time })),
 });
 
+export const USAGE_MODES = ["people", "groups"] as const;
+/** The longest range a report covers: what is kept, four years. */
+export const MAX_REPORT_DAYS = 1500;
+/** An IANA time zone, such as `Europe/Berlin`. */
+export const timeZone = text({ max: 64 });
+/** A day in the relay's time zone, `YYYY-MM-DD`. */
+export const date = text({ pattern: /^\d{4}-\d{2}-\d{2}$/ });
+
 export const settings = object({
 	/** A new project is visible only to those on it, unless whoever creates it says otherwise. */
 	new_projects_hidden: bool,
+	/** Numbers per person, or only as sums of groups: `groups` stops the collection per person. */
+	metrics: choice(...USAGE_MODES),
+	/** Which day a number belongs to. Days already recorded stay as they are when it changes. */
+	time_zone: timeZone,
 	version,
 	/** Set with `serve --public-url`; it cannot be changed through the API. */
 	public_url: optional(text()),
+});
+
+const counts = {
+	/** Seconds with a connected conversation; several at once count once. An idle open laptop counts: not working time. */
+	open_s: int(),
+	/** Conversations first used in the range. */
+	conversations: int(),
+	prompts: int(),
+	runs: int(),
+	/** Seconds a run of the main agent was open, waiting for an approval included. */
+	run_s: int(),
+	started_by_message: int(),
+	/** An upper bound: a run a message joined cannot be split. */
+	joined_by_message: int(),
+	/** Sends stopped because they held a secret. */
+	secrets: int(),
+	/** Tool calls the plugin's gate refused. */
+	gated: int(),
+	/** Messages to another person, at the time they were sent. */
+	sent: int(),
+	/** Messages of another person that reached a conversation. */
+	received: int(),
+	/** Sent messages that got a reply. */
+	got_reply: int(),
+	/** Sent messages that nobody read in time. */
+	expired: int(),
+	refused: int(),
+	/** Messages that waited for their recipient to type. */
+	held: int(),
+	/** Sends or runs a limit stopped. */
+	limits: int(),
+	/** Times the same issue as somebody else's was detected, from branch names. */
+	same_issue: int(),
+	/** Tool calls omp reported. */
+	tool_calls: int(),
+	subagents: int(),
+	/** Model calls omp reported; the advisor's cannot be seen. */
+	calls: int(),
+	input_tokens: int(),
+	output_tokens: int(),
+	cache_read_tokens: int(),
+	cache_write_tokens: int(),
+	/** At list price, in millionths of a dollar; not an invoice. */
+	cost_microusd: int(),
+	/** Calls that have no price, which `cost_microusd` leaves out. */
+	unpriced_calls: int(),
+};
+export const numbers = object(counts);
+
+export const metricsDay = object({
+	date,
+	/** The first and last typing or work of the day; only in one person's report, and only for days kept as days. */
+	first_at: optional(time),
+	last_at: optional(time),
+	...counts,
+});
+
+const range = object({ from: date, to: date });
+
+export const modelNumbers = object({
+	model: text(),
+	/** Of runs a message started. */
+	caused: bool,
+	calls: int(),
+	input_tokens: int(),
+	output_tokens: int(),
+	cache_read_tokens: int(),
+	cache_write_tokens: int(),
+	cost_microusd: int(),
+	unpriced_calls: int(),
+});
+
+/** One of the fixed tool kinds or agent kinds, and how often. */
+export const kindCount = object({ kind: text(), n: int() });
+
+/** `id` is absent for a project that is gone or that you may not know: "a former project". */
+export const projectNumbers = object({ id: optional(id), name: text(), ...counts });
+
+/** Time to a reply in coarse steps: replies that took at most `upto_s`, and more than the step before. */
+export const replyBucket = object({
+	/** Absent for the last step, which has no end. */
+	upto_s: optional(int()),
+	auto: int(),
+	other: int(),
+});
+
+export const exchanged = object({
+	/** Absent for somebody whose numbers were deleted. */
+	id: optional(id),
+	name: text(),
+	/** Messages that reached them from this person, and this person from them. */
+	to_them: int(),
+	from_them: int(),
+});
+
+export const machineNumbers = object({
+	id,
+	name: text(),
+	omp: optional(text()),
+	plugin: optional(text()),
+	system: optional(text()),
+	last_day: date,
+});
+
+export const metricsReport = object({
+	/** Whose numbers: `id` is absent for the relay. */
+	of: object({ kind: choice("person", "team", "project", "relay"), id: optional(id), name: text() }),
+	from: date,
+	to: date,
+	/** The same number of days right before, which `before` sums. */
+	previous: range,
+	time_zone: timeZone,
+	/** How numbers are collected now. In `groups`, nothing is recorded per person. */
+	collecting: choice(...USAGE_MODES),
+	totals: numbers,
+	before: numbers,
+	/** Days with any typing, work or message. */
+	active_days: int(),
+	/** One per day of the range, oldest first; for someone who is no admin, days of fewer than five people are left out. */
+	days: list(metricsDay),
+	models: list(modelNumbers),
+	tools: list(kindCount),
+	agents: list(kindCount),
+	/** By project; a conversation on several counts in each. Empty in a project's own report. */
+	projects: list(projectNumbers),
+	replies: list(replyBucket),
+	/** The step the middle reply fell in, its upper end: approximate. Automatic replies and others apart. */
+	auto_reply_median_s: optional(int()),
+	reply_median_s: optional(int()),
+	/** With whom, as counts; only in one person's report. */
+	exchanged: list(exchanged),
+	/** Machines used in the range; only in one person's report. */
+	machines: list(machineNumbers),
+});
+
+export const metricsRow = object({
+	id: optional(id),
+	name: text(),
+	totals: numbers,
+	before: numbers,
+	active_days: int(),
+	/** The latest typing or work; only for people. */
+	last_at: optional(time),
+});
+
+export const metricsTable = object({
+	from: date,
+	to: date,
+	previous: range,
+	time_zone: timeZone,
+	collecting: choice(...USAGE_MODES),
+	/** For someone who is no admin, only their groups of five people or more. */
+	rows: list(metricsRow),
 });
 
 export const backup = object({ name: text(), at: time, bytes: int() });
@@ -203,5 +369,10 @@ export type ServiceKey = Infer<typeof serviceKey>;
 export type AuditEntry = Infer<typeof auditEntry>;
 export type Health = Infer<typeof health>;
 export type Settings = Infer<typeof settings>;
+export type MetricsNumbers = Infer<typeof numbers>;
+export type MetricsDay = Infer<typeof metricsDay>;
+export type MetricsReport = Infer<typeof metricsReport>;
+export type MetricsRow = Infer<typeof metricsRow>;
+export type MetricsTable = Infer<typeof metricsTable>;
 export type Backup = Infer<typeof backup>;
 export type Me = Infer<typeof me>;

@@ -34,6 +34,8 @@ export interface Operation<I extends Shape = Shape, O = unknown> {
 	creates?: true;
 	/** The answer is lines of JSON, not one JSON value. */
 	lines?: true;
+	/** With `format=csv`, HTTP answers with a CSV table in place of the JSON. */
+	csv?: true;
 	about: string;
 	input: ObjectCheck<I>;
 	output: Check<O>;
@@ -48,6 +50,20 @@ const done = object({});
 const items = <T>(item: Check<T>) => object({ items: list(item) });
 const page = <T>(item: Check<T>) => object({ items: list(item), next: optional(text()) });
 const personAccess = object({ items: list(object({ project: t.ref, reasons: list(t.reason) })) });
+/**
+ * What every report of numbers takes: the days `from` to `to` in the relay's time zone, by default the last seven; the
+ * answer also sums as many days before. `group_by` says what the rows of the CSV are.
+ */
+const range = {
+	from: optional(t.date),
+	to: optional(t.date),
+	/** The length of the range ending at `to`, when `from` is left out. */
+	days: optional(int(1, t.MAX_REPORT_DAYS)),
+	format: optional(choice("json", "csv")),
+};
+const report = { ...range, group_by: optional(choice("day", "model", "tool", "agent", "project")) };
+/** A table has one row for each thing, so there is nothing to group by. */
+const table = range;
 const newKey = object({ key: t.serviceKey, secret: optional(text()) });
 
 export const operations = {
@@ -89,6 +105,8 @@ export const operations = {
 		input: object({ id: t.id }),
 		output: object({ id: t.id, code: optional(text({ max: 1000 })), expires_at: t.time }),
 	}),
+
+	"me.metrics": operation({ method: "GET", path: "/me/metrics", role: "member", csv: true, about: "Everything recorded about you: the same numbers an admin sees.", input: object(report), output: t.metricsReport }),
 
 	"people.list": operation({ method: "GET", path: "/people", role: "admin", scope: "people:read", about: "Everyone, removed people included.", input: none, output: items(t.person) }),
 	"people.get": operation({
@@ -196,6 +214,25 @@ export const operations = {
 		output: items(t.machine),
 	}),
 
+	"people.metrics": operation({
+		method: "GET",
+		path: "/people/{person}/metrics",
+		role: "admin",
+		scope: "metrics:read",
+		csv: true,
+		about: "One person's numbers.",
+		input: object({ person: t.id, ...report }),
+		output: t.metricsReport,
+	}),
+	"people.deleteMetrics": operation({
+		method: "DELETE",
+		path: "/people/{person}/metrics",
+		role: "owner",
+		about: "Deletes everything recorded about a person; what stays is in the sums of projects and the relay, without their name.",
+		input: object({ person: t.id }),
+		output: done,
+	}),
+
 	"teams.list": operation({ method: "GET", path: "/teams", role: "admin", scope: "teams:read", about: "Every team.", input: none, output: items(t.team) }),
 	"teams.get": operation({
 		method: "GET",
@@ -225,6 +262,16 @@ export const operations = {
 		about: "Renames a team.",
 		input: object({ team: t.id, name: t.name, version: t.version }),
 		output: t.teamDetail,
+	}),
+	"teams.metrics": operation({
+		method: "GET",
+		path: "/teams/{team}/metrics",
+		role: "member",
+		scope: "metrics:read",
+		csv: true,
+		about: "The numbers of a team's people as one sum; a member sees their own teams of five people or more.",
+		input: object({ team: t.id, ...report }),
+		output: t.metricsReport,
 	}),
 	"teams.delete": operation({
 		method: "DELETE",
@@ -294,6 +341,16 @@ export const operations = {
 		about: "One project.",
 		input: object({ project: t.id }),
 		output: t.project,
+	}),
+	"projects.metrics": operation({
+		method: "GET",
+		path: "/projects/{project}/metrics",
+		role: "member",
+		scope: "metrics:read",
+		csv: true,
+		about: "The numbers of the work on a project as one sum; a member sees their own projects, over days with five people or more.",
+		input: object({ project: t.id, ...report }),
+		output: t.metricsReport,
 	}),
 	"projects.access": operation({
 		method: "GET",
@@ -480,6 +537,20 @@ export const operations = {
 		output: raw,
 	}),
 
+	"metrics.people": operation({ method: "GET", path: "/metrics/people", role: "admin", scope: "metrics:read", csv: true, about: "Everyone's numbers, one row a person.", input: object(table), output: t.metricsTable }),
+	"metrics.teams": operation({ method: "GET", path: "/metrics/teams", role: "member", scope: "metrics:read", csv: true, about: "The teams' numbers, one row a team.", input: object(table), output: t.metricsTable }),
+	"metrics.projects": operation({ method: "GET", path: "/metrics/projects", role: "member", scope: "metrics:read", csv: true, about: "The projects' numbers, one row a project.", input: object(table), output: t.metricsTable }),
+	"metrics.relay": operation({
+		method: "GET",
+		path: "/metrics/relay",
+		role: "member",
+		scope: "metrics:read",
+		csv: true,
+		about: "Everyone's numbers as one sum; someone who is no admin sees days with five people or more.",
+		input: object(report),
+		output: t.metricsReport,
+	}),
+
 	"health.get": operation({ method: "GET", path: "/health", role: "admin", scope: "health:read", about: "The relay's state.", input: none, output: t.health }),
 	"settings.get": operation({ method: "GET", path: "/settings", role: "admin", about: "The relay's settings.", input: none, output: t.settings }),
 	"settings.update": operation({
@@ -488,7 +559,7 @@ export const operations = {
 		role: "owner",
 		versioned: true,
 		about: "Changes the relay's settings.",
-		input: object({ new_projects_hidden: bool, version: t.version }),
+		input: object({ new_projects_hidden: optional(bool), metrics: optional(choice(...t.USAGE_MODES)), time_zone: optional(t.timeZone), version: t.version }),
 		output: t.settings,
 	}),
 	"backups.list": operation({ method: "GET", path: "/backups", role: "owner", about: "The backups made through the API, newest first.", input: none, output: items(t.backup) }),

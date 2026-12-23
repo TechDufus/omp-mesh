@@ -72,6 +72,8 @@ export interface StartOptions {
 	control?: boolean;
 	/** More arguments, such as `--continue`. */
 	args?: string[];
+	/** Further models of the fake provider: YAML list entries as they stand under `models:`. */
+	models?: string;
 	/** Run on this machine instead; every path is then one there. */
 	host?: SshHost;
 }
@@ -84,12 +86,13 @@ export async function configureOmp(
 	api = "openai-completions",
 	compat = "supportsDeveloperRole: true",
 	write: (file: string, text: string) => Promise<unknown> = (file, text) => Bun.write(file, text),
+	models = "",
 ): Promise<void> {
 	// The default compat keeps omp's `developer` messages apart from `user` ones where the adapter does. The Anthropic
 	// client appends `/v1/messages` itself.
 	await write(
 		join(agentDir, "models.yml"),
-		`providers:\n  fake:\n    baseUrl: ${url}${api === "anthropic-messages" ? "" : "/v1"}\n    auth: none\n    api: ${api}\n    models:\n      - id: fake-model\n        contextWindow: 128000\n        maxTokens: 4096\n        compat:\n          ${compat}\n`,
+		`providers:\n  fake:\n    baseUrl: ${url}${api === "anthropic-messages" ? "" : "/v1"}\n    auth: none\n    api: ${api}\n    models:\n      - id: fake-model\n        contextWindow: 128000\n        maxTokens: 4096\n        compat:\n          ${compat}\n${models}`,
 	);
 	await write(join(agentDir, "config.yml"), `modelRoles:\n  default: fake/fake-model\n${config}`);
 }
@@ -102,7 +105,7 @@ export async function startOmp(
 	extension: string,
 	api = "openai-completions",
 	compat = "supportsDeveloperRole: true",
-	{ project = join(root, "project"), config = "", env: extraEnv = {}, ui = false, profile, control = true, args = [], host }: StartOptions = {},
+	{ project = join(root, "project"), config = "", env: extraEnv = {}, ui = false, profile, control = true, args = [], host, models }: StartOptions = {},
 ) {
 	const env: Record<string, string> = { ...isolatedEnv(root, path), ...extraEnv };
 	const agentDir = profile ? join(env.HOME, ".omp/profiles", profile, "agent") : env.PI_CODING_AGENT_DIR;
@@ -117,7 +120,7 @@ export async function startOmp(
 	const provider = startFakeProvider();
 	await host?.forward(Number(new URL(provider.url).port));
 	// Each instance gets its own provider, so its own models.yml is read at boot before the next instance rewrites it.
-	await configureOmp(agentDir, provider.url, config, api, compat, write);
+	await configureOmp(agentDir, provider.url, config, api, compat, write, models);
 
 	const logFile = join(root, `${name}.log.jsonl`);
 	const portFile = join(root, `${name}.port`);

@@ -2,19 +2,20 @@
 /**
  * Fills an empty data directory with a small invented company, for trying the console:
  * `bun packages/relay/src/seed-demo.ts <dir>`, then `omp-mesh-relay serve --dir <dir> …` and `console --dir <dir>`.
- * Everything is made by the relay's own operations, spread over the last two weeks.
+ * The directory is made by the relay's own operations, and ninety days of numbers by its own meter (`seed-usage.ts`).
  *
  * `bun packages/relay/src/seed-demo.ts <dir> --live ws://127.0.0.1:8765` then keeps some of those people connected to the
- * relay serving <dir>, until it is stopped.
+ * relay serving <dir>, their numbers moving, until it is stopped.
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import type { Input, OperationId, Output, Role } from "@omp-mesh/api";
-import { DAY, exportKey, generateKey, HEARTBEAT_MS, HOUR, importKey, MINUTE, newNonce, parseRelayFrame, PROTO, sha256, signStatement } from "@omp-mesh/protocol";
+import { DAY, exportKey, generateKey, HEARTBEAT_MS, HOUR, importKey, MINUTE, newNonce, parseRelayFrame, PROTO, sha256, signStatement, type UsageBatch } from "@omp-mesh/protocol";
 import type { Caller, Env } from "./api/context";
 import { dispatch } from "./api/dispatch";
 import { Hub } from "./hub";
+import { DEMO_DAYS, inventedWork, type SeedMachine, seedUsage } from "./seed-usage";
 import { KEY_FILE } from "./store/backup";
 import { DB_FILE, prepareDir, Store } from "./store/db";
 import { audit, createDevice } from "./store/directory";
@@ -76,11 +77,20 @@ function stayConnected(url: string, relayKey: string, device: DemoMachine, [, , 
 	const key = importKey(device.key);
 	const instance = crypto.randomUUID();
 	const agentKey = newNonce();
+	// One batch at a time, sent again until the relay has it.
+	let seq = 0;
+	let unconfirmed: UsageBatch | undefined;
 	const connect = () => {
 		const ws = new WebSocket(`${url}/v1/connect`);
 		const nonce = newNonce();
 		let beat: ReturnType<typeof setInterval> | undefined;
-		const report = () => ws.send(JSON.stringify({ t: "status", state, branch: issue ? `issue-${issue}` : "main", issue: issue ? { repo: repository, number: issue } : undefined, typed_ago_s: 30 }));
+		let wanted = false;
+		const report = () => {
+			ws.send(JSON.stringify({ t: "status", state, branch: issue ? `issue-${issue}` : "main", issue: issue ? { repo: repository, number: issue } : undefined, typed_ago_s: 30 }));
+			if (!wanted) return;
+			unconfirmed ??= { t: "usage", instance, seq: ++seq, age_s: 0, projects: [project], omp: "19.8.11", plugin: "0.2.0", system: "linux", ...inventedWork(Math.random, state === "busy" ? 1.5 : 0.5, ["anthropic/claude-sonnet-4-5", "openai/gpt-5"]) };
+			ws.send(JSON.stringify(unconfirmed));
+		};
 		ws.onopen = () => ws.send(JSON.stringify({ t: "hi", proto: PROTO, nonce }));
 		ws.onmessage = event => {
 			const frame = parseRelayFrame(String(event.data));
@@ -89,9 +99,13 @@ function stayConnected(url: string, relayKey: string, device: DemoMachine, [, , 
 				const sig = signStatement(key, ["hello", relayKey, nonce, frame.nonce, device.device, instance, agentKey, projects, false]);
 				ws.send(JSON.stringify({ t: "hello", device: device.device, instance, agent_key: agentKey, projects, opened: false, sig }));
 			} else if (frame.t === "welcome") {
-				console.log(`${device.person}@${frame.address} is connected on ${project}`);
+				console.log(`${frame.address} is connected on ${project}`);
+				wanted = frame.usage !== undefined;
 				report();
+				clearInterval(beat);
 				beat = setInterval(report, HEARTBEAT_MS);
+			} else if (frame.t === "usage_ok") {
+				if (unconfirmed?.seq === frame.seq) unconfirmed = undefined;
 			} else if (frame.t === "error") {
 				console.error(`${device.person}: the relay said ${frame.code}`);
 			}
@@ -120,11 +134,14 @@ function live(dir: string, url: string): void {
 async function seed(dir: string): Promise<void> {
 	prepareDir(dir);
 	if (existsSync(join(dir, DB_FILE))) throw new Error(`${dir} already holds a relay; name an empty directory`);
-	let time = Date.now() - 14 * DAY;
+	// The people and projects were there before the first number.
+	let time = Date.now() - (DEMO_DAYS + 2) * DAY;
 	const store = Store.open(dir, () => time);
 	const key = generateKey();
 	await Bun.write(join(dir, KEY_FILE), exportKey(key), { mode: 0o600 });
 	const hub = new Hub(dir, store, key, () => {});
+	// Chooses this machine's time zone, which the days of the numbers are in.
+	hub.start();
 	const db = store.db;
 	const env: Env = { hub, dir, startedAt: time, codeUrl: "ws://127.0.0.1:8765" };
 	const later = (ms: number) => {
@@ -160,7 +177,7 @@ async function seed(dir: string): Promise<void> {
 		later(3 * HOUR);
 	}
 
-	const machines: { person: string; id: string; handle: string }[] = [];
+	const machines: (SeedMachine & { id: string; handle: string })[] = [];
 	const demo: DemoMachine[] = [];
 	for (const [name, , names] of PEOPLE) {
 		for (const [i, machine] of names.entries()) {
@@ -184,16 +201,20 @@ async function seed(dir: string): Promise<void> {
 				crypto.randomUUID(),
 				time,
 				time,
-				time + 13 * DAY,
+				Date.now() - DAY,
 			);
 			db.query("UPDATE devices SET next_handle = 2 WHERE id = ?").run(device.id);
-			machines.push({ person: name, id: agent, handle: `${name}@${device.name}.1` });
+			machines.push({ person: name, id: agent, handle: `${name}@${device.name}.1`, memberId: member, deviceId: device.id, agentId: agent });
 			later(20 * MINUTE);
 		}
 	}
 
+	seedUsage(hub, machines, at => {
+		time = at;
+	});
+
 	// Deliveries over the last ten days: only who, when and what became of them; their text is long erased.
-	time = Math.max(time, Date.now() - 10 * DAY);
+	time = Date.now() - 10 * DAY;
 	const states = ["recorded", "recorded", "answered", "recorded", "answered", "expired", "refused", "recorded", "unconfirmed", "answered"] as const;
 	const exchanges: [from: string, to: string, project: string][] = [
 		["dave", "bob", "api"],

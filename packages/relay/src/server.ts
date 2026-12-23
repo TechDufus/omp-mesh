@@ -31,6 +31,8 @@ export interface RelayOptions {
 	behindProxy?: boolean;
 	/** `https://…` as browsers and machines reach the relay: whom the console accepts, and the address in join codes. */
 	publicUrl?: string;
+	/** The IANA zone that names days, taken when the database has none yet. */
+	timeZone?: string;
 	now?: () => number;
 	log?: (line: string) => void;
 }
@@ -86,7 +88,7 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
 	let hub: Hub;
 	try {
 		hub = new Hub(dir, store, relayKey(dir), log);
-		hub.start();
+		hub.start(options.timeZone);
 	} catch (error) {
 		store.close();
 		throw error;
@@ -220,6 +222,8 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
 		for (const conn of hub.conns) hub.close(conn, CLOSE.restart);
 		await server.stop(true);
 		if (existsSync(socketPath)) unlinkSync(socketPath);
+		hub.meter.flush();
+		hub.reports.close();
 		store.close();
 	};
 

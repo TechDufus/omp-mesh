@@ -1,6 +1,6 @@
 # Management: teams, API, console, metrics
 
-Status: **step A and the console are built**; sign-in with GitHub and metrics (step B) are not. Missing from A: asking for access, and "Start over". Decisions D45 to D50. Corrected after two reviews (access, data and API). Builds on [phase 1](phase-1.md) and replaces the console part of [the research](research/05-console.md) where they differ.
+Status: **step A, the console and the metrics are built**; sign-in with GitHub is not. Missing from A: asking for access, and "Start over". Decisions D45 to D50. Corrected after two reviews (access, data and API). Builds on [phase 1](phase-1.md) and replaces the console part of [the research](research/05-console.md) where they differ.
 
 ## In short
 
@@ -85,7 +85,7 @@ Owner's decision (D45). Three lines keep it honest:
 
 **Views** for a person, a team, a project and the relay: 7, 30 or 90 days, against the period before, tables that sort, charts, CSV, API. Whoever is no admin sees their own numbers, and sums only of five people or more, since in a group of two the rest is your colleague.
 
-**The switch:** per person, or groups only. "Groups only" stops the collection per person; it does not merely hide it.
+**The switch:** per person, or groups only. "Groups only" stops the collection per person and folds what there is into the sums of groups; it does not merely hide it, and it cannot be undone. Groups of fewer than five then show nothing, to admins either.
 
 **How it is counted.** The plugin adds up each model reply as it ends, plus omp's own records of background calls, and never session totals, which count forks and subagents twice. Every omp process numbers its batches, writes each to a file, and repeats it until the relay confirms, so a lost connection neither loses nor doubles anything; a crash loses at most a minute. A conversation on several projects counts once in every sum but the projects' own. The relay has one time zone, chosen at set-up.
 
@@ -161,7 +161,7 @@ New: `identities`, `sessions`, `teams`, `team_members`, `team_projects`, `access
 
 A view gives the effective access. Everything that reads membership today reads it, except the few places that edit direct membership. Numbers do not reference projects or people by key, so that deleting one does not lose the rest.
 
-SQLite stays (D5), with one relay on a local disk. Aim: 1,000 people, 500 projects, 2,000 open conversations. That is about 8 million usage rows in 13 months, a little over 1 GB by estimate; a generated database of that size is part of step A's test.
+SQLite stays (D5), with one relay on a local disk. Aim: 1,000 people, 500 projects, 2,000 open conversations. Measured with 13 months of numbers for them: 12 million rows, 0.6 GB; a report over 90 days takes 1 to 3.5 seconds beside the server and holds up messages for at most 30 ms. Deleting one person's numbers holds them up for 1.4 seconds.
 
 ## Order of work
 
