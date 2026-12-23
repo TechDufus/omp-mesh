@@ -49,6 +49,10 @@ const laptopGone = () => {
 	return until("the laptop is gone", async () => ((await command(desktop, "/mesh")).split("\n").some(line => line.startsWith(`    ${device}`)) ? undefined : true));
 };
 
+/** How often this omp's person was told that the conversation at `address` is on issue 3 too. */
+const told = (omp: Omp, address: string) =>
+	omp.frames.filter(frame => frame.type === "extension_ui_request" && frame.method === "notify" && String(frame.message).includes(`${address} works on issue 3 of github.com/acme/web-app too`)).length;
+
 describe("automatic", () => {
 	test("the agent is told who is here, with an address it can use", async () => {
 		const from = laptop.requests.length;
@@ -160,6 +164,15 @@ describe("safety", () => {
 		await edits(other);
 		await Bun.sleep(1500);
 		expect(await shown()).toContain("#7");
+		// Nor does a subagent in a third checkout.
+		const third = await world.checkout("laptop", "third", WEB_APP, "issue-8-third");
+		const from = laptop.requests.length;
+		const script = JSON.stringify([["write", { path: join(third, "note.md"), content: "note\n" }]]);
+		await laptop.tool("task", { context: "probe", i: "x", tasks: [{ name: "Elsewhere", solutionSpace: "one", task: `do it\nSCRIPT:${script}` }] });
+		await until("the subagent to end", () => (heard(laptop, from).includes("<task-result ") ? true : undefined));
+		expect(await world.exists("laptop", join(third, "note.md"))).toBe(true);
+		await Bun.sleep(500);
+		expect(await shown()).toContain("#7");
 		await edits(lapDir);
 		await until("its own branch is back", async () => ((await shown()).includes("main") ? true : undefined));
 		expect(await shown()).not.toContain("#");
@@ -168,8 +181,6 @@ describe("safety", () => {
 	test("two machines on one issue are both told, once until one of them leaves it, and no model starts", async () => {
 		const again = await world.checkout("laptop", "again", WEB_APP, "issue-3-again");
 		const edits = (dir: string) => laptop.tool("write", { path: join(dir, "note.md"), content: "note\n" });
-		const told = (omp: Omp, address: string) =>
-			omp.frames.filter(frame => frame.type === "extension_ui_request" && frame.method === "notify" && String(frame.message).includes(`${address} works on issue 3 of github.com/acme/web-app too`)).length;
 		const both = (times: number) => until(`both are told ${times} time(s)`, () => (told(desktop, lap) === times && told(laptop, desk) === times ? true : undefined));
 		const before = desktop.requests.length;
 		await edits(again);
@@ -186,6 +197,34 @@ describe("safety", () => {
 		await edits(again);
 		await both(2);
 		await edits(lapDir);
+	}, 60_000);
+
+	test("another machine that closes and resumes on the issue is no news", async () => {
+		const again = await world.checkout("laptop", "resumed", WEB_APP, "issue-3-resumed");
+		const line = async () => (await command(desktop, "/mesh")).split("\n").find(one => one.includes(address));
+		let omp = await world.omp("laptop", again);
+		const address = await connected(omp);
+		await omp.turn([], "hello\n").done();
+		await until("the desktop is told", () => (told(desktop, address) === 1 ? true : undefined));
+		await omp.close();
+		await until("it is gone", async () => ((await line()) ? undefined : true));
+		omp = await world.omp("laptop", again, { args: ["--continue"] });
+		expect(await connected(omp)).toBe(address);
+		await until("it is on the issue again", async () => ((await line())?.includes("#3") ? true : undefined));
+		await Bun.sleep(500);
+		expect(told(desktop, address)).toBe(1);
+		await omp.close();
+	}, 60_000);
+
+	test("work in a checkout whose branch names no issue is not shown as the folder's issue", async () => {
+		const plain = await world.checkout("desktop", "plain", WEB_APP, "fix-login");
+		const shown = async () => (await command(laptop, "/mesh")).split("\n").find(line => line.includes(desk)) ?? "";
+		const edits = (dir: string) => desktop.tool("write", { path: join(dir, "note.md"), content: "note\n" });
+		await until("the folder's issue", async () => ((await shown()).includes("#3") ? true : undefined));
+		await edits(plain);
+		await until("neither branch nor issue", async () => (/#|issue-|fix-login/.test(await shown()) ? undefined : true));
+		await edits(deskDir);
+		await until("the folder's issue again", async () => ((await shown()).includes("#3") ? true : undefined));
 	}, 60_000);
 
 	test("after reading a foreign repository every send asks, and shows the text", async () => {

@@ -784,8 +784,9 @@ export class Mesh {
 		const typed_ago_s = this.#typedAt === undefined ? undefined : Math.floor((Date.now() - this.#typedAt) / 1000);
 		const branch = this.#checkout?.branch;
 		const repo = this.#checkout?.repos.find(one => Object.hasOwn(this.#store?.scope().repos ?? {}, one));
-		// A branch is free text an agent can choose, so a held conversation publishes none.
-		const shown = branch && repo && !this.#record.held && isBranch(branch);
+		// A branch is free text an agent can choose, so a held conversation publishes none. Nor is it what the agent works on
+		// while that is in another checkout, whether or not the branch there names an issue.
+		const shown = branch && repo && !this.#record.held && isBranch(branch) && (!this.#work || this.#work.root === this.#checkout?.root);
 		const elsewhere = this.#issueElsewhere();
 		const work: { branch?: string; issue?: Issue } = elsewhere ? { issue: elsewhere } : shown ? { branch, issue: issueOf(branch, repo) } : {};
 		this.#link?.send({ t: "status", state, typed_ago_s, ...(this.#record.held ? { private: true } : {}), ...work });
@@ -803,9 +804,10 @@ export class Mesh {
 		const { member, deviceName } = this.#store?.settings ?? {};
 		if (!own || member === undefined) return;
 		const there = [...this.#peers.values()].flatMap(peers => peers.flatMap(peer => peer.conversations));
-		// A project that does not have the repository shows the conversation without its issue.
+		// A project that does not have the repository shows the conversation without its issue, and so does the relay for a
+		// moment after a resume. Only one that shows something else has left the issue.
 		const same = new Set(there.filter(({ issue }) => issue?.repo === own.repo && issue.number === own.number).map(({ address }) => address));
-		for (const { address } of there) if (!same.has(address)) this.#sameIssue.delete(address);
+		for (const { address, branch, issue } of there) if ((branch || issue) && !same.has(address)) this.#sameIssue.delete(address);
 		for (const address of same) {
 			const parsed = parseAddress(address);
 			if (parsed?.kind !== "conversation" || (parsed.member === member && parsed.device === deviceName) || this.#sameIssue.has(address)) continue;
