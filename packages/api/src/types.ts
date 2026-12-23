@@ -311,7 +311,7 @@ export const metricsReport = object({
 	before: numbers,
 	/** Days with any typing, work or message. */
 	active_days: int(),
-	/** One per day of the range, oldest first; for someone who is no admin, days of fewer than five people are left out. */
+	/** One per day of the range, oldest first. */
 	days: list(metricsDay),
 	models: list(modelNumbers),
 	/**
@@ -349,7 +349,7 @@ export const metricsTable = object({
 	previous: range,
 	time_zone: timeZone,
 	collecting: choice(...USAGE_MODES),
-	/** For someone who is no admin, only their groups of five people or more. */
+	/** With only groups recorded, teams and projects of fewer than five people have no row. */
 	rows: list(metricsRow),
 });
 

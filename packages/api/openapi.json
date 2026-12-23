@@ -4589,8 +4589,8 @@
 		"/teams/{team}/metrics": {
 			"get": {
 				"operationId": "teams.metrics",
-				"summary": "The numbers of a team's people as one sum; a member sees their own teams of five people or more.",
-				"x-role": "member",
+				"summary": "The numbers of a team's people as one sum.",
+				"x-role": "admin",
 				"x-scope": "metrics:read",
 				"security": [
 					{
@@ -6823,8 +6823,8 @@
 		"/projects/{project}/metrics": {
 			"get": {
 				"operationId": "projects.metrics",
-				"summary": "The numbers of the work on a project as one sum; a member sees their own projects, over days with five people or more.",
-				"x-role": "member",
+				"summary": "The numbers of the work on a project as one sum.",
+				"x-role": "admin",
 				"x-scope": "metrics:read",
 				"security": [
 					{
@@ -10268,7 +10268,7 @@
 			"get": {
 				"operationId": "metrics.teams",
 				"summary": "The teams' numbers, one row a team.",
-				"x-role": "member",
+				"x-role": "admin",
 				"x-scope": "metrics:read",
 				"security": [
 					{
@@ -10702,7 +10702,7 @@
 			"get": {
 				"operationId": "metrics.projects",
 				"summary": "The projects' numbers, one row a project.",
-				"x-role": "member",
+				"x-role": "admin",
 				"x-scope": "metrics:read",
 				"security": [
 					{
@@ -11135,8 +11135,8 @@
 		"/metrics/relay": {
 			"get": {
 				"operationId": "metrics.relay",
-				"summary": "Everyone's numbers as one sum; someone who is no admin sees days with five people or more.",
-				"x-role": "member",
+				"summary": "Everyone's numbers as one sum.",
+				"x-role": "admin",
 				"x-scope": "metrics:read",
 				"security": [
 					{

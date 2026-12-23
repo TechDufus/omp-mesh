@@ -1,6 +1,6 @@
 /**
  * Sums the numbers for a report. Runs on a thread of its own with a read-only connection, so that no report holds up a
- * message. Who may see what is decided before it is asked; this only leaves out what a sum of too few would tell.
+ * message. Who may see what is decided before it is asked.
  */
 import type { Database } from "bun:sqlite";
 import { AGENT_KINDS, TOOL_KINDS } from "@omp-mesh/protocol";
@@ -30,11 +30,6 @@ export interface Periods {
 export interface DetailQuery extends Periods {
 	kind: "detail";
 	scope: Scope;
-	/**
-	 * Days on which fewer people were at work, a model on a day fewer used it, and a project fewer worked on are left
-	 * out. 0 leaves all in.
-	 */
-	minimum: number;
 	/** The one person whose exchanges and machines are added. */
 	person?: number;
 	/** Break down by project; a project's own report has nothing to break down. */
@@ -44,7 +39,7 @@ export interface DetailQuery extends Periods {
 export type TableQuery = Periods & { kind: "table" } & (
 		| { by: "who" | "project" }
 		/** One row for each set, such as a team's people. */
-		| { by: "sets"; sets: { key: number; scope: Scope }[]; minimum: number }
+		| { by: "sets"; sets: { key: number; scope: Scope }[] }
 	);
 
 export type ReportQuery = DetailQuery | TableQuery;
@@ -56,8 +51,6 @@ export type Detail = Pick<
 	/** `ref` is the project's or person's id; absent for one that is gone. */
 	projects: (MetricsNumbers & { ref?: string; name: string })[];
 	exchanged: { ref?: string; name: string; to_them: number; from_them: number }[];
-	/** False when a minimum is asked for and no day of the range has that many people. */
-	qualified: boolean;
 };
 
 export interface Row {
@@ -69,7 +62,6 @@ export interface Row {
 	/** The project's or person's id, absent for one that is gone, and its name; only when summed by who or project. */
 	ref?: string;
 	name?: string;
-	qualified?: boolean;
 }
 
 type Sums = Record<string, number>;
@@ -118,13 +110,12 @@ function add(into: MetricsNumbers, other: MetricsNumbers): void {
  * The `FROM … WHERE` of one table over some days of a scope. Rows of named people are looked up by day and person,
  * everyone's by the range. `totals` keeps to the rows that count in sums, which a project's do not need to.
  */
-function select(table: string, scope: Scope, days: Range | number[], totals: boolean): { head: string; from: string; params: Param[] } {
+function select(table: string, scope: Scope, days: Range, totals: boolean): { head: string; from: string; params: Param[] } {
 	const params: Param[] = [];
 	const where: string[] = [];
 	let head = "";
 	const next = (value: Param): string => `?${params.push(value)}`;
-	if (Array.isArray(days)) where.push(`a.day IN (SELECT value FROM json_each(${next(JSON.stringify(days))}))`);
-	else if (scope.who) {
+	if (scope.who) {
 		next(days.from);
 		next(days.to);
 		head = `${DAYS} `;
@@ -142,23 +133,6 @@ function all(db: Database, sql: string, params: Param[]): Sums[] {
 	return db.query<Sums, Param[]>(sql).all(...params);
 }
 
-/**
- * The cells in which at least `minimum` people were at work: days of the scope, or with `byProject` days of each project
- * in it. A sum for somebody who is no admin is made of such cells only.
- */
-function crowded(db: Database, scope: Scope, days: Range | number[], minimum: number, byProject: boolean): Sums[] {
-	// A project's sum takes its rows whether or not they count in the others.
-	const activity = select("activity_days", scope, days, !byProject);
-	const usage = select("usage_days", scope, days, !byProject);
-	const keys = byProject ? "a.day, a.project" : "a.day";
-	const columns = byProject ? "day, project" : "day";
-	const kept = byProject ? " AND a.project > 0" : "";
-	// Both halves bind the same parameters, in the same order.
-	const sql = `${activity.head}SELECT ${columns} FROM (SELECT ${keys}, a.who ${activity.from}${kept} AND a.who > 0 AND ${AT_WORK}
-		UNION SELECT ${keys}, a.who ${usage.from}${kept} AND a.who > 0 AND a.calls > 0) GROUP BY ${columns} HAVING count(*) >= ?${activity.params.length + 1}`;
-	return all(db, sql, [...activity.params, minimum]);
-}
-
 interface DaySums {
 	numbers: MetricsNumbers;
 	tools: Sums;
@@ -167,16 +141,15 @@ interface DaySums {
 	last_at?: number;
 }
 
-/** Day by day what a scope did, and on which days anything may be told. */
-function series(db: Database, scope: Scope, range: Range, minimum: number): { days: Map<number, DaySums>; only: number[] | undefined; totals: MetricsNumbers; worked: number; tools: Sums } {
-	const only = minimum > 0 ? crowded(db, scope, range, minimum, false).map(row => row.day) : undefined;
+/** Day by day what a scope did. */
+function series(db: Database, scope: Scope, range: Range): { days: Map<number, DaySums>; totals: MetricsNumbers; worked: number; tools: Sums } {
 	const days = new Map<number, DaySums>();
 	const at = (day: number): DaySums => {
 		let found = days.get(day);
 		if (!found) days.set(day, (found = { numbers: zero(), tools: {}, worked: false }));
 		return found;
 	};
-	const activity = select("activity_days", scope, only ?? range, true);
+	const activity = select("activity_days", scope, range, true);
 	const rows = db
 		.query<Sums & { first_at: number | null; last_at: number | null }, Param[]>(
 			`${activity.head}SELECT a.day AS day, ${ACTIVITY_SUMS}, min(a.first_at) AS first_at, max(a.last_at) AS last_at, max(${AT_WORK}) AS worked ${activity.from} GROUP BY a.day`,
@@ -190,7 +163,7 @@ function series(db: Database, scope: Scope, range: Range, minimum: number): { da
 		day.first_at = row.first_at ?? undefined;
 		day.last_at = row.last_at ?? undefined;
 	}
-	const usage = select("usage_days", scope, only ?? range, true);
+	const usage = select("usage_days", scope, range, true);
 	for (const row of all(db, `${usage.head}SELECT a.day AS day, ${USAGE_SUMS} ${usage.from} GROUP BY a.day`, usage.params)) {
 		const day = at(row.day);
 		addUsage(day.numbers, row);
@@ -204,7 +177,7 @@ function series(db: Database, scope: Scope, range: Range, minimum: number): { da
 		if (day.worked) worked++;
 		for (const column of [...TOOL_COLUMNS, ...AGENT_COLUMNS]) tools[column] = (tools[column] ?? 0) + (day.tools[column] ?? 0);
 	}
-	return { days, only, totals, worked, tools };
+	return { days, totals, worked, tools };
 }
 
 /** What `metric_ids` stands for: the id it has now, absent once it is gone, and its name. */
@@ -217,16 +190,11 @@ function named(db: Database, id: number): { ref?: string; name: string } {
 	return now ? { ref: row.ref, name: now.name } : { name: row.name };
 }
 
-function byProject(db: Database, query: DetailQuery, only: number[] | undefined): Detail["projects"] {
-	const days = only ?? query.current;
-	// A day on which too few worked on a project is in no sum of it, however long the range.
-	const told = query.minimum > 0 ? new Set(crowded(db, query.scope, days, query.minimum, true).map(cell => `${cell.day} ${cell.project}`)) : undefined;
-	const group = told ? "a.day, a.project" : "a.project";
+function byProject(db: Database, query: DetailQuery): Detail["projects"] {
 	const found = new Map<number, MetricsNumbers>();
 	const collect = (table: string, sums: string, into: (numbers: MetricsNumbers, row: Sums) => void) => {
-		const rows = select(table, query.scope, days, false);
-		for (const row of all(db, `${rows.head}SELECT ${group}, ${sums} ${rows.from} AND a.project > 0 GROUP BY ${group}`, rows.params)) {
-			if (told && !told.has(`${row.day} ${row.project}`)) continue;
+		const rows = select(table, query.scope, query.current, false);
+		for (const row of all(db, `${rows.head}SELECT a.project AS project, ${sums} ${rows.from} AND a.project > 0 GROUP BY a.project`, rows.params)) {
 			let numbers = found.get(row.project);
 			if (!numbers) found.set(row.project, (numbers = zero()));
 			into(numbers, row);
@@ -237,21 +205,14 @@ function byProject(db: Database, query: DetailQuery, only: number[] | undefined)
 	return [...found].map(([id, numbers]) => ({ ...named(db, id), ...numbers })).sort((a, b) => b.open_s - a.open_s || a.name.localeCompare(b.name));
 }
 
-/**
- * What each model was used for, over the range and on each of the `dates` that are told. Both are added up from the
- * same cells of one day, model and `caused`, and a cell too few people used is in neither: so the two agree, and no
- * longer range tells what a shorter one holds back.
- */
-function models(db: Database, query: DetailQuery, only: number[] | undefined, dates: ReadonlySet<string>): Pick<Detail, "models" | "model_days"> {
-	const usage = select("usage_days", query.scope, only ?? query.current, true);
-	// Counting people costs, and only a minimum asks for it.
-	const people = query.minimum > 0 ? ", count(DISTINCT CASE WHEN a.who > 0 THEN a.who END) AS people" : "";
-	const cells = all(db, `${usage.head}SELECT a.day AS day, a.model AS model, a.caused AS caused, ${USAGE_SUMS}${people} ${usage.from} GROUP BY a.day, a.model, a.caused`, usage.params);
+/** What each model was used for, over the range and on each of its `dates`, both from one pass so that they agree. */
+function models(db: Database, query: DetailQuery, dates: ReadonlySet<string>): Pick<Detail, "models" | "model_days"> {
+	const usage = select("usage_days", query.scope, query.current, true);
+	const cells = all(db, `${usage.head}SELECT a.day AS day, a.model AS model, a.caused AS caused, ${USAGE_SUMS} ${usage.from} GROUP BY a.day, a.model, a.caused`, usage.params);
 	const names = new Map<number, string>();
 	const whole = new Map<string, Detail["models"][number]>();
 	const daily = new Map<string, Detail["model_days"][number]>();
 	for (const cell of cells) {
-		if (query.minimum > 0 && cell.people < query.minimum) continue;
 		let model = names.get(cell.model);
 		if (model === undefined) names.set(cell.model, (model = named(db, cell.model).name));
 		const key = `${cell.model} ${cell.caused}`;
@@ -286,8 +247,8 @@ function median(steps: number[]): number | undefined {
 	return undefined;
 }
 
-function replies(db: Database, query: DetailQuery, only: number[] | undefined): Pick<Detail, "replies" | "auto_reply_median_s" | "reply_median_s"> {
-	const scope = select("reply_days", query.scope, only ?? query.current, false);
+function replies(db: Database, query: DetailQuery): Pick<Detail, "replies" | "auto_reply_median_s" | "reply_median_s"> {
+	const scope = select("reply_days", query.scope, query.current, false);
 	const auto = Array.from({ length: REPLY_STEPS_S.length + 1 }, () => 0);
 	const other = auto.slice();
 	for (const row of all(db, `${scope.head}SELECT a.auto AS auto, a.bucket AS bucket, sum(a.n) AS n ${scope.from} GROUP BY a.auto, a.bucket`, scope.params)) {
@@ -341,13 +302,11 @@ function machines(db: Database, person: number, range: Range): Detail["machines"
 	});
 }
 
-/** One entry for each day of the range that may be told; a month is one entry on its first day. */
-function dayList(found: Map<number, DaySums>, only: number[] | undefined, query: DetailQuery): Detail["days"] {
+/** One entry for each day of the range; a month is one entry on its first day. */
+function dayList(found: Map<number, DaySums>, query: DetailQuery): Detail["days"] {
 	const out: Detail["days"] = [];
-	const shown = only && new Set(only);
 	for (let day = query.current.from; day <= query.current.to; day++) {
 		if (day < query.firstDay && day !== monthStart(day)) continue;
-		if (shown && !shown.has(day)) continue;
 		const sums = found.get(day);
 		// When somebody typed is told only of one person.
 		const stamps = query.person === undefined ? {} : { first_at: sums?.first_at, last_at: sums?.last_at };
@@ -357,23 +316,21 @@ function dayList(found: Map<number, DaySums>, only: number[] | undefined, query:
 }
 
 function detail(db: Database, query: DetailQuery): Detail {
-	const now = series(db, query.scope, query.current, query.minimum);
-	const before = series(db, query.scope, query.before, query.minimum);
-	const { only } = now;
-	const days = dayList(now.days, only, query);
+	const now = series(db, query.scope, query.current);
+	const before = series(db, query.scope, query.before);
+	const days = dayList(now.days, query);
 	return {
 		totals: now.totals,
 		before: before.totals,
 		active_days: now.worked,
 		days,
-		...models(db, query, only, new Set(days.map(day => day.date))),
+		...models(db, query, new Set(days.map(day => day.date))),
 		tools: TOOL_KINDS.map(kind => ({ kind, n: now.tools[toolColumn(kind)] ?? 0 })).filter(each => each.n > 0),
 		agents: AGENT_KINDS.map(kind => ({ kind, n: now.tools[agentColumn(kind)] ?? 0 })).filter(each => each.n > 0),
-		projects: query.byProject ? byProject(db, query, only) : [],
-		...replies(db, query, only),
+		projects: query.byProject ? byProject(db, query) : [],
+		...replies(db, query),
 		exchanged: query.person === undefined ? [] : exchanged(db, query.person, query.current),
 		machines: query.person === undefined ? [] : machines(db, query.person, query.current),
-		qualified: only === undefined || only.length > 0,
 	};
 }
 
@@ -407,9 +364,8 @@ function grouped(db: Database, query: Periods, by: "who" | "project"): Row[] {
 function table(db: Database, query: TableQuery): Row[] {
 	if (query.by !== "sets") return grouped(db, query, query.by);
 	return query.sets.map(({ key, scope }) => {
-		const now = series(db, scope, query.current, query.minimum);
-		const before = series(db, scope, query.before, query.minimum);
-		return { key, totals: now.totals, before: before.totals, active_days: now.worked, qualified: now.only === undefined || now.only.length > 0 };
+		const now = series(db, scope, query.current);
+		return { key, totals: now.totals, before: series(db, scope, query.before).totals, active_days: now.worked };
 	});
 }
 

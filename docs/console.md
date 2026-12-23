@@ -83,9 +83,9 @@ Owner's decision (D45). Three lines keep it honest:
 | Time to a reply, automatic ones apart | In coarse steps, so medians are approximate | C |
 | Same issue as somebody else | Guessed from branch names | C |
 
-**Views** for a person, a team, a project and the relay: 7, 30 or 90 days, against the period before, tables that sort, charts, CSV, API. Whoever is no admin sees their own numbers, and sums only of five people or more, since in a group of two the rest is your colleague.
+**Views** for a person, a team, a project and the relay: 7, 30 or 90 days, against the period before, tables that sort, charts, CSV, API. Whoever is no admin sees only their own numbers.
 
-**The switch:** per person, or groups only. "Groups only" stops the collection per person and folds what there is into the sums of groups; it does not merely hide it, and it cannot be undone. Groups of fewer than five then show nothing, to admins either.
+**The switch:** per person, or groups only. "Groups only" stops the collection per person and folds what there is into the sums of groups; it does not merely hide it, and it cannot be undone. Groups of fewer than five then show nothing, to admins either. That does not hide a person from an admin who looks: a day on which only one of a group was at work is that person's, two groups one person apart differ by their numbers, and a team or project that has grown to five also shows what was recorded while it was smaller.
 
 **How it is counted.** The plugin adds up each model reply as it ends, plus omp's own records of background calls, and never session totals, which count forks and subagents twice. Every omp process numbers its batches, writes each to a file, and repeats it until the relay confirms, so a lost connection neither loses nor doubles anything; a crash loses at most a minute. A conversation on several projects counts once in every sum but the projects' own. The relay has one time zone, chosen at set-up.
 

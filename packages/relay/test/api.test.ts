@@ -101,13 +101,12 @@ const RULES: { [K in OperationId]: Rule & { input: (target: Target) => Input<K> 
 	"people.metrics": { who: "admin", key: true, input: () => ({ person: targets.owner.person }) },
 	// Allowed, it deletes what was never recorded.
 	"people.deleteMetrics": { who: "owner", key: false, input: () => ({ person: targets.member.person }) },
-	// A member who is on neither is told it is not there; one of too small a group, that it is too small.
-	"teams.metrics": { who: "member", key: true, input: () => ({ team: NOBODY }) },
-	"projects.metrics": { who: "member", key: true, input: () => ({ project: webApp }) },
+	"teams.metrics": { who: "admin", key: true, input: () => ({ team: NOBODY }) },
+	"projects.metrics": { who: "admin", key: true, input: () => ({ project: webApp }) },
 	"metrics.people": { who: "admin", key: true, input: () => ({}) },
-	"metrics.teams": { who: "member", key: true, input: () => ({}) },
-	"metrics.projects": { who: "member", key: true, input: () => ({}) },
-	"metrics.relay": { who: "member", key: true, input: () => ({}) },
+	"metrics.teams": { who: "admin", key: true, input: () => ({}) },
+	"metrics.projects": { who: "admin", key: true, input: () => ({}) },
+	"metrics.relay": { who: "admin", key: true, input: () => ({}) },
 	"people.list": { who: "admin", key: true, input: () => ({}) },
 	"people.get": { who: "admin", key: true, input: () => ({ person: targets.member.person }) },
 	"people.create": { who: "admin", key: true, input: () => ({ id: id(), name: fresh("new") }) },

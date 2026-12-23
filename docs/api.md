@@ -11,7 +11,8 @@ Everything is under `/api/v1`, in JSON. No operation returns the text of a messa
 - **Repeats.** A new thing takes its id from the `Idempotency-Key` header. A repeat returns the same thing, without its secret; the same id for something else is refused.
 - **The command line** runs any of these as `omp-mesh-relay api <operation> '<input>'`.
 - **Numbers.** `from` and `to` are dates in the relay's time zone, both included; left out, `to` is today and `from` is `days` before it, 7 unless said. `previous` is as many days right before, summed in `before`. Days older than 13 months are kept as months, so a range that reaches into them starts with a whole one. With `format=csv` the answer is a CSV table with the JSON's names as columns; `group_by` says what a report's rows are.
-- **Sums of five.** Whoever is no admin sees their own numbers, and of others only what five people or more made up, judged day by day: a day with fewer at work is left out of everything, a model on a day fewer used it out of `models` and `model_days`, and a project on a day fewer worked on it out of `projects`. So a longer range never shows what one day hides, and the models or projects can sum to less than the totals. `too_few_people` says there is nothing that may be shown. With `metrics: "groups"` nothing is recorded per person, and nobody sees a sum of a group of fewer than five.
+- **Whose numbers.** Whoever is no admin sees only their own, with `me.metrics`. Everyone's, a team's, a project's and another person's are for admins and for service keys with `metrics:read`.
+- **Only sums.** With `metrics: "groups"` nothing is recorded per person, and everyone, a team or a project of fewer than five people shows nothing, to admins either (`too_few_people`). That does not hide a person from an admin who looks: a day on which only one of a group was at work is that person's, two groups one person apart differ by their numbers, and a team or project that has grown to five also shows what was recorded while it was smaller.
 
 ## Operations
 
@@ -243,9 +244,9 @@ Returns: `TeamDetail`
 
 #### teams.metrics
 
-`GET /teams/{team}/metrics` — The numbers of a team's people as one sum; a member sees their own teams of five people or more.
+`GET /teams/{team}/metrics` — The numbers of a team's people as one sum.
 
-who: member; key: `metrics:read`.
+who: admin; key: `metrics:read`.
 
 Query: `from?: string`, `to?: string`, `days?: integer`, `format?: "json" \| "csv"`, `group_by?: "day" \| "model" \| "tool" \| "agent" \| "project"`
 
@@ -311,9 +312,9 @@ Returns: `Project`
 
 #### projects.metrics
 
-`GET /projects/{project}/metrics` — The numbers of the work on a project as one sum; a member sees their own projects, over days with five people or more.
+`GET /projects/{project}/metrics` — The numbers of the work on a project as one sum.
 
-who: member; key: `metrics:read`.
+who: admin; key: `metrics:read`.
 
 Query: `from?: string`, `to?: string`, `days?: integer`, `format?: "json" \| "csv"`, `group_by?: "day" \| "model" \| "tool" \| "agent" \| "project"`
 
@@ -513,7 +514,7 @@ Returns: `MetricsTable`
 
 `GET /metrics/teams` — The teams' numbers, one row a team.
 
-who: member; key: `metrics:read`.
+who: admin; key: `metrics:read`.
 
 Query: `from?: string`, `to?: string`, `days?: integer`, `format?: "json" \| "csv"`
 
@@ -523,7 +524,7 @@ Returns: `MetricsTable`
 
 `GET /metrics/projects` — The projects' numbers, one row a project.
 
-who: member; key: `metrics:read`.
+who: admin; key: `metrics:read`.
 
 Query: `from?: string`, `to?: string`, `days?: integer`, `format?: "json" \| "csv"`
 
@@ -531,9 +532,9 @@ Returns: `MetricsTable`
 
 #### metrics.relay
 
-`GET /metrics/relay` — Everyone's numbers as one sum; someone who is no admin sees days with five people or more.
+`GET /metrics/relay` — Everyone's numbers as one sum.
 
-who: member; key: `metrics:read`.
+who: admin; key: `metrics:read`.
 
 Query: `from?: string`, `to?: string`, `days?: integer`, `format?: "json" \| "csv"`, `group_by?: "day" \| "model" \| "tool" \| "agent" \| "project"`
 
