@@ -42,39 +42,53 @@ export function Table<T>({ label, columns, rows, rowKey, initialSort, initialDow
 		: rows;
 
 	return (
-		<table className={figures ? "table table-figures" : "table"} role="table" aria-label={label}>
-			<thead role="rowgroup">
-				<tr role="row">
-					{columns.map(column => {
-						const active = sort?.key === column.key;
-						return (
-							<th key={column.key} role="columnheader" scope="col" data-end={column.end || undefined} aria-sort={active ? (sort.down ? "descending" : "ascending") : undefined}>
-								{column.quiet ? (
-									<span className="sr-only">{column.header}</span>
-								) : column.sort ? (
-									<button type="button" onClick={() => setSort({ key: column.key, down: active && !sort.down })}>
-										{column.header}
-										{active && (sort.down ? <ArrowDown size={12} aria-hidden /> : <ArrowUp size={12} aria-hidden />)}
-									</button>
-								) : (
-									column.header
-								)}
-							</th>
-						);
-					})}
-				</tr>
-			</thead>
-			<tbody role="rowgroup">
-				{sorted.map(row => (
-					<tr key={rowKey(row)} role="row">
-						{columns.map((column, index) => (
-							<td key={column.key} role="cell" data-label={index && !column.quiet ? column.header : undefined} data-end={column.end || undefined}>
-								{column.cell(row)}
-							</td>
-						))}
+		<div className="table-wrap">
+			<table className={figures ? "table table-figures" : "table"} role="table" aria-label={label}>
+				<thead role="rowgroup">
+					<tr role="row">
+						{columns.map(column => {
+							const active = sort?.key === column.key;
+							return (
+								<th key={column.key} role="columnheader" scope="col" data-end={column.end || undefined} aria-sort={active ? (sort.down ? "descending" : "ascending") : undefined}>
+									{column.quiet ? (
+										<span className="sr-only">{column.header}</span>
+									) : column.sort ? (
+										<button type="button" onClick={() => setSort({ key: column.key, down: active && !sort.down })}>
+											{column.header}
+											{active && (sort.down ? <ArrowDown size={11} aria-hidden /> : <ArrowUp size={11} aria-hidden />)}
+										</button>
+									) : (
+										column.header
+									)}
+								</th>
+							);
+						})}
 					</tr>
-				))}
-			</tbody>
-		</table>
+				</thead>
+				<tbody role="rowgroup">
+					{sorted.map(row => (
+						<tr key={rowKey(row)} role="row">
+							{columns.map((column, index) => (
+								<td key={column.key} role="cell" data-label={index && !column.quiet ? column.header : undefined} data-end={column.end || undefined}>
+									{column.cell(row)}
+								</td>
+							))}
+						</tr>
+					))}
+				</tbody>
+			</table>
+		</div>
+	);
+}
+
+/** A number with a small bar as long as its part of the largest in the column; the number says it too. */
+export function Metered({ value, share, color }: { value: string; share: number; color?: string }) {
+	return (
+		<span className="meter-cell">
+			{value}
+			<span className="meter" aria-hidden="true">
+				<span style={{ width: `${Math.max(0, Math.min(1, share)) * 100}%`, background: color }} />
+			</span>
+		</span>
 	);
 }

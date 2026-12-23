@@ -5,7 +5,7 @@ import { counted } from "../app/effects";
 import { duration, moment, size } from "../app/format";
 import { useLoad } from "../app/query";
 import { api, changed, explain, notify } from "../app/store";
-import { PageHead, Read, Section } from "../app/ui";
+import { Figures, PageHead, Read, Section } from "../app/ui";
 
 export function HealthPage({ me }: { me: Me }) {
 	const health = useLoad("health", () => api("health.get", {}), 5000);
@@ -15,18 +15,30 @@ export function HealthPage({ me }: { me: Me }) {
 			<Read from={health} rows={8}>
 				{state => (
 					<>
+						<Figures
+							items={[
+								{ label: "Running for", value: duration(Math.max(0, Math.round((state.now - state.started_at) / 1000))), hint: <span>since {moment(state.started_at)}</span> },
+								{ label: "Database size", value: size(state.database_bytes) },
+								{
+									label: "Messages under way",
+									value: state.deliveries.open,
+									hint: (state.deliveries.held > 0 || state.deliveries.oldest_open_s !== undefined) && (
+										<span>
+											{state.deliveries.held > 0 && `${state.deliveries.held} of them held`}
+											{state.deliveries.held > 0 && state.deliveries.oldest_open_s !== undefined && "; "}
+											{state.deliveries.oldest_open_s !== undefined && `the oldest for ${duration(state.deliveries.oldest_open_s)}`}
+										</span>
+									),
+								},
+								{ label: "Not delivered, last 24 h", value: state.deliveries.failed_24h },
+							]}
+						/>
 						<Section title="Now">
 							<dl className="facts">
 								<dt>Version</dt>
 								<dd>{state.version}</dd>
-								<dt>Running for</dt>
-								<dd>
-									{duration(Math.max(0, Math.round((state.now - state.started_at) / 1000)))}, since {moment(state.started_at)}
-								</dd>
 								<dt>Public address</dt>
 								<dd>{state.public_url ?? <span className="muted">Not set</span>}</dd>
-								<dt>Database size</dt>
-								<dd>{size(state.database_bytes)}</dd>
 								<dt>Connected</dt>
 								<dd>
 									{counted(state.connected.people, "person", "people")} on {counted(state.connected.machines, "machine")}, {counted(state.connected.conversations, "conversation")}
@@ -36,14 +48,6 @@ export function HealthPage({ me }: { me: Me }) {
 									{counted(state.machines.active, "machine")}
 									{state.machines.unvouched > 0 && `, ${state.machines.unvouched} waiting to be vouched for`}
 								</dd>
-								<dt>Messages under way</dt>
-								<dd>
-									{state.deliveries.open}
-									{state.deliveries.held > 0 && `, ${state.deliveries.held} of them held`}
-									{state.deliveries.oldest_open_s !== undefined && `; the oldest for ${duration(state.deliveries.oldest_open_s)}`}
-								</dd>
-								<dt>Not delivered, last 24 h</dt>
-								<dd>{state.deliveries.failed_24h}</dd>
 							</dl>
 						</Section>
 						{me.role === "owner" ? (

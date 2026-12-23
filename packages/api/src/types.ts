@@ -256,6 +256,15 @@ export const modelNumbers = object({
 	unpriced_calls: int(),
 });
 
+export const modelDay = object({
+	date,
+	model: text(),
+	calls: int(),
+	/** Input, output, cache read and cache write together. */
+	tokens: int(),
+	cost_microusd: int(),
+});
+
 /** One of the fixed tool kinds or agent kinds, and how often. */
 export const kindCount = object({ kind: text(), n: int() });
 
@@ -305,6 +314,11 @@ export const metricsReport = object({
 	/** One per day of the range, oldest first; for someone who is no admin, days of fewer than five people are left out. */
 	days: list(metricsDay),
 	models: list(modelNumbers),
+	/**
+	 * By day and model, oldest first, runs caused by messages and others together; the same days as `days`, and a day
+	 * without calls has no entries.
+	 */
+	model_days: list(modelDay),
 	tools: list(kindCount),
 	agents: list(kindCount),
 	/** By project; a conversation on several counts in each. Empty in a project's own report. */
@@ -371,6 +385,7 @@ export type Health = Infer<typeof health>;
 export type Settings = Infer<typeof settings>;
 export type MetricsNumbers = Infer<typeof numbers>;
 export type MetricsDay = Infer<typeof metricsDay>;
+export type ModelDay = Infer<typeof modelDay>;
 export type MetricsReport = Infer<typeof metricsReport>;
 export type MetricsRow = Infer<typeof metricsRow>;
 export type MetricsTable = Infer<typeof metricsTable>;

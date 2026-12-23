@@ -5,7 +5,7 @@ import { type Column, Table } from "../kit/Table";
 import { moment } from "../app/format";
 import { useLoad } from "../app/query";
 import { api } from "../app/store";
-import { PageHead, Read, Select } from "../app/ui";
+import { PageHead, Read, Section, Select } from "../app/ui";
 import { PersonLink, ProjectLink } from "./parts";
 
 type State = Delivery["state"];
@@ -124,7 +124,7 @@ export function DeliveriesPage() {
 	return (
 		<div className="page">
 			<PageHead title="Deliveries" about="Who sent a message to whom, when, and what became of it. The text of messages is never shown, not even to an owner." />
-			<div className="section">
+			<Section title="Messages" note="Newest first">
 				<div className="filters" role="search" aria-label="Filter deliveries">
 					<Select
 						label="State"
@@ -155,7 +155,7 @@ export function DeliveriesPage() {
 						)
 					}
 				</Read>
-			</div>
+			</Section>
 		</div>
 	);
 }

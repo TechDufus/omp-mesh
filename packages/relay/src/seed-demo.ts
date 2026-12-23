@@ -88,7 +88,9 @@ function stayConnected(url: string, relayKey: string, device: DemoMachine, [, , 
 		const report = () => {
 			ws.send(JSON.stringify({ t: "status", state, branch: issue ? `issue-${issue}` : "main", issue: issue ? { repo: repository, number: issue } : undefined, typed_ago_s: 30 }));
 			if (!wanted) return;
-			unconfirmed ??= { t: "usage", instance, seq: ++seq, age_s: 0, projects: [project], omp: "19.8.11", plugin: "0.2.0", system: "linux", ...inventedWork(Math.random, state === "busy" ? 1.5 : 0.5, ["anthropic/claude-sonnet-4-5", "openai/gpt-5"]) };
+			// A prompt or two about every half hour: a demo left running must not dwarf the days before it.
+			if (!unconfirmed && (state !== "busy" || Math.random() > HEARTBEAT_MS / 1_800_000)) return;
+			unconfirmed ??= { t: "usage", instance, seq: ++seq, age_s: 0, projects: [project], omp: "19.8.11", plugin: "0.2.0", system: "linux", ...inventedWork(Math.random, 1.5, ["anthropic/claude-sonnet-4-5", "openai/gpt-5"]) };
 			ws.send(JSON.stringify(unconfirmed));
 		};
 		ws.onopen = () => ws.send(JSON.stringify({ t: "hi", proto: PROTO, nonce }));

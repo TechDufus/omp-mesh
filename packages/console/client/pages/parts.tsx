@@ -22,7 +22,7 @@ export function PersonState({ person }: { person: { state: PersonRef["state"]; o
 
 export function RoleTag({ role }: { role: PersonRef["role"] }) {
 	if (role === "member") return null;
-	return <span className="tag">{role === "owner" ? "Owner" : "Admin"}</span>;
+	return <span className="badge">{role === "owner" ? "Owner" : "Admin"}</span>;
 }
 
 export function PersonLink({ person }: { person: Ref }) {
@@ -36,7 +36,7 @@ export function ProjectLink({ project }: { project: Ref }) {
 export function Visibility({ project }: { project: Project }) {
 	const Icon = project.hidden ? EyeOff : Eye;
 	return (
-		<span className="status">
+		<span className="named">
 			<Icon size={14} aria-hidden />
 			{project.hidden ? "Only its people" : "Everyone here"}
 		</span>

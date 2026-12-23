@@ -1,28 +1,19 @@
 // The numbers of one person, team, project or the relay, as every page shows them.
 import { ApiError, hrefOf, type MetricsReport, type MetricsNumbers, type MetricsRow, type MetricsTable } from "@omp-mesh/api";
-import { ArrowDown, ArrowUp, Download, TriangleAlert } from "lucide-react";
+import { ArrowDown, ArrowUp, Download } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { Chart } from "../kit/Chart";
+import { Chart, type Series } from "../kit/Chart";
 import { Segmented } from "../kit/Segmented";
-import { Banner, Empty } from "../kit/states";
-import { type Column, Table } from "../kit/Table";
+import { BarList, type Ranked, Shares } from "../kit/Share";
+import { Sparkline } from "../kit/Sparkline";
+import { Banner, Empty, Status } from "../kit/states";
+import { type Column, Metered, Table } from "../kit/Table";
 import { useLoad } from "../app/query";
 import { amount, axisAmount, change, cost, GROUPS, type Measure, MEASURE_KEYS, MEASURES, nothing, STUCK, tokensOf, type Unit, value } from "../app/measures";
-import { api } from "../app/store";
+import { api, type Days, useStore } from "../app/store";
 import { Figures, Read, Section } from "../app/ui";
 
 export type Scope = { kind: "relay" } | { kind: "me" } | { kind: "person" | "team" | "project"; id: string };
-export type Days = 7 | 30 | 90;
-
-const PERIODS = [
-	{ value: "7", label: "7 days" },
-	{ value: "30", label: "30 days" },
-	{ value: "90", label: "90 days" },
-] as const;
-
-export function Period({ days, onChange }: { days: Days; onChange: (days: Days) => void }) {
-	return <Segmented label="Period" options={PERIODS} value={String(days) as "7" | "30" | "90"} onChange={next => onChange(Number(next) as Days)} />;
-}
 
 function reportOf(scope: Scope, days: Days): Promise<MetricsReport> {
 	switch (scope.kind) {
@@ -71,9 +62,11 @@ export function useReport(scope: Scope, days: Days) {
 
 export function Withheld() {
 	return (
-		<Empty title="Too few people to show a sum">
-			With only sums of groups collected, a sum of fewer than five people would give away one person’s numbers, so the relay shows none.
-		</Empty>
+		<Section title="Numbers">
+			<Empty title="Too few people to show a sum">
+				With only sums of groups collected, a sum of fewer than five people would give away one person’s numbers, so the relay shows none.
+			</Empty>
+		</Section>
 	);
 }
 
@@ -99,10 +92,12 @@ function datesBetween(from: string, to: string): string[] {
 	return dates;
 }
 
-export function RangeNote({ range }: { range: Pick<MetricsTable, "from" | "to" | "previous" | "time_zone"> }) {
+/** `compared`: whether anything was recorded in the days before. */
+function RangeNote({ range, compared }: { range: Pick<MetricsTable, "from" | "to" | "previous" | "time_zone">; compared: boolean }) {
+	const before = `${calendar(range.previous.from)} to ${calendar(range.previous.to)}`;
 	return (
-		<p className="section-note">
-			{calendar(range.from)} to {calendar(range.to)}, compared with {calendar(range.previous.from)} to {calendar(range.previous.to)}. Days are in {range.time_zone}.
+		<p className="range-note">
+			{calendar(range.from)} to {calendar(range.to)}, {compared ? `compared with ${before}` : `with nothing to compare: nothing was recorded from ${before}`}. Days are in {range.time_zone}.
 		</p>
 	);
 }
@@ -116,15 +111,6 @@ export function Delta({ now, before, unit = "count" }: { now: number; before: nu
 			{Icon && <Icon size={11} aria-hidden />}
 			{moved.text}
 		</span>
-	);
-}
-
-function Figure({ main, children }: { main: ReactNode; children?: ReactNode }) {
-	return (
-		<>
-			{main}
-			{children && <span className="figure-sub">{children}</span>}
-		</>
 	);
 }
 
@@ -146,7 +132,7 @@ interface ModelRow {
 	from_messages: number;
 }
 
-/** One row per model: the report splits each by whether a message started the run. */
+/** One row per model, largest cost first: the report splits each by whether a message started the run. */
 function byModel(report: MetricsReport): ModelRow[] {
 	const rows = new Map<string, ModelRow>();
 	for (const { model, caused, ...n } of report.models) {
@@ -160,82 +146,87 @@ function byModel(report: MetricsReport): ModelRow[] {
 
 const modelName = (model: string) => (model === "other" ? "Other models" : model);
 
-/** The answers somebody looks for first: what it costs, on what, how much was done, and who did it. */
-export function KeyFigures({ report, people }: { report: MetricsReport; people?: { active: number; before: number } }) {
+/** A public name is `provider/model`: the figure shows the model, and whose it is beside its cost. */
+function splitModel(model: string): { name: string; provider?: string } {
+	const slash = model.indexOf("/");
+	return slash < 0 ? { name: modelName(model) } : { name: model.slice(slash + 1), provider: model.slice(0, slash) };
+}
+
+/** How many models keep a color of their own; those below share one. */
+const COLORED = 8;
+
+/** One color per model on a page, by its place in the ranking by cost. */
+const modelColor = (rank: number) => (rank < COLORED ? `var(--series-${rank + 1})` : "var(--series-other)");
+
+type DayRow = MetricsReport["days"][number];
+
+/** A number on each day of the range; `null` on a day the report does not have. */
+function trend(report: MetricsReport, read: (day: DayRow) => number | null): (number | null)[] {
+	const found = new Map(report.days.map(each => [each.date, each]));
+	return datesBetween(report.from, report.to).map(date => {
+		const day = found.get(date);
+		return day ? read(day) : null;
+	});
+}
+
+/** A cost of nothing where calls have no price is not zero but unknown. */
+const dayCost = (day: DayRow) => (day.cost_microusd === 0 && day.unpriced_calls > 0 ? null : day.cost_microusd);
+
+/** The answers somebody looks for first: what it costs, on what, how much was done, and by how many. */
+function KeyFigures({ report, people }: { report: MetricsReport; people?: { active: number; before: number } }) {
 	const { totals, before } = report;
-	const top = byModel(report)[0];
+	const compared = !nothing(before);
+	const models = byModel(report);
+	const top = models[0];
+	const named = top && splitModel(top.model);
+	const moved = (now: number, then: number, unit?: Unit) => (compared ? <Delta now={now} before={then} unit={unit} /> : undefined);
 	return (
 		<Figures
 			items={[
 				{
 					label: "Estimated cost",
-					value: (
-						<Figure main={cost(totals)}>
-							<CostDelta totals={totals} before={before} />
-							{totals.unpriced_calls > 0 && (
-								<span>
-									{amount(totals.unpriced_calls, "count")} {totals.unpriced_calls === 1 ? "call" : "calls"} without a price
-								</span>
-							)}
-						</Figure>
-					),
-				},
-				...(people
-					? [
-							{
-								label: "People active",
-								value: (
-									<Figure main={people.active}>
-										<Delta now={people.active} before={people.before} />
-									</Figure>
-								),
-							},
-						]
-					: [
-							{
-								label: "Days with activity",
-								value: (
-									<Figure main={report.active_days}>
-										<span>of {datesBetween(report.from, report.to).length}</span>
-									</Figure>
-								),
-							},
-						]),
-				{
-					label: "Most expensive model",
-					value: top ? (
-						<Figure main={<span className="figure-name">{modelName(top.model)}</span>}>
+					value: cost(totals),
+					hint: (
+						<>
+							{compared && <CostDelta totals={totals} before={before} />}
 							<span>
-								{cost(top)}
-								{report.models.length > 0 && byModel(report).length > 1 ? `, of ${byModel(report).length} models` : ""}
+								{totals.unpriced_calls > 0
+									? `${amount(totals.unpriced_calls, "count")} ${totals.unpriced_calls === 1 ? "call" : "calls"} without a price`
+									: "At list price, not the invoice"}
 							</span>
-						</Figure>
-					) : (
-						<span className="muted">None</span>
+						</>
 					),
+					trend: { values: trend(report, dayCost), color: "var(--series-2)" },
 				},
+				people
+					? { label: "People active", value: people.active, hint: moved(people.active, people.before) }
+					: { label: "Days with activity", value: report.active_days, hint: <span>of {datesBetween(report.from, report.to).length}</span> },
 				{
 					label: "Prompts received",
-					value: (
-						<Figure main={amount(totals.prompts, "count")}>
-							<Delta now={totals.prompts} before={before.prompts} />
-						</Figure>
-					),
+					value: amount(totals.prompts, "count"),
+					hint: moved(totals.prompts, before.prompts),
+					trend: { values: trend(report, day => day.prompts) },
 				},
 				{
 					label: "Runs",
-					value: (
-						<Figure main={amount(totals.runs, "count")}>
-							<Delta now={totals.runs} before={before.runs} />
-						</Figure>
-					),
+					value: amount(totals.runs, "count"),
+					hint: moved(totals.runs, before.runs),
+					trend: { values: trend(report, day => day.runs) },
 				},
 				{
 					label: "Tokens",
-					value: (
-						<Figure main={amount(tokensOf(totals), "tokens")}>
-							<Delta now={tokensOf(totals)} before={tokensOf(before)} unit="tokens" />
-						</Figure>
+					value: amount(tokensOf(totals), "tokens"),
+					hint: moved(tokensOf(totals), tokensOf(before), "tokens"),
+					trend: { values: trend(report, tokensOf) },
+				},
+				{
+					label: "Most expensive model",
+					value: named ? named.name : <span className="muted">None</span>,
+					mono: named !== undefined,
+					hint: top && (
+						<span>
+							{[cost(top), named?.provider, models.length > 1 ? `of ${models.length} models` : undefined].filter(Boolean).join(" · ")}
+						</span>
 					),
 				},
 			]}
@@ -243,19 +234,32 @@ export function KeyFigures({ report, people }: { report: MetricsReport; people?:
 	);
 }
 
+const SMALL: readonly Measure[] = ["run_s", "tool_calls", "subagents", "conversations", "sent", "received", "got_reply"];
+
+/** The next numbers somebody asks about, smaller. */
+function SmallFigures({ totals, before }: { totals: MetricsNumbers; before: MetricsNumbers }) {
+	const compared = !nothing(before);
+	return (
+		<Figures
+			small
+			items={SMALL.map(key => ({ label: MEASURES[key].label, value: value(totals, key), hint: compared && <Delta now={totals[key]} before={before[key]} unit={MEASURES[key].unit} /> }))}
+		/>
+	);
+}
+
 /** Where something waited or was turned down. */
-export function Stuck({ totals, before }: { totals: MetricsNumbers; before: MetricsNumbers }) {
+function Stuck({ totals, before }: { totals: MetricsNumbers; before: MetricsNumbers }) {
+	const compared = !nothing(before);
 	const some = STUCK.filter(key => totals[key] > 0);
 	if (some.length === 0) return <p className="section-note">Nothing was held, refused, expired, stopped by a limit or blocked.</p>;
 	return (
 		<ul className="stuck" aria-label="Where something was stuck">
 			{some.map(key => (
 				<li key={key}>
-					<TriangleAlert size={14} aria-hidden />
-					<span>
+					<Status tone="warn" mark="alert">
 						{MEASURES[key].label}: <strong>{amount(totals[key], "count")}</strong>
-					</span>
-					<Delta now={totals[key]} before={before[key]} />
+					</Status>
+					{compared && <Delta now={totals[key]} before={before[key]} />}
 				</li>
 			))}
 		</ul>
@@ -265,55 +269,163 @@ export function Stuck({ totals, before }: { totals: MetricsNumbers; before: Metr
 const CHARTED = ["cost_microusd", "tokens", "prompts", "runs", "run_s", "tool_calls", "sent", "received"] as const;
 type Charted = (typeof CHARTED)[number];
 
-export function DailyChart({ report }: { report: MetricsReport }) {
+function DailyChart({ report }: { report: MetricsReport }) {
 	const [picked, setPicked] = useState<Charted>("cost_microusd");
 	const label = picked === "tokens" ? "Tokens" : MEASURES[picked].label;
 	const unit: Unit = picked === "tokens" ? "tokens" : MEASURES[picked].unit;
-	const found = new Map(report.days.map(each => [each.date, each]));
 	const dates = datesBetween(report.from, report.to);
-	const values = dates.map(date => {
-		const each = found.get(date);
-		if (!each) return null;
-		if (picked === "tokens") return tokensOf(each);
-		if (picked === "cost_microusd" && each.cost_microusd === 0 && each.unpriced_calls > 0) return null;
-		return each[picked];
-	});
+	const values = trend(report, day => (picked === "tokens" ? tokensOf(day) : picked === "cost_microusd" ? dayCost(day) : day[picked]));
 	return (
-		<div className="daily">
-			<label className="daily-pick">
-				<span>Show per day</span>
-				<select className="input" value={picked} onChange={event => setPicked(event.target.value as Charted)}>
-					{CHARTED.map(key => (
-						<option key={key} value={key}>
-							{key === "tokens" ? "Tokens" : MEASURES[key].label}
-						</option>
-					))}
-				</select>
-			</label>
+		<Section
+			title="Activity"
+			note="Per day"
+			actions={
+				<label className="field field-inline">
+					<span className="sr-only">Show per day</span>
+					<select className="input" value={picked} onChange={event => setPicked(event.target.value as Charted)}>
+						{CHARTED.map(key => (
+							<option key={key} value={key}>
+								{key === "tokens" ? "Tokens" : MEASURES[key].label}
+							</option>
+						))}
+					</select>
+				</label>
+			}
+		>
 			<Chart
 				label={label}
 				ticks={dates.map(date => calendar(date))}
 				titles={dates.map(date => calendar(date, true))}
-				values={values}
+				series={[{ key: picked, label, color: picked === "cost_microusd" ? "var(--series-2)" : "var(--series-1)", values }]}
 				format={n => amount(n, unit)}
 				formatAxis={n => axisAmount(n, unit)}
 				missing={picked === "cost_microusd" ? "Unknown" : "Not recorded"}
 			/>
+		</Section>
+	);
+}
+
+const TOKEN_KINDS = [
+	{ key: "input_tokens", label: "Uncached input", color: "var(--series-6)" },
+	{ key: "cache_read_tokens", label: "Cache read", color: "var(--series-1)" },
+	{ key: "cache_write_tokens", label: "Cache write", color: "var(--series-4)" },
+	{ key: "output_tokens", label: "Output", color: "var(--series-2)" },
+] as const;
+
+function TokenMix({ report }: { report: MetricsReport }) {
+	const { totals } = report;
+	const caused = report.models.reduce((sum, row) => sum + (row.caused ? row.cost_microusd : 0), 0);
+	const listed = report.models.reduce((sum, row) => sum + row.cost_microusd, 0);
+	return (
+		<Section title="Token mix" note="Where the tokens of the period went">
+			{tokensOf(totals) === 0 ? (
+				<Empty title="No tokens counted" />
+			) : (
+				<>
+					<Shares segments={TOKEN_KINDS.map(kind => ({ key: kind.key, label: kind.label, color: kind.color, value: totals[kind.key] }))} />
+					{listed > 0 && (
+						<>
+							<h3 className="section-note">Estimated cost by what started the run</h3>
+							<Shares
+								segments={[
+									{ key: "typed", label: "Somebody typing", color: "var(--series-1)", value: listed - caused },
+									{ key: "message", label: "A message", color: "var(--series-3)", value: caused },
+								]}
+							/>
+						</>
+					)}
+				</>
+			)}
+		</Section>
+	);
+}
+
+/** The daily chart beside what the tokens were. */
+function Activity({ report }: { report: MetricsReport }) {
+	return (
+		<div className="grid-main-side">
+			<DailyChart report={report} />
+			<TokenMix report={report} />
 		</div>
 	);
 }
 
-function Share({ part, of }: { part: number; of: number }) {
+const MODEL_MEASURES = [
+	{ value: "cost", label: "Cost" },
+	{ value: "tokens", label: "Tokens" },
+	{ value: "calls", label: "Calls" },
+] as const;
+const MODES = [
+	{ value: "share", label: "Share" },
+	{ value: "amount", label: "Amount" },
+] as const;
+type ModelMeasure = (typeof MODEL_MEASURES)[number]["value"];
+const MODEL_LABEL: Record<ModelMeasure, string> = { cost: "Estimated cost by model", tokens: "Tokens by model", calls: "Model calls by model" };
+const MODEL_UNIT: Record<ModelMeasure, Unit> = { cost: "money", tokens: "tokens", calls: "count" };
+const MODEL_FIELD = { cost: "cost_microusd", tokens: "tokens", calls: "calls" } as const;
+
+/** Each model's part of every day, stacked, the most expensive at the bottom. */
+function ModelDays({ report }: { report: MetricsReport }) {
+	const [measure, setMeasure] = useState<ModelMeasure>("cost");
+	const [mode, setMode] = useState<(typeof MODES)[number]["value"]>("share");
+	if (report.model_days.length === 0) return null;
+	const models = byModel(report);
+	const dates = datesBetween(report.from, report.to);
+	const recorded = new Set(report.days.map(day => day.date));
+	const at = new Map(dates.map((date, i) => [date, i]));
+	// A model without any price has no cost to draw, which is not the same as costing nothing.
+	const unpriced = measure === "cost" ? new Set(models.filter(row => cost(row) === "Unknown").map(row => row.model)) : new Set<string>();
+	// A recorded day on which a model was not used is a zero; a day the report does not have is nothing.
+	const empty = () => dates.map(date => (recorded.has(date) ? 0 : null));
+	const series = new Map<string, Series & { values: (number | null)[] }>();
+	const seriesOf = new Map<string, number[]>();
+	for (const [rank, row] of models.entries()) {
+		if (unpriced.has(row.model)) continue;
+		const key = rank < COLORED ? row.model : "";
+		const found = series.get(key) ?? { key, label: rank < COLORED ? modelName(row.model) : "Smaller models", color: modelColor(rank), values: empty() };
+		series.set(key, found);
+		seriesOf.set(row.model, found.values as number[]);
+	}
+	for (const entry of report.model_days) {
+		const values = seriesOf.get(entry.model);
+		const i = at.get(entry.date);
+		if (values && i !== undefined) values[i] = (values[i] ?? 0) + entry[MODEL_FIELD[measure]];
+	}
+	const unit = MODEL_UNIT[measure];
+	const how = mode === "share" ? "Each model’s share of the day, the most expensive at the bottom" : "Each day’s amount, stacked by model";
 	return (
-		<span className="share" aria-hidden="true">
-			<span style={{ width: `${of > 0 ? (part / of) * 100 : 0}%` }} />
-		</span>
+		<Section
+			title="Models per day"
+			note={unpriced.size > 0 ? `${how}. ${unpriced.size === 1 ? "One model" : `${unpriced.size} models`} without a price is not drawn.` : how}
+			actions={
+				<>
+					<Segmented label="What the models are compared by" options={MODEL_MEASURES} value={measure} onChange={setMeasure} />
+					<Segmented label="Shares or amounts" options={MODES} value={mode} onChange={setMode} />
+				</>
+			}
+		>
+			<Chart
+				label={MODEL_LABEL[measure]}
+				ticks={dates.map(date => calendar(date))}
+				titles={dates.map(date => calendar(date, true))}
+				series={[...series.values()]}
+				share={mode === "share"}
+				format={n => amount(n, unit)}
+				formatAxis={n => axisAmount(n, unit)}
+				missing="Not recorded"
+			/>
+		</Section>
 	);
 }
 
-export function Models({ scope, report }: { scope: Scope; report: MetricsReport }) {
+function Models({ scope, report }: { scope: Scope; report: MetricsReport }) {
 	const rows = byModel(report);
+	const rank = new Map(rows.map((row, i) => [row.model, i]));
+	const colorOf = (model: string) => modelColor(rank.get(model) ?? COLORED);
 	const highest = rows[0]?.cost_microusd ?? 0;
+	const dates = datesBetween(report.from, report.to);
+	const perDay = new Map(report.model_days.map(entry => [`${entry.model} ${entry.date}`, entry.tokens]));
+	const recorded = new Set(report.days.map(day => day.date));
 	const tokens = (key: "input_tokens" | "output_tokens" | "cache_read_tokens" | "cache_write_tokens", header: string): Column<ModelRow> => ({
 		key,
 		header,
@@ -322,17 +434,22 @@ export function Models({ scope, report }: { scope: Scope; report: MetricsReport 
 		sort: row => row[key],
 	});
 	const columns: Column<ModelRow>[] = [
-		{ key: "model", header: "Model", cell: row => <span className="mono">{modelName(row.model)}</span>, sort: row => row.model },
+		{
+			key: "model",
+			header: "Model",
+			cell: row => (
+				<span className="named">
+					<span className="swatch" style={{ background: colorOf(row.model) }} aria-hidden="true" />
+					<span className="mono">{modelName(row.model)}</span>
+				</span>
+			),
+			sort: row => row.model,
+		},
 		{
 			key: "cost",
 			header: "Estimated cost",
 			end: true,
-			cell: row => (
-				<>
-					{cost(row)}
-					<Share part={row.cost_microusd} of={highest} />
-				</>
-			),
+			cell: row => <Metered value={cost(row)} share={highest > 0 ? row.cost_microusd / highest : 0} color={colorOf(row.model)} />,
 			sort: row => (cost(row) === "Unknown" ? -1 : row.cost_microusd),
 		},
 		{ key: "from_messages", header: "From messages", end: true, cell: row => (cost(row) === "Unknown" ? "Unknown" : amount(row.from_messages, "money")), sort: row => row.from_messages },
@@ -342,6 +459,12 @@ export function Models({ scope, report }: { scope: Scope; report: MetricsReport 
 		tokens("output_tokens", "Output"),
 		tokens("cache_read_tokens", "Cache read"),
 		tokens("cache_write_tokens", "Cache write"),
+		{
+			key: "trend",
+			header: "Tokens a day",
+			end: true,
+			cell: row => <Sparkline size="cell" color={colorOf(row.model)} values={dates.map(date => (recorded.has(date) ? (perDay.get(`${row.model} ${date}`) ?? 0) : null))} />,
+		},
 	];
 	return (
 		<Section
@@ -351,6 +474,16 @@ export function Models({ scope, report }: { scope: Scope; report: MetricsReport 
 			note="Tokens and estimated cost at list price, of the calls omp reports; not the invoice. “From messages” is the cost of runs that a message started."
 		>
 			{rows.length === 0 ? <Empty title="No model call was counted" /> : <Table figures label="Models" columns={columns} rows={rows} rowKey={row => row.model} initialSort="cost" initialDown />}
+		</Section>
+	);
+}
+
+/** The first few from the top, as bars. */
+export function Top({ title, note, items, color, empty }: { title: string; note: string; items: readonly Ranked[]; color: string; empty: string }) {
+	const ranked = items.toSorted((a, b) => b.value - a.value).slice(0, 8);
+	return (
+		<Section title={title} note={note}>
+			{ranked.length === 0 ? <Empty title={empty} /> : <BarList label={title} color={color} items={ranked} />}
 		</Section>
 	);
 }
@@ -373,26 +506,11 @@ const TOOL_WORDS: Record<string, string> = {
 
 const AGENT_WORDS: Record<string, string> = { task: "task", sonic: "sonic", scout: "scout", reviewer: "reviewer", "security-reviewer": "security-reviewer", other: "Other agents" };
 
-function Kinds({ title, items, words, csv, note }: { title: string; items: MetricsReport["tools"]; words: Record<string, string>; csv: string; note: string }) {
-	const highest = Math.max(0, ...items.map(item => item.n));
-	const columns: Column<MetricsReport["tools"][number]>[] = [
-		{ key: "kind", header: "Kind", cell: item => words[item.kind] ?? item.kind, sort: item => words[item.kind] ?? item.kind },
-		{
-			key: "n",
-			header: "Times",
-			end: true,
-			cell: item => (
-				<>
-					{amount(item.n, "count")}
-					<Share part={item.n} of={highest} />
-				</>
-			),
-			sort: item => item.n,
-		},
-	];
+function Kinds({ title, items, words, csv, note, color }: { title: string; items: MetricsReport["tools"]; words: Record<string, string>; csv: string; note: string; color: string }) {
+	const ranked = items.toSorted((a, b) => b.n - a.n).map(item => ({ key: item.kind, label: words[item.kind] ?? item.kind, value: item.n, display: amount(item.n, "count") }));
 	return (
 		<Section title={title} actions={items.length > 0 && <Csv href={csv} what={title.toLowerCase()} />} note={note}>
-			{items.length === 0 ? <Empty title="None counted" /> : <Table label={title} columns={columns} rows={items} rowKey={item => item.kind} initialSort="n" initialDown />}
+			{items.length === 0 ? <Empty title="None counted" /> : <BarList label={title} color={color} items={ranked} />}
 		</Section>
 	);
 }
@@ -427,17 +545,7 @@ function Replies({ report }: { report: MetricsReport }) {
 		{ key: "label", header: "Reply after", cell: step => step.label },
 		{ key: "other", header: "After somebody typed", end: true, cell: step => amount(step.other, "count") },
 		{ key: "auto", header: "Automatic", end: true, cell: step => amount(step.auto, "count") },
-		{
-			key: "all",
-			header: "Both",
-			end: true,
-			cell: step => (
-				<>
-					{amount(step.auto + step.other, "count")}
-					<Share part={step.auto + step.other} of={highest} />
-				</>
-			),
-		},
+		{ key: "all", header: "Both", end: true, cell: step => <Metered value={amount(step.auto + step.other, "count")} share={(step.auto + step.other) / highest} /> },
 	];
 	return (
 		<>
@@ -465,58 +573,70 @@ const PROJECT_COLUMNS: Column<MetricsReport["projects"][number]>[] = [
 /** Every number there is, this period and the one before, with what each is. */
 function AllNumbers({ scope, report }: { scope: Scope; report: MetricsReport }) {
 	const { totals, before } = report;
+	const [open, setOpen] = useState(false);
 	return (
-		<Section title="Every number" actions={<Csv href={csvOf(scope, report, "day")} what="every number per day" />}>
-			<table className="table table-figures all-numbers" aria-label="Every number">
-				<thead>
-					<tr>
-						<th scope="col">Number</th>
-						<th scope="col" data-end>
-							This period
-						</th>
-						<th scope="col" data-end>
-							Before
-						</th>
-						<th scope="col" data-end>
-							Change
-						</th>
-					</tr>
-				</thead>
-				{GROUPS.map(group => (
-					<tbody key={group}>
-						<tr className="group-row">
-							<th scope="rowgroup" colSpan={4}>
-								{group}
+		<Section
+			title="Every number"
+			note="All of them with what each one is, beside the period before."
+			actions={
+				<>
+					<button type="button" className="btn btn-small" aria-expanded={open} onClick={() => setOpen(!open)}>
+						{open ? "Hide every number" : "Show every number"}
+					</button>
+					<Csv href={csvOf(scope, report, "day")} what="every number per day" />
+				</>
+			}
+		>
+			{open && <div className="table-wrap">
+				<table className="table table-figures all-numbers" aria-label="Every number">
+					<thead>
+						<tr>
+							<th scope="col">Number</th>
+							<th scope="col" data-end>
+								This period
+							</th>
+							<th scope="col" data-end>
+								Before
+							</th>
+							<th scope="col" data-end>
+								Change
 							</th>
 						</tr>
-						{MEASURE_KEYS.filter(key => MEASURES[key].group === group).map((key: Measure) => (
-							<tr key={key}>
-								<td>
-									{MEASURES[key].label}
-									{MEASURES[key].about && <span className="cell-sub">{MEASURES[key].about}</span>}
-								</td>
-								<td data-end data-label="This period">
-									{value(totals, key)}
-								</td>
-								<td data-end data-label="Before">
-									{value(before, key)}
-								</td>
-								<td data-end data-label="Change">
-									{key === "cost_microusd" ? <CostDelta totals={totals} before={before} /> : <Delta now={totals[key]} before={before[key]} unit={MEASURES[key].unit} />}
-								</td>
+					</thead>
+					{GROUPS.map(group => (
+						<tbody key={group}>
+							<tr className="group-row">
+								<th scope="rowgroup" colSpan={4}>
+									{group}
+								</th>
 							</tr>
-						))}
-					</tbody>
-				))}
-			</table>
+							{MEASURE_KEYS.filter(key => MEASURES[key].group === group).map((key: Measure) => (
+								<tr key={key}>
+									<td>
+										{MEASURES[key].label}
+										{MEASURES[key].about && <span className="cell-sub">{MEASURES[key].about}</span>}
+									</td>
+									<td data-end data-label="This period">
+										{value(totals, key)}
+									</td>
+									<td data-end data-label="Before">
+										{value(before, key)}
+									</td>
+									<td data-end data-label="Change">
+										{key === "cost_microusd" ? <CostDelta totals={totals} before={before} /> : <Delta now={totals[key]} before={before[key]} unit={MEASURES[key].unit} />}
+									</td>
+								</tr>
+							))}
+						</tbody>
+					))}
+				</table>
+			</div>}
 		</Section>
 	);
 }
 
-type DayRow = MetricsReport["days"][number];
-
 /** One person's days, with when they started and stopped. */
-function Days({ report }: { report: MetricsReport }) {
+function DayByDay({ report }: { report: MetricsReport }) {
 	const [open, setOpen] = useState(false);
 	const rows = report.days.filter(each => !nothing(each) || each.first_at !== undefined);
 	const clock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: report.time_zone });
@@ -604,79 +724,99 @@ function Absent({ report, you }: { report: MetricsReport; you: boolean }) {
 	);
 }
 
-/** The whole report. `people` is the number of active people where more than one is summed. */
-export function FullReport({ scope, report, people, children }: { scope: Scope; report: MetricsReport; people?: { active: number; before: number }; children?: ReactNode }) {
-	const you = scope.kind === "me";
-	if (absent(report)) return <Absent report={report} you={you} />;
-	const person = report.of.kind === "person";
+interface FullReportProps {
+	scope: Scope;
+	report: MetricsReport;
+	/** The number of active people where more than one is summed. */
+	people?: { active: number; before: number };
+	/** Who and what leads, beside the tools. */
+	rankings?: ReactNode;
+	children?: ReactNode;
+}
+
+/** The dates, the first figures and where something is stuck, as every page leads with them. */
+export function Lead({ report, people, small }: { report: MetricsReport; people?: { active: number; before: number }; small?: boolean }) {
 	return (
 		<>
+			<RangeNote range={report} compared={!nothing(report.before)} />
+			<KeyFigures report={report} people={people} />
+			{small && <SmallFigures totals={report.totals} before={report.before} />}
+			<Stuck totals={report.totals} before={report.before} />
+		</>
+	);
+}
+
+/** The whole report: figures, then charts, then lists. */
+export function FullReport({ scope, report, people, rankings, children }: FullReportProps) {
+	const you = scope.kind === "me";
+	if (absent(report)) {
+		return (
+			<Section title="Numbers">
+				<Absent report={report} you={you} />
+			</Section>
+		);
+	}
+	const person = report.of.kind === "person";
+	return (
+		<div className="report">
 			{report.collecting === "groups" && <Banner tone="note">This relay counts only sums of groups; nothing is recorded per person.</Banner>}
-			<div className="summary">
-				<RangeNote range={report} />
-				<KeyFigures report={report} people={people} />
-				<Stuck totals={report.totals} before={report.before} />
+			<Lead report={report} people={people} small />
+			<Activity report={report} />
+			<ModelDays report={report} />
+			{rankings && <div className="grid-pair">{rankings}</div>}
+			<div className="grid-pair">
+				<Kinds title="Tool calls" items={report.tools} words={TOOL_WORDS} csv={csvOf(scope, report, "tool")} note="By a fixed list of kinds; tool names are not recorded." color="var(--series-1)" />
+				<Kinds title="Subagents" items={report.agents} words={AGENT_WORDS} csv={csvOf(scope, report, "agent")} note="Only omp’s own agents are named." color="var(--series-3)" />
 			</div>
-			<DailyChart report={report} />
 			<Models scope={scope} report={report} />
-			{children}
 			{report.of.kind !== "project" && report.of.kind !== "relay" && report.projects.length > 0 && (
 				<Section title="By project" actions={<Csv href={csvOf(scope, report, "project")} what="projects" />} note="A conversation on several projects counts in each, so these do not add up to the total.">
 					<Table figures label="By project" columns={PROJECT_COLUMNS} rows={report.projects} rowKey={row => row.id ?? row.name} initialSort="cost" initialDown />
 				</Section>
 			)}
-			<div className="two">
-				<Kinds title="Tool calls" items={report.tools} words={TOOL_WORDS} csv={csvOf(scope, report, "tool")} note="By a fixed list of kinds; tool names are not recorded." />
-				<Kinds title="Subagents" items={report.agents} words={AGENT_WORDS} csv={csvOf(scope, report, "agent")} note="Only omp’s own agents are named." />
-			</div>
+			{children}
 			{report.replies.some(step => step.auto + step.other > 0) && (
 				<Section title="Time to a reply" note="In coarse steps, so the middle values are approximate. Automatic: nobody typed between the message arriving and the reply.">
 					<Replies report={report} />
 				</Section>
 			)}
 			<Exchanged report={report} linked={!you} />
-			{person && <Days report={report} />}
+			{person && <DayByDay report={report} />}
 			{person && <MachinesUsed report={report} />}
 			<AllNumbers scope={scope} report={report} />
-		</>
+		</div>
 	);
 }
 
 /** The short form on a person's, team's or project's page. */
 export function NumbersSection({ scope, people, extra }: { scope: { kind: "person" | "team" | "project"; id: string }; people?: (days: Days) => Promise<{ active: number; before: number } | undefined>; extra?: ReactNode }) {
-	const [days, setDays] = useState<Days>(30);
+	const days = useStore("days");
 	const report = useReport(scope, days);
 	const active = useLoad(`active:${scope.kind}:${scope.id}:${days}`, async () => (await people?.(days)) ?? null, 60_000);
 	return (
-		<Section
-			title="Numbers"
-			actions={
-				<>
-					<Period days={days} onChange={setDays} />
-					<a href={`#/metrics?of=${scope.kind}:${scope.id}&days=${days}`}>All numbers and export</a>
-				</>
-			}
-		>
+		<section className="report" aria-label="Numbers">
+			<div className="subhead">
+				<h2>Numbers</h2>
+				<a href={`#/metrics?of=${scope.kind}:${scope.id}&days=${days}`}>All numbers and export</a>
+			</div>
 			<Read from={report} rows={3}>
 				{data =>
 					data === null ? (
 						<Withheld />
 					) : absent(data) ? (
-						<Absent report={data} you={false} />
+						<Section title={`The last ${days} days`}>
+							<Absent report={data} you={false} />
+						</Section>
 					) : (
 						<div className="report">
-							<div className="summary">
-								<RangeNote range={data} />
-								<KeyFigures report={data} people={active.data ?? undefined} />
-								<Stuck totals={data.totals} before={data.before} />
-							</div>
-							<DailyChart report={data} />
+							<Lead report={data} people={active.data ?? undefined} />
+							<Activity report={data} />
 						</div>
 					)
 				}
 			</Read>
 			{report.data?.collecting === "people" && extra}
-		</Section>
+		</section>
 	);
 }
 

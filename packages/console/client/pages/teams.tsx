@@ -7,7 +7,7 @@ import { day } from "../app/format";
 import { useLoad } from "../app/query";
 import { navigate } from "../app/route";
 import { api } from "../app/store";
-import { Field, FormDialog, nameProblem, PageHead, Read } from "../app/ui";
+import { Field, FormDialog, nameProblem, PageHead, Read, Section } from "../app/ui";
 
 const COLUMNS: Column<Team>[] = [
 	{ key: "name", header: "Team", cell: team => <a href={`#/teams/${team.id}`}>{team.name}</a>, sort: team => team.name },
@@ -28,15 +28,17 @@ export function TeamsPage() {
 		<div className="page">
 			<PageHead title="Teams" about="A team gives the same projects to several people at once. Somebody who joins the team gets them; somebody who leaves loses what only the team gave." actions={create} />
 			<Read from={teams}>
-				{({ items }) =>
-					items.length === 0 ? (
-						<Empty title="No teams yet" action={create}>
-							Teams are optional: you can also add people to projects one by one.
-						</Empty>
-					) : (
-						<Table label="Teams" columns={COLUMNS} rows={items} rowKey={team => team.id} initialSort="name" />
-					)
-				}
+				{({ items }) => (
+					<Section title="All teams" count={items.length}>
+						{items.length === 0 ? (
+							<Empty title="No teams yet" action={create}>
+								Teams are optional: you can also add people to projects one by one.
+							</Empty>
+						) : (
+							<Table label="Teams" columns={COLUMNS} rows={items} rowKey={team => team.id} initialSort="name" />
+						)}
+					</Section>
+				)}
 			</Read>
 			{creating && <NewTeam onClose={() => setCreating(false)} />}
 		</div>

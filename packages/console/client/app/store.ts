@@ -19,15 +19,26 @@ export type SessionState =
 	| { status: "link"; token: string; me?: Me }
 	| { status: "unreachable"; token?: string };
 
+/** How many days the numbers cover. */
+export type Days = 7 | 30 | 90;
+export const PERIODS: readonly Days[] = [7, 30, 90];
+
+const DAYS_KEY = "omp-mesh-days";
+
 interface State {
 	/** Raised by every change made here, so that whatever is shown is read again. */
 	revision: number;
 	offline: boolean;
+	/** When the relay last answered, by the browser's clock. */
+	readAt: number | undefined;
+	/** The period of every number on every page. */
+	days: Days;
 	session: SessionState;
 	notice: Notice | null;
 }
 
-let state: State = { revision: 0, offline: false, session: { status: "loading" }, notice: null };
+const kept = Number(localStorage.getItem(DAYS_KEY));
+let state: State = { revision: 0, offline: false, readAt: undefined, days: PERIODS.find(days => days === kept) ?? 30, session: { status: "loading" }, notice: null };
 const listeners = new Set<() => void>();
 
 function set(patch: Partial<State>): void {
@@ -42,6 +53,14 @@ function subscribe(listener: () => void): () => void {
 
 export function useStore<K extends keyof State>(key: K): State[K] {
 	return useSyncExternalStore(subscribe, () => state[key]);
+}
+
+/** Chooses the period; an address that names one is changed with it, so that it stays true. */
+export function choosePeriod(days: Days): void {
+	localStorage.setItem(DAYS_KEY, String(days));
+	set({ days });
+	const hash = window.location.hash;
+	if (/[?&]days=\d+/.test(hash)) window.location.hash = hash.replace(/days=\d+/, `days=${days}`);
 }
 
 export function signedIn(me: Me): void {
@@ -77,7 +96,7 @@ export function changed(): void {
 export async function api<K extends OperationId>(id: K, input: Input<K>): Promise<Output<K>> {
 	try {
 		const output = await call(id, input);
-		if (state.offline) set({ offline: false });
+		set({ offline: false, readAt: Date.now() });
 		return output;
 	} catch (error) {
 		if (!(error instanceof ApiError)) {

@@ -118,6 +118,7 @@ const NAMED = new Map<Schema, string>(
 			["Numbers", types.numbers],
 			["MetricsDay", types.metricsDay],
 			["ModelNumbers", types.modelNumbers],
+			["ModelDay", types.modelDay],
 			["KindCount", types.kindCount],
 			["ProjectNumbers", types.projectNumbers],
 			["ReplyBucket", types.replyBucket],
@@ -164,7 +165,7 @@ export function page(): string {
 		"- **Repeats.** A new thing takes its id from the `Idempotency-Key` header. A repeat returns the same thing, without its secret; the same id for something else is refused.",
 		"- **The command line** runs any of these as `omp-mesh-relay api <operation> '<input>'`.",
 		"- **Numbers.** `from` and `to` are dates in the relay's time zone, both included; left out, `to` is today and `from` is `days` before it, 7 unless said. `previous` is as many days right before, summed in `before`. Days older than 13 months are kept as months, so a range that reaches into them starts with a whole one. With `format=csv` the answer is a CSV table with the JSON's names as columns; `group_by` says what a report's rows are.",
-		"- **Sums.** Whoever is no admin sees their own numbers, and sums only over days on which five people or more were at work; `too_few_people` says there is nothing that may be shown. With `metrics: \"groups\"` nothing is recorded per person, and nobody sees a sum of a group of fewer than five.",
+		"- **Sums of five.** Whoever is no admin sees their own numbers, and of others only what five people or more made up, judged day by day: a day with fewer at work is left out of everything, a model on a day fewer used it out of `models` and `model_days`, and a project on a day fewer worked on it out of `projects`. So a longer range never shows what one day hides, and the models or projects can sum to less than the totals. `too_few_people` says there is nothing that may be shown. With `metrics: \"groups\"` nothing is recorded per person, and nobody sees a sum of a group of fewer than five.",
 		"",
 		"## Operations",
 	];

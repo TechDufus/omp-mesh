@@ -1,93 +1,130 @@
-// Adapted from omp-cloud's dashboard shell (MIT; see ../kit/LICENSE): a rail of pages beside the content, and a drawer
-// on narrow screens.
+// Adapted from omp-stats' and omp-cloud's shells (MIT; see ../kit/LICENSE): a fixed glass bar, a sidebar on the page's
+// ground and one inset panel with the content; on narrow screens the sidebar is a drawer.
 import type { Me } from "@omp-mesh/api";
-import { ArrowRightLeft, ChartColumn, FolderGit2, HeartPulse, House, KeyRound, LayoutList, LogOut, type LucideIcon, Menu, MonitorSmartphone, ScrollText, Settings, User, Users, X } from "lucide-react";
+import { ArrowRightLeft, ChartColumn, FolderGit2, HeartPulse, House, KeyRound, LayoutGrid, LogOut, type LucideIcon, Menu, Monitor, MonitorSmartphone, Moon, ScrollText, Settings, Sun, TriangleAlert, User, Users, X } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Dialog } from "../kit/Dialog";
 import { Segmented } from "../kit/Segmented";
 import { Failed } from "../kit/states";
-import { useThemePreference } from "../kit/theme";
+import { type ThemePreference, useThemePreference } from "../kit/theme";
+import { ago } from "./format";
+import { Mark } from "./Mark";
 import type { PageId } from "./route";
-import { api, dismissNotice, explain, notify, signedOut, useStore } from "./store";
+import { useShortcuts, useShortcutsSetting } from "./shortcuts";
+import { api, changed, choosePeriod, type Days, dismissNotice, explain, notify, PERIODS, signedOut, useStore } from "./store";
 
 interface NavItem {
 	page: PageId;
 	label: string;
 	icon: LucideIcon;
+	/** The letter after `g` that jumps there. */
+	key: string;
 }
 
-const ADMIN_NAV: readonly { label?: string; items: readonly NavItem[] }[] = [
+type Nav = readonly { label: string; items: readonly NavItem[] }[];
+
+const MY_MESH: NavItem = { page: "me", label: "My mesh", icon: House, key: "y" };
+
+const ADMIN_NAV: Nav = [
 	{
+		label: "Usage",
 		items: [
-			{ page: "overview", label: "Overview", icon: LayoutList },
-			{ page: "metrics", label: "Metrics", icon: ChartColumn },
+			{ page: "overview", label: "Overview", icon: LayoutGrid, key: "o" },
+			{ page: "metrics", label: "Metrics", icon: ChartColumn, key: "m" },
 		],
 	},
 	{
 		label: "Who and what",
 		items: [
-			{ page: "people", label: "People", icon: User },
-			{ page: "teams", label: "Teams", icon: Users },
-			{ page: "projects", label: "Projects", icon: FolderGit2 },
-			{ page: "machines", label: "Machines", icon: MonitorSmartphone },
+			{ page: "people", label: "People", icon: User, key: "p" },
+			{ page: "teams", label: "Teams", icon: Users, key: "t" },
+			{ page: "projects", label: "Projects", icon: FolderGit2, key: "j" },
+			{ page: "machines", label: "Machines", icon: MonitorSmartphone, key: "c" },
 		],
 	},
 	{
 		label: "Records",
 		items: [
-			{ page: "deliveries", label: "Deliveries", icon: ArrowRightLeft },
-			{ page: "audit", label: "Audit log", icon: ScrollText },
+			{ page: "deliveries", label: "Deliveries", icon: ArrowRightLeft, key: "d" },
+			{ page: "audit", label: "Audit log", icon: ScrollText, key: "a" },
 		],
 	},
 	{
 		label: "Relay",
 		items: [
-			{ page: "keys", label: "Service keys", icon: KeyRound },
-			{ page: "health", label: "Health", icon: HeartPulse },
-			{ page: "settings", label: "Settings", icon: Settings },
+			{ page: "keys", label: "Service keys", icon: KeyRound, key: "k" },
+			{ page: "health", label: "Health", icon: HeartPulse, key: "h" },
+			{ page: "settings", label: "Settings", icon: Settings, key: "s" },
 		],
 	},
-	{ label: "You", items: [{ page: "me", label: "My mesh", icon: House }] },
+	{ label: "You", items: [MY_MESH] },
 ];
 
-const MEMBER_NAV: typeof ADMIN_NAV = [{ items: [{ page: "me", label: "My mesh", icon: House }] }];
+const MEMBER_NAV: Nav = [{ label: "You", items: [MY_MESH] }];
 
-const ROLE_WORDS = { owner: "Owner", admin: "Admin", member: "Member" } as const;
+const keysOf = (nav: Nav) => new Map(nav.flatMap(group => group.items.map(item => [item.key, item.page] as const)));
+const ADMIN_KEYS = keysOf(ADMIN_NAV);
+const MEMBER_KEYS = keysOf(MEMBER_NAV);
 
-function Mark() {
+const ROLE_WORDS = { owner: "owner", admin: "admin", member: "member" } as const;
+
+const PERIOD_OPTIONS = PERIODS.map((days, i) => ({ value: String(days), label: `${days} days`, title: `The last ${days} days (${i + 1})` }));
+
+const THEMES: Record<ThemePreference, { label: string; icon: LucideIcon; next: ThemePreference }> = {
+	system: { label: "System theme", icon: Monitor, next: "light" },
+	light: { label: "Light theme", icon: Sun, next: "dark" },
+	dark: { label: "Dark theme", icon: Moon, next: "system" },
+};
+
+function ThemeButton() {
+	const [theme, setTheme] = useThemePreference();
+	const { label, icon: Icon, next } = THEMES[theme];
 	return (
-		<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-			<path d="M6 6.5 18 9M6 6.5 10 18M18 9l-8 9" />
-			<circle cx="6" cy="6.5" r="3" fill="currentColor" />
-			<circle cx="18" cy="9" r="3" fill="currentColor" />
-			<circle cx="10" cy="18" r="3" fill="currentColor" />
-		</svg>
+		<button type="button" className="btn btn-ghost btn-icon" onClick={() => setTheme(next)} aria-label={`${label} (press to switch)`} title={`${label}; press to switch`}>
+			<Icon size={15} aria-hidden />
+		</button>
 	);
 }
 
-function Rail({ me, page, onPick }: { me: Me; page: PageId; onPick?: () => void }) {
-	const [theme, setTheme] = useThemePreference();
+/** Whether the relay answers, and how long ago it last did. Pressing it reads everything again. */
+function LiveChip() {
+	const offline = useStore("offline");
+	const readAt = useStore("readAt");
+	const [, tick] = useState(0);
+	useEffect(() => {
+		const timer = setInterval(() => tick(count => count + 1), 15_000);
+		return () => clearInterval(timer);
+	}, []);
+	return (
+		<button type="button" className="live-chip" onClick={changed} title="Read everything again">
+			{offline ? <TriangleAlert size={13} className="tone-warn" aria-hidden /> : <span className="dot" aria-hidden="true" />}
+			<span className="live-chip-word">{offline ? "Not answering" : "Live"}</span>
+			{!offline && readAt !== undefined && <span className="live-chip-age">{ago(readAt)}</span>}
+			<span className="sr-only">{offline ? "The relay is not answering." : ""} Read everything again</span>
+		</button>
+	);
+}
+
+function Sidebar({ me, page, onPick }: { me: Me; page: PageId; onPick?: () => void }) {
+	const [shortcuts, setShortcuts] = useShortcutsSetting();
 	const signOut = () =>
 		api("session.close", {}).then(
 			() => signedOut("You signed out."),
 			(cause: unknown) => notify(explain(cause)),
 		);
 	return (
-		<div className="side">
-			<div className="brand">
-				<Mark />
-				<span>omp-mesh</span>
-			</div>
+		<div className="sidebar">
 			<nav className="nav" aria-label="Pages">
 				{(me.role === "member" ? MEMBER_NAV : ADMIN_NAV).map(group => (
-					<div key={group.label ?? "top"} className="nav-group">
-						{group.label && <div className="nav-label">{group.label}</div>}
+					<div key={group.label} className="nav-group">
+						<div className="nav-heading">{group.label}</div>
 						<ul>
 							{group.items.map(item => (
 								<li key={item.page}>
-									<a href={`#/${item.page}`} aria-current={item.page === page ? "page" : undefined} onClick={onPick}>
+									<a className="nav-row" href={`#/${item.page}`} aria-current={item.page === page ? "page" : undefined} aria-keyshortcuts={shortcuts ? `g ${item.key}` : undefined} onClick={onPick}>
 										<item.icon size={15} aria-hidden />
-										{item.label}
+										<span>{item.label}</span>
+										{shortcuts && <kbd aria-hidden="true">G {item.key.toUpperCase()}</kbd>}
 									</a>
 								</li>
 							))}
@@ -95,20 +132,24 @@ function Rail({ me, page, onPick }: { me: Me; page: PageId; onPick?: () => void 
 					</div>
 				))}
 			</nav>
-			<div className="side-foot">
+			<div className="sidebar-foot">
 				<div>
-					<strong>{me.name}</strong>, {ROLE_WORDS[me.role].toLowerCase()}
+					<strong>{me.name}</strong>, {ROLE_WORDS[me.role]}
 				</div>
-				<Segmented
-					label="Theme"
-					value={theme}
-					onChange={setTheme}
-					options={[
-						{ value: "system", label: "System" },
-						{ value: "light", label: "Light" },
-						{ value: "dark", label: "Dark" },
-					]}
-				/>
+				{shortcuts && (
+					<>
+						<div>
+							<span className="kbd">1</span> – <span className="kbd">3</span> period
+						</div>
+						<div>
+							<span className="kbd">G</span> then a letter to jump
+						</div>
+					</>
+				)}
+				<label className="check">
+					<input type="checkbox" checked={shortcuts} onChange={event => setShortcuts(event.target.checked)} />
+					<span>Keyboard shortcuts</span>
+				</label>
 				<button type="button" className="btn btn-ghost btn-small" onClick={signOut}>
 					<LogOut size={14} aria-hidden /> Sign out
 				</button>
@@ -117,11 +158,30 @@ function Rail({ me, page, onPick }: { me: Me; page: PageId; onPick?: () => void 
 	);
 }
 
-export function Shell({ me, page, path, children }: { me: Me; page: PageId; path: string; children: ReactNode }) {
+interface ShellProps {
+	me: Me;
+	page: PageId;
+	/** Changes when another thing is shown. */
+	path: string;
+	/** Whether what is shown has numbers over a period. */
+	period: boolean;
+	children: ReactNode;
+}
+
+export function Shell({ me, page, path, period, children }: ShellProps) {
 	const [menu, setMenu] = useState(false);
+	const [scrolled, setScrolled] = useState(false);
 	const offline = useStore("offline");
+	const days = useStore("days");
 	const main = useRef<HTMLElement>(null);
 	const shown = useRef(path);
+	useShortcuts(me.role === "member" ? MEMBER_KEYS : ADMIN_KEYS, period);
+
+	useEffect(() => {
+		const onScroll = () => setScrolled(window.scrollY > 4);
+		window.addEventListener("scroll", onScroll, { passive: true });
+		return () => window.removeEventListener("scroll", onScroll);
+	}, []);
 
 	// A new page starts at its top, and a screen reader is told where it is.
 	useEffect(() => {
@@ -133,6 +193,7 @@ export function Shell({ me, page, path, children }: { me: Me; page: PageId; path
 
 	return (
 		<div className="app">
+			<div className="ambient" aria-hidden="true" />
 			<a
 				className="skip"
 				href="#main"
@@ -144,30 +205,36 @@ export function Shell({ me, page, path, children }: { me: Me; page: PageId; path
 			>
 				Skip to the content
 			</a>
-			<div className="mobile-bar">
-				<button type="button" className="btn btn-ghost btn-icon" onClick={() => setMenu(true)} aria-label="Open the menu">
+			<header className="topbar" data-scrolled={scrolled}>
+				<button type="button" className="btn btn-ghost btn-icon topbar-menu" onClick={() => setMenu(true)} aria-label="Open the menu">
 					<Menu size={18} aria-hidden />
 				</button>
-				<Mark />
-				<span>omp-mesh</span>
-			</div>
-			<Rail me={me} page={page} />
+				<div className="brand">
+					<Mark />
+					<span className="brand-name">omp</span>
+					<span className="brand-slash">/</span>
+					<span className="brand-title">mesh</span>
+				</div>
+				<div className="topbar-spacer" />
+				<LiveChip />
+				{period && <Segmented label="Period" options={PERIOD_OPTIONS} value={String(days)} onChange={value => choosePeriod(Number(value) as Days)} />}
+				<ThemeButton />
+			</header>
+			<Sidebar me={me} page={page} />
 			{menu && (
-				<Dialog
-					className="drawer"
-					title="Menu"
-					onClose={() => setMenu(false)}
-				>
-					<Rail me={me} page={page} onPick={() => setMenu(false)} />
+				<Dialog className="drawer" title="Menu" onClose={() => setMenu(false)}>
+					<Sidebar me={me} page={page} onPick={() => setMenu(false)} />
 				</Dialog>
 			)}
-			<main className="main" id="main" ref={main} tabIndex={-1}>
-				{offline && (
-					<div className="offline">
-						<Failed message="The relay is not answering. What you see may be out of date. Check that it is running; this page tries again by itself." />
-					</div>
-				)}
-				{children}
+			<main className="shell-panel" id="main" ref={main} tabIndex={-1}>
+				<div className="shell-content">
+					{offline && (
+						<div className="offline">
+							<Failed message="The relay is not answering. What you see may be out of date. Check that it is running; this page tries again by itself." />
+						</div>
+					)}
+					{children}
+				</div>
 			</main>
 			<Toast />
 		</div>

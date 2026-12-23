@@ -3,6 +3,7 @@ import type { Check as Checker, Reason } from "@omp-mesh/api";
 import { ChevronLeft, Copy, User, Users } from "lucide-react";
 import { type ReactNode, type SubmitEvent, useEffect, useId, useRef, useState } from "react";
 import { Dialog } from "../kit/Dialog";
+import { Sparkline } from "../kit/Sparkline";
 import { Failed, Loading } from "../kit/states";
 import { day } from "./format";
 import type { Loaded } from "./query";
@@ -13,7 +14,7 @@ export function PageHead({ title, about, back, actions, children }: { title: str
 		document.title = `${title} · omp-mesh`;
 	}, [title]);
 	return (
-		<header className="page-head">
+		<header className="page-header">
 			<div>
 				{back && (
 					<a className="crumb" href={back.href}>
@@ -22,7 +23,7 @@ export function PageHead({ title, about, back, actions, children }: { title: str
 					</a>
 				)}
 				<h1 tabIndex={-1}>{title}</h1>
-				{about && <p>{about}</p>}
+				{about && <p className="page-description">{about}</p>}
 				{children && <div className="head-marks">{children}</div>}
 			</div>
 			{actions && <div className="actions">{actions}</div>}
@@ -30,19 +31,22 @@ export function PageHead({ title, about, back, actions, children }: { title: str
 	);
 }
 
+/** A card with a title, what it shows in a line, and its actions at the top right. */
 export function Section({ title, count, actions, note, children }: { title: string; count?: number; actions?: ReactNode; note?: ReactNode; children: ReactNode }) {
 	const id = useId();
 	return (
-		<section className="section" aria-labelledby={id}>
-			<div className="section-head">
-				<h2 id={id}>
-					{title}
-					{count !== undefined && <span>{count}</span>}
-				</h2>
-				{actions && <div className="actions">{actions}</div>}
-			</div>
-			{note && <p className="section-note">{note}</p>}
-			{children}
+		<section className="card" aria-labelledby={id}>
+			<header className="card-header">
+				<div className="card-titles">
+					<h2 className="card-title" id={id}>
+						{title}
+						{count !== undefined && <span>{count}</span>}
+					</h2>
+					{note && <p className="card-description">{note}</p>}
+				</div>
+				{actions && <div className="card-actions">{actions}</div>}
+			</header>
+			<div className="card-body">{children}</div>
 		</section>
 	);
 }
@@ -72,7 +76,7 @@ export function Reasons({ reasons, history }: { reasons: readonly Reason[]; hist
 				const Icon = reason.via === "direct" ? User : Users;
 				const added = history ? addedText(reason.by, reason.at) : "";
 				return (
-					<li key={reason.team?.id ?? "direct"} className="reason">
+					<li key={reason.team?.id ?? "direct"} className="badge">
 						<Icon size={12} aria-hidden />
 						{reason.via === "direct" ? "Added directly" : reason.team ? <a href={`#/teams/${reason.team.id}`}>Team {reason.team.name}</a> : "A team"}
 						{added && <span>{added}</span>}
@@ -83,14 +87,31 @@ export function Reasons({ reasons, history }: { reasons: readonly Reason[]; hist
 	);
 }
 
-/** A line of facts about the thing on this page, each a label and a value. */
-export function Figures({ items }: { items: readonly { label: string; value: ReactNode }[] }) {
+export interface Figure {
+	label: string;
+	value: ReactNode;
+	/** Small print under the value: what changed, what the number is. */
+	hint?: ReactNode;
+	/** The number day by day, drawn under it. */
+	trend?: { values: readonly (number | null)[]; color?: string };
+	/** The value is a name of code, such as a model. */
+	mono?: boolean;
+}
+
+/** Figures sharing one card, separated by hairlines. */
+export function Figures({ items, small }: { items: readonly Figure[]; small?: boolean }) {
 	return (
-		<dl className="figures">
+		<dl className="stat-grid" data-size={small ? "sm" : undefined}>
 			{items.map(item => (
-				<div key={item.label}>
+				<div className="stat" key={item.label}>
 					<dt>{item.label}</dt>
-					<dd>{item.value}</dd>
+					<dd className={item.mono ? "stat-value mono" : "stat-value"}>{item.value}</dd>
+					{item.hint && <dd className="stat-foot">{item.hint}</dd>}
+					{item.trend && item.trend.values.length > 1 && (
+						<dd className="stat-spark">
+							<Sparkline values={item.trend.values} color={item.trend.color} />
+						</dd>
+					)}
 				</div>
 			))}
 		</dl>
@@ -218,9 +239,11 @@ interface FieldProps {
 	lines?: number;
 	placeholder?: string;
 	wide?: boolean;
+	/** The label beside the field, as among a card's actions. */
+	inline?: boolean;
 }
 
-export function Field({ label, hint, value, onChange, type = "text", autoFocus, invalid, lines, placeholder, wide }: FieldProps) {
+export function Field({ label, hint, value, onChange, type = "text", autoFocus, invalid, lines, placeholder, wide, inline }: FieldProps) {
 	const id = useId();
 	const shared = {
 		id,
@@ -236,7 +259,7 @@ export function Field({ label, hint, value, onChange, type = "text", autoFocus, 
 		onChange: (event: { target: { value: string } }) => onChange(event.target.value),
 	};
 	return (
-		<div className={wide ? "field field-wide" : "field"}>
+		<div className={inline ? "field field-inline" : wide ? "field field-wide" : "field"}>
 			<label htmlFor={id}>{label}</label>
 			{lines ? <textarea {...shared} rows={lines} /> : <input {...shared} type={type} />}
 			{(invalid || hint) && (

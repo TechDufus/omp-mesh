@@ -7,8 +7,8 @@ import { ago, day } from "../app/format";
 import { amount, cost } from "../app/measures";
 import { useLoad } from "../app/query";
 import { navigate } from "../app/route";
-import { api } from "../app/store";
-import { Check, Field, FormDialog, nameProblem, PageHead, Read } from "../app/ui";
+import { api, type Days, useStore } from "../app/store";
+import { Check, Field, FormDialog, nameProblem, PageHead, Read, Section } from "../app/ui";
 import { PersonState, RoleTag } from "./parts";
 
 const COLUMNS: Column<Person>[] = [
@@ -27,8 +27,8 @@ const COLUMNS: Column<Person>[] = [
 	{ key: "added", header: "Added", cell: person => day(person.created_at), sort: person => person.created_at, end: true },
 ];
 
-/** What each did in the last 30 days, between who they are and when they were added. */
-function withNumbers(rows: ReadonlyMap<string, MetricsRow>): Column<Person>[] {
+/** What each did in the period, between who they are and when they were added. */
+function withNumbers(rows: ReadonlyMap<string, MetricsRow>, days: Days): Column<Person>[] {
 	const none = <span className="muted">Nothing recorded</span>;
 	const of = (person: Person) => {
 		const row = rows.get(person.id);
@@ -38,7 +38,7 @@ function withNumbers(rows: ReadonlyMap<string, MetricsRow>): Column<Person>[] {
 		...COLUMNS.slice(0, -1),
 		{
 			key: "cost",
-			header: "Est. cost, 30 days",
+			header: `Est. cost, ${days} days`,
 			end: true,
 			cell: person => {
 				const row = of(person);
@@ -48,7 +48,7 @@ function withNumbers(rows: ReadonlyMap<string, MetricsRow>): Column<Person>[] {
 		},
 		{
 			key: "prompts",
-			header: "Prompts, 30 days",
+			header: `Prompts, ${days} days`,
 			end: true,
 			cell: person => {
 				const row = of(person);
@@ -72,9 +72,10 @@ function withNumbers(rows: ReadonlyMap<string, MetricsRow>): Column<Person>[] {
 
 export function PeoplePage() {
 	const people = useLoad("people", () => api("people.list", {}), 10_000);
-	const numbers = useLoad("people:numbers", () => api("metrics.people", { days: 30 }), 60_000);
+	const days = useStore("days");
+	const numbers = useLoad(`people:numbers:${days}`, () => api("metrics.people", { days }), 60_000);
 	const columns =
-		numbers.data?.collecting === "people" ? withNumbers(new Map(numbers.data.rows.flatMap(row => (row.id === undefined ? [] : [[row.id, row] as const])))) : COLUMNS;
+		numbers.data?.collecting === "people" ? withNumbers(new Map(numbers.data.rows.flatMap(row => (row.id === undefined ? [] : [[row.id, row] as const]))), days) : COLUMNS;
 	const [find, setFind] = useState("");
 	const [removed, setRemoved] = useState(false);
 	const [adding, setAdding] = useState(false);
@@ -99,17 +100,22 @@ export function PeoplePage() {
 						);
 					}
 					return (
-						<div className="section">
-							<div className="filters">
-								<Field label="Find by name" type="search" value={find} onChange={setFind} />
-								{gone > 0 && <Check label={`Show removed (${gone})`} checked={removed} onChange={setRemoved} />}
-							</div>
+						<Section
+							title="Everyone"
+							count={shown.length}
+							actions={
+								<>
+									{gone > 0 && <Check label={`Show removed (${gone})`} checked={removed} onChange={setRemoved} />}
+									<Field inline label="Find by name" type="search" value={find} onChange={setFind} />
+								</>
+							}
+						>
 							{shown.length === 0 ? (
 								<Empty title="Nobody matches">No name contains “{find.trim()}”.</Empty>
 							) : (
 								<Table figures label="People" columns={columns} rows={shown} rowKey={person => person.id} initialSort="name" />
 							)}
-						</div>
+						</Section>
 					);
 				}}
 			</Read>

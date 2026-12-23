@@ -128,9 +128,51 @@ describe.skipIf(!chrome)("the numbers in a browser", () => {
 		expect(browser.errors).toEqual([]);
 	}, 30_000);
 
+	test("the stacked chart of models shows the numbers its table has, as amounts and as shares", async () => {
+		await browser.go("#/metrics?of=relay&days=7");
+		await browser.see("Models per day");
+		const chart = `document.querySelector('figure[aria-label="Estimated cost by model per day"]')`;
+		await browser.click("Show as a table of estimated cost by model per day");
+		for (const [mode, expected] of [
+			["Amount", ["$9.00", "$5.00", "$0.30", "$14.30"]],
+			["Share", ["63%", "35%", "2%"]],
+		] as const) {
+			await browser.click(mode);
+			await browser.until(`${chart}.querySelector("tbody").innerText.includes("${expected[0]}")`, `${mode} in the table`);
+			const table = await browser.view.evaluate<{ models: string[]; values: string[]; day: number }>(`(() => {
+				const table = ${chart}.querySelector("table");
+				const rows = [...table.tBodies[0].rows];
+				const day = rows.findIndex(row => row.cells[1].textContent !== "Not recorded" && row.cells[1].textContent !== "$0.00");
+				return { models: [...table.tHead.rows[0].cells].slice(1).map(cell => cell.textContent), values: [...rows[day].cells].slice(1).map(cell => cell.textContent), day };
+			})()`);
+			expect(table.values).toEqual([...expected]);
+			// The unpriced model is not drawn as a cost of nothing.
+			expect(table.models.slice(0, 3)).toEqual(["openai/gpt-5.2-pro", "anthropic/claude-opus-4-5", "openai/gpt-5.2"]);
+
+			// Point at that day's bar, as a mouse would, and read what the chart says of it.
+			const [x, y] = await browser.view.evaluate<[number, number]>(`(() => {
+				const area = ${chart}.querySelector('svg rect[fill="transparent"]');
+				area.scrollIntoView({ block: "center" });
+				const box = area.getBoundingClientRect();
+				return [box.x + box.width * (${table.day} + 0.5) / 7, box.y + box.height / 2];
+			})()`);
+			await browser.view.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+			await browser.until(`${chart}.querySelector(".chart-tooltip") !== null`, "the tooltip");
+			const said = await browser.view.evaluate<[string, string][]>(`[...${chart}.querySelectorAll(".chart-tooltip-row")].map(row => [row.children[1].textContent, row.children[2].textContent])`);
+			// The tooltip lists a stack from the top down, the table from the bottom up.
+			expect(said.filter(([name]) => name !== "Total").toReversed()).toEqual(table.models.slice(0, 3).map((model, i) => [model, table.values[i]]));
+			// And the bars stand as high as those numbers say: nine dollars to five.
+			const heights = await browser.view.evaluate<number[]>(`[...${chart}.querySelectorAll("svg .chart-bar")].map(bar => bar.getBoundingClientRect().height)`);
+			expect((heights[0] + 1) / (heights[1] + 1)).toBeCloseTo(9 / 5, 1);
+			await browser.view.cdp("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 });
+		}
+		expect(browser.errors).toEqual([]);
+	}, 30_000);
+
 	test("a person's page has their numbers, the same as in the export of every day", async () => {
 		await browser.go(`#/metrics?of=person:${ids.get("bob")}&days=7`);
 		await browser.see("Metrics for bob");
+		await browser.click("Show every number");
 		await browser.until(`document.querySelector('table[aria-label="Every number"]') !== null`, "every number");
 		const prompts = await browser.view.evaluate<string>(`[...document.querySelectorAll('table[aria-label="Every number"] tbody tr')].find(row => row.cells[0].textContent.startsWith("Prompts received")).cells[1].textContent`);
 		expect(prompts).toBe("7");
@@ -174,7 +216,7 @@ describe.skipIf(!chrome)("the numbers in a browser", () => {
 		const shown = await browser.view.evaluate<string>("document.body.innerText");
 		expect(shown).not.toContain("openai/gpt-5.2-pro");
 		expect(shown).not.toContain("carol");
-		expect(await browser.view.evaluate<string[]>(`[...document.querySelectorAll(".app > .side nav a")].map(link => link.textContent)`)).toEqual(["My mesh"]);
+		expect(await browser.view.evaluate<string[]>(`[...document.querySelectorAll(".app > .sidebar nav a span")].map(label => label.textContent)`)).toEqual(["My mesh"]);
 
 		await browser.go("#/metrics");
 		await browser.until(`location.hash === "#/me"`, "being sent back to My mesh");

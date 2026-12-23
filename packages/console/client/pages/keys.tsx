@@ -8,7 +8,7 @@ import { listed } from "../app/effects";
 import { ago, day } from "../app/format";
 import { useLoad } from "../app/query";
 import { api, changed } from "../app/store";
-import { Check, Confirm, Field, FormDialog, PageHead, Read, Secret } from "../app/ui";
+import { Check, Confirm, Field, FormDialog, PageHead, Read, Secret, Section } from "../app/ui";
 
 /** What a key with a scope can do, in words. */
 const SCOPE_WORDS: Readonly<Record<Scope, string>> = {
@@ -106,15 +106,18 @@ export function KeysPage({ me }: { me: Me }) {
 								),
 						},
 					];
-					return items.length === 0 ? (
-						<Empty title="No keys" action={create}>
-							Make one when a script or another system has to read or change something here.
-						</Empty>
-					) : (
-						<div className="section">
-							{gone > 0 && <Check label={`Show revoked and expired (${gone})`} checked={ended} onChange={setEnded} />}
-							{shown.length === 0 ? <Empty title="No key works at the moment" /> : <Table label="Service keys" columns={columns} rows={shown} rowKey={key => key.id} initialSort="name" />}
-						</div>
+					return (
+						<Section title="All keys" count={shown.length} actions={gone > 0 && <Check label={`Show revoked and expired (${gone})`} checked={ended} onChange={setEnded} />}>
+							{items.length === 0 ? (
+								<Empty title="No keys" action={create}>
+									Make one when a script or another system has to read or change something here.
+								</Empty>
+							) : shown.length === 0 ? (
+								<Empty title="No key works at the moment" />
+							) : (
+								<Table label="Service keys" columns={columns} rows={shown} rowKey={key => key.id} initialSort="name" />
+							)}
+						</Section>
 					);
 				}}
 			</Read>

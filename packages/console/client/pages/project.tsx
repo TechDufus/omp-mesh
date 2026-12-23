@@ -52,7 +52,7 @@ export function ProjectPage({ id, me }: { id: string; me: Me }) {
 							actions={admin && <ProjectActions project={detail} access={access} />}
 						>
 							<Visibility project={detail} />
-							{detail.archived && <span className="tag">Archived</span>}
+							{detail.archived && <span className="badge">Archived</span>}
 						</PageHead>
 						<Figures
 							items={[

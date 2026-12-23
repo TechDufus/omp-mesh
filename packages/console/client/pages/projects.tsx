@@ -7,7 +7,7 @@ import { listed } from "../app/effects";
 import { useLoad } from "../app/query";
 import { navigate } from "../app/route";
 import { api } from "../app/store";
-import { Check, Field, FormDialog, nameProblem, PageHead, Read } from "../app/ui";
+import { Check, Field, FormDialog, nameProblem, PageHead, Read, Section } from "../app/ui";
 import { repositoryList, Visibility } from "./parts";
 
 const COLUMNS: Column<Project>[] = [
@@ -20,7 +20,7 @@ const COLUMNS: Column<Project>[] = [
 				{project.archived && (
 					<>
 						{" "}
-						<span className="tag">Archived</span>
+						<span className="badge">Archived</span>
 					</>
 				)}
 				<span className="cell-sub">{project.repositories.length > 0 ? project.repositories.join(", ") : "No repository"}</span>
@@ -56,19 +56,18 @@ export function ProjectsPage() {
 				{({ items }) => {
 					const gone = items.filter(project => project.archived).length;
 					const shown = items.filter(project => archived || !project.archived);
-					return items.length === 0 ? (
-						<Empty title="No projects yet" action={create}>
-							Start with one project and its repository, then add the people who work there.
-						</Empty>
-					) : (
-						<div className="section">
-							{gone > 0 && <Check label={`Show archived (${gone})`} checked={archived} onChange={setArchived} />}
-							{shown.length === 0 ? (
+					return (
+						<Section title="All projects" count={shown.length} actions={gone > 0 && <Check label={`Show archived (${gone})`} checked={archived} onChange={setArchived} />}>
+							{items.length === 0 ? (
+								<Empty title="No projects yet" action={create}>
+									Start with one project and its repository, then add the people who work there.
+								</Empty>
+							) : shown.length === 0 ? (
 								<Empty title="Every project is archived" />
 							) : (
 								<Table label="Projects" columns={COLUMNS} rows={shown} rowKey={project => project.id} initialSort="name" />
 							)}
-						</div>
+						</Section>
 					);
 				}}
 			</Read>

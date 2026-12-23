@@ -62,18 +62,20 @@ export class Browser {
 		return this.until(`document.body.innerText.includes(${JSON.stringify(text)})`, `“${text}”`);
 	}
 
-	/** Clicks the button or link of this name, in the open dialog if there is one. */
+	/** Clicks the button, link or tick box of this name, in the open dialog if there is one. */
 	async click(name: string): Promise<void> {
 		const mark = String(++this.#marks);
 		await this.until(
 			`(() => {
 				const scope = document.querySelector("dialog[open]") ?? document;
-				const found = [...scope.querySelectorAll("button, a, [role=radio]")].find(element => !element.disabled && element.checkVisibility() && element.textContent.trim() === ${JSON.stringify(name)});
+				const found = [...scope.querySelectorAll("button, a, [role=radio], label.check")].find(element => !element.disabled && element.checkVisibility() && element.textContent.trim() === ${JSON.stringify(name)});
 				found?.setAttribute("data-test", "${mark}");
 				return Boolean(found);
 			})()`,
 			`a button or link “${name}”`,
 		);
+		// A click waits for the element to be in the viewport, and does not bring it there itself.
+		await this.view.scrollTo(`[data-test="${mark}"]`);
 		await this.view.click(`[data-test="${mark}"]`);
 	}
 

@@ -138,7 +138,7 @@ Owner's decision (D45). Three lines keep it honest:
 | Machines, audit, keys, health, settings | admin, owner | |
 | **My mesh** | everybody | My machines, connect one, my projects, ask for access, everything recorded about me |
 
-Part of the relay's one file. The parts come from omp-cloud's dashboard (MIT). Keyboard, phone, light and dark, WCAG AA; state is never shown by color alone.
+Part of the relay's one file. It looks and handles like omp's own `/stats` (MIT, parts taken from there), with darker small text and chart colors where omp's miss WCAG AA; `g` and a letter jumps to a page. Keyboard, phone, light and dark, WCAG AA; state is never shown by color alone.
 
 ## What an attacker gets
 

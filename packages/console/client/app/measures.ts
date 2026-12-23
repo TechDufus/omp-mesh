@@ -53,7 +53,7 @@ export const tokensOf = (n: Pick<MetricsNumbers, "input_tokens" | "output_tokens
 	n.input_tokens + n.output_tokens + n.cache_read_tokens + n.cache_write_tokens;
 
 const WHOLE = new Intl.NumberFormat("en-GB");
-const SHORT = new Intl.NumberFormat("en-GB", { notation: "compact", maximumFractionDigits: 1 });
+const SHORT = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
 const DOLLARS = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const DOLLARS_SHORT = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 1 });
 

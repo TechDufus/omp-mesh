@@ -54,6 +54,18 @@ const batch = (peer: Peer, over: Partial<UsageBatch> = {}): UsageBatch => ({
 	...over,
 });
 
+/** What `model_days` adds up to for each model, beside what `models` says of both its kinds of run. */
+function sums(got: MetricsReport): { byDay: Record<string, number[]>; whole: Record<string, number[]> } {
+	const byDay: Record<string, number[]> = {};
+	const whole: Record<string, number[]> = {};
+	const add = (into: Record<string, number[]>, name: string, values: number[]) => {
+		into[name] = values.map((value, i) => value + (into[name]?.[i] ?? 0));
+	};
+	for (const day of got.model_days) add(byDay, day.model, [day.calls, day.tokens, day.cost_microusd]);
+	for (const m of got.models) add(whole, m.model, [m.calls, m.input_tokens + m.output_tokens + m.cache_read_tokens + m.cache_write_tokens, m.cost_microusd]);
+	return { byDay, whole };
+}
+
 const model = (over: Partial<UsageBatch["models"][number]> = {}) => ({
 	model: "anthropic/claude-sonnet-4-5",
 	caused: false,
@@ -419,6 +431,7 @@ describe("who sees what", () => {
 		expect(seen.days[0].first_at).toBeUndefined();
 		// Only one of them used the other model.
 		expect(seen.models.map(m => m.model)).toEqual([]);
+		expect(seen.model_days).toEqual([]);
 		expect((await later.call("projects.metrics", { project: webApp })).totals.prompts).toBe(50);
 		expect((await relay()).totals.prompts).toBe(54);
 		expect((await later.call("metrics.projects", {})).rows.map(row => [row.name, row.totals.prompts])).toEqual([["web-app", 50]]);
@@ -433,6 +446,155 @@ describe("who sees what", () => {
 		expect((await later.call("metrics.teams", {})).rows).toEqual([]);
 		// An admin sees it, as they see each of them.
 		expect((await api("teams.metrics", { team: small.id, days: 2 })).totals.prompts).toBe(22);
+	});
+});
+
+describe("models by day", () => {
+	test("add up to the models of the same report, and tell a member nothing of fewer than five", async () => {
+		mesh = await Mesh.team();
+		const peers = await fivePeople();
+		const send = async (names: string[], seq: number, used: ReturnType<typeof model>[]) => {
+			for (const name of names) await report(peers[name], batch(peers[name], { seq, models: used }));
+		};
+		const everyone = Object.keys(peers);
+		const shared = model({ model: "openai/gpt-5", cache_read: 7, cache_write: 3 });
+		const rare = model({ model: "google/gemini-2.5-pro" });
+		// Four at work: the day is nobody's to see but an admin's.
+		await send(everyone.slice(0, 4), 1, [shared]);
+		mesh.advance(DAY);
+		// Five used the shared model, one of them for a message too, and one of them the rare one.
+		await send(everyone, 2, [shared, rare].slice(0, 1));
+		await report(peers.alice, batch(peers.alice, { seq: 3, models: [rare, { ...shared, caused: true }] }));
+		mesh.advance(DAY);
+		// At work all five, but the rare model is now used by all of them and the shared one by one.
+		await send(everyone, 4, [rare]);
+		await report(peers.bob, batch(peers.bob, { seq: 5, models: [shared] }));
+
+		const range = { from: "2027-01-15", to: "2027-01-17" };
+		const admin = await relay(range);
+		expect(admin.model_days.map(d => [d.date, d.model, d.calls, d.tokens])).toEqual([
+			["2027-01-15", "openai/gpt-5", 4, 480],
+			["2027-01-16", "google/gemini-2.5-pro", 1, 110],
+			["2027-01-16", "openai/gpt-5", 6, 720],
+			["2027-01-17", "google/gemini-2.5-pro", 5, 550],
+			["2027-01-17", "openai/gpt-5", 1, 120],
+		]);
+		expect(sums(admin).byDay).toEqual(sums(admin).whole);
+
+		const seen: MetricsReport = await browser("alice").call("metrics.relay", range);
+		expect(seen.days.map(d => d.date)).toEqual(["2027-01-16", "2027-01-17"]);
+		expect(seen.model_days).toEqual([
+			{ date: "2027-01-16", model: "openai/gpt-5", calls: 5, tokens: 600, cost_microusd: 2250 },
+			{ date: "2027-01-17", model: "google/gemini-2.5-pro", calls: 5, tokens: 550, cost_microusd: 2250 },
+		]);
+		// Nor does the range hold them: one caused run, and one person on a model on a day, are in neither.
+		expect(seen.models.map(m => [m.model, m.caused, m.calls])).toEqual([
+			["google/gemini-2.5-pro", false, 5],
+			["openai/gpt-5", false, 5],
+		]);
+		expect(sums(seen).byDay).toEqual(sums(seen).whole);
+	});
+});
+
+/** Every number of a report that can be added up over days, under the part it is of. */
+function parts(got: MetricsReport): Record<string, number> {
+	const out: Record<string, number> = {};
+	const add = (key: string, value: unknown) => {
+		if (typeof value === "number" && value !== 0) out[key] = (out[key] ?? 0) + value;
+	};
+	const each = (key: string, numbers: object) => {
+		for (const [field, value] of Object.entries(numbers)) add(`${key} ${field}`, value);
+	};
+	each("total", got.totals);
+	add("active_days", got.active_days);
+	for (const tool of got.tools) add(`tool ${tool.kind}`, tool.n);
+	for (const agent of got.agents) add(`agent ${agent.kind}`, agent.n);
+	for (const step of got.replies) {
+		add(`reply ${step.upto_s} auto`, step.auto);
+		add(`reply ${step.upto_s} other`, step.other);
+	}
+	for (const { model, caused, ...numbers } of got.models) each(`model ${model} ${caused}`, numbers);
+	for (const { date, model, ...numbers } of got.model_days) each(`model_day ${date} ${model}`, numbers);
+	for (const { id: _, name, ...numbers } of got.projects) each(`project ${name}`, numbers);
+	return out;
+}
+
+function tableParts(got: MetricsTable): Record<string, number> {
+	const out: Record<string, number> = {};
+	for (const row of got.rows) {
+		for (const [field, value] of [...Object.entries(row.totals), ["active_days", row.active_days] as const]) if (value !== 0) out[`${row.name} ${field}`] = value;
+	}
+	return out;
+}
+
+function added(all: Record<string, number>[]): Record<string, number> {
+	const out: Record<string, number> = {};
+	for (const one of all) for (const [key, value] of Object.entries(one)) out[key] = (out[key] ?? 0) + value;
+	return out;
+}
+
+describe("a member's range", () => {
+	test("is its single days added up, in every part", async () => {
+		mesh = await Mesh.team();
+		const peers = await fivePeople();
+		const everyone = Object.keys(peers);
+		// api is a second project of all five.
+		for (const name of ["alice", "dave", "erin", "frank"]) await mesh.admin({ cmd: "member-add", name, projects: ["api"] });
+		for (const name of everyone) peers[name] = await mesh.open(peers[name].device, { agentKey: peers[name].agentKey, instance: peers[name].instance, projects: ["web-app", "api"] });
+		const team = await api("teams.create", { id: crypto.randomUUID(), name: "web" });
+		for (const name of everyone) await api("teams.addMember", { team: team.id, person: idOf(name) });
+		const seq: Record<string, number> = {};
+		const send = async (name: string, project: string, over: Partial<UsageBatch>) => {
+			seq[name] = (seq[name] ?? 0) + 1;
+			expect(await report(peers[name], batch(peers[name], { seq: seq[name], projects: [project], prompts: 1, models: [model()], ...over }))).toBe("ok");
+		};
+
+		// All five on api, one of them with a tool and an agent nobody else has, and a reply.
+		for (const name of everyone) await send(name, "api", { tools: [{ kind: "read", n: 1 }] });
+		await send("dave", "api", { tools: [{ kind: "web", n: 2 }], agents: [{ kind: "scout", n: 1 }] });
+		const question = await deliver(peers.alice, peers.bob, { to: "bob@web-app", project: "web-app" });
+		await deliver(peers.bob, peers.alice, { to: peers.alice.address, project: "web-app", reply_to: question });
+		mesh.advance(DAY);
+		// All five at work, one of them alone on api.
+		for (const name of everyone) await send(name, name === "bob" ? "api" : "web-app", {});
+		mesh.advance(DAY);
+		// Four at work: a day nobody but an admin sees.
+		for (const name of everyone.slice(0, 4)) await send(name, "api", {});
+
+		const me = browser("bob");
+		const days = ["2027-01-15", "2027-01-16", "2027-01-17"];
+		const range = { from: days[0], to: days[2] };
+		const orNothing = async <T>(promise: Promise<T>, of: (got: T) => Record<string, number>) => {
+			try {
+				return of(await promise);
+			} catch (error) {
+				if (error instanceof ApiError && error.code === "too_few_people") return {};
+				throw error;
+			}
+		};
+		const views: ((day: { from: string; to: string }) => Promise<Record<string, number>>)[] = [
+			day => orNothing(me.call("metrics.relay", day), parts),
+			day => orNothing(me.call("teams.metrics", { team: team.id, ...day }), parts),
+			day => orNothing(me.call("projects.metrics", { project: projectId("api"), ...day }), parts),
+			day => orNothing(me.call("metrics.teams", day), tableParts),
+			day => orNothing(me.call("metrics.projects", day), tableParts),
+		];
+		for (const view of views) {
+			const singles = [];
+			for (const day of days) singles.push(await view({ from: day, to: day }));
+			const whole = await view(range);
+			expect(Object.keys(whole).length).toBeGreaterThan(0);
+			expect(whole).toEqual(added(singles));
+		}
+
+		const seen = await me.call("metrics.relay", range);
+		// The second day is told, but neither Bob alone on api nor the four on web-app are a project's sum of five.
+		expect(seen.totals.prompts).toBe(11);
+		expect(seen.projects.map(p => [p.name, p.prompts])).toEqual([["api", 6]]);
+		expect((await relay(range)).projects.map(p => [p.name, p.prompts]).sort()).toEqual([
+			["api", 11],
+			["web-app", 4],
+		]);
 	});
 });
 
@@ -491,6 +653,7 @@ describe("keeping and deleting", () => {
 		const rolled = await personOf("alice", january);
 		// A month cannot be split, so the range starts with the month.
 		expect([rolled.from, rolled.days.length]).toEqual(["2027-01-01", 1]);
+		expect(rolled.model_days).toEqual([{ date: "2027-01-01", model: "anthropic/claude-sonnet-4-5", calls: 2, tokens: 220, cost_microusd: 900 }]);
 		expect(rolled.days[0]).toMatchObject({ date: "2027-01-01", prompts: 3, calls: 2 });
 		expect(rolled.days[0].first_at).toBeUndefined();
 		expect(rolled.totals.prompts).toBe(3);

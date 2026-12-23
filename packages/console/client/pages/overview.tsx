@@ -7,7 +7,7 @@ import { day } from "../app/format";
 import { useLoad } from "../app/query";
 import { api } from "../app/store";
 import { Figures, PageHead, Read, Section } from "../app/ui";
-import { Week } from "./metrics";
+import { Glance } from "./metrics";
 import { PersonLink, workText } from "./parts";
 
 interface Online {
@@ -132,6 +132,7 @@ export function OverviewPage({ me }: { me: Me }) {
 					return (
 						<>
 							<Figures
+								small
 								items={[
 									{ label: "People connected", value: `${health.connected.people} of ${health.people.active}` },
 									{ label: "Machines connected", value: `${health.connected.machines} of ${health.machines.active}` },
@@ -141,11 +142,13 @@ export function OverviewPage({ me }: { me: Me }) {
 								]}
 							/>
 							{health.projects === 0 && (
-								<Empty title="Set up the mesh in three steps">
-									<a href="#/projects">Create a project</a> with its repositories, <a href="#/people">add people</a> to it, and have each of them connect their machine.
-								</Empty>
+								<Section title="Set up the mesh in three steps">
+									<p>
+										<a href="#/projects">Create a project</a> with its repositories, <a href="#/people">add people</a> to it, and have each of them connect their machine.
+									</p>
+								</Section>
 							)}
-							<Week />
+							<Glance />
 							<Section title="Needs attention" count={items.length}>
 								{items.length === 0 ? (
 									<Empty title="Nothing needs you right now" />

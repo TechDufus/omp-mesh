@@ -30,7 +30,10 @@ export interface Periods {
 export interface DetailQuery extends Periods {
 	kind: "detail";
 	scope: Scope;
-	/** Days on which fewer people were at work, and what fewer used, are left out. 0 leaves all in. */
+	/**
+	 * Days on which fewer people were at work, a model on a day fewer used it, and a project fewer worked on are left
+	 * out. 0 leaves all in.
+	 */
 	minimum: number;
 	/** The one person whose exchanges and machines are added. */
 	person?: number;
@@ -48,7 +51,7 @@ export type ReportQuery = DetailQuery | TableQuery;
 
 export type Detail = Pick<
 	MetricsReport,
-	"totals" | "before" | "active_days" | "days" | "models" | "tools" | "agents" | "replies" | "auto_reply_median_s" | "reply_median_s" | "machines"
+	"totals" | "before" | "active_days" | "days" | "models" | "model_days" | "tools" | "agents" | "replies" | "auto_reply_median_s" | "reply_median_s" | "machines"
 > & {
 	/** `ref` is the project's or person's id; absent for one that is gone. */
 	projects: (MetricsNumbers & { ref?: string; name: string })[];
@@ -79,7 +82,7 @@ const AT_WORK = `(a.first_at IS NOT NULL OR ${["conversations", "prompts", "runs
 const TOOL_COLUMNS = TOOL_KINDS.map(toolColumn);
 const AGENT_COLUMNS = AGENT_KINDS.map(agentColumn);
 /** What the usage columns are called in an answer. */
-const USAGE_FIELDS: Record<(typeof USAGE_COUNTS)[number], keyof MetricsNumbers> = {
+const USAGE_FIELDS = {
 	calls: "calls",
 	input: "input_tokens",
 	output: "output_tokens",
@@ -87,7 +90,7 @@ const USAGE_FIELDS: Record<(typeof USAGE_COUNTS)[number], keyof MetricsNumbers> 
 	cache_write: "cache_write_tokens",
 	cost_microusd: "cost_microusd",
 	unpriced: "unpriced_calls",
-};
+} as const;
 
 export function zero(): MetricsNumbers {
 	const out: Sums = { tool_calls: 0, subagents: 0 };
@@ -139,14 +142,21 @@ function all(db: Database, sql: string, params: Param[]): Sums[] {
 	return db.query<Sums, Param[]>(sql).all(...params);
 }
 
-/** The days of the range on which at least `minimum` people were at work. */
-function crowded(db: Database, scope: Scope, range: Range, minimum: number): number[] {
-	const activity = select("activity_days", scope, range, true);
-	const usage = select("usage_days", scope, range, true);
+/**
+ * The cells in which at least `minimum` people were at work: days of the scope, or with `byProject` days of each project
+ * in it. A sum for somebody who is no admin is made of such cells only.
+ */
+function crowded(db: Database, scope: Scope, days: Range | number[], minimum: number, byProject: boolean): Sums[] {
+	// A project's sum takes its rows whether or not they count in the others.
+	const activity = select("activity_days", scope, days, !byProject);
+	const usage = select("usage_days", scope, days, !byProject);
+	const keys = byProject ? "a.day, a.project" : "a.day";
+	const columns = byProject ? "day, project" : "day";
+	const kept = byProject ? " AND a.project > 0" : "";
 	// Both halves bind the same parameters, in the same order.
-	const sql = `${activity.head}SELECT day FROM (SELECT a.day, a.who ${activity.from} AND a.who > 0 AND ${AT_WORK}
-		UNION SELECT a.day, a.who ${usage.from} AND a.who > 0 AND a.calls > 0) GROUP BY day HAVING count(*) >= ?${activity.params.length + 1}`;
-	return all(db, sql, [...activity.params, minimum]).map(row => row.day);
+	const sql = `${activity.head}SELECT ${columns} FROM (SELECT ${keys}, a.who ${activity.from}${kept} AND a.who > 0 AND ${AT_WORK}
+		UNION SELECT ${keys}, a.who ${usage.from}${kept} AND a.who > 0 AND a.calls > 0) GROUP BY ${columns} HAVING count(*) >= ?${activity.params.length + 1}`;
+	return all(db, sql, [...activity.params, minimum]);
 }
 
 interface DaySums {
@@ -159,7 +169,7 @@ interface DaySums {
 
 /** Day by day what a scope did, and on which days anything may be told. */
 function series(db: Database, scope: Scope, range: Range, minimum: number): { days: Map<number, DaySums>; only: number[] | undefined; totals: MetricsNumbers; worked: number; tools: Sums } {
-	const only = minimum > 0 ? crowded(db, scope, range, minimum) : undefined;
+	const only = minimum > 0 ? crowded(db, scope, range, minimum, false).map(row => row.day) : undefined;
 	const days = new Map<number, DaySums>();
 	const at = (day: number): DaySums => {
 		let found = days.get(day);
@@ -208,48 +218,61 @@ function named(db: Database, id: number): { ref?: string; name: string } {
 }
 
 function byProject(db: Database, query: DetailQuery, only: number[] | undefined): Detail["projects"] {
-	const found = new Map<number, { numbers: MetricsNumbers; people: number }>();
-	const at = (id: number) => {
-		let entry = found.get(id);
-		if (!entry) found.set(id, (entry = { numbers: zero(), people: 0 }));
-		return entry;
+	const days = only ?? query.current;
+	// A day on which too few worked on a project is in no sum of it, however long the range.
+	const told = query.minimum > 0 ? new Set(crowded(db, query.scope, days, query.minimum, true).map(cell => `${cell.day} ${cell.project}`)) : undefined;
+	const group = told ? "a.day, a.project" : "a.project";
+	const found = new Map<number, MetricsNumbers>();
+	const collect = (table: string, sums: string, into: (numbers: MetricsNumbers, row: Sums) => void) => {
+		const rows = select(table, query.scope, days, false);
+		for (const row of all(db, `${rows.head}SELECT ${group}, ${sums} ${rows.from} AND a.project > 0 GROUP BY ${group}`, rows.params)) {
+			if (told && !told.has(`${row.day} ${row.project}`)) continue;
+			let numbers = found.get(row.project);
+			if (!numbers) found.set(row.project, (numbers = zero()));
+			into(numbers, row);
+		}
 	};
-	const activity = select("activity_days", query.scope, only ?? query.current, false);
-	const sql = `${activity.head}SELECT a.project AS project, ${ACTIVITY_SUMS}, count(DISTINCT CASE WHEN a.who > 0 AND ${AT_WORK} THEN a.who END) AS people ${activity.from} AND a.project > 0 GROUP BY a.project`;
-	for (const row of all(db, sql, activity.params)) {
-		const entry = at(row.project);
-		addActivity(entry.numbers, row);
-		entry.people = row.people;
-	}
-	const usage = select("usage_days", query.scope, only ?? query.current, false);
-	for (const row of all(db, `${usage.head}SELECT a.project AS project, ${USAGE_SUMS}, count(DISTINCT a.who) AS people ${usage.from} AND a.project > 0 GROUP BY a.project`, usage.params)) {
-		const entry = at(row.project);
-		addUsage(entry.numbers, row);
-		entry.people = Math.max(entry.people, row.people);
-	}
-	return [...found]
-		.filter(([, entry]) => entry.people >= query.minimum)
-		.map(([id, entry]) => ({ ...named(db, id), ...entry.numbers }))
-		.sort((a, b) => b.open_s - a.open_s || a.name.localeCompare(b.name));
+	collect("activity_days", ACTIVITY_SUMS, addActivity);
+	collect("usage_days", USAGE_SUMS, addUsage);
+	return [...found].map(([id, numbers]) => ({ ...named(db, id), ...numbers })).sort((a, b) => b.open_s - a.open_s || a.name.localeCompare(b.name));
 }
 
-function models(db: Database, query: DetailQuery, only: number[] | undefined): Detail["models"] {
+/**
+ * What each model was used for, over the range and on each of the `dates` that are told. Both are added up from the
+ * same cells of one day, model and `caused`, and a cell too few people used is in neither: so the two agree, and no
+ * longer range tells what a shorter one holds back.
+ */
+function models(db: Database, query: DetailQuery, only: number[] | undefined, dates: ReadonlySet<string>): Pick<Detail, "models" | "model_days"> {
 	const usage = select("usage_days", query.scope, only ?? query.current, true);
-	const sql = `${usage.head}SELECT a.model AS model, a.caused AS caused, ${USAGE_SUMS}, count(DISTINCT CASE WHEN a.who > 0 THEN a.who END) AS people ${usage.from} GROUP BY a.model, a.caused`;
-	return all(db, sql, usage.params)
-		.filter(row => row.people >= query.minimum)
-		.map(row => ({
-			model: named(db, row.model).name,
-			caused: row.caused === 1,
-			calls: row.calls,
-			input_tokens: row.input,
-			output_tokens: row.output,
-			cache_read_tokens: row.cache_read,
-			cache_write_tokens: row.cache_write,
-			cost_microusd: row.cost_microusd,
-			unpriced_calls: row.unpriced,
-		}))
-		.sort((a, b) => b.cost_microusd - a.cost_microusd || b.calls - a.calls || a.model.localeCompare(b.model) || Number(a.caused) - Number(b.caused));
+	// Counting people costs, and only a minimum asks for it.
+	const people = query.minimum > 0 ? ", count(DISTINCT CASE WHEN a.who > 0 THEN a.who END) AS people" : "";
+	const cells = all(db, `${usage.head}SELECT a.day AS day, a.model AS model, a.caused AS caused, ${USAGE_SUMS}${people} ${usage.from} GROUP BY a.day, a.model, a.caused`, usage.params);
+	const names = new Map<number, string>();
+	const whole = new Map<string, Detail["models"][number]>();
+	const daily = new Map<string, Detail["model_days"][number]>();
+	for (const cell of cells) {
+		if (query.minimum > 0 && cell.people < query.minimum) continue;
+		let model = names.get(cell.model);
+		if (model === undefined) names.set(cell.model, (model = named(db, cell.model).name));
+		const key = `${cell.model} ${cell.caused}`;
+		let row = whole.get(key);
+		if (!row) {
+			row = { model, caused: cell.caused === 1, calls: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, cost_microusd: 0, unpriced_calls: 0 };
+			whole.set(key, row);
+		}
+		for (const column of USAGE_COUNTS) row[USAGE_FIELDS[column]] += cell[column];
+		const date = dateOf(cell.day);
+		if (!dates.has(date)) continue;
+		let entry = daily.get(`${date} ${cell.model}`);
+		if (!entry) daily.set(`${date} ${cell.model}`, (entry = { date, model, calls: 0, tokens: 0, cost_microusd: 0 }));
+		entry.calls += cell.calls;
+		entry.tokens += cell.input + cell.output + cell.cache_read + cell.cache_write;
+		entry.cost_microusd += cell.cost_microusd;
+	}
+	return {
+		models: [...whole.values()].sort((a, b) => b.cost_microusd - a.cost_microusd || b.calls - a.calls || a.model.localeCompare(b.model) || Number(a.caused) - Number(b.caused)),
+		model_days: [...daily.values()].sort((a, b) => a.date.localeCompare(b.date) || a.model.localeCompare(b.model)),
+	};
 }
 
 /** The upper end of the step the middle reply is in; absent without replies and in the step that has none. */
@@ -337,12 +360,13 @@ function detail(db: Database, query: DetailQuery): Detail {
 	const now = series(db, query.scope, query.current, query.minimum);
 	const before = series(db, query.scope, query.before, query.minimum);
 	const { only } = now;
+	const days = dayList(now.days, only, query);
 	return {
 		totals: now.totals,
 		before: before.totals,
 		active_days: now.worked,
-		days: dayList(now.days, only, query),
-		models: models(db, query, only),
+		days,
+		...models(db, query, only, new Set(days.map(day => day.date))),
 		tools: TOOL_KINDS.map(kind => ({ kind, n: now.tools[toolColumn(kind)] ?? 0 })).filter(each => each.n > 0),
 		agents: AGENT_KINDS.map(kind => ({ kind, n: now.tools[agentColumn(kind)] ?? 0 })).filter(each => each.n > 0),
 		projects: query.byProject ? byProject(db, query, only) : [],

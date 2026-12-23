@@ -19,8 +19,8 @@ const MARKS = {
 export function Status({ tone, mark, children }: { tone: Tone; mark: keyof typeof MARKS; children: ReactNode }) {
 	const Icon = MARKS[mark];
 	return (
-		<span className={`status tone-${tone}`}>
-			<Icon size={14} aria-hidden />
+		<span className={`badge badge-${tone}`}>
+			<Icon size={12} aria-hidden />
 			{children}
 		</span>
 	);

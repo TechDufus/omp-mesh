@@ -212,7 +212,7 @@ describe.skipIf(!chrome)("the console in a browser", () => {
 		expect(browser.errors).toEqual([]);
 	}, 40_000);
 
-	test("works by keyboard: the dialog takes focus and gives it back, the theme follows the arrow keys", async () => {
+	test("works by keyboard: the dialog takes focus and gives it back, the theme button goes round", async () => {
 		await browser.go("#/teams");
 		await browser.see("platform");
 		await browser.view.evaluate(`[...document.querySelectorAll("button")].find(button => button.textContent.trim() === "New team").focus()`);
@@ -222,15 +222,62 @@ describe.skipIf(!chrome)("the console in a browser", () => {
 		await browser.closed();
 		await browser.until(`document.activeElement.textContent.trim() === "New team"`, "focus back on the button");
 
-		await browser.view.evaluate(`document.querySelector("[role=radio][aria-checked=true]").focus()`);
-		await browser.view.press("ArrowRight");
-		await browser.until(`document.documentElement.dataset.theme === "light" && document.activeElement.textContent === "Light"`, "the light theme");
-		await browser.view.press("ArrowRight");
-		await browser.until(`document.documentElement.dataset.theme === "dark"`, "the dark theme");
-		await browser.view.press("Home");
+		await browser.view.evaluate(`document.querySelector('button[aria-label^="System theme"]').focus()`);
+		await browser.view.press("Enter");
+		await browser.until(`document.documentElement.dataset.theme === "light" && document.activeElement.ariaLabel.startsWith("Light theme")`, "the light theme");
+		await browser.view.press("Enter");
+		await browser.until(`document.documentElement.dataset.theme === "dark" && document.activeElement.ariaLabel.startsWith("Dark theme")`, "the dark theme");
+		await browser.view.press("Enter");
 		await browser.until(`document.documentElement.dataset.theme === undefined`, "following the system again");
 		expect(browser.errors).toEqual([]);
 	}, 20_000);
+
+	test("single keys jump to pages and choose the period, not while typing or in a dialog, and stay off once switched off", async () => {
+		const press = async (...keys: string[]) => {
+			for (const key of keys) await browser.view.press(key);
+		};
+		const hash = () => browser.view.evaluate<string>("location.hash");
+		await browser.go("#/teams");
+		await browser.see("platform");
+		await press("g", "o");
+		await browser.see("The last 30 days");
+		expect(await hash()).toBe("#/overview");
+		await press("3");
+		await browser.see("The last 90 days");
+		await press("2");
+		await browser.see("The last 30 days");
+
+		await browser.go("#/people");
+		await browser.focus("Find by name");
+		await press("g", "o", "3");
+		expect(await hash()).toBe("#/people");
+		expect(await browser.view.evaluate<string>(`document.querySelector('[aria-label="Period"] [aria-checked="true"]').textContent`)).toBe("30 days");
+
+		await browser.go("#/teams");
+		await browser.click("New team");
+		await browser.until(`document.querySelector("dialog[open]") !== null`, "the dialog");
+		await browser.view.evaluate(`[...document.querySelectorAll("dialog[open] button")].find(button => button.textContent.trim() === "Cancel").focus()`);
+		await press("g", "o");
+		expect(await hash()).toBe("#/teams");
+		await press("Escape");
+		await browser.closed();
+
+		await browser.click("Keyboard shortcuts");
+		await browser.until(`!document.querySelector(".app > .sidebar kbd")`, "the hints leaving");
+		await press("g", "o");
+		expect(await hash()).toBe("#/teams");
+		// Another document of the same browser remembers it.
+		await browser.view.reload();
+		await browser.see("platform");
+		await press("g", "m");
+		expect(await hash()).toBe("#/teams");
+		await browser.click("Keyboard shortcuts");
+		await browser.until(`document.querySelector(".app > .sidebar kbd") !== null`, "the hints again");
+		await press("g", "m");
+		await browser.see("Counts from the mesh");
+		expect(await hash()).toBe("#/metrics");
+		expect(browser.errors).toEqual([]);
+	}, 30_000);
 
 	test("no page is wider than a phone", async () => {
 		await browser.view.resize(390, 844);

@@ -1,5 +1,5 @@
 import { ApiError, type Me } from "@omp-mesh/api";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Banner, Failed, Loading } from "../kit/states";
 import { AuditPage } from "../pages/audit";
 import { DeliveriesPage } from "../pages/deliveries";
@@ -16,6 +16,7 @@ import { ProjectsPage } from "../pages/projects";
 import { SettingsPage } from "../pages/settings";
 import { TeamPage } from "../pages/team";
 import { TeamsPage } from "../pages/teams";
+import { Mark } from "./Mark";
 import { parseRoute, type Route, useHash } from "./route";
 import { Shell } from "./Shell";
 import { api, explain, notify, offerLink, signedIn, signedOut, unreachable, useStore } from "./store";
@@ -33,6 +34,22 @@ export function loadSession(token?: string): void {
 			if (token === undefined) return signedOut();
 			offerLink(token);
 		},
+	);
+}
+
+/** The one card shown to whoever is not in yet. */
+function Door({ children }: { children: ReactNode }) {
+	return (
+		<>
+			<div className="ambient" aria-hidden="true" />
+			<main className="door">
+				<div className="door-mark">
+					<Mark />
+					<span>omp / mesh</span>
+				</div>
+				{children}
+			</main>
+		</>
 	);
 }
 
@@ -87,7 +104,7 @@ export function App() {
 	const session = useStore("session");
 	if (session.status === "in") return <Console me={session.me} />;
 	return (
-		<main className="door">
+		<Door>
 			{session.status === "loading" && <Loading rows={3} />}
 			{session.status === "link" && <LinkDoor key={session.token} token={session.token} me={session.me} />}
 			{session.status === "unreachable" && (
@@ -116,8 +133,15 @@ export function App() {
 					</p>
 				</>
 			)}
-		</main>
+		</Door>
 	);
+}
+
+/** The pages that show numbers over a period, which the bar at the top then chooses. */
+function hasPeriod({ page, id }: Route, admin: boolean): boolean {
+	if (page === "overview" || page === "metrics" || page === "me") return true;
+	if (page === "people") return true;
+	return (page === "teams" || page === "projects") && id !== undefined && admin;
 }
 
 function Console({ me }: { me: Me }) {
@@ -134,7 +158,7 @@ function Console({ me }: { me: Me }) {
 	}, [hash, allowed, route.page]);
 
 	return (
-		<Shell me={me} page={route.page} path={`${route.page}/${route.id ?? ""}`}>
+		<Shell me={me} page={route.page} path={`${route.page}/${route.id ?? ""}`} period={hasPeriod(route, admin)}>
 			<Page route={route} me={me} />
 		</Shell>
 	);

@@ -1,13 +1,14 @@
 import { hrefOf, type MetricsRow, type MetricsTable } from "@omp-mesh/api";
+import { type ReactNode, useEffect } from "react";
 import { Empty } from "../kit/states";
-import { type Column, Table } from "../kit/Table";
+import { type Column, Metered, Table } from "../kit/Table";
 import { ago } from "../app/format";
 import { useLoad } from "../app/query";
 import { amount, cost, nothing, STUCK, tokensOf } from "../app/measures";
 import { navigate } from "../app/route";
-import { api } from "../app/store";
+import { api, choosePeriod, type Days, PERIODS, useStore } from "../app/store";
 import { PageHead, Read, Section } from "../app/ui";
-import { activeAmong, Csv, type Days, Delta, FullReport, KeyFigures, Period, RangeNote, type Scope, Stuck, useReport, Withheld } from "./numbers";
+import { activeAmong, Csv, Delta, FullReport, Lead, type Scope, Top, useReport, Withheld } from "./numbers";
 
 const KINDS = {
 	people: { title: "People", one: "Person", of: "person" },
@@ -21,12 +22,27 @@ function parseScope(of: string): Exclude<Scope, { kind: "me" }> {
 	return (kind === "person" || kind === "team" || kind === "project") && id ? { kind, id } : { kind: "relay" };
 }
 
+/** Rows as bars, by what they are estimated to have cost, each linking to its own numbers. */
+const byCost = (table: MetricsTable, of: "person" | "project", days: Days) =>
+	table.rows
+		.filter(row => row.totals.cost_microusd > 0)
+		.map(row => ({
+			key: row.id ?? row.name,
+			label: row.id ? <a href={`#/metrics?of=${of}:${row.id}&days=${days}`}>{row.name}</a> : row.name,
+			value: row.totals.cost_microusd,
+			display: cost(row.totals),
+		}));
+
 export function MetricsPage({ query }: { query: URLSearchParams }) {
 	const of = query.get("of") ?? "relay";
 	const scope = parseScope(of);
-	const asked = Number(query.get("days"));
-	const days: Days = asked === 7 || asked === 90 ? asked : 30;
-	const go = (next: { of?: string; days?: Days }) => navigate(`#/metrics?of=${next.of ?? of}&days=${next.days ?? days}`);
+	const chosen = useStore("days");
+	// An address that names a period sets it for every page.
+	const named = PERIODS.find(days => String(days) === query.get("days"));
+	const days = named ?? chosen;
+	useEffect(() => {
+		if (named !== undefined) choosePeriod(named);
+	}, [named]);
 	const report = useReport(scope, days);
 	const lists = useLoad("metrics:lists", async () => {
 		const [teams, projects, people] = await Promise.all([api("teams.list", {}), api("projects.list", {}), api("people.list", {})]);
@@ -57,6 +73,15 @@ export function MetricsPage({ query }: { query: URLSearchParams }) {
 	const active = people.data && people.data.collecting === "people" ? activeAmong(people.data.rows) : undefined;
 	// The list of names is read apart from the report, which may be withheld.
 	const name = "id" in scope ? lists.data?.[scope.kind].find(item => item.id === scope.id)?.name : undefined;
+	const data = report.data;
+
+	// Who leads: people where a person's numbers are kept, then the projects of what is summed.
+	const rankings = (
+		<>
+			{people.data?.collecting === "people" && <Top title="Top people" note="By estimated cost" items={byCost(people.data, "person", days)} color="var(--series-2)" empty="Nothing with a price yet" />}
+			{scope.kind === "relay" && groups.data && <Top title="Top projects" note="By estimated cost" items={byCost(groups.data.projects, "project", days)} color="var(--series-1)" empty="Nothing with a price yet" />}
+		</>
+	);
 
 	return (
 		<div className="page">
@@ -64,50 +89,53 @@ export function MetricsPage({ query }: { query: URLSearchParams }) {
 				title={name === undefined ? "Metrics" : `Metrics for ${name}`}
 				about="Counts from the mesh’s own conversations, never their text. More is not better."
 				back={scope.kind === "relay" ? undefined : { href: `#/metrics?of=relay&days=${days}`, label: "Metrics for everyone" }}
-				actions={<Period days={days} onChange={next => go({ days: next })} />}
-			/>
-			<div className="filters">
-				<div className="field">
-					<label htmlFor="metrics-of">Numbers for</label>
-					<select id="metrics-of" className="input" value={of} onChange={event => go({ of: event.target.value })}>
-						<option value="relay">Everyone</option>
-						{(["team", "project", "person"] as const).map(kind => (
-							<optgroup key={kind} label={kind === "team" ? "Teams" : kind === "project" ? "Projects" : "People"}>
-								{lists.data?.[kind].map(item => (
-									<option key={item.id} value={`${kind}:${item.id}`}>
-										{item.name}
-									</option>
+				actions={
+					<>
+						{"id" in scope && <a href={`#/${scope.kind === "person" ? "people" : `${scope.kind}s`}/${scope.id}`}>Open its page</a>}
+						<label className="field field-inline">
+							<span className="field-label">Numbers for</span>
+							<select className="input" value={of} onChange={event => navigate(`#/metrics?of=${event.target.value}&days=${days}`)}>
+								<option value="relay">Everyone</option>
+								{(["team", "project", "person"] as const).map(kind => (
+									<optgroup key={kind} label={kind === "team" ? "Teams" : kind === "project" ? "Projects" : "People"}>
+										{lists.data?.[kind].map(item => (
+											<option key={item.id} value={`${kind}:${item.id}`}>
+												{item.name}
+											</option>
+										))}
+									</optgroup>
 								))}
-							</optgroup>
-						))}
-					</select>
-				</div>
-				{"id" in scope && <a href={`#/${scope.kind === "person" ? "people" : `${scope.kind}s`}/${scope.id}`}>Open its page</a>}
-			</div>
+							</select>
+						</label>
+					</>
+				}
+			/>
 			<Read from={report} rows={6}>
-				{data =>
+				{() =>
 					data === null ? (
 						<Withheld />
 					) : (
-						<FullReport scope={scope} report={data} people={active}>
-							{(scope.kind === "relay" || scope.kind === "team") && (
-								<Read from={people}>
-									{table => table && <Compare kind="people" table={table} days={days} team={scope.kind === "team" ? data.of.name : undefined} />}
-								</Read>
-							)}
-							{scope.kind === "relay" && (
-								<Read from={groups}>
-									{found =>
-										found && (
-											<>
-												<Compare kind="teams" table={found.teams} days={days} />
-												<Compare kind="projects" table={found.projects} days={days} />
-											</>
-										)
-									}
-								</Read>
-							)}
-						</FullReport>
+						data && (
+							<FullReport scope={scope} report={data} people={active} rankings={rankings}>
+								{(scope.kind === "relay" || scope.kind === "team") && (
+									<Read from={people}>
+										{table => table && <Compare kind="people" table={table} days={days} team={scope.kind === "team" ? data.of.name : undefined} />}
+									</Read>
+								)}
+								{scope.kind === "relay" && (
+									<Read from={groups}>
+										{found =>
+											found && (
+												<>
+													<Compare kind="teams" table={found.teams} days={days} />
+													<Compare kind="projects" table={found.projects} days={days} />
+												</>
+											)
+										}
+									</Read>
+								)}
+							</FullReport>
+						)
 					)
 				}
 			</Read>
@@ -123,7 +151,8 @@ const stuck = (row: MetricsRow) => STUCK.reduce((sum, key) => sum + row.totals[k
 function Compare({ kind, table, days, team }: { kind: keyof typeof KINDS; table: MetricsTable; days: Days; team?: string }) {
 	const words = KINDS[kind];
 	const title = team === undefined ? words.title : `Members of ${team}`;
-	const number = (key: string, header: string, read: (row: MetricsRow) => number, show: (row: MetricsRow) => string, before?: (row: MetricsRow) => number): Column<MetricsRow> => ({
+	const highest = Math.max(0, ...table.rows.map(row => row.totals.cost_microusd));
+	const number = (key: string, header: string, read: (row: MetricsRow) => number, show: (row: MetricsRow) => ReactNode, before?: (row: MetricsRow) => number): Column<MetricsRow> => ({
 		key,
 		header,
 		end: true,
@@ -151,7 +180,7 @@ function Compare({ kind, table, days, team }: { kind: keyof typeof KINDS; table:
 			"cost",
 			"Estimated cost",
 			row => row.totals.cost_microusd,
-			row => cost(row.totals),
+			row => <Metered value={cost(row.totals)} share={highest > 0 ? row.totals.cost_microusd / highest : 0} color="var(--series-2)" />,
 			row => row.before.cost_microusd,
 		),
 		number(
@@ -229,27 +258,32 @@ function Compare({ kind, table, days, team }: { kind: keyof typeof KINDS; table:
 	);
 }
 
-/** The week at a glance, on the Overview. */
-export function Week() {
-	const report = useReport({ kind: "relay" }, 7);
-	const people = useLoad("metrics:week:people", () => api("metrics.people", { days: 7 }), 60_000);
+/** The period at a glance, on the Overview. */
+export function Glance() {
+	const days = useStore("days");
+	const report = useReport({ kind: "relay" }, days);
+	const people = useLoad(`metrics:glance:people:${days}`, () => api("metrics.people", { days }), 60_000);
 	return (
-		<Section title="The last 7 days" actions={<a href="#/metrics">All metrics</a>}>
+		<section className="report" aria-label={`The last ${days} days`}>
+			<div className="subhead">
+				<h2>The last {days} days</h2>
+				<a href="#/metrics">All metrics</a>
+			</div>
 			<Read from={report} rows={2}>
 				{data =>
 					data === null ? (
 						<Withheld />
 					) : nothing(data.totals) && nothing(data.before) ? (
-						<Empty title="Nothing recorded yet">Numbers arrive while conversations are connected to this relay, from plugins that send them.</Empty>
+						<Section title="Numbers">
+							<Empty title="Nothing recorded yet">Numbers arrive while conversations are connected to this relay, from plugins that send them.</Empty>
+						</Section>
 					) : (
-						<div className="summary">
-							<RangeNote range={data} />
-							<KeyFigures report={data} people={people.data?.collecting === "people" ? activeAmong(people.data.rows) : undefined} />
-							<Stuck totals={data.totals} before={data.before} />
+						<div className="report">
+							<Lead report={data} people={people.data?.collecting === "people" ? activeAmong(people.data.rows) : undefined} />
 						</div>
 					)
 				}
 			</Read>
-		</Section>
+		</section>
 	);
 }

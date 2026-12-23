@@ -8,7 +8,7 @@ import { moment } from "../app/format";
 import { useLoad } from "../app/query";
 import { navigate } from "../app/route";
 import { api, explain, notify } from "../app/store";
-import { Field, PageHead, Read, Select } from "../app/ui";
+import { Field, PageHead, Read, Section, Select } from "../app/ui";
 
 /** Without what only rows from before the API are called. */
 const FILTERS = Object.entries(ACTIONS)
@@ -117,7 +117,7 @@ export function AuditPage({ query }: { query: URLSearchParams }) {
 				}
 			/>
 			{problem && <Failed message={problem} />}
-			<div className="section">
+			<Section title="Entries" note="Newest first">
 				<div className="filters" role="search" aria-label="Filter the audit log">
 					<Select
 						label="Person"
@@ -158,7 +158,7 @@ export function AuditPage({ query }: { query: URLSearchParams }) {
 						)
 					}
 				</Read>
-			</div>
+			</Section>
 		</div>
 	);
 }

@@ -106,6 +106,8 @@ The relay serves its own admin console ([design](docs/console.md)): who is conne
 |---|---|
 | ![Project page](docs/assets/console-project.png) | ![Deliveries](docs/assets/console-deliveries.png) |
 
+![Metrics: estimated cost, prompts, runs and tokens over 30 days, per day and per model](docs/assets/console-metrics.png)
+
 ![Audit log: who did what, including refused attempts](docs/assets/console-audit.png)
 
 ## Principles
