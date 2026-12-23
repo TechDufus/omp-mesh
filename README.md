@@ -16,7 +16,7 @@ bun run build:relay     # dist/omp-mesh-relay, one file
 bun run build:plugin    # packages/plugin/dist, one folder
 ```
 
-On the machine that runs the relay:
+On the machine that runs the relay, copy `dist/omp-mesh-relay` to a folder on your `PATH`, then:
 
 ```sh
 omp-mesh-relay serve --host 127.0.0.1 --port 7440 --behind-proxy   # behind something that ends TLS
@@ -25,21 +25,32 @@ omp-mesh-relay member add alice --project web-app
 omp-mesh-relay invite --member alice --url wss://mesh.example.org
 ```
 
-Machines reach it over `wss://`. `serve --tls-cert … --tls-key …` does that without a proxy. Plain `ws://` works only on the relay's own machine.
+Machines reach it over `wss://`. `serve --tls-cert … --tls-key …` does that without a proxy; for a certificate of your own authority, set `NODE_EXTRA_CA_CERTS=<CA file>` on each machine before omp starts. Plain `ws://` works only on the relay's own machine.
 
 On each of your machines:
 
 1. Copy the plugin folder there and run `omp plugin install <folder>`. omp links the folder, so keep it.
 2. Open omp in a project repository and paste `/mesh connect <code>`. The first machine uses the code from `invite`. For every other one, run `/mesh connect` on a machine that is already in: only then do the two trust each other.
 
-That is all. omp connects by itself in the repositories the relay lists. `/mesh` shows who is here.
+That is all. omp connects by itself in the repositories the relay lists. `/mesh` shows who is here, what waits for you, and why a folder is not connected.
+
+A machine is called after its host name, and the people you work with see it. `/mesh connect <code> as <name>` gives it another.
+
+## Run the relay
+
+`omp-mesh-relay --help` lists every command, `status` who is online, `audit` what was done. The relay prints a line when a machine joins, connects, leaves or is refused, never the text of a message. It keeps everything in `--dir`, else `OMP_MESH_RELAY_DIR`, else `~/.local/share/omp-mesh-relay`.
+
+**Backup:** `omp-mesh-relay backup <file>` writes one file. It contains the relay's private key, so store it like one. **Restore:** stop the relay, move `relay.db`, `relay.db-wal` and `relay.db-shm` away, leave `revoked.json`, run `omp-mesh-relay restore <file>`, start it again.
+
+> A machine you removed after the backup was made stays removed only if `revoked.json` is still there. When you restore onto an empty disk, remove it again.
 
 | When something is wrong | |
 |---|---|
 | A machine is lost or stolen | `omp-mesh-relay revoke alice <device>` closes its connection at once and gives you back the messages it took in the last day. It also removes machines that were added through it; `--keep-added` spares them |
-| You want to know where your messages were read | `/mesh` shows the last ones and the machine that took each |
-| You stop using a machine | `/mesh leave` there |
-| Backup | `omp-mesh-relay backup <file>` |
+| You want to know where your messages were read | `/mesh` shows the last ones, the machine that took each, and whether it read, answered or refused it |
+| "This machine was removed: its code was used twice" | Someone pasted the code on a second machine. Neither is in now; join each with a code of its own |
+| You said No to connecting a folder | `/mesh connect` there asks again |
+| You stop using a machine | `/mesh leave` there, then `omp plugin uninstall` and delete `omp-mesh/` in the omp agent folder |
 
 ## Principles
 
@@ -57,6 +68,7 @@ That is all. omp connects by itself in the repositories the relay lists. `/mesh`
 | [Decisions](docs/decisions.md) | What was chosen, what was rejected, and what is still open |
 | [Isolation](docs/isolation.md) | Using several relays without mixing them |
 | [Phase 1](docs/phase-1.md) | How the relay and the plugin work, and what they do not protect against |
+| [Protocol](docs/protocol.md) | Writing another client |
 | [Roadmap](docs/roadmap.md) | The order of work and how each phase is judged |
 
 ## Research
