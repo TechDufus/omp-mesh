@@ -24,6 +24,13 @@ jobs:
       - run: bun install --frozen-lockfile
       - name: Typecheck
         run: bun run check
+      # GitHub's runners have it, ours do not.
+      - name: Install Chrome where it is missing
+        run: |
+          [ -x /usr/bin/google-chrome ] && exit 0
+          curl -fsSLo "$RUNNER_TEMP/chrome.deb" https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+          sudo apt-get update -q
+          sudo apt-get install -qy "$RUNNER_TEMP/chrome.deb"
       # Not the end-to-end tests: they need an installed omp.
       - name: Test
         run: bun test packages
