@@ -102,6 +102,19 @@ WantedBy=multi-user.target
 
 Run the other commands as that user with the same `--dir`. `GET /healthz` on the port says whether it is up. It reads TLS files only when it starts.
 
+**In a container:** the `Dockerfile` builds an image that holds the relay and nothing else, not even a shell. It runs as user 65532, works with a read-only root filesystem, writes only to `/data`, and stops cleanly on SIGTERM.
+
+```sh
+docker build -t omp-mesh-relay .
+docker run -d --name omp-mesh --restart unless-stopped \
+  --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+  -v omp-mesh-data:/data -p 127.0.0.1:7440:7440 omp-mesh-relay \
+  serve --host 0.0.0.0 --port 7440 --behind-proxy --public-url https://mesh.example.org
+docker exec omp-mesh omp-mesh-relay console alice
+```
+
+Inside the container the commands find the relay by themselves (`docker exec`, `kubectl exec`); it keeps its files in `/data/relay`. Leave that `--dir` alone when you mount a volume: the relay must own its directory, and the root of a volume often belongs to root. There is no health check in the image; have whatever runs it ask `GET /healthz`. A backup written to `/data` is on the same disk as the relay, and there is nothing in the image to copy it out with, so mount the volume from elsewhere to take it away.
+
 **Upgrade:** back up, stop, replace the file, start. The database is brought up to date by itself, and an older relay then refuses it: to go back, restore that backup with the old file.
 
 | When something is wrong | |

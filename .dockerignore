@@ -1,0 +1,11 @@
+# Only what the relay is built from.
+*
+!package.json
+!bun.lock
+!tsconfig.json
+!packages
+**/node_modules
+**/dist
+**/test
+# Invented demo data and a stand-in GitHub that signs anyone in: never part of an image.
+packages/relay/src/seed-*.ts
