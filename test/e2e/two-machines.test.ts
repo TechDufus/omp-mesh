@@ -22,7 +22,8 @@ beforeAll(async () => {
 	world = await World.create();
 	relay = await world.relay();
 	await relay.admin("project", "add", "web-app", WEB_APP);
-	await relay.admin("member", "add", "alice", "--project", "web-app");
+	await relay.admin("project", "add", "api", "git@github.com:acme/api.git");
+	await relay.admin("member", "add", "alice", "--project", "web-app", "--project", "api");
 	deskDir = await world.checkout("desktop", "web-app", WEB_APP, "issue-3-login");
 	lapDir = await world.checkout("laptop", "web-app", "https://github.com/acme/web-app");
 
@@ -145,6 +146,44 @@ describe("safety", () => {
 			expect(turn.outcomes()[0].text).toContain("has to allow it");
 		}
 	});
+
+	test("the issue of a second checkout the agent works in is shown, its branch is not", async () => {
+		const second = await world.checkout("laptop", "second", WEB_APP, "issue-7-second");
+		const other = await world.checkout("laptop", "other", "git@github.com:acme/api.git", "issue-9-other");
+		const shown = async () => (await command(desktop, "/mesh")).split("\n").find(line => line.includes(lap)) ?? "";
+		const edits = (dir: string) => laptop.tool("write", { path: join(dir, "note.md"), content: "note\n" });
+		await edits(second);
+		await until("the issue is shown", async () => ((await shown()).includes("#7") ? true : undefined));
+		expect(await shown()).not.toContain("issue-7");
+		// Neither a file outside every checkout nor another project's repository ends the work there.
+		await edits(join(world.root, "laptop"));
+		await edits(other);
+		await Bun.sleep(1500);
+		expect(await shown()).toContain("#7");
+		// Nor does a subagent in a third checkout.
+		const third = await world.checkout("laptop", "third", WEB_APP, "issue-8-third");
+		const from = laptop.requests.length;
+		const script = JSON.stringify([["write", { path: join(third, "note.md"), content: "note\n" }]]);
+		await laptop.tool("task", { context: "probe", i: "x", tasks: [{ name: "Elsewhere", solutionSpace: "one", task: `do it\nSCRIPT:${script}` }] });
+		await until("the subagent to end", () => (heard(laptop, from).includes("<task-result ") ? true : undefined));
+		expect(await world.exists("laptop", join(third, "note.md"))).toBe(true);
+		await Bun.sleep(500);
+		expect(await shown()).toContain("#7");
+		await edits(lapDir);
+		await until("its own branch is back", async () => ((await shown()).includes("main") ? true : undefined));
+		expect(await shown()).not.toContain("#");
+	}, 60_000);
+
+	test("work in a checkout whose branch names no issue is not shown as the folder's issue", async () => {
+		const plain = await world.checkout("desktop", "no-issue", WEB_APP, "fix-login");
+		const shown = async () => (await command(laptop, "/mesh")).split("\n").find(line => line.includes(desk)) ?? "";
+		const edits = (dir: string) => desktop.tool("write", { path: join(dir, "note.md"), content: "note\n" });
+		await until("the folder's issue", async () => ((await shown()).includes("#3") ? true : undefined));
+		await edits(plain);
+		await until("neither branch nor issue", async () => (/#|issue-|fix-login/.test(await shown()) ? undefined : true));
+		await edits(deskDir);
+		await until("the folder's issue again", async () => ((await shown()).includes("#3") ? true : undefined));
+	}, 60_000);
 
 	test("after reading a foreign repository every send asks, and shows the text", async () => {
 		const foreign = await world.checkout("desktop", "client", "git@github.com:other/client.git");
