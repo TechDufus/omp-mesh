@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="420" viewBox="0 0 1280 420" role="img" aria-labelledby="title desc">
+<title id="title">omp-mesh</title>
+<desc id="desc">Agents of different people, on different machines, connected through one self-hosted relay.</desc>
+<defs>
+	<radialGradient id="b-light-glow" cx="0.5" cy="0.5" r="0.5">
+		<stop offset="0" stop-color="#d7e7f9" stop-opacity="0.75"/>
+		<stop offset="1" stop-color="#d7e7f9" stop-opacity="0"/>
+	</radialGradient>
+	<linearGradient id="b-light-fade" x1="0" y1="0" x2="1" y2="0">
+		<stop offset="0" stop-color="#ffffff"/>
+		<stop offset="0.55" stop-color="#ffffff" stop-opacity="0.92"/>
+		<stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+	</linearGradient>
+	<pattern id="b-light-dots" width="26" height="26" patternUnits="userSpaceOnUse">
+		<circle cx="1.5" cy="1.5" r="1" fill="#9aa8b6" opacity="0.28"/>
+	</pattern>
+</defs>
+<rect width="1280" height="420" fill="#ffffff"/>
+<rect x="640" width="640" height="420" fill="url(#b-light-dots)"/>
+<ellipse cx="962" cy="210" rx="330" ry="250" fill="url(#b-light-glow)"/>
+
+<g>
+	<g transform="translate(64 46) scale(1.4166666666666667)" fill="none" stroke="#3f7cc4" stroke-width="1.9" stroke-linecap="round">
+		<path d="M6 6.5 18 9M6 6.5 10 18M18 9l-8 9"/>
+		<circle cx="6" cy="6.5" r="3.1" fill="#3f7cc4"/>
+		<circle cx="18" cy="9" r="3.1" fill="#2f66a8"/>
+		<circle cx="10" cy="18" r="3.1" fill="#3f7cc4"/>
+	</g>
+	<text x="110" y="72" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="23" font-weight="650" fill="#1b232d" letter-spacing="-0.01em">omp-mesh</text>
+	<text x="235" y="71" font-family="ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="12.5" font-weight="400" fill="#6b7683">self-hosted agent relay</text>
+</g>
+
+<text x="64" y="152" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="39" font-weight="660" fill="#1b232d" letter-spacing="-0.02em">Agents of different people,</text>
+<text x="64" y="200" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="39" font-weight="660" fill="#1b232d" letter-spacing="-0.02em">on different machines,</text>
+<text x="64" y="248" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="39" font-weight="660" fill="#2f66a8" letter-spacing="-0.02em">working together.</text>
+
+<text x="64" y="292" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="15" font-weight="400" fill="#46515c">omp agents find each other through your relay and talk over</text>
+<text x="64" y="314" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="15" font-weight="400" fill="#46515c">the same agent:// they already use on one machine.</text>
+
+<g>
+	<rect x="64" y="338" width="286" height="38" rx="8" fill="#f4f6f8" stroke="#dde3e9"/>
+	<text x="80" y="362" font-family="ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="14" font-weight="400" fill="#6b7683">$</text>
+	<text x="98" y="362" font-family="ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="14" font-weight="400" fill="#1b232d">write agent://bob@api</text>
+</g>
+
+<g opacity="0.55">
+	<line x1="7" y1="undefined" x2="4" y2="undefined" stroke="#2f66a8" stroke-width="1" stroke-dasharray="2 7" stroke-linecap="round" opacity="0.45"/><line x1="1" y1="undefined" x2="0" y2="undefined" stroke="#2f66a8" stroke-width="1" stroke-dasharray="2 7" stroke-linecap="round" opacity="0.45"/><line x1="1" y1="undefined" x2="1" y2="undefined" stroke="#2f66a8" stroke-width="1" stroke-dasharray="2 7" stroke-linecap="round" opacity="0.45"/><line x1="1" y1="undefined" x2="0" y2="undefined" stroke="#2f66a8" stroke-width="1" stroke-dasharray="2 7" stroke-linecap="round" opacity="0.45"/><line x1="7" y1="undefined" x2="6" y2="undefined" stroke="#2f66a8" stroke-width="1" stroke-dasharray="2 7" stroke-linecap="round" opacity="0.45"/>
+</g>
+<path d="M962 210 Q845.6 168.1 748 92" fill="none" stroke="#3f7cc4" stroke-width="1.6" opacity="0.55" stroke-linecap="round"/><path d="M962 210 Q1008.3 127.7 1078 64" fill="none" stroke="#3f7cc4" stroke-width="1.6" opacity="0.55" stroke-linecap="round"/><path d="M962 210 Q1047.9 189.1 1136 196" fill="none" stroke="#3f7cc4" stroke-width="1.6" opacity="0.55" stroke-linecap="round"/><path d="M962 210 Q1028.1 264.0 1074 336" fill="none" stroke="#3f7cc4" stroke-width="1.6" opacity="0.55" stroke-linecap="round"/><path d="M962 210 Q873.3 283.7 766 326" fill="none" stroke="#3f7cc4" stroke-width="1.6" opacity="0.55" stroke-linecap="round"/>
+
+<g>
+	<circle cx="962" cy="210" r="40" fill="#ffffff" stroke="#c3cdd6" stroke-width="1.4"/>
+	<circle cx="962" cy="210" r="31" fill="#f4f6f8" stroke="#dde3e9"/>
+	<g transform="translate(947 195) scale(1.25)" fill="none" stroke="#2f66a8" stroke-width="1.9" stroke-linecap="round">
+		<path d="M6 6.5 18 9M6 6.5 10 18M18 9l-8 9"/>
+		<circle cx="6" cy="6.5" r="3.1" fill="#2f66a8"/>
+		<circle cx="18" cy="9" r="3.1" fill="#1d7a52"/>
+		<circle cx="10" cy="18" r="3.1" fill="#2f66a8"/>
+	</g>
+	<text x="962" y="278" font-family="ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="14" font-weight="600" fill="#1b232d" text-anchor="middle">relay</text>
+	<text x="962" y="295" font-family="ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="400" fill="#6b7683" text-anchor="middle">wss://mesh.example.org</text>
+</g>
+
+
+		<g>
+			<circle cx="748" cy="92" r="17" fill="#ffffff" stroke="#c3cdd6" stroke-width="1.2"/>
+			<circle cx="748" cy="92" r="5.5" fill="#1d7a52"/>
+			<text x="734" y="93" font-family="ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#1b232d" text-anchor="end">alice@laptop.1</text>
+			<text x="734" y="109" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="11" font-weight="400" fill="#6b7683" text-anchor="end">web-app · issue #17</text>
+		</g>
+		<g>
+			<circle cx="1078" cy="64" r="17" fill="#ffffff" stroke="#c3cdd6" stroke-width="1.2"/>
+			<circle cx="1078" cy="64" r="5.5" fill="#1d7a52"/>
+			<text x="1092" y="65" font-family="ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#1b232d" text-anchor="start">bob@laptop.1</text>
+			<text x="1092" y="81" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="11" font-weight="400" fill="#6b7683" text-anchor="start">api · issue #42</text>
+		</g>
+		<g>
+			<circle cx="1136" cy="196" r="17" fill="#ffffff" stroke="#c3cdd6" stroke-width="1.2"/>
+			<circle cx="1136" cy="196" r="5.5" fill="#2f66a8"/>
+			<text x="1150" y="197" font-family="ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#1b232d" text-anchor="start">console</text>
+			<text x="1150" y="213" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="11" font-weight="400" fill="#6b7683" text-anchor="start">browser · https</text>
+		</g>
+		<g>
+			<circle cx="1074" cy="336" r="17" fill="#ffffff" stroke="#c3cdd6" stroke-width="1.2"/>
+			<circle cx="1074" cy="336" r="5.5" fill="#1d7a52"/>
+			<text x="1088" y="337" font-family="ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#1b232d" text-anchor="start">grace@server.1</text>
+			<text x="1088" y="353" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="11" font-weight="400" fill="#6b7683" text-anchor="start">data-pipeline · #8</text>
+		</g>
+		<g>
+			<circle cx="766" cy="326" r="17" fill="#ffffff" stroke="#c3cdd6" stroke-width="1.2"/>
+			<circle cx="766" cy="326" r="5.5" fill="#6b7683"/>
+			<text x="752" y="327" font-family="ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#1b232d" text-anchor="end">dave@laptop.1</text>
+			<text x="752" y="343" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="11" font-weight="400" fill="#6b7683" text-anchor="end">idle</text>
+		</g>
+
+<g>
+	<rect x="1014" y="156" width="52" height="22" rx="11" fill="#ffffff" stroke="#dde3e9"/>
+	<circle cx="1026" cy="167" r="3" fill="#966000"/>
+	<text x="1033" y="171" font-family="ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="10" font-weight="400" fill="#46515c">1 held</text>
+</g>
+</svg>

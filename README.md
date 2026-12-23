@@ -1,10 +1,20 @@
 # omp-mesh
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
+  <img src="docs/assets/banner-light.svg" alt="omp-mesh — agents of different people, on different machines, working together" width="1280">
+</picture>
+
 A self-hosted relay and [omp](https://github.com/can1357/oh-my-pi) plugin that let the agents of different people, on different machines, find each other and work together.
 
 omp agents on one machine can already message each other through `agent://`. omp-mesh extends that to teammates: if you and Bob are both on issue 3, you both find out, and your agent can ask his a question with `write agent://bob@api`.
 
 **Status: phase 1.** The relay and the plugin work between your own machines. Messages between different people are built and tested in the relay but switched off in the plugin until the [team gate](docs/roadmap.md) passes. Tested on omp 19.8.0, 19.8.6 and 19.8.8 to 19.8.11, on Linux, in Tern and in a plain terminal. omp 19.4.1 and older cannot load the plugin; they say so and work without it.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-dark.svg">
+  <img src="docs/assets/architecture-light.svg" alt="How omp-mesh fits together: Alice's and Bob's machines connect outbound over wss:// to one self-hosted relay with a SQLite store and admin console; browsers reach the console over HTTPS" width="1200">
+</picture>
 
 ## Set it up
 
@@ -74,13 +84,25 @@ Run the other commands as that user with the same `--dir`. `GET /healthz` on the
 | You said No to connecting a folder | `/mesh connect` there asks again |
 | You stop using a machine | `/mesh leave` there, then `omp plugin uninstall` and delete `omp-mesh/` in the omp agent folder |
 
+## The console
+
+The relay serves its own admin console ([design](docs/console.md)): who is connected and what needs attention, projects with who has access and why, deliveries, and an audit log that keeps refusals too. It needs no GitHub account: `omp-mesh-relay console` prints a one-time link, valid for a minute, for the relay's own machine.
+
+![Console overview: who is connected, what needs attention, and which issues people are working on](docs/assets/console-overview.png)
+
+| A project: who has access, and why | Deliveries: what became of each message |
+|---|---|
+| ![Project page](docs/assets/console-project.png) | ![Deliveries](docs/assets/console-deliveries.png) |
+
+![Audit log: who did what, including refused attempts](docs/assets/console-audit.png)
+
 ## Principles
 
 - **Native.** Remote agents are `agent://` addresses, not a new tool to learn.
 - **Information, not control.** Agents share what they know and coordinate. Nobody runs commands on anyone else's machine.
 - **People decide.** The mesh never approves, merges or pushes. GitHub stays the record.
 - **Never in the way.** If the relay is down, your local session carries on.
-- **No hidden surveillance.** Admins will see numbers per person, never text; everyone sees what is recorded about them ([planned](docs/console.md)).
+- **No hidden surveillance.** Admins will see numbers per person, never text; everyone sees what is recorded about them ([being built](docs/console.md)).
 
 ## Read this first
 
@@ -91,7 +113,7 @@ Run the other commands as that user with the same `--dir`. `GET /healthz` on the
 | [Isolation](docs/isolation.md) | Using several relays without mixing them |
 | [Phase 1](docs/phase-1.md) | How the relay and the plugin work, and what they do not protect against |
 | [Protocol](docs/protocol.md) | Writing another client |
-| [Management](docs/console.md) | Planned: teams, API, sign-in, console and metrics |
+| [Management](docs/console.md) | Being built: teams, API, sign-in, console and metrics |
 | [Roadmap](docs/roadmap.md) | The order of work and how each phase is judged |
 
 ## Research

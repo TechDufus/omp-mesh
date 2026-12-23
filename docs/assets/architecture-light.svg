@@ -1,0 +1,128 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="568" viewBox="0 0 1200 568" role="img" aria-labelledby="title desc">
+<title id="title">How omp-mesh fits together</title>
+<desc id="desc">Alice's and Bob's machines each keep an outbound wss connection to one self-hosted relay, which routes messages on shared projects and serves the console to a browser over HTTPS.</desc>
+<defs>
+	<radialGradient id="a-light-glow" cx="0.5" cy="0.5" r="0.5">
+		<stop offset="0" stop-color="#d7e7f9" stop-opacity="0.6"/>
+		<stop offset="1" stop-color="#d7e7f9" stop-opacity="0"/>
+	</radialGradient>
+	<marker id="a-light-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+		<path d="M1 1 9 5 1 9" fill="none" stroke="#3f7cc4" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+	</marker>
+	<marker id="a-light-arrow-up" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+		<path d="M1 1 9 5 1 9" fill="none" stroke="#3f7cc4" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+	</marker>
+	<pattern id="a-light-dots" width="24" height="24" patternUnits="userSpaceOnUse">
+		<circle cx="1.5" cy="1.5" r="1" fill="#9aa8b6" opacity="0.22"/>
+	</pattern>
+</defs>
+<rect width="1200" height="568" fill="#ffffff"/>
+<rect width="1200" height="568" fill="url(#a-light-dots)"/>
+<ellipse cx="600" cy="270" rx="350" ry="250" fill="url(#a-light-glow)"/>
+
+<text x="48" y="52" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="22" font-weight="650" fill="#1b232d" letter-spacing="-0.015em">How omp-mesh fits together</text>
+<text x="48" y="76" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13.5" font-weight="400" fill="#46515c">One self-hosted relay. Every machine keeps an outbound wss:// connection; nothing listens on the machines.</text>
+
+<g>
+		<rect x="40" y="112" width="300" height="300" rx="12" fill="#ffffff" stroke="#dde3e9"/>
+		<text x="62" y="146" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="15" font-weight="650" fill="#1b232d">Alice's machine</text>
+		<text x="62" y="166" font-family="ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#6b7683">omp + omp-mesh plugin</text>
+		<line x1="62" y1="182" x2="318" y2="182" stroke="#dde3e9"/>
+
+		<rect x="62" y="198" width="256" height="72" rx="8" fill="#f4f6f8" stroke="#dde3e9"/>
+		<text x="78" y="224" font-family="ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#1b232d">alice@laptop.1</text>
+		<text x="78" y="244" font-family="ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#46515c">github.com/acme/web-app</text>
+		<circle cx="84" cy="258" r="3.5" fill="#1d7a52"/>
+		<text x="94" y="262" font-family="ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="11.5" font-weight="400" fill="#6b7683">issue #17 · working</text>
+
+		<text x="62" y="298" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="11.5" font-weight="600" fill="#6b7683" letter-spacing="0.08em">plugin</text>
+		<g>
+				<rect x="62" y="308" width="76" height="26" rx="6" fill="#f4f6f8" stroke="#dde3e9"/>
+				<text x="100" y="325" font-family="ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="400" fill="#46515c" text-anchor="middle">presence</text>
+			</g><g>
+				<rect x="150" y="308" width="76" height="26" rx="6" fill="#f4f6f8" stroke="#dde3e9"/>
+				<text x="188" y="325" font-family="ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="400" fill="#46515c" text-anchor="middle">inbox</text>
+			</g><g>
+				<rect x="238" y="308" width="80" height="26" rx="6" fill="#f4f6f8" stroke="#dde3e9"/>
+				<text x="278" y="325" font-family="ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="400" fill="#46515c" text-anchor="middle">peer policy</text>
+			</g>
+
+		<text x="62" y="366" font-family="ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#46515c">outbound wss:// only</text>
+		<text x="62" y="386" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="11.5" font-weight="400" fill="#6b7683">no inbound ports or VPN</text>
+	</g>
+<g>
+		<rect x="860" y="112" width="300" height="300" rx="12" fill="#ffffff" stroke="#dde3e9"/>
+		<text x="882" y="146" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="15" font-weight="650" fill="#1b232d">Bob's machine</text>
+		<text x="882" y="166" font-family="ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#6b7683">omp + omp-mesh plugin</text>
+		<line x1="882" y1="182" x2="1138" y2="182" stroke="#dde3e9"/>
+
+		<rect x="882" y="198" width="256" height="72" rx="8" fill="#f4f6f8" stroke="#dde3e9"/>
+		<text x="898" y="224" font-family="ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="13" font-weight="400" fill="#1b232d">bob@laptop.1</text>
+		<text x="898" y="244" font-family="ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#46515c">github.com/acme/api</text>
+		<circle cx="904" cy="258" r="3.5" fill="#1d7a52"/>
+		<text x="914" y="262" font-family="ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="11.5" font-weight="400" fill="#6b7683">issue #42 · working</text>
+
+		<text x="882" y="298" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="11.5" font-weight="600" fill="#6b7683" letter-spacing="0.08em">plugin</text>
+		<g>
+				<rect x="882" y="308" width="76" height="26" rx="6" fill="#f4f6f8" stroke="#dde3e9"/>
+				<text x="920" y="325" font-family="ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="400" fill="#46515c" text-anchor="middle">presence</text>
+			</g><g>
+				<rect x="970" y="308" width="76" height="26" rx="6" fill="#f4f6f8" stroke="#dde3e9"/>
+				<text x="1008" y="325" font-family="ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="400" fill="#46515c" text-anchor="middle">inbox</text>
+			</g><g>
+				<rect x="1058" y="308" width="80" height="26" rx="6" fill="#f4f6f8" stroke="#dde3e9"/>
+				<text x="1098" y="325" font-family="ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="11" font-weight="400" fill="#46515c" text-anchor="middle">peer policy</text>
+			</g>
+
+		<text x="882" y="366" font-family="ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#46515c">outbound wss:// only</text>
+		<text x="882" y="386" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="11.5" font-weight="400" fill="#6b7683">no inbound ports or VPN</text>
+	</g>
+
+<g>
+	<rect x="420" y="112" width="360" height="300" rx="12" fill="#ffffff" stroke="#dde3e9"/>
+	<text x="442" y="146" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="15" font-weight="650" fill="#1b232d">Relay</text>
+	<text x="442" y="166" font-family="ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="400" fill="#6b7683">one binary · your server</text>
+	<g transform="translate(734 126) scale(1)" fill="none" stroke="#3f7cc4" stroke-width="1.9" stroke-linecap="round">
+		<path d="M6 6.5 18 9M6 6.5 10 18M18 9l-8 9"/>
+		<circle cx="6" cy="6.5" r="3.1" fill="#3f7cc4"/>
+		<circle cx="18" cy="9" r="3.1" fill="#2f66a8"/>
+		<circle cx="10" cy="18" r="3.1" fill="#3f7cc4"/>
+	</g>
+	<line x1="442" y1="182" x2="758" y2="182" stroke="#dde3e9"/>
+
+	<g>
+		<rect x="442" y="198" width="316" height="62" rx="8" fill="#f4f6f8" stroke="#dde3e9"/>
+		<text x="458" y="222" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12.5" font-weight="600" fill="#1b232d">WSS endpoint</text>
+		<text x="458" y="241" font-family="ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="11.5" font-weight="400" fill="#6b7683">enroll · presence · delivery</text>
+	</g>
+	<g>
+		<rect x="442" y="268" width="316" height="62" rx="8" fill="#f4f6f8" stroke="#dde3e9"/>
+		<text x="458" y="292" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12.5" font-weight="600" fill="#1b232d">SQLite store</text>
+		<text x="458" y="311" font-family="ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="11.5" font-weight="400" fill="#6b7683">people · teams · projects · audit</text>
+	</g>
+	<g>
+		<rect x="442" y="338" width="316" height="58" rx="8" fill="#f4f6f8" stroke="#dde3e9"/>
+		<text x="458" y="361" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12.5" font-weight="600" fill="#1b232d">Admin console</text>
+		<text x="458" y="380" font-family="ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="11.5" font-weight="400" fill="#6b7683">served at / · one-time link sign-in</text>
+	</g>
+</g>
+
+<g>
+	<line x1="340" y1="262" x2="412" y2="262" stroke="#3f7cc4" stroke-width="1.8" marker-end="url(#a-light-arrow)"/>
+	<text x="376" y="246" font-family="ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="11.5" font-weight="400" fill="#46515c" text-anchor="middle">wss://</text>
+	<line x1="788" y1="262" x2="852" y2="262" stroke="#3f7cc4" stroke-width="1.8" marker-end="url(#a-light-arrow)"/>
+	<text x="820" y="246" font-family="ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="11.5" font-weight="400" fill="#46515c" text-anchor="middle">wss://</text>
+</g>
+
+<g>
+	<rect x="444" y="470" width="312" height="58" rx="10" fill="#ffffff" stroke="#dde3e9"/>
+	<rect x="464" y="487" width="38" height="26" rx="5" fill="#f4f6f8" stroke="#dde3e9"/>
+	<line x1="464" y1="494" x2="502" y2="494" stroke="#c3cdd6"/>
+	<text x="518" y="496" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="13" font-weight="600" fill="#1b232d">Admin console</text>
+	<text x="518" y="514" font-family="ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="11.5" font-weight="400" fill="#6b7683">browser · https://mesh.example.org</text>
+	<line x1="600" y1="462" x2="600" y2="430" stroke="#3f7cc4" stroke-width="1.8" marker-end="url(#a-light-arrow)"/>
+	<text x="614" y="452" font-family="ui-monospace, 'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace" font-size="11.5" font-weight="400" fill="#46515c">HTTPS</text>
+</g>
+
+<text x="40" y="548" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12" font-weight="400" fill="#6b7683">Messages are signed by the sending machine's key and accepted only from a known machine on a shared project.</text>
+</svg>
