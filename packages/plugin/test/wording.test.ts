@@ -50,6 +50,21 @@ describe("the roster", () => {
 		expect(line).not.toContain("\n");
 	});
 
+	test("says what a message to an idle or a busy agent does", () => {
+		const text = rosterText(roster([person("alice")]));
+		expect(text).toContain("a message starts no work there, unless it answers a question of that agent");
+		expect(text).toContain("A busy one reads it at its next step");
+	});
+
+	test("says when nobody has typed in a conversation, and never 0 minutes", () => {
+		const [one] = person("alice").conversations;
+		const typed = (typed_ago_s: number | undefined) => rosterText(roster([{ member: "alice", conversations: [{ ...one, typed_ago_s }] }]));
+		expect(typed(undefined)).toContain("idle, nobody has typed there since it was opened");
+		expect(typed(0)).toContain("its person typed less than a minute ago");
+		expect(typed(59)).toContain("less than a minute ago");
+		expect(typed(60)).toContain("its person typed 1 min ago");
+	});
+
 	test("a name that is a sentence is no name to the parser", () => {
 		const presence = (member: string) => () => parseRelayFrame(JSON.stringify({ t: "presence", project: "web-app", peers: [{ member, conversations: [] }] }));
 		expect(presence("bob")).not.toThrow();

@@ -193,12 +193,19 @@ export function rosterLine(roster: Roster): string | undefined {
 	return [...parts, ...rest].join(" ");
 }
 
+function typedText(ago_s: number | undefined): string {
+	if (ago_s === undefined) return "nobody has typed there since it was opened";
+	return ago_s < 60 ? "its person typed less than a minute ago" : `its person typed ${Math.floor(ago_s / 60)} min ago`;
+}
+
 /** What is added to `read agent://peers`. */
 export function rosterText(roster: Roster): string {
 	const lines = [
 		`# Teammates' agents (omp-mesh)`,
 		"",
 		`You are \`${roster.self}\`. Message an address below via \`write\` to \`agent://<address>\`. A person's address reaches whichever of their conversations they used last, which may know nothing of your question; a conversation's address reaches that one.`,
+		"",
+		"An idle agent can only answer, from what its conversation knows and without tools: a message starts no work there, unless it answers a question of that agent. A busy one reads it at its next step. Either may be left to its person instead; you are told when it is.",
 		"",
 	];
 	for (const { address, notes, conversations } of reachablePeople(roster)) {
@@ -207,7 +214,7 @@ export function rosterText(roster: Roster): string {
 			const facts = [
 				one.state === "away" ? "away (connection lost)" : one.state,
 				...(one.issue ? [`issue ${one.issue.number}`] : []),
-				...(one.typed_ago_s === undefined ? [] : [`its person typed ${Math.floor(one.typed_ago_s / 60)} min ago`]),
+				typedText(one.typed_ago_s),
 			];
 			lines.push(`  - \`${one.address}\`: ${facts.join(", ")}`);
 		}
