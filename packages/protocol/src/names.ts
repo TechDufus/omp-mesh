@@ -10,6 +10,15 @@ export const ANYONE = "anyone";
 /** Words omp gives a meaning of their own in `agent://`, and `me`, which stands for the person writing. */
 const RESERVED: Record<string, true> = { [ANYONE]: true, all: true, peers: true, parent: true, main: true, me: true };
 
+/** What the audit log calls whoever is not a person. */
+const MISLEADING: Record<string, true> = { relay: true, stranger: true, cli: true, commandline: true, somebodynotsignedin: true };
+
+/**
+ * Whether a name would read like the relay, its command line or somebody not signed in. Nothing new is called so; what
+ * already is keeps working, which is why the checks of names do not include this one.
+ */
+export const isMisleadingName = (text: string): boolean => MISLEADING[text.toLowerCase().replace(/[^a-z0-9]+/g, "")] === true;
+
 export const isName = (text: string): boolean => NAME.test(text);
 export const isMemberName = (text: string): boolean => NAME.test(text) && RESERVED[text] !== true;
 export const isUuid = (text: string): boolean => UUID.test(text);

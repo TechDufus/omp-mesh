@@ -85,6 +85,10 @@
 													"type": "string",
 													"maxLength": 512
 												},
+												"account": {
+													"type": "integer",
+													"minimum": 1
+												},
 												"linked_at": {
 													"type": "integer",
 													"minimum": 0
@@ -113,6 +117,7 @@
 											},
 											"required": [
 												"login",
+												"account",
 												"linked_at"
 											],
 											"additionalProperties": false
@@ -197,6 +202,62 @@
 												"who"
 											],
 											"additionalProperties": false
+										}
+									},
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/session/visit": {
+			"post": {
+				"operationId": "session.visit",
+				"summary": "How this browser's last visit to GitHub ended, told once; nothing when it made none.",
+				"x-role": "anyone",
+				"security": [],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"outcome": {
+											"type": "string",
+											"enum": [
+												"linked",
+												"created",
+												"installed",
+												"cancelled",
+												"expired",
+												"not_member",
+												"not_invited",
+												"invite_ended",
+												"pending",
+												"suspended",
+												"removed",
+												"taken",
+												"already_linked",
+												"not_set_up",
+												"not_installed",
+												"waiting",
+												"unreachable",
+												"app_refused",
+												"wrong_organization",
+												"session_ended",
+												"rate_limited"
+											]
+										},
+										"login": {
+											"type": "string",
+											"maxLength": 512
 										}
 									},
 									"additionalProperties": false
@@ -808,6 +869,10 @@
 															"type": "string",
 															"maxLength": 512
 														},
+														"account": {
+															"type": "integer",
+															"minimum": 1
+														},
 														"linked_at": {
 															"type": "integer",
 															"minimum": 0
@@ -836,6 +901,7 @@
 													},
 													"required": [
 														"login",
+														"account",
 														"linked_at"
 													],
 													"additionalProperties": false
@@ -941,6 +1007,10 @@
 														"suspended",
 														"removed"
 													]
+												},
+												"github": {
+													"type": "string",
+													"maxLength": 512
 												}
 											},
 											"required": [
@@ -1125,6 +1195,10 @@
 													"type": "string",
 													"maxLength": 512
 												},
+												"account": {
+													"type": "integer",
+													"minimum": 1
+												},
 												"linked_at": {
 													"type": "integer",
 													"minimum": 0
@@ -1153,6 +1227,7 @@
 											},
 											"required": [
 												"login",
+												"account",
 												"linked_at"
 											],
 											"additionalProperties": false
@@ -2675,6 +2750,10 @@
 																"type": "string",
 																"maxLength": 512
 															},
+															"account": {
+																"type": "integer",
+																"minimum": 1
+															},
 															"linked_at": {
 																"type": "integer",
 																"minimum": 0
@@ -2703,6 +2782,7 @@
 														},
 														"required": [
 															"login",
+															"account",
 															"linked_at"
 														],
 														"additionalProperties": false
@@ -2848,6 +2928,10 @@
 													"type": "string",
 													"maxLength": 512
 												},
+												"account": {
+													"type": "integer",
+													"minimum": 1
+												},
 												"linked_at": {
 													"type": "integer",
 													"minimum": 0
@@ -2876,6 +2960,7 @@
 											},
 											"required": [
 												"login",
+												"account",
 												"linked_at"
 											],
 											"additionalProperties": false
@@ -2995,6 +3080,10 @@
 													"type": "string",
 													"maxLength": 512
 												},
+												"account": {
+													"type": "integer",
+													"minimum": 1
+												},
 												"linked_at": {
 													"type": "integer",
 													"minimum": 0
@@ -3023,6 +3112,7 @@
 											},
 											"required": [
 												"login",
+												"account",
 												"linked_at"
 											],
 											"additionalProperties": false
@@ -3193,6 +3283,10 @@
 													"type": "string",
 													"maxLength": 512
 												},
+												"account": {
+													"type": "integer",
+													"minimum": 1
+												},
 												"linked_at": {
 													"type": "integer",
 													"minimum": 0
@@ -3221,6 +3315,7 @@
 											},
 											"required": [
 												"login",
+												"account",
 												"linked_at"
 											],
 											"additionalProperties": false
@@ -3348,6 +3443,10 @@
 													"type": "string",
 													"maxLength": 512
 												},
+												"account": {
+													"type": "integer",
+													"minimum": 1
+												},
 												"linked_at": {
 													"type": "integer",
 													"minimum": 0
@@ -3376,6 +3475,7 @@
 											},
 											"required": [
 												"login",
+												"account",
 												"linked_at"
 											],
 											"additionalProperties": false
@@ -3525,6 +3625,10 @@
 													"type": "string",
 													"maxLength": 512
 												},
+												"account": {
+													"type": "integer",
+													"minimum": 1
+												},
 												"linked_at": {
 													"type": "integer",
 													"minimum": 0
@@ -3553,6 +3657,7 @@
 											},
 											"required": [
 												"login",
+												"account",
 												"linked_at"
 											],
 											"additionalProperties": false
@@ -3682,6 +3787,10 @@
 													"type": "string",
 													"maxLength": 512
 												},
+												"account": {
+													"type": "integer",
+													"minimum": 1
+												},
 												"linked_at": {
 													"type": "integer",
 													"minimum": 0
@@ -3710,6 +3819,7 @@
 											},
 											"required": [
 												"login",
+												"account",
 												"linked_at"
 											],
 											"additionalProperties": false
@@ -3838,6 +3948,10 @@
 													"type": "string",
 													"maxLength": 512
 												},
+												"account": {
+													"type": "integer",
+													"minimum": 1
+												},
 												"linked_at": {
 													"type": "integer",
 													"minimum": 0
@@ -3866,6 +3980,7 @@
 											},
 											"required": [
 												"login",
+												"account",
 												"linked_at"
 											],
 											"additionalProperties": false
@@ -3996,6 +4111,10 @@
 													"type": "string",
 													"maxLength": 512
 												},
+												"account": {
+													"type": "integer",
+													"minimum": 1
+												},
 												"linked_at": {
 													"type": "integer",
 													"minimum": 0
@@ -4024,6 +4143,7 @@
 											},
 											"required": [
 												"login",
+												"account",
 												"linked_at"
 											],
 											"additionalProperties": false
@@ -4054,7 +4174,7 @@
 		"/people/{person}/github": {
 			"put": {
 				"operationId": "people.linkGithub",
-				"summary": "Links a GitHub account to a person who does not do it themselves.",
+				"summary": "Links a GitHub account to a person who does not do it themselves. `account` is the one confirmed; it is refused if the username names another now.",
 				"x-role": "owner",
 				"x-fresh-sign-in": true,
 				"security": [
@@ -4072,6 +4192,15 @@
 							"maxLength": 36,
 							"format": "uuid"
 						}
+					},
+					{
+						"name": "If-Match",
+						"in": "header",
+						"required": true,
+						"schema": {
+							"type": "string"
+						},
+						"description": "The version you saw, quoted."
 					}
 				],
 				"requestBody": {
@@ -4084,6 +4213,10 @@
 									"login": {
 										"type": "string",
 										"pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$"
+									},
+									"account": {
+										"type": "integer",
+										"minimum": 1
 									}
 								},
 								"required": [
@@ -4160,6 +4293,10 @@
 													"type": "string",
 													"maxLength": 512
 												},
+												"account": {
+													"type": "integer",
+													"minimum": 1
+												},
 												"linked_at": {
 													"type": "integer",
 													"minimum": 0
@@ -4188,6 +4325,7 @@
 											},
 											"required": [
 												"login",
+												"account",
 												"linked_at"
 											],
 											"additionalProperties": false
@@ -4234,6 +4372,15 @@
 							"maxLength": 36,
 							"format": "uuid"
 						}
+					},
+					{
+						"name": "If-Match",
+						"in": "header",
+						"required": true,
+						"schema": {
+							"type": "string"
+						},
+						"description": "The version you saw, quoted."
 					}
 				],
 				"responses": {
@@ -4302,6 +4449,10 @@
 													"type": "string",
 													"maxLength": 512
 												},
+												"account": {
+													"type": "integer",
+													"minimum": 1
+												},
 												"linked_at": {
 													"type": "integer",
 													"minimum": 0
@@ -4330,6 +4481,7 @@
 											},
 											"required": [
 												"login",
+												"account",
 												"linked_at"
 											],
 											"additionalProperties": false
@@ -4383,6 +4535,15 @@
 							"maxLength": 36,
 							"format": "uuid"
 						}
+					},
+					{
+						"name": "If-Match",
+						"in": "header",
+						"required": true,
+						"schema": {
+							"type": "string"
+						},
+						"description": "The version you saw, quoted."
 					}
 				],
 				"requestBody": {
@@ -4468,6 +4629,10 @@
 													"type": "string",
 													"maxLength": 512
 												},
+												"account": {
+													"type": "integer",
+													"minimum": 1
+												},
 												"linked_at": {
 													"type": "integer",
 													"minimum": 0
@@ -4496,6 +4661,7 @@
 											},
 											"required": [
 												"login",
+												"account",
 												"linked_at"
 											],
 											"additionalProperties": false
@@ -6040,6 +6206,10 @@
 															"removed"
 														]
 													},
+													"github": {
+														"type": "string",
+														"maxLength": 512
+													},
 													"by": {
 														"type": "string",
 														"maxLength": 512
@@ -6192,6 +6362,10 @@
 															"suspended",
 															"removed"
 														]
+													},
+													"github": {
+														"type": "string",
+														"maxLength": 512
 													},
 													"by": {
 														"type": "string",
@@ -6372,6 +6546,10 @@
 															"suspended",
 															"removed"
 														]
+													},
+													"github": {
+														"type": "string",
+														"maxLength": 512
 													},
 													"by": {
 														"type": "string",
@@ -7602,6 +7780,10 @@
 															"removed"
 														]
 													},
+													"github": {
+														"type": "string",
+														"maxLength": 512
+													},
 													"by": {
 														"type": "string",
 														"maxLength": 512
@@ -7675,7 +7857,7 @@
 			},
 			"delete": {
 				"operationId": "teams.removeMember",
-				"summary": "Takes a person off a team.",
+				"summary": "Takes a person off a team. The version is the team's.",
 				"x-role": "admin",
 				"x-scope": "teams:write",
 				"x-target": "person",
@@ -7707,6 +7889,15 @@
 							"maxLength": 36,
 							"format": "uuid"
 						}
+					},
+					{
+						"name": "If-Match",
+						"in": "header",
+						"required": true,
+						"schema": {
+							"type": "string"
+						},
+						"description": "The version you saw, quoted."
 					}
 				],
 				"responses": {
@@ -7763,6 +7954,10 @@
 															"suspended",
 															"removed"
 														]
+													},
+													"github": {
+														"type": "string",
+														"maxLength": 512
 													},
 													"by": {
 														"type": "string",
@@ -7928,6 +8123,10 @@
 															"removed"
 														]
 													},
+													"github": {
+														"type": "string",
+														"maxLength": 512
+													},
 													"by": {
 														"type": "string",
 														"maxLength": 512
@@ -8001,7 +8200,7 @@
 			},
 			"delete": {
 				"operationId": "teams.removeProject",
-				"summary": "Takes a project away from a team.",
+				"summary": "Takes a project away from a team. The version is the team's.",
 				"x-role": "admin",
 				"x-scope": "teams:write",
 				"security": [
@@ -8032,6 +8231,15 @@
 							"maxLength": 36,
 							"format": "uuid"
 						}
+					},
+					{
+						"name": "If-Match",
+						"in": "header",
+						"required": true,
+						"schema": {
+							"type": "string"
+						},
+						"description": "The version you saw, quoted."
 					}
 				],
 				"responses": {
@@ -8088,6 +8296,10 @@
 															"suspended",
 															"removed"
 														]
+													},
+													"github": {
+														"type": "string",
+														"maxLength": 512
 													},
 													"by": {
 														"type": "string",
@@ -9809,6 +10021,10 @@
 																	"suspended",
 																	"removed"
 																]
+															},
+															"github": {
+																"type": "string",
+																"maxLength": 512
 															}
 														},
 														"required": [
@@ -10182,6 +10398,15 @@
 							"type": "string",
 							"maxLength": 300
 						}
+					},
+					{
+						"name": "If-Match",
+						"in": "header",
+						"required": true,
+						"schema": {
+							"type": "string"
+						},
+						"description": "The version you saw, quoted."
 					}
 				],
 				"responses": {
@@ -10331,7 +10556,7 @@
 			},
 			"delete": {
 				"operationId": "projects.removePerson",
-				"summary": "Takes away a person's direct membership. `remains` lists what still gives them the project.",
+				"summary": "Takes away a person's direct membership. `remains` lists what still gives them the project. The version is the project's.",
 				"x-role": "admin",
 				"x-scope": "projects:write",
 				"x-target": "person",
@@ -10363,6 +10588,15 @@
 							"maxLength": 36,
 							"format": "uuid"
 						}
+					},
+					{
+						"name": "If-Match",
+						"in": "header",
+						"required": true,
+						"schema": {
+							"type": "string"
+						},
+						"description": "The version you saw, quoted."
 					}
 				],
 				"responses": {
@@ -11640,6 +11874,23 @@
 														"type": "string",
 														"maxLength": 512
 													},
+													"actor_kind": {
+														"type": "string",
+														"enum": [
+															"person",
+															"key",
+															"machine",
+															"relay",
+															"cli",
+															"stranger",
+															"unknown"
+														]
+													},
+													"actor_person": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
 													"action": {
 														"type": "string",
 														"maxLength": 512
@@ -11664,6 +11915,7 @@
 													"id",
 													"at",
 													"actor",
+													"actor_kind",
 													"action",
 													"target",
 													"result"
@@ -14166,6 +14418,10 @@
 															"admin",
 															"owner"
 														]
+													},
+													"github": {
+														"type": "string",
+														"maxLength": 512
 													}
 												},
 												"required": [
@@ -14361,6 +14617,10 @@
 															"admin",
 															"owner"
 														]
+													},
+													"github": {
+														"type": "string",
+														"maxLength": 512
 													}
 												},
 												"required": [
@@ -14541,6 +14801,10 @@
 															"admin",
 															"owner"
 														]
+													},
+													"github": {
+														"type": "string",
+														"maxLength": 512
 													}
 												},
 												"required": [
@@ -14692,6 +14956,10 @@
 															"admin",
 															"owner"
 														]
+													},
+													"github": {
+														"type": "string",
+														"maxLength": 512
 													}
 												},
 												"required": [
@@ -14937,6 +15205,10 @@
 															"admin",
 															"owner"
 														]
+													},
+													"github": {
+														"type": "string",
+														"maxLength": 512
 													}
 												},
 												"required": [
@@ -15185,6 +15457,10 @@
 														],
 														"additionalProperties": false
 													},
+													"github": {
+														"type": "string",
+														"maxLength": 512
+													},
 													"ends": {
 														"type": "string",
 														"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
@@ -15196,6 +15472,29 @@
 												],
 												"additionalProperties": false
 											}
+										},
+										"proxy": {
+											"type": "object",
+											"properties": {
+												"refused": {
+													"type": "integer",
+													"minimum": 1
+												},
+												"at": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"problem": {
+													"type": "string",
+													"maxLength": 512
+												}
+											},
+											"required": [
+												"refused",
+												"at",
+												"problem"
+											],
+											"additionalProperties": false
 										}
 									},
 									"required": [
@@ -15517,6 +15816,7 @@
 										"forbidden",
 										"wrong_origin",
 										"fresh_sign_in",
+										"other_person",
 										"not_found",
 										"id_conflict",
 										"name_taken",

@@ -6,6 +6,7 @@ Enough to write a client. The checks in [`packages/protocol/src`](../packages/pr
 
 - WebSocket at `<relay url>/v1/connect`. `wss://`, or `ws://` on loopback.
 - One JSON object per text message, with its type in `t`, at most 64 KiB of JSON. Unknown fields are dropped.
+- The upgrade is answered with 421 by a relay behind a proxy that does not pass the public `Host` and `X-Forwarded-For` on; the answer says which is wrong.
 - The upgrade is answered with 429 while too many connections have not yet said who they are: 512 from one address, 4096 in all. Try again after a pause.
 - Send `hi` within 5 seconds and the next frame within 30, or within ten minutes when `hi` named an open join code, since a person is being asked.
 - In a conversation, send `status` every 15 seconds and when something in it changes. The answer is `pong`, after everything the relay had to say about what you sent before.

@@ -1,11 +1,11 @@
 // Signing in with GitHub: the signed-out page, and the sign-in again that a change asks for after 15 minutes.
-import { ApiError, type Me, type SignInOptions } from "@omp-mesh/api";
-import { useEffect, useRef, useState } from "react";
+import type { Me, SignInOptions } from "@omp-mesh/api";
+import { useEffect, useState } from "react";
 import { Banner, Failed, Loading } from "../kit/states";
 import { Dialog } from "../kit/Dialog";
 import { back, GithubButton, outcomeText } from "./github";
 import { useLoad } from "./query";
-import { api, changed, explain, freshEnough, signedIn, signedOut, typing, useStore } from "./store";
+import { api, changed, type Ended, freshEnough, loadSession, resume, signedIn, signedOut, typing, useStore } from "./store";
 
 /** For whoever can reach the relay's machine: the one way in that needs no GitHub. */
 function ConsoleCommand({ first }: { first?: boolean }) {
@@ -46,7 +46,12 @@ export function SignedOut({ why }: { why?: string }) {
 		</div>
 	);
 	if (!options.data) {
-		return options.error ? <Failed message={options.error} retry={options.reload} /> : <Loading rows={2} />;
+		// Trying again asks for the session too: a restarting relay may have failed both, and the session still hold.
+		const retry = () => {
+			options.reload();
+			loadSession();
+		};
+		return options.error ? <Failed message={options.error} retry={retry} /> : <Loading rows={2} />;
 	}
 	if (!github) {
 		return (
@@ -115,37 +120,29 @@ export function SignInAgain({ me }: { me: Me }) {
 	);
 }
 
-/** Over whatever was typed when the session ended. Signing in elsewhere in this browser closes it by itself. */
-export function SessionEnded({ why }: { why: string }) {
+/** Over whatever was typed when the session was lost. Signing in elsewhere in this browser closes it by itself. */
+export function SessionEnded({ me, ended: { why, other } }: { me: Me; ended: Ended }) {
 	const options = useLoad("session-options", () => api("session.options", {}));
 	const [problem, setProblem] = useState<string>();
-	const resume = () =>
-		api("me.get", {}).then(
-			me => {
-				signedIn(me);
-				changed();
-			},
-			(cause: unknown) => setProblem(cause instanceof ApiError && cause.code === "unauthorized" ? "You are not signed in yet." : explain(cause)),
-		);
-	const check = useRef(resume);
-	check.current = resume;
+	const check = () => void resume().then(setProblem);
 	useEffect(() => {
-		const back = () => void check.current();
-		window.addEventListener("focus", back);
-		return () => window.removeEventListener("focus", back);
+		window.addEventListener("focus", check);
+		return () => window.removeEventListener("focus", check);
 	}, []);
 	return (
 		<Dialog title={why} className="blocking" onClose={ignore}>
 			<div className="dialog-body">
-				<p>What you typed is still here. Sign in again in a new tab, then come back.</p>
+				<p>
+					What you typed as {me.name} is still here. Sign in as {me.name} again in a new tab, then come back.
+				</p>
 				{options.data && !options.data.github && <ConsoleCommand />}
 				{problem && <Banner tone="warn">{problem}</Banner>}
 			</div>
 			<div className="dialog-foot">
-				<button type="button" className="btn btn-ghost" onClick={() => signedOut(why)}>
-					Leave without it
+				<button type="button" className="btn btn-ghost" onClick={() => (other ? goOnAs(other) : signedOut(why))}>
+					{other ? `Go on as ${other.name}` : "Leave without it"}
 				</button>
-				<button type="button" className="btn" onClick={() => void resume()}>
+				<button type="button" className="btn" onClick={check}>
 					I have signed in
 				</button>
 				{options.data?.github && (
@@ -160,3 +157,9 @@ export function SessionEnded({ why }: { why: string }) {
 
 /** For a dialog that only its buttons close. */
 function ignore(): void {}
+
+/** Drops what was typed for the person it was typed as. */
+function goOnAs(other: Me): void {
+	signedIn(other);
+	changed();
+}

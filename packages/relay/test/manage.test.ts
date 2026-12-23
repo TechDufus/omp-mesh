@@ -46,6 +46,9 @@ async function projectId(name: string): Promise<string> {
 	return found.id;
 }
 
+const projectVersion = async (project: string) => (await owner("projects.get", { project })).version;
+const teamVersion = async (team: string) => (await owner("teams.get", { team })).version;
+
 /** The projects of the last `welcome` a conversation was sent, if it was sent one. */
 const joined = async (peer: Peer): Promise<string[] | undefined> => (await peer.drain("welcome")).at(-1)?.joined;
 
@@ -80,7 +83,7 @@ describe("access through a team and directly", () => {
 	});
 
 	test("taking one reason away ends nothing", async () => {
-		const { remains } = await owner("projects.removePerson", { project: webApp, person: bobId });
+		const { remains } = await owner("projects.removePerson", { project: webApp, person: bobId, version: await projectVersion(webApp) });
 		expect(remains).toMatchObject([{ via: "team" }]);
 		expect(await joined(bob)).toBeUndefined();
 		expect(await alice.receipts(held)).toEqual([]);
@@ -88,15 +91,15 @@ describe("access through a team and directly", () => {
 	});
 
 	const lastReason: [string, () => Promise<unknown>][] = [
-		["the person leaves the team", () => owner("teams.removeMember", { team, person: bobId })],
-		["the team loses the project", () => owner("teams.removeProject", { team, project: webApp })],
-		["the team is deleted", async () => owner("teams.delete", { team, version: (await owner("teams.get", { team })).version })],
-		["the project is archived", async () => owner("projects.update", { project: webApp, archived: true, version: (await owner("projects.get", { project: webApp })).version })],
+		["the person leaves the team", async () => owner("teams.removeMember", { team, person: bobId, version: await teamVersion(team) })],
+		["the team loses the project", async () => owner("teams.removeProject", { team, project: webApp, version: await teamVersion(team) })],
+		["the team is deleted", async () => owner("teams.delete", { team, version: await teamVersion(team) })],
+		["the project is archived", async () => owner("projects.update", { project: webApp, archived: true, version: await projectVersion(webApp) })],
 	];
 
 	test.each(lastReason)("ends it at once when %s", async (how, end) => {
 		// Archiving ends it whatever the reasons; the others need the direct membership gone first.
-		if (how !== "the project is archived") await owner("projects.removePerson", { project: webApp, person: bobId });
+		if (how !== "the project is archived") await owner("projects.removePerson", { project: webApp, person: bobId, version: await projectVersion(webApp) });
 		await bob.drain("welcome");
 		const started = performance.now();
 		await end();
@@ -112,10 +115,61 @@ describe("access through a team and directly", () => {
 		const question = (await alice.say({ to: "anyone@web-app", project: "web-app" })).id;
 		await bob.accept(question);
 		// Bob leaves the project the question was asked of: he may no longer answer somebody who shares nothing else.
-		await owner("projects.removePerson", { project: webApp, person: bobId });
-		await owner("teams.removeMember", { team, person: bobId });
+		await owner("projects.removePerson", { project: webApp, person: bobId, version: await projectVersion(webApp) });
+		await owner("teams.removeMember", { team, person: bobId, version: await teamVersion(team) });
 		expect((await bob.say({ to: alice.address, project: "api", reply_to: question })).error).toBe("not_found");
 		expect((await owner("projects.access", { project: api })).items.map(item => item.person.name)).toEqual(["bob", "carol"]);
+	});
+});
+
+describe("what a confirmation rested on", () => {
+	let webApp: string;
+	let team: string;
+	let bobId: string;
+
+	beforeEach(async () => {
+		webApp = await projectId("web-app");
+		bobId = await personId("bob");
+		team = (await owner("teams.create", { id: id(), name: "platform" })).id;
+		await owner("teams.addMember", { team, person: bobId });
+	});
+
+	/** What a dialog opened now would send with the button: the versions it saw. */
+	const seen = async () => ({ person: (await person("bob")).version, project: await projectVersion(webApp), team: await teamVersion(team) });
+
+	const moved: [string, ("person" | "project" | "team")[], () => Promise<unknown>][] = [
+		["their team is given a project", ["person", "team"], async () => owner("teams.addProject", { team, project: webApp })],
+		["they are taken off a project", ["person", "project"], async () => owner("projects.removePerson", { project: webApp, person: bobId, version: await projectVersion(webApp) })],
+		["a machine of theirs joins", ["person"], () => mesh.device("bob")],
+		["a repository is added", ["project"], () => owner("projects.addRepositories", { project: webApp, repositories: ["github.com/acme/more"] })],
+		["the project is archived", ["person", "project"], async () => owner("projects.update", { project: webApp, archived: true, version: await projectVersion(webApp) })],
+	];
+
+	test.each(moved)("has moved when %s", async (_, changed, change) => {
+		const before = await seen();
+		await change();
+		const after = await seen();
+		expect(changed.filter(each => after[each] === before[each])).toEqual([]);
+	});
+
+	test("refuses a change that rests on what has moved", async () => {
+		const before = await seen();
+		await owner("teams.addProject", { team, project: webApp });
+		const stale = { code: "version_mismatch" };
+		await expect(owner("people.suspend", { person: bobId, version: before.person })).rejects.toMatchObject(stale);
+		await expect(owner("people.remove", { person: bobId, version: before.person })).rejects.toMatchObject(stale);
+		await expect(owner("teams.removeMember", { team, person: bobId, version: before.team })).rejects.toMatchObject(stale);
+		await expect(owner("teams.removeProject", { team, project: webApp, version: before.team })).rejects.toMatchObject(stale);
+		await expect(owner("teams.delete", { team, version: before.team })).rejects.toMatchObject(stale);
+		expect((await owner("teams.get", { team })).members.map(each => each.name)).toEqual(["bob"]);
+	});
+
+	test("counts a change to one of a team's projects as a change to the team", async () => {
+		await owner("teams.addProject", { team, project: webApp });
+		const before = await teamVersion(team);
+		// Alice is not on the team, and losing the project means something else to whoever has it through the team too.
+		await owner("projects.removePerson", { project: webApp, person: await personId("alice"), version: await projectVersion(webApp) });
+		expect(await teamVersion(team)).toBeGreaterThan(before);
 	});
 });
 
@@ -299,6 +353,27 @@ describe("a machine joined with a browser's code", () => {
 });
 
 describe("the audit log", () => {
+	test("says what kind of thing acted, and the person behind it", async () => {
+		const olga = await personId("olga");
+		const laptop = await mesh.device("bob");
+		const desk = await mesh.device("bob", "desk", { vouched: false });
+		const peer = await mesh.open(laptop);
+		peer.write({ t: "certify", about: desk.key.publicKey, sig: signStatement(laptop.key, ["device", mesh.relay.relayKey, "bob", desk.key.publicKey]) });
+		await peer.sync();
+		const { secret } = await owner("keys.create", { id: id(), name: "script", scopes: ["teams:write"] });
+		const key = createClient({ base: mesh.relay.url.replace(/^ws/, "http"), headers: { authorization: `Bearer ${secret}` } });
+		await key("teams.create", { id: id(), name: "platform" });
+		await expect(createClient({ base: mesh.relay.url.replace(/^ws/, "http"), fetch: (url, init) => fetch(url, { ...init, headers: { ...init.headers, origin: mesh.relay.url.replace(/^ws/, "http") } }) })("session.open", { token: "x".repeat(43) })).rejects.toBeInstanceOf(ApiError);
+
+		const entries = (await owner("audit.list", { limit: 500 })).items;
+		const of = (action: string) => entries.find(entry => entry.action === action);
+		expect(of("teams.create")).toMatchObject({ actor: "key script", actor_kind: "key", actor_person: olga });
+		expect(of("certify")).toMatchObject({ actor: "bob's laptop", actor_kind: "machine", actor_person: await personId("bob") });
+		expect(of("keys.create")).toMatchObject({ actor_kind: "person", actor_person: olga });
+		expect(of("session.open")).toMatchObject({ actor_kind: "stranger" });
+		expect(of("session.open")?.actor_person).toBeUndefined();
+		expect(of("console_link")).toMatchObject({ actor_kind: "cli" });
+	});
 	test("names who did what to whom, refusals included, and cannot be changed through the API", async () => {
 		await mesh.admin({ cmd: "member-role", name: "alice", role: "admin" });
 		const bobId = await personId("bob");
@@ -307,7 +382,8 @@ describe("the audit log", () => {
 		const alice = await signIn(mesh, "alice");
 		await mesh.admin({ cmd: "member-role", name: "alice", role: "admin" });
 		await expect(alice("people.suspend", { person: olga.id, version: olga.version })).rejects.toBeInstanceOf(ApiError);
-		await alice("projects.removePerson", { project: await projectId("web-app"), person: bobId });
+		const webApp = await projectId("web-app");
+		await alice("projects.removePerson", { project: webApp, person: bobId, version: await projectVersion(webApp) });
 		const [done, refused] = (await alice("audit.list", { limit: 2 })).items;
 		expect(refused).toMatchObject({ actor: "alice", action: "people.suspend", target: "olga", result: "refused" });
 		expect(done).toMatchObject({ actor: "alice", action: "projects.removePerson", target: "bob → project web-app", result: "ok" });

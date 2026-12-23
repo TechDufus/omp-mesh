@@ -21,26 +21,14 @@ import { Mark } from "./Mark";
 import { parseRoute, type Route, useHash } from "./route";
 import { Shell } from "./Shell";
 import { SessionEnded, SignedOut, SignInAgain } from "./SignIn";
-import { api, cameBack, explain, notify, offerLink, signedIn, signedOut, unreachable, useStore } from "./store";
-
-/**
- * Asks the relay who is here. Opening a one-time link does not use it up, since a browser may open an address in more
- * than one document, as prefetchers and link scanners do: it is sent only by the button. An owner whose sign-in is still
- * fresh needs neither, and the token is dropped.
- */
-export function loadSession(token?: string): void {
-	api("me.get", {}).then(
-		me => (token === undefined || (me.role === "owner" && me.fresh_until > Date.now()) ? signedIn(me) : offerLink(token, me)),
-		(cause: unknown) => {
-			if (!(cause instanceof ApiError)) return unreachable(token);
-			if (token === undefined) return signedOut();
-			offerLink(token);
-		},
-	);
-}
+import { api, cameBack, type Ended, explain, loadSession, notify, signedIn, signedOut, unreachable, useStore } from "./store";
 
 /** The one card shown to whoever is not in yet. */
 function Door({ children }: { children: ReactNode }) {
+	// Whoever was here is named in the title until it is taken back.
+	useEffect(() => {
+		document.title = "Sign in · omp-mesh";
+	}, []);
 	return (
 		<>
 			<div className="ambient" aria-hidden="true" />
@@ -78,7 +66,7 @@ function LinkDoor({ token, me }: { token: string; me?: Me }) {
 						signedIn(still);
 						notify(why);
 					},
-					() => signedOut(why),
+					(unsure: unknown) => (unsure instanceof ApiError && unsure.code === "unauthorized" ? signedOut(why) : unreachable()),
 				);
 			}
 			// It was not used up, so it may be sent again.
@@ -137,7 +125,7 @@ function hasPeriod({ page, id }: Route, admin: boolean): boolean {
 	return (page === "teams" || page === "projects") && id !== undefined && admin;
 }
 
-function Console({ me, ended }: { me: Me; ended?: string }) {
+function Console({ me, ended }: { me: Me; ended?: Ended }) {
 	const hash = useHash();
 	const stale = useStore("stale");
 	const admin = me.role !== "member";
@@ -157,7 +145,7 @@ function Console({ me, ended }: { me: Me; ended?: string }) {
 				<Page route={route} me={me} />
 			</Boundary>
 			{stale && !ended && <SignInAgain me={me} />}
-			{ended && <SessionEnded why={ended} />}
+			{ended && <SessionEnded me={me} ended={ended} />}
 		</Shell>
 	);
 }

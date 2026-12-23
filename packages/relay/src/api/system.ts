@@ -7,6 +7,7 @@ import { fileReason } from "../store/backup";
 import { dateOf, zoneName } from "../store/days";
 import { prepareDir } from "../store/db";
 import { type Ctx, type Handlers, record, sameVersion } from "./context";
+import { accountOf } from "./people";
 
 /** Where backups made through the API are written; none can be downloaded, so the path is never the caller's. */
 const BACKUP_DIR = "backups";
@@ -76,6 +77,7 @@ function health(ctx: Ctx): Health {
 		backup: latest && { name: latest.name, at: latest.at },
 		github: signInHealth(ctx),
 		ending: ending(ctx),
+		proxy: ctx.hub.proxyRefused,
 	};
 }
 
@@ -93,7 +95,7 @@ function ending(ctx: Ctx): Health["ending"] {
 			 WHERE i.ends_day > ? AND i.ends_day <= ? AND m.removed_at IS NULL AND m.lapsed_at IS NULL AND coalesce(i.org_member, 0) = 0 ORDER BY i.ends_day, m.name`,
 		)
 		.all(today, today + 14)
-		.map(row => ({ person: { id: row.id, name: row.name }, ends: dateOf(row.ends_day) }));
+		.map(row => ({ person: { id: row.id, name: row.name }, github: accountOf(ctx, row.id)?.login, ends: dateOf(row.ends_day) }));
 }
 
 function settings(ctx: Ctx): Settings {

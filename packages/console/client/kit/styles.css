@@ -825,6 +825,11 @@ main:focus {
 	transform: scale(0.97);
 }
 
+.btn[aria-disabled="true"] {
+	cursor: progress;
+	opacity: 0.6;
+}
+
 .btn:disabled {
 	opacity: 0.55;
 }

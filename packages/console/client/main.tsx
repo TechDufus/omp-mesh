@@ -1,8 +1,8 @@
 import { LINK_FRAGMENT } from "@omp-mesh/api";
 import { createRoot } from "react-dom/client";
-import { App, loadSession } from "./app/App";
-import { DONE, takeVisit } from "./app/github";
-import { cameBack, notify } from "./app/store";
+import { App } from "./app/App";
+import { heardVisit } from "./app/github";
+import { api, loadSession, recheck, tabs } from "./app/store";
 import "./kit/styles.css";
 
 /**
@@ -17,12 +17,16 @@ function takeLink(): string | undefined {
 }
 
 loadSession(takeLink());
-const visit = takeVisit();
-if (visit !== undefined) {
-	const done = DONE[visit.outcome];
-	if (done) notify(done);
-	else cameBack(visit);
-}
+
+tabs.onmessage = recheck;
+document.addEventListener("visibilitychange", () => document.hidden || recheck());
+// A page the browser kept whole, and shows again on going back, still holds what was on it before signing out.
+window.addEventListener("pageshow", event => event.persisted && window.location.reload());
+// How a visit to GitHub ended is told by the relay, once, to the browser that made it; no address can say it.
+api("session.visit", {}).then(
+	({ outcome, login }) => outcome && heardVisit({ outcome, login }),
+	() => {},
+);
 // A second link opened in the same tab changes only the fragment.
 window.addEventListener("hashchange", () => {
 	const token = takeLink();

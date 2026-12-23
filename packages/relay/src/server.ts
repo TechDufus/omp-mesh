@@ -63,6 +63,18 @@ function originOf(what: string, text: string): string {
 const WAITING_PER_SOURCE = 512;
 const WAITING_IN_ALL = 4096;
 
+/**
+ * With `--behind-proxy` and an https public address everything comes through the proxy, which must pass the public
+ * `Host` and say in `X-Forwarded-For` whom it saw. A request that does not is refused: taken for one of this machine's
+ * own, it would be given a cookie without `Secure`.
+ */
+function proxyProblem(headers: Headers, publicHost: string): string | undefined {
+	const host = headers.get("host") ?? "";
+	// As a proxy may name the default port.
+	if (URL.parse(`https://${host}`)?.host !== publicHost) return `the proxy sent Host ${JSON.stringify(host.slice(0, 80))}, not ${publicHost}; it must pass the public Host on`;
+	return headers.has("x-forwarded-for") ? undefined : "the proxy sent no X-Forwarded-For; it must add the address it saw";
+}
+
 function relayKey(dir: string): KeyPair {
 	const path = join(dir, KEY_FILE);
 	if (!existsSync(path)) writeFileSync(path, exportKey(generateKey()), { mode: 0o600, flag: "wx" });
@@ -87,6 +99,7 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
 	if (!tls && !behindProxy && !isLoopback(host)) throw new Error(`refusing to listen on ${host} without TLS; give --tls-cert and --tls-key, or --behind-proxy when a proxy ends TLS`);
 	const publicUrl = options.publicUrl === undefined ? undefined : originOf("the public address", options.publicUrl);
 	const githubUrl = originOf("the GitHub address", options.githubUrl ?? "https://github.com");
+	const proxyHost = behindProxy && publicUrl?.startsWith("https://") ? new URL(publicUrl).host : undefined;
 	const dir = resolve(options.dir);
 	const log = options.log ?? (() => {});
 	prepareDir(dir);
@@ -161,6 +174,13 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
 			fetch(request, server) {
 				const { pathname } = new URL(request.url);
 				if (pathname === "/healthz") return new Response("ok\n");
+				if (proxyHost !== undefined) {
+					const problem = proxyProblem(request.headers, proxyHost);
+					if (problem !== undefined) {
+						hub.refusedProxy(problem);
+						return new Response(`${problem}\n`, { status: 421 });
+					}
+				}
 				// The proxy appends the address it saw, so only the last entry is its own word.
 				const forwarded = behindProxy ? request.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim() : undefined;
 				const source = forwarded || server.requestIP(request)?.address || "unknown";
@@ -213,9 +233,10 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
 	const url = `${tls ? "wss" : "ws"}://${address}`;
 	// Without TLS the relay's own machine reaches it by loopback wherever it also listens there.
 	const local = isLoopback(bare) ? address : bare === "0.0.0.0" || bare === "::" ? `${bare === "::" ? "[::1]" : "127.0.0.1"}:${server.port}` : undefined;
-	// Where a browser may be when GitHub sends it back: the public address, and this machine's own names for loopback.
+	// Where a browser may be when GitHub sends it back: the public address, and this machine's own names for loopback,
+	// where those are not refused.
 	const scheme = tls ? "https" : "http";
-	const loopback = local ? [`${scheme}://127.0.0.1:${server.port}`, `${scheme}://localhost:${server.port}`] : [];
+	const loopback = local && proxyHost === undefined ? [`${scheme}://127.0.0.1:${server.port}`, `${scheme}://localhost:${server.port}`] : [];
 	const origins = [...new Set([...(publicUrl ? [publicUrl] : []), ...loopback])];
 	const github = new GithubSignIn({ hub, dir, server: githubUrl, origins, log });
 	env = {
@@ -224,7 +245,7 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
 		publicUrl,
 		codeUrl: publicUrl ? publicUrl.replace(/^http/, "ws") : isLoopback(bare) && !behindProxy ? url : undefined,
 		startedAt: store.now(),
-		consoleUrl: local && !tls ? `http://${local}` : (publicUrl ?? `${tls ? "https" : "http"}://${address}`),
+		consoleUrl: local && !tls && proxyHost === undefined ? `http://${local}` : (publicUrl ?? `${tls ? "https" : "http"}://${address}`),
 		github,
 	};
 	web = createWeb({ env, tls: tls !== undefined, log });

@@ -62,15 +62,14 @@ export interface CodeRow {
 export const MAX_DEVICES_PER_MEMBER = 16;
 
 export function audit(db: Database, now: number, actor: string, action: OperationId | AuditEvent, subject: string, about: { person?: string; address?: string; refused?: boolean } = {}): void {
-	db.query("INSERT INTO audit(at, actor, action, subject, person, address, result) VALUES(?, ?, ?, ?, ?, ?, ?)").run(
-		now,
-		actor,
-		action,
-		subject,
-		about.person ?? null,
-		about.address ?? null,
-		about.refused ? "refused" : "ok",
-	);
+	// `actor` is an id, or 'cli', 'relay' or 'stranger', which no id reads like.
+	db.query(
+		`INSERT INTO audit(at, actor, action, subject, person, address, result, actor_kind, actor_person)
+		 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7,
+			CASE WHEN ?2 IN ('cli', 'relay', 'stranger') THEN ?2 WHEN m.id IS NOT NULL THEN 'person' WHEN k.id IS NOT NULL THEN 'key' WHEN d.id IS NOT NULL THEN 'machine' ELSE 'unknown' END,
+			coalesce(m.id, k.maker, d.member_id)
+		 FROM (SELECT 1) LEFT JOIN members m ON m.id = ?2 LEFT JOIN service_keys k ON k.id = ?2 LEFT JOIN devices d ON d.id = ?2`,
+	).run(now, actor, action, subject, about.person ?? null, about.address ?? null, about.refused ? "refused" : "ok");
 }
 
 const LABELS = [

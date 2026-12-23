@@ -158,6 +158,8 @@ export class Hub {
 	readonly meter: Meter;
 	readonly reports: ReportThread;
 	stopped = false;
+	/** Requests turned away since the start because the proxy in front does not say what it must; shown under Health. */
+	proxyRefused: { refused: number; at: number; problem: string } | undefined;
 	#startedAt = 0;
 	#database: string;
 	#revokedPath: string;
@@ -342,6 +344,13 @@ export class Hub {
 		const mark = this.#people[memberId] ?? { role: member.role, suspended: member.suspended_at !== null, removed: member.removed_at !== null };
 		this.#people[memberId] = { ...mark, ends: day ?? undefined };
 		this.#writeTaken();
+	}
+
+	/** A request the proxy did not pass on as it must. Anyone can cause these, so they are counted in the log. */
+	refusedProxy(problem: string): void {
+		const now = this.store.now();
+		this.proxyRefused = { refused: (this.proxyRefused?.refused ?? 0) + 1, at: now, problem };
+		this.quiet.say("proxy", `refused a request: ${problem}`, now);
 	}
 
 	/**

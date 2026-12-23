@@ -6,7 +6,7 @@
  * Without signing in, a browser reaches the console's files, `/healthz`, what the sign-in page shows, the start and
  * end of a sign-in and the command line's one-time link, and nothing that tells whether a person or a project exists.
  */
-import { API_BASE, ApiError, type MetricsReport, type MetricsTable, OPERATION_IDS, type Operation, type OperationId, operations, pathFields, type Problem, PROBLEMS, type Shape } from "@omp-mesh/api";
+import { API_BASE, ApiError, type MetricsReport, type MetricsTable, OPERATION_IDS, type Operation, type OperationId, operations, pathFields, PERSON_HEADER, type Problem, PROBLEMS, type Shape } from "@omp-mesh/api";
 import { consoleFiles } from "@omp-mesh/console";
 import { MINUTE, sha256 } from "@omp-mesh/protocol";
 import { FLOW_COOKIE, FLOW_COOKIE_SECONDS, type Finished } from "../github/service";
@@ -29,6 +29,9 @@ const SIGN_IN_ENDS_PER_SOURCE = 30;
 export const MAX_REQUEST_BYTES = 128 * 1024;
 
 const GITHUB_PAGES: Record<string, true> = { "/github/register": true, "/github/callback": true, "/github/setup": true, "/github/installed": true };
+
+/** Never turned away by the limit on an account's requests: whoever wants out gets out. */
+const SIGNING_OUT: { [K in OperationId]?: true } = { "session.close": true, "me.endSession": true, "me.endOtherSessions": true, "sessions.endAll": true };
 
 const PERMISSIONS = [
 	"accelerometer",
@@ -176,9 +179,12 @@ export function createWeb({ env, tls, log }: WebOptions): (request: Request, sou
 		origin !== null &&
 		(origin === publicOrigin || (host !== null && isLoopback(new URL(`http://${host}`).hostname) && origin === `${tls ? "https" : "http"}://${host}`));
 
+	/** Came over the public https address: by its `Host`, or through a proxy, whatever it made of the `Host`. */
+	const isPublic = (request: Request): boolean => publicSecure && (request.headers.has("x-forwarded-for") || request.headers.get("host") === publicHost);
+
 	/** Over the public address only the cookie a browser keeps to that origin counts. */
 	const cookie = (request: Request, name: string): string | undefined =>
-		cookieOf(request.headers.get("cookie"), publicSecure && request.headers.get("host") === publicHost ? [`${HOST_PREFIX}${name}`] : [`${HOST_PREFIX}${name}`, name]);
+		cookieOf(request.headers.get("cookie"), isPublic(request) ? [`${HOST_PREFIX}${name}`] : [`${HOST_PREFIX}${name}`, name]);
 
 	const setCookie = (headers: Headers, name: string, value: string | null, seconds: number, secure: boolean): void => {
 		headers.append(
@@ -236,6 +242,11 @@ export function createWeb({ env, tls, log }: WebOptions): (request: Request, sou
 			const caller = callerOf(request, address);
 			const now = hub.store.now();
 			if (caller.kind === "stranger" && !strangers.take(address, now)) throw new ApiError("rate_limited", "too many requests; wait a minute");
+			// A page shows one person and must not act as another, which another tab may have signed in meanwhile.
+			const shown = request.headers.get(PERSON_HEADER);
+			if (shown !== null && caller.kind === "person" && shown !== caller.member.id) {
+				throw new ApiError("other_person", `this browser is now signed in as ${caller.member.name}; load the page again`);
+			}
 			if (!route) throw new ApiError("not_found", "there is no such operation; docs/api.md lists them");
 			// Before anything of the request is read: without signing in there is nothing to say about it.
 			if (caller.kind === "stranger" && route.op.role !== "anyone") throw new ApiError("unauthorized", "sign in, or give a service key");
@@ -249,9 +260,9 @@ export function createWeb({ env, tls, log }: WebOptions): (request: Request, sou
 				if (route.id === "session.github" && !starts.take(address, now)) throw new ApiError("rate_limited", "too many sign-ins are being started; wait a minute");
 			}
 			const account = caller.kind === "key" ? caller.id : caller.kind === "person" ? caller.member.id : undefined;
-			if (account !== undefined && !accounts.take(account, now)) throw new ApiError("rate_limited", "too many requests; wait a minute");
+			if (account !== undefined && !Object.hasOwn(SIGNING_OUT, route.id) && !accounts.take(account, now)) throw new ApiError("rate_limited", "too many requests; wait a minute");
 			const input = await inputOf(request, url, route);
-			const browser: Browser = { origin: changes ? (origin ?? undefined) : undefined, userAgent: request.headers.get("user-agent") ?? undefined };
+			const browser: Browser = { origin: changes ? (origin ?? undefined) : undefined, userAgent: request.headers.get("user-agent") ?? undefined, visit: cookie(request, FLOW_COOKIE) };
 			let answer: Answer<OperationId>;
 			try {
 				answer = await dispatch(env, caller, route.id, input, browser);
@@ -262,7 +273,7 @@ export function createWeb({ env, tls, log }: WebOptions): (request: Request, sou
 				}
 				throw error;
 			}
-			const secure = tls || (origin?.startsWith("https://") ?? false);
+			const secure = tls || isPublic(request);
 			if (answer.cookie !== undefined) setCookie(headers, SESSION_COOKIE, answer.cookie, SESSION_MS / 1000, secure);
 			if (answer.flow !== undefined) setCookie(headers, FLOW_COOKIE, answer.flow, FLOW_COOKIE_SECONDS, secure);
 			const { output } = answer;
@@ -299,15 +310,17 @@ export function createWeb({ env, tls, log }: WebOptions): (request: Request, sou
 		const returning = github.expects(state, flow);
 		if (!returning && !admit(request, address)) return new Response("too many requests; wait a minute\n", { status: 429, headers });
 		const go = (finished: Finished): Response => {
-			const secure = tls || (publicSecure && request.headers.get("host") === publicHost);
+			const secure = tls || isPublic(request);
 			if (finished.session !== undefined) setCookie(headers, SESSION_COOKIE, finished.session, SESSION_MS / 1000, secure);
+			// What happened is told to this browser when its page asks, never written into the address.
+			if (finished.outcome !== undefined && flow !== undefined) github.keep(flow, finished.outcome, finished.login);
 			headers.set("location", finished.location);
 			return new Response(undefined, { status: 303, headers });
 		};
 		try {
 			if (url.pathname === "/github/register") {
 				const registration = github.registration(state, flow);
-				if (!registration) return go({ location: "/#/settings?github=expired" });
+				if ("location" in registration) return go(registration);
 				headers.set("content-security-policy", `default-src 'none'; base-uri 'none'; form-action ${github.server}; frame-ancestors 'none'`);
 				headers.set("content-type", "text/html; charset=utf-8");
 				return new Response(
@@ -329,7 +342,7 @@ export function createWeb({ env, tls, log }: WebOptions): (request: Request, sou
 				const owner = session && db.query("SELECT 1 FROM members WHERE id = ? AND role = 'owner'").get(session.member_id);
 				// What the address says about an installation is not believed, and nobody else is told anything.
 				if (!owner) return go({ location: "/#/overview" });
-				return go({ location: `/#/settings?github=${(await github.installed()) ? "installed" : "not_installed"}` });
+				return go(await github.installed(flow));
 			}
 			if (flow !== undefined && !ends.take(address, now)) return new Response("too many requests; wait a minute\n", { status: 429, headers });
 			const browser = { address, userAgent: request.headers.get("user-agent") ?? undefined };
@@ -340,7 +353,8 @@ export function createWeb({ env, tls, log }: WebOptions): (request: Request, sou
 			return go(finished);
 		} catch (error) {
 			log(`GET ${url.pathname} failed: ${error instanceof Error ? error.message : String(error)}`);
-			return go({ location: "/#/overview?github=unreachable" });
+			// Told only to a browser whose own visit this was.
+			return go({ location: "/#/overview", outcome: returning ? "unreachable" : undefined });
 		}
 	};
 

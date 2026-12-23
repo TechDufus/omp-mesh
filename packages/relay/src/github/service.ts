@@ -7,7 +7,7 @@
  */
 import { createPrivateKey } from "node:crypto";
 import { ApiError, type GithubOutcome, type GithubState, type SignInOptions, type WayIn } from "@omp-mesh/api";
-import { HOUR, MINUTE, newSecret, sameText, sha256, toName } from "@omp-mesh/protocol";
+import { HOUR, isMisleadingName, MINUTE, newSecret, sameText, sha256, toName } from "@omp-mesh/protocol";
 import type { Hub } from "../hub";
 import { openSession, type SessionRow } from "../api/session";
 import { anyMember, audit, createMember, everNamed, freeName, memberById, memberName } from "../store/directory";
@@ -34,6 +34,8 @@ import { type GithubConfig, readConfig, removeConfig, writeConfig } from "./conf
 /** How long a browser may take to GitHub and back; registering an app has a form to fill in. */
 const FLOW_MS = 10 * MINUTE;
 const SETUP_FLOW_MS = 60 * MINUTE;
+/** How long what happened waits for the page to ask. */
+const UNTOLD_MS = 5 * MINUTE;
 const MAX_FLOWS = 4096;
 /** More people than this leaving the organization at once are not suspended without a word. */
 const MAX_AT_ONCE = 3;
@@ -60,11 +62,14 @@ interface Flow {
 	registration?: { action: string; manifest: string };
 }
 
-/** Where to send the browser, and what to tell it on the way. */
+/** Where to send the browser, and what its page is to be told. */
 export interface Finished {
 	location: string;
 	/** A new session. */
 	session?: string;
+	/** Told once, to this browser only, through `session.visit`; `login` is the account it is about. */
+	outcome?: GithubOutcome;
+	login?: string;
 }
 
 /** Where a person stands with the organization. */
@@ -94,12 +99,9 @@ export interface SignInEnv {
 	log: (line: string) => void;
 }
 
-/** `/#/page?github=outcome` on this relay, never anywhere else. */
+/** A page of this relay, never anywhere else. Nothing about the visit goes into the address. */
 function location(back: string | undefined, outcome?: GithubOutcome, login?: string): Finished {
-	const page = back ?? DEFAULT_BACK;
-	if (outcome === undefined) return { location: `/${page}` };
-	const query = new URLSearchParams({ github: outcome, ...(login !== undefined && { login }) });
-	return { location: `/${page}${page.includes("?") ? "&" : "?"}${query}` };
+	return { location: `/${back ?? DEFAULT_BACK}`, outcome, login };
 }
 
 export class GithubSignIn {
@@ -108,6 +110,10 @@ export class GithubSignIn {
 	readonly #env: SignInEnv;
 	#config: GithubConfig | undefined;
 	#flows = new Map<string, Flow>();
+	/** By the hash of a browser's cookie: what it has not been told yet. */
+	#untold = new Map<string, { outcome: GithubOutcome; login?: string; expires: number }>();
+	/** The browser that registered the app, which GitHub sends back once more when it has installed it. */
+	#registrar: { browser: string; expires: number } | undefined;
 	#token: { value: string; expires_at: number } | undefined;
 	#checking: Promise<void> | undefined;
 	#attempted = Number.NEGATIVE_INFINITY;
@@ -183,7 +189,7 @@ export class GithubSignIn {
 			waiting: this.#waiting(check),
 			held_back: held.flatMap(id => {
 				const member = memberById(db, id);
-				return member ? [{ person: { id, name: member.name }, role: member.role }] : [];
+				return member ? [{ person: { id, name: member.name }, role: member.role, github: identityOf(db, id)?.login }] : [];
 			}),
 			linked: db.query<{ n: number }, []>("SELECT count(*) AS n FROM identities i JOIN members m ON m.id = i.member_id WHERE m.removed_at IS NULL").get()?.n ?? 0,
 		};
@@ -201,7 +207,8 @@ export class GithubSignIn {
 		if (origin === undefined || !this.#env.origins.includes(origin)) {
 			throw new ApiError("conflict", `GitHub can send you back to ${this.#env.origins.join(" or ")} only; open the console there`);
 		}
-		for (const [state, each] of this.#flows) if (each.expires <= now) this.#flows.delete(state);
+		// Kept a while past their time, so that whoever comes back late is told why.
+		for (const [state, each] of this.#flows) if (each.expires + SETUP_FLOW_MS <= now) this.#flows.delete(state);
 		if (this.#flows.size >= MAX_FLOWS) this.#flows.delete(this.#flows.keys().next().value ?? "");
 		const state = newSecret();
 		const cookie = newSecret();
@@ -254,36 +261,61 @@ export class GithubSignIn {
 		return { url: `${base}/github/register?${new URLSearchParams({ state })}`, cookie };
 	}
 
-	/** What the registering page shows, to the browser that asked for it. */
-	registration(state: string | null, cookie: string | undefined): { action: string; manifest: string } | undefined {
-		return this.#pending(state, cookie, ["setup"])?.registration;
+	/** What the registering page shows, to the browser that asked for it; else where to send whoever asks. */
+	registration(state: string | null, cookie: string | undefined): { action: string; manifest: string } | Finished {
+		const flow = this.#begun(state, cookie, ["setup"]);
+		if (!flow?.registration) return location("#/settings");
+		return flow.expires > this.#env.hub.store.now() ? flow.registration : location("#/settings", "expired");
 	}
 
 	/** Whether this browser is on its way back from GitHub: such a visit is not turned away for what others do. */
 	expects(state: string | null, cookie: string | undefined): boolean {
-		return this.#pending(state, cookie, ["sign_in", "link", "setup"]) !== undefined;
+		const flow = this.#begun(state, cookie, ["sign_in", "link", "setup"]);
+		return flow !== undefined && flow.expires > this.#env.hub.store.now();
 	}
 
-	/** After the app was installed: the address GitHub came with is not believed, only asked about. */
-	async installed(): Promise<boolean> {
+	/**
+	 * After the app was installed: the address GitHub came with is not believed, only asked about. Only the browser that
+	 * registered the app is told the answer.
+	 */
+	async installed(cookie: string | undefined): Promise<Finished> {
 		// However short ago the last comparison was: it may have run between registering the app and installing it.
 		if (this.#checkRow()?.installed !== 1) await this.check();
-		return this.#checkRow()?.installed === 1;
+		const own = cookie !== undefined && this.#registrar?.browser === sha256(cookie) && this.#registrar.expires > this.#env.hub.store.now();
+		const outcome = this.#checkRow()?.installed === 1 ? "installed" : "not_installed";
+		return location("#/settings", own ? outcome : undefined);
+	}
+
+	/** Keeps what happened for this browser until its page asks. */
+	keep(cookie: string, outcome: GithubOutcome, login?: string): void {
+		if (this.#untold.size >= MAX_FLOWS) this.#untold.delete(this.#untold.keys().next().value ?? "");
+		this.#untold.set(sha256(cookie), { outcome, login, expires: this.#env.hub.store.now() + UNTOLD_MS });
+	}
+
+	/** What this browser has not been told, once. */
+	tell(cookie: string | undefined): { outcome?: GithubOutcome; login?: string } {
+		if (cookie === undefined) return {};
+		const key = sha256(cookie);
+		const kept = this.#untold.get(key);
+		this.#untold.delete(key);
+		return kept && kept.expires > this.#env.hub.store.now() ? { outcome: kept.outcome, login: kept.login } : {};
 	}
 
 	// Coming back.
 
-	/** The flow a browser began: its `state` and its cookie must both be the ones it left with. */
-	#pending(state: string | null, cookie: string | undefined, kinds: readonly Flow["kind"][]): Flow | undefined {
+	/**
+	 * The flow a browser began, its time over or not: its `state` and its cookie must both be the ones it left with, so
+	 * that no address by itself says anything.
+	 */
+	#begun(state: string | null, cookie: string | undefined, kinds: readonly Flow["kind"][]): Flow | undefined {
 		if (state === null || cookie === undefined) return undefined;
 		const flow = this.#flows.get(sha256(state));
-		if (!flow || !kinds.includes(flow.kind) || !sameText(flow.browser, sha256(cookie))) return undefined;
-		return flow.expires > this.#env.hub.store.now() ? flow : undefined;
+		return flow && kinds.includes(flow.kind) && sameText(flow.browser, sha256(cookie)) ? flow : undefined;
 	}
 
 	/** The same, and it works once. */
 	#take(state: string | null, cookie: string | undefined, kinds: readonly Flow["kind"][]): Flow | undefined {
-		const flow = this.#pending(state, cookie, kinds);
+		const flow = this.#begun(state, cookie, kinds);
 		if (flow && state !== null) this.#flows.delete(sha256(state));
 		return flow;
 	}
@@ -292,7 +324,8 @@ export class GithubSignIn {
 	async callback(query: URLSearchParams, cookie: string | undefined, session: SessionRow | undefined, browser: { address: string; userAgent?: string }): Promise<Finished> {
 		const { address } = browser;
 		const flow = this.#take(query.get("state"), cookie, ["sign_in", "link"]);
-		if (!flow) return location(undefined, "expired");
+		if (!flow) return location(undefined);
+		if (flow.expires <= this.#env.hub.store.now()) return location(flow.back, "expired");
 		const error = query.get("error");
 		if (error !== null) return location(flow.back, error === "access_denied" ? "cancelled" : "app_refused");
 		const code = query.get("code");
@@ -409,7 +442,7 @@ export class GithubSignIn {
 		if (!invited && org !== "member") return { refused: ended ? "invite_ended" : stranger };
 
 		const id = crypto.randomUUID();
-		const name = freeName(toName(viewer.login) ?? `gh-${viewer.id}`.slice(0, 24), each => everNamed(db, each) !== undefined);
+		const name = freeName(toName(viewer.login) ?? `gh-${viewer.id}`.slice(0, 24), each => isMisleadingName(each) || everNamed(db, each) !== undefined);
 		createMember(db, id, name, now);
 		addIdentity(db, {
 			server: this.server,
@@ -492,7 +525,8 @@ export class GithubSignIn {
 	async registered(query: URLSearchParams, cookie: string | undefined, session: SessionRow | undefined, { address }: { address: string }): Promise<Finished> {
 		const flow = this.#take(query.get("state"), cookie, ["setup"]);
 		const code = query.get("code");
-		if (!flow || code === null || flow.who === undefined) return location("#/settings", "expired");
+		if (!flow) return location("#/settings");
+		if (code === null || flow.who === undefined || flow.expires <= this.#env.hub.store.now()) return location("#/settings", "expired");
 		const owner = session && memberById(this.#env.hub.store.db, session.member_id);
 		if (!session || session.hash !== flow.session || owner?.role !== "owner") return location(flow.back, "session_ended");
 		try {
@@ -513,6 +547,7 @@ export class GithubSignIn {
 				},
 				{ actor: owner.id, action: "github.setup", address },
 			);
+			this.#registrar = { browser: flow.browser, expires: this.#env.hub.store.now() + SETUP_FLOW_MS };
 			return location(flow.back, "created");
 		} catch (error) {
 			if (error instanceof ApiError) return location(flow.back, "taken");

@@ -1,7 +1,7 @@
 /** What a handler is given: the relay, who is asking, and the checks and records every handler makes the same way. */
 import type { Database } from "bun:sqlite";
 import { ApiError, type Input, type OperationId, type Output, type Role, type Scope } from "@omp-mesh/api";
-import { sha256 } from "@omp-mesh/protocol";
+import { isMisleadingName, sha256 } from "@omp-mesh/protocol";
 import type { GithubSignIn } from "../github/service";
 import type { Hub } from "../hub";
 import { anyMember, audit, type MemberRow } from "../store/directory";
@@ -33,6 +33,8 @@ export interface Browser {
 	/** The `Origin` of a request that changes something; it has been checked against the relay's own. */
 	origin?: string;
 	userAgent?: string;
+	/** The cookie that ties this browser to the visits to GitHub it began. */
+	visit?: string;
 }
 
 export interface Ctx extends Env, Browser {
@@ -78,6 +80,11 @@ export function requireFresh(ctx: Ctx): void {
 export function found<T>(row: T | undefined, what: string): T {
 	if (row === undefined) throw new ApiError("not_found", `there is no such ${what}`);
 	return row;
+}
+
+/** For a new name, which must not read like what the audit log calls somebody who is not a person. */
+export function plainName(name: string): void {
+	if (isMisleadingName(name)) throw new ApiError("bad_request", `${name} reads like what the audit log calls somebody who is not a person; choose another name`);
 }
 
 /** A person of the directory who was not removed. */

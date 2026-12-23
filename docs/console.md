@@ -131,7 +131,9 @@ Owner's decision (D45). Three lines keep it honest:
 
 - **Ids** stay the same when names change. **Errors** follow RFC 9457 with a fixed `code` and what to do.
 - **Repeats:** the id of a new thing is the caller's `Idempotency-Key`. A repeat returns the same thing, without its secret.
-- **Two admins:** a change names the `version` it saw (`If-Match`); if somebody was faster it fails. Adding or removing one person needs none.
+- **Two admins:** a change names the `version` it saw (`If-Match`); if somebody was faster it fails. A version rises with everything a confirmation rests on: a person's with their projects, teams, role, suspension, linked account and machines; a project's with its people and repositories; a team's with anything about its people and projects. So every removal names one. Adding one person, project or repository needs none.
+- **The person on the page:** the console says whom it shows (`x-mesh-person`); if the browser's session is meanwhile somebody else's, the relay refuses, reads included. A download link carries no such header.
+- **Nothing in an address speaks:** how a visit to GitHub ended is kept for that browser and told once, by `session.visit`.
 - **Not allowed and not there** look the same (404) wherever the caller may not know which. That holds for lists, counts, numbers and old entries too: a project you lost is "a former project".
 - **Keys** have a name, scopes per resource (`people:read`, `people:write`, …), 90 days by default and at most a year, and are stored as a hash. A key can never touch admins or owners, change roles, make a join code, or see a message. When its maker stops being admin it ends, unless another admin took it over.
 - **One table of operations**, plain data without logic: path, role, rule for the target, scope, input, output, one sentence. A missing handler does not compile. The console's client, the OpenAPI file and the reference page come from it, and a test fails when they differ. The command line's commands map to the same operations.
@@ -164,7 +166,9 @@ Part of the relay's one file. It looks and handles like omp's own `/stats` (MIT,
 | The organization on GitHub | New sign-ins as anybody in it | Existing people's machines are unaffected; a new machine needs vouching; "Start over" shows |
 | The relay's machine or a backup | The last day's messages (a backup has none); can invent a first machine for somebody who has none | Step C |
 
-Also: `Origin` checks on every change and every live channel against the relay's configured public address, a strict content security policy, no third-party scripts, limits per address and account. The audit log has actor, action, target, time, address and result, refused attempts too, and cannot be changed through the API.
+Also: `Origin` checks on every change and every live channel against the relay's configured public address, a strict content security policy, no third-party scripts, limits per address and account. The audit log has actor, what kind of thing it is (person, key, machine, relay, command line, stranger) with the person behind it, action, target, time, address and result, refused attempts too, and cannot be changed through the API. Nobody new is named like the relay, its command line or a stranger.
+
+Behind a proxy with an https public address, everything comes through the proxy: a request without the public `Host` or without `X-Forwarded-For` is refused, logged and shown under Health, so that no misconfiguration quietly weakens a cookie.
 
 **Backups** leave out message text, sessions and the GitHub App's secrets, which live in their own file. After a restore every session and service key is void, and nobody comes in through GitHub until one comparison has succeeded. Suspensions and lost roles are kept beside `revoked.json`, so an old backup does not undo them.
 

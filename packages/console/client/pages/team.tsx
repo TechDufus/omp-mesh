@@ -2,14 +2,15 @@ import { name as groupName, type Me, type Person, type Project, type TeamDetail 
 import { useState } from "react";
 import { Empty } from "../kit/states";
 import { type Column, Table } from "../kit/Table";
-import { changeText, ENDS, teamChange, without } from "../app/effects";
+import { changeText, ENDS, type Facts, listed, teamChange, without } from "../app/effects";
+import { useOpened } from "../app/opened";
 import { day } from "../app/format";
 import { useLoad } from "../app/query";
 import { navigate } from "../app/route";
 import { api } from "../app/store";
 import { addedText, Confirm, Field, Figures, FormDialog, nameProblem, PageHead, Read, Section, Select } from "../app/ui";
 import { activeAmong, NumbersSection } from "./numbers";
-import { mayTouch, PersonLink, PersonState, ProjectLink, RoleTag } from "./parts";
+import { choice, Login, mayTouch, PersonLink, PersonState, ProjectLink, RoleTag } from "./parts";
 
 type Member = TeamDetail["members"][number];
 type TeamProject = TeamDetail["projects"][number];
@@ -58,6 +59,37 @@ export function TeamPage({ id, me }: { id: string; me: Me }) {
 	);
 }
 
+const teamFacts = (team: TeamDetail): Facts => ({
+	"Its name": team.name,
+	"Its people": listed(team.members.map(member => member.name).toSorted()) || "nobody",
+	"Its projects": listed(team.projects.map(project => project.name).toSorted()) || "none",
+});
+
+const useTeamPage = (team: TeamDetail) => useOpened(team, () => api("teams.get", { team: team.id }), teamFacts);
+
+function DeleteTeam({ team, onClose }: { team: TeamDetail; onClose: () => void }) {
+	const { opened, renew } = useTeamPage(team);
+	return (
+		<Confirm
+			title={`Delete team ${opened.name}?`}
+			confirm="Delete team"
+			onClose={onClose}
+			of={opened.version}
+			renew={renew}
+			effects={async () => {
+				const { projects } = await api("teams.get", { team: opened.id });
+				const lines = teamChange(await peopleOf(projects), opened.id);
+				return [...lines, "The people stay; only the team goes. This cannot be undone.", ENDS];
+			}}
+			onConfirm={async () => {
+				await api("teams.delete", { team: opened.id, version: opened.version });
+				navigate("#/teams");
+				return `Deleted team ${opened.name}.`;
+			}}
+		/>
+	);
+}
+
 function TeamActions({ team }: { team: TeamDetail }) {
 	const [asking, setAsking] = useState<"rename" | "delete">();
 	const close = () => setAsking(undefined);
@@ -70,36 +102,23 @@ function TeamActions({ team }: { team: TeamDetail }) {
 				Delete team
 			</button>
 			{asking === "rename" && <Rename team={team} onClose={close} />}
-			{asking === "delete" && (
-				<Confirm
-					title={`Delete team ${team.name}?`}
-					confirm="Delete team"
-					onClose={close}
-					effects={async () => {
-						const lines = teamChange(await peopleOf(team.projects), team.id);
-						return [...lines, "The people stay; only the team goes. This cannot be undone.", ENDS];
-					}}
-					onConfirm={async () => {
-						await api("teams.delete", { team: team.id, version: team.version });
-						navigate("#/teams");
-						return `Deleted team ${team.name}.`;
-					}}
-				/>
-			)}
+			{asking === "delete" && <DeleteTeam team={team} onClose={close} />}
 		</>
 	);
 }
 
 function Rename({ team, onClose }: { team: TeamDetail; onClose: () => void }) {
+	const { opened, renew } = useTeamPage(team);
 	const [name, setName] = useState<string>(team.name);
 	return (
 		<FormDialog
-			title={`Rename ${team.name}`}
+			title={`Rename ${opened.name}`}
 			submit="Rename"
-			ready={name !== "" && name !== team.name && !nameProblem(groupName, name)}
+			ready={name !== "" && name !== opened.name && !nameProblem(groupName, name)}
 			onClose={onClose}
+			renew={renew}
 			onSubmit={async () => {
-				await api("teams.rename", { team: team.id, name, version: team.version });
+				await api("teams.rename", { team: opened.id, name, version: opened.version });
 				return `Renamed to ${name}.`;
 			}}
 		>
@@ -118,7 +137,8 @@ function Members({ team, people, me }: { team: TeamDetail; people: readonly Pers
 			header: "Name",
 			cell: member => (
 				<>
-					<PersonLink person={member} /> <RoleTag role={member.role} />
+					<PersonLink person={member} />
+					<Login name={member.name} github={member.github} /> <RoleTag role={member.role} />
 				</>
 			),
 			sort: member => member.name,
@@ -159,23 +179,30 @@ function Members({ team, people, me }: { team: TeamDetail; people: readonly Pers
 				<Table label={`People on team ${team.name}`} columns={columns} rows={team.members} rowKey={member => member.id} initialSort="name" />
 			)}
 			{adding && <AddMember team={team} people={others} onClose={() => setAdding(false)} />}
-			{removing && (
-				<Confirm
-					title={`Take ${removing.name} off team ${team.name}?`}
-					confirm="Take off team"
-					onClose={() => setRemoving(undefined)}
-					effects={async () => {
-						const { items } = await api("people.access", { person: removing.id });
-						const change = without(items, reason => reason.team?.id === team.id);
-						return [...changeText(removing.name, change), ...(change.loses.length > 0 ? [ENDS] : [])];
-					}}
-					onConfirm={async () => {
-						await api("teams.removeMember", { team: team.id, person: removing.id });
-						return `Took ${removing.name} off ${team.name}.`;
-					}}
-				/>
-			)}
+			{removing && <RemoveMember team={team} member={removing} onClose={() => setRemoving(undefined)} />}
 		</Section>
+	);
+}
+
+function RemoveMember({ team, member, onClose }: { team: TeamDetail; member: Member; onClose: () => void }) {
+	const { opened, renew } = useTeamPage(team);
+	return (
+		<Confirm
+			title={`Take ${member.name} off team ${opened.name}?`}
+			confirm="Take off team"
+			onClose={onClose}
+			of={opened.version}
+			renew={renew}
+			effects={async () => {
+				const { items } = await api("people.access", { person: member.id });
+				const change = without(items, reason => reason.team?.id === opened.id);
+				return [...changeText(member.name, change), ...(change.loses.length > 0 ? [ENDS] : [])];
+			}}
+			onConfirm={async () => {
+				await api("teams.removeMember", { team: opened.id, person: member.id, version: opened.version });
+				return `Took ${member.name} off ${opened.name}.`;
+			}}
+		/>
 	);
 }
 
@@ -198,7 +225,7 @@ function AddMember({ team, people, onClose }: { team: TeamDetail; people: readon
 				value={chosen}
 				onChange={setChosen}
 				autoFocus
-				options={[{ value: "", label: "Choose a person" }, ...people.map(each => ({ value: each.id, label: each.name }))]}
+				options={[{ value: "", label: "Choose a person" }, ...people.map(each => ({ value: each.id, label: choice(each.name, each.github?.login) }))]}
 				hint={team.projects.length > 0 ? `They get ${team.projects.map(project => project.name).join(", ")}.` : "The team has no project yet."}
 			/>
 		</FormDialog>
@@ -246,22 +273,26 @@ function Projects({ team, projects }: { team: TeamDetail; projects: readonly Pro
 				<Table label={`Projects of team ${team.name}`} columns={columns} rows={team.projects} rowKey={project => project.id} initialSort="name" />
 			)}
 			{adding && <GiveProject team={team} projects={others} onClose={() => setAdding(false)} />}
-			{removing && (
-				<Confirm
-					title={`Take ${removing.name} away from team ${team.name}?`}
-					confirm="Take project away"
-					onClose={() => setRemoving(undefined)}
-					effects={async () => {
-						const lines = teamChange(await peopleOf([removing]), team.id);
-						return [...lines, ENDS];
-					}}
-					onConfirm={async () => {
-						await api("teams.removeProject", { team: team.id, project: removing.id });
-						return `Team ${team.name} no longer has ${removing.name}.`;
-					}}
-				/>
-			)}
+			{removing && <TakeProject team={team} project={removing} onClose={() => setRemoving(undefined)} />}
 		</Section>
+	);
+}
+
+function TakeProject({ team, project, onClose }: { team: TeamDetail; project: TeamProject; onClose: () => void }) {
+	const { opened, renew } = useTeamPage(team);
+	return (
+		<Confirm
+			title={`Take ${project.name} away from team ${opened.name}?`}
+			confirm="Take project away"
+			onClose={onClose}
+			of={opened.version}
+			renew={renew}
+			effects={async () => [...teamChange(await peopleOf([project]), opened.id), ENDS]}
+			onConfirm={async () => {
+				await api("teams.removeProject", { team: opened.id, project: project.id, version: opened.version });
+				return `Team ${opened.name} no longer has ${project.name}.`;
+			}}
+		/>
 	);
 }
 

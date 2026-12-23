@@ -1,6 +1,18 @@
 import { expect, test } from "bun:test";
 import type { Reason } from "@omp-mesh/api";
-import { changeText, teamChange, without } from "../client/app/effects";
+import { changeText, differences, teamChange, without } from "../client/app/effects";
+import { visible } from "../client/app/format";
+
+test("nothing that cannot be seen is left of a name somebody chose", () => {
+	// Joiners, a soft hyphen, an invisible separator, a filler letter, tag characters and marks that turn the text.
+	for (const hidden of ["\u200C", "\u200D", "\u200B", "\u00AD", "\u2063", "\u3164", "\u{E0041}", "\u202E", "\u2066", "\uFEFF", "\u0007"]) {
+		expect([visible(`a${hidden}lice`), visible(hidden.repeat(3))]).toEqual(["alice", ""]);
+	}
+});
+
+test("what changed under an open dialog is said fact by fact", () => {
+	expect(differences({ Role: "member", Name: "erin" }, { Role: "admin", Name: "erin" })).toEqual(["Role was member, now admin."]);
+});
 
 const direct: Reason = { via: "direct" };
 const team = (id: string, name: string): Reason => ({ via: "team", team: { id, name } });

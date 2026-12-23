@@ -2,7 +2,7 @@
 import { ApiError, type Scope, type ServiceKey } from "@omp-mesh/api";
 import { newSecret, sha256, DAY } from "@omp-mesh/protocol";
 import { memberName } from "../store/directory";
-import { type Ctx, found, type Handlers, record, repeated, signedIn } from "./context";
+import { type Ctx, found, type Handlers, plainName, record, repeated, signedIn } from "./context";
 
 export const KEY_PREFIX = "ompm_sk_";
 const DEFAULT_DAYS = 90;
@@ -51,6 +51,7 @@ export const keys: Handlers<"keys.list" | "keys.create" | "keys.rotate" | "keys.
 		const made = ctx.hub.store.tx(now => {
 			const wanted = [...new Set(scopes)].sort();
 			if (repeated(ctx, id, { name, scopes: wanted, days }, keyById(ctx, id) !== undefined)) return false;
+			plainName(name);
 			ctx.db.query("INSERT INTO service_keys(id, name, hash, scopes, maker, created_at, expires_at) VALUES(?, ?, ?, ?, ?, ?, ?)").run(
 				id,
 				name,

@@ -87,6 +87,9 @@ No relay gets a public address, not even for one person, until all of these hold
 - Owners and admins need a passkey besides GitHub, so that a stolen GitHub account is not enough. The command line on the relay's machine stays the way back in.
 - Owners are told of a new owner or admin, a new sign-in method, a new service key that manages people, and an owner's sign-in from a new browser.
 - A person sees their own open sessions and can end them; an owner can end everybody's.
+- The console says only what happened: no address can put words on a page. What somebody confirms is what is done, also when it changed meanwhile, and giving access back asks first. A page acts only as the person it shows.
+- No name in the audit log can be mistaken for the relay, the command line or a stranger.
+- Behind a proxy that hides the address or the host, the relay says so and refuses instead of weakening cookies or limits.
 - Limits hold for each address and for all together, also for half-open and slow connections. A flood from strangers does not cut off machines that are connected.
 - HTTPS only, with HSTS; scripts only from the relay itself, enforced with Trusted Types.
 - Two reviews that did not write the code, one of the relay and one of the console, tried the attacks in [management](console.md#what-an-attacker-gets), and every serious finding is fixed and has a test. Malformed input is generated against every public door.

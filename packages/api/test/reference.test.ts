@@ -24,7 +24,7 @@ test("the client puts each field where the relay reads it, and throws the proble
 	});
 	const id = "0f9e6e2a-4b7d-4c61-9a7e-000000000001";
 	await call("teams.create", { id, name: "platform" });
-	await call("projects.removeRepository", { project: id, repository: "github.com/acme/web-app" });
+	await call("projects.removeRepository", { project: id, repository: "github.com/acme/web-app", version: 2 });
 	const failed = call("teams.delete", { team: id, version: 3 });
 
 	expect(sent[0]).toMatchObject({ url: "/api/v1/teams", init: { method: "POST", headers: { "idempotency-key": id }, body: '{"name":"platform"}' } });

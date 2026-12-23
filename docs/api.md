@@ -44,6 +44,14 @@ who: anyone.
 
 Returns: `{github?: {who: "invited" \| "organization" \| "both", organization?: string}}`
 
+#### session.visit
+
+`POST /session/visit` — How this browser's last visit to GitHub ended, told once; nothing when it made none.
+
+who: anyone.
+
+Returns: `{outcome?: "linked" \| "created" \| "installed" \| "cancelled" \| "expired" \| "not_member" \| "not_invited" \| "invite_ended" \| "pending" \| "suspended" \| "removed" \| "taken" \| "already_linked" \| "not_set_up" \| "not_installed" \| "waiting" \| "unreachable" \| "app_refused" \| "wrong_organization" \| "session_ended" \| "rate_limited", login?: string}`
+
 #### session.github
 
 `POST /session/github` — Starts signing in with GitHub: the browser goes to `url` and comes back to the console page `back`.
@@ -274,11 +282,11 @@ Returns: `Person`
 
 #### people.linkGithub
 
-`PUT /people/{person}/github` — Links a GitHub account to a person who does not do it themselves.
+`PUT /people/{person}/github` — Links a GitHub account to a person who does not do it themselves. `account` is the one confirmed; it is refused if the username names another now.
 
-who: owner; fresh sign-in.
+who: owner; fresh sign-in; `If-Match`.
 
-Body: `login: string`
+Body: `login: string`, `account?: integer`
 
 Returns: `Person`
 
@@ -286,7 +294,7 @@ Returns: `Person`
 
 `PATCH /people/{person}/invitation` — Sets the day an invited person's access by invitation ends, or, without `ends`, that it does not.
 
-who: admin; key: `people:write`; on: the person; fresh sign-in.
+who: admin; key: `people:write`; on: the person; fresh sign-in; `If-Match`.
 
 Body: `ends?: string`
 
@@ -296,7 +304,7 @@ Returns: `Person`
 
 `DELETE /people/{person}/github` — Unlinks a person's GitHub account. They are signed out, and no longer compared with the organization.
 
-who: owner; fresh sign-in.
+who: owner; fresh sign-in; `If-Match`.
 
 Returns: `Person`
 
@@ -400,9 +408,9 @@ Returns: `TeamDetail`
 
 #### teams.removeMember
 
-`DELETE /teams/{team}/members/{person}` — Takes a person off a team.
+`DELETE /teams/{team}/members/{person}` — Takes a person off a team. The version is the team's.
 
-who: admin; key: `teams:write`; on: the person.
+who: admin; key: `teams:write`; on: the person; `If-Match`.
 
 Returns: `TeamDetail`
 
@@ -416,9 +424,9 @@ Returns: `TeamDetail`
 
 #### teams.removeProject
 
-`DELETE /teams/{team}/projects/{project}` — Takes a project away from a team.
+`DELETE /teams/{team}/projects/{project}` — Takes a project away from a team. The version is the team's.
 
-who: admin; key: `teams:write`.
+who: admin; key: `teams:write`; `If-Match`.
 
 Returns: `TeamDetail`
 
@@ -508,7 +516,7 @@ Returns: `Project`
 
 `DELETE /projects/{project}/repositories` — Takes a repository off a project.
 
-who: admin; key: `projects:write`.
+who: admin; key: `projects:write`; `If-Match`.
 
 Query: `repository: string`
 
@@ -524,9 +532,9 @@ Returns: `{}`
 
 #### projects.removePerson
 
-`DELETE /projects/{project}/people/{person}` — Takes away a person's direct membership. `remains` lists what still gives them the project.
+`DELETE /projects/{project}/people/{person}` — Takes away a person's direct membership. `remains` lists what still gives them the project. The version is the project's.
 
-who: admin; key: `projects:write`; on: the person.
+who: admin; key: `projects:write`; on: the person; `If-Match`.
 
 Returns: `{remains: [Reason]}`
 
@@ -678,7 +686,7 @@ Returns: `MetricsReport`
 
 who: owner.
 
-Returns: `{server: string, callbacks: [string], app?: {who: "invited" \| "organization" \| "both", organization?: string, slug: string, url: string, settings_url: string, install_url?: string, installed?: boolean, public?: boolean}, checked_at?: integer, ok_at?: integer, problem?: string, waiting: boolean, held_back: [{person: Ref, role: "member" \| "admin" \| "owner"}], linked: integer}`
+Returns: `{server: string, callbacks: [string], app?: {who: "invited" \| "organization" \| "both", organization?: string, slug: string, url: string, settings_url: string, install_url?: string, installed?: boolean, public?: boolean}, checked_at?: integer, ok_at?: integer, problem?: string, waiting: boolean, held_back: [{person: Ref, role: "member" \| "admin" \| "owner", github?: string}], linked: integer}`
 
 #### github.setup
 
@@ -698,7 +706,7 @@ who: owner; fresh sign-in.
 
 Body: `who: "invited" \| "organization" \| "both"`, `organization?: string`, `client_id: string`, `client_secret: string`, `private_key: string`
 
-Returns: `{server: string, callbacks: [string], app?: {who: "invited" \| "organization" \| "both", organization?: string, slug: string, url: string, settings_url: string, install_url?: string, installed?: boolean, public?: boolean}, checked_at?: integer, ok_at?: integer, problem?: string, waiting: boolean, held_back: [{person: Ref, role: "member" \| "admin" \| "owner"}], linked: integer}`
+Returns: `{server: string, callbacks: [string], app?: {who: "invited" \| "organization" \| "both", organization?: string, slug: string, url: string, settings_url: string, install_url?: string, installed?: boolean, public?: boolean}, checked_at?: integer, ok_at?: integer, problem?: string, waiting: boolean, held_back: [{person: Ref, role: "member" \| "admin" \| "owner", github?: string}], linked: integer}`
 
 #### github.update
 
@@ -708,7 +716,7 @@ who: owner; fresh sign-in.
 
 Body: `who: "invited" \| "organization" \| "both"`, `organization?: string`
 
-Returns: `{server: string, callbacks: [string], app?: {who: "invited" \| "organization" \| "both", organization?: string, slug: string, url: string, settings_url: string, install_url?: string, installed?: boolean, public?: boolean}, checked_at?: integer, ok_at?: integer, problem?: string, waiting: boolean, held_back: [{person: Ref, role: "member" \| "admin" \| "owner"}], linked: integer}`
+Returns: `{server: string, callbacks: [string], app?: {who: "invited" \| "organization" \| "both", organization?: string, slug: string, url: string, settings_url: string, install_url?: string, installed?: boolean, public?: boolean}, checked_at?: integer, ok_at?: integer, problem?: string, waiting: boolean, held_back: [{person: Ref, role: "member" \| "admin" \| "owner", github?: string}], linked: integer}`
 
 #### github.check
 
@@ -718,7 +726,7 @@ who: owner.
 
 Body: `allow?: [uuid]`
 
-Returns: `{server: string, callbacks: [string], app?: {who: "invited" \| "organization" \| "both", organization?: string, slug: string, url: string, settings_url: string, install_url?: string, installed?: boolean, public?: boolean}, checked_at?: integer, ok_at?: integer, problem?: string, waiting: boolean, held_back: [{person: Ref, role: "member" \| "admin" \| "owner"}], linked: integer}`
+Returns: `{server: string, callbacks: [string], app?: {who: "invited" \| "organization" \| "both", organization?: string, slug: string, url: string, settings_url: string, install_url?: string, installed?: boolean, public?: boolean}, checked_at?: integer, ok_at?: integer, problem?: string, waiting: boolean, held_back: [{person: Ref, role: "member" \| "admin" \| "owner", github?: string}], linked: integer}`
 
 #### github.disconnect
 
@@ -726,7 +734,7 @@ Returns: `{server: string, callbacks: [string], app?: {who: "invited" \| "organi
 
 who: owner.
 
-Returns: `{server: string, callbacks: [string], app?: {who: "invited" \| "organization" \| "both", organization?: string, slug: string, url: string, settings_url: string, install_url?: string, installed?: boolean, public?: boolean}, checked_at?: integer, ok_at?: integer, problem?: string, waiting: boolean, held_back: [{person: Ref, role: "member" \| "admin" \| "owner"}], linked: integer}`
+Returns: `{server: string, callbacks: [string], app?: {who: "invited" \| "organization" \| "both", organization?: string, slug: string, url: string, settings_url: string, install_url?: string, installed?: boolean, public?: boolean}, checked_at?: integer, ok_at?: integer, problem?: string, waiting: boolean, held_back: [{person: Ref, role: "member" \| "admin" \| "owner", github?: string}], linked: integer}`
 
 ### health
 
@@ -780,20 +788,20 @@ Returns: `Backup`
 
 - **Ref** `{id: uuid, name: string}`
 - **Reason** `{via: "direct" \| "team", team?: Ref, by?: string, at?: integer}`
-- **GithubAccount** `{login: string, linked_at: integer, organization?: boolean, invitation?: {ends?: string, by?: string, at?: integer}}`
+- **GithubAccount** `{login: string, account: integer, linked_at: integer, organization?: boolean, invitation?: {ends?: string, by?: string, at?: integer}}`
 - **Invitation** `{id: uuid, login: string, account: integer, projects: [Ref], teams: [Ref], ends?: string, by: string, at: integer}`
 - **Person** `{id: uuid, name: string, role: "member" \| "admin" \| "owner", state: "active" \| "suspended" \| "removed", version: integer, created_at: integer, machine_count: integer, online: boolean, suspended_for: ["admin" \| "not_in_org" \| "invite_ended"], github?: GithubAccount}`
-- **PersonRef** `{id: uuid, name: string, role: "member" \| "admin" \| "owner", state: "active" \| "suspended" \| "removed"}`
+- **PersonRef** `{id: uuid, name: string, role: "member" \| "admin" \| "owner", state: "active" \| "suspended" \| "removed", github?: string}`
 - **PersonDetail** `{id: uuid, name: string, role: "member" \| "admin" \| "owner", state: "active" \| "suspended" \| "removed", version: integer, created_at: integer, machine_count: integer, online: boolean, suspended_for: ["admin" \| "not_in_org" \| "invite_ended"], github?: GithubAccount, teams: [Ref]}`
 - **Conversation** `{address: string, state: "idle" \| "busy" \| "away", issue?: {repo: string, number: integer}}`
 - **Machine** `{id: uuid, name: string, person: Ref, vouched: boolean, created_at: integer, removed_at?: integer, removed_why?: "removed" \| "code_reused" \| "left", conversations: [Conversation], last_seen_at?: integer}`
 - **Team** `{id: uuid, name: string, version: integer, created_at: integer, member_count: integer, project_count: integer}`
-- **TeamDetail** `{id: uuid, name: string, version: integer, created_at: integer, members: [{id: uuid, name: string, role: "member" \| "admin" \| "owner", state: "active" \| "suspended" \| "removed", by?: string, at?: integer}], projects: [{id: uuid, name: string, hidden: boolean, by?: string, at?: integer}]}`
+- **TeamDetail** `{id: uuid, name: string, version: integer, created_at: integer, members: [{id: uuid, name: string, role: "member" \| "admin" \| "owner", state: "active" \| "suspended" \| "removed", github?: string, by?: string, at?: integer}], projects: [{id: uuid, name: string, hidden: boolean, by?: string, at?: integer}]}`
 - **Project** `{id: uuid, name: string, repositories: [string], hidden: boolean, archived: boolean, version: integer, created_at: integer, mine: boolean, people_count?: integer, teams?: [Ref]}`
 - **Delivery** `{id: uuid, sender: {person: Ref, address: string}, to: string, recipient?: Ref, project: Ref, kind: "message" \| "progress", state: "pending" \| "offered" \| "held" \| "granted" \| "unsure" \| "recorded" \| "answered" \| "refused" \| "expired" \| "unconfirmed", why?: string, sent_at: integer, size_kib: 1 \| 4 \| 16 \| 32}`
 - **ServiceKey** `{id: uuid, name: string, scopes: ["people:read" \| "people:write" \| "teams:read" \| "teams:write" \| "projects:read" \| "projects:write" \| "machines:read" \| "machines:write" \| "deliveries:read" \| "audit:read" \| "health:read" \| "metrics:read"], maker: Ref, created_at: integer, expires_at: integer, last_used_at?: integer, revoked_at?: integer}`
-- **AuditEntry** `{id: integer, at: integer, actor: string, action: string, target: string, address?: string, result: "ok" \| "refused"}`
-- **Health** `{version: string, now: integer, started_at: integer, public_url?: string, connected: {people: integer, machines: integer, conversations: integer}, people: {active: integer, suspended: integer, removed: integer}, teams: integer, projects: integer, machines: {active: integer, unvouched: integer}, deliveries: {open: integer, held: integer, failed_24h: integer, oldest_open_s?: integer}, database_bytes: integer, backup?: {name: string, at: integer}, github?: {who: "invited" \| "organization" \| "both", organization?: string, ok_at?: integer, problem?: string, waiting: boolean}, ending: [{person: Ref, ends: string}]}`
+- **AuditEntry** `{id: integer, at: integer, actor: string, actor_kind: "person" \| "key" \| "machine" \| "relay" \| "cli" \| "stranger" \| "unknown", actor_person?: uuid, action: string, target: string, address?: string, result: "ok" \| "refused"}`
+- **Health** `{version: string, now: integer, started_at: integer, public_url?: string, connected: {people: integer, machines: integer, conversations: integer}, people: {active: integer, suspended: integer, removed: integer}, teams: integer, projects: integer, machines: {active: integer, unvouched: integer}, deliveries: {open: integer, held: integer, failed_24h: integer, oldest_open_s?: integer}, database_bytes: integer, backup?: {name: string, at: integer}, github?: {who: "invited" \| "organization" \| "both", organization?: string, ok_at?: integer, problem?: string, waiting: boolean}, ending: [{person: Ref, github?: string, ends: string}], proxy?: {refused: integer, at: integer, problem: string}}`
 - **Settings** `{new_projects_hidden: boolean, metrics: "people" \| "groups", time_zone: string, version: integer, public_url?: string}`
 - **Numbers** `{open_s: integer, conversations: integer, prompts: integer, runs: integer, run_s: integer, started_by_message: integer, joined_by_message: integer, secrets: integer, gated: integer, sent: integer, received: integer, got_reply: integer, expired: integer, refused: integer, held: integer, limits: integer, same_issue: integer, tool_calls: integer, subagents: integer, calls: integer, input_tokens: integer, output_tokens: integer, cache_read_tokens: integer, cache_write_tokens: integer, cost_microusd: integer, unpriced_calls: integer}`
 - **MetricsDay** `{date: string, first_at?: integer, last_at?: integer, open_s: integer, conversations: integer, prompts: integer, runs: integer, run_s: integer, started_by_message: integer, joined_by_message: integer, secrets: integer, gated: integer, sent: integer, received: integer, got_reply: integer, expired: integer, refused: integer, held: integer, limits: integer, same_issue: integer, tool_calls: integer, subagents: integer, calls: integer, input_tokens: integer, output_tokens: integer, cache_read_tokens: integer, cache_write_tokens: integer, cost_microusd: integer, unpriced_calls: integer}`
@@ -821,6 +829,7 @@ RFC 9457 `application/problem+json` with `type`, `title`, `status`, `code` and `
 | `forbidden` | 403 | You may not do this |
 | `wrong_origin` | 403 | The request came from another site |
 | `fresh_sign_in` | 403 | Sign in again to do this |
+| `other_person` | 409 | Somebody else is signed in here now |
 | `not_found` | 404 | Not found |
 | `id_conflict` | 409 | This id was used for something else |
 | `name_taken` | 409 | That name is taken |

@@ -4,8 +4,8 @@ import { toName } from "@omp-mesh/protocol";
 import { dateOf, dayOfDate } from "../store/days";
 import { anyMember, labelOf, type MemberRow, projectById } from "../store/directory";
 import { grant, identityByAccount, identityOf, type Invitation as InvitationRow, invitationById, invitationFor, invitesCount, openInvitations, orgCounts, settle } from "../store/identities";
-import { actorOf, type Ctx, found, guardTarget, type Handlers, present, record, repeated, signedIn } from "./context";
-import { personOf } from "./people";
+import { actorOf, type Ctx, found, guardTarget, type Handlers, present, record, repeated, sameVersion, signedIn } from "./context";
+import { personOf, stateOf } from "./people";
 
 /** Who is signing out of a browser: the CLI and keys have no visit to GitHub to make. */
 const browser = (ctx: Ctx): { member: string; session: string; name: string } => {
@@ -68,6 +68,7 @@ function places(ctx: Ctx, input: Input<"invitations.create">): { projects: strin
 export const github: Handlers<
 	| "session.options"
 	| "session.github"
+	| "session.visit"
 	| "me.linkGithub"
 	| "people.linkGithub"
 	| "people.unlinkGithub"
@@ -85,6 +86,8 @@ export const github: Handlers<
 > = {
 	"session.options": ctx => ctx.github.options(),
 
+	"session.visit": ctx => ctx.github.tell(ctx.visit),
+
 	"session.github": (ctx, { back }) => {
 		const { url, cookie } = ctx.github.authorize(ctx.origin, back);
 		ctx.flow = cookie;
@@ -98,15 +101,20 @@ export const github: Handlers<
 		return { url };
 	},
 
-	"people.linkGithub": async (ctx, { person, login }) => {
-		present(ctx, person);
+	"people.linkGithub": async (ctx, { person, login, account: confirmed, version }) => {
+		sameVersion(present(ctx, person), version);
 		const account = await ctx.github.lookup(login);
+		if (confirmed !== undefined && confirmed !== account.id) {
+			throw new ApiError("conflict", `the username ${login} now belongs to another account than the one you confirmed; look it up again`);
+		}
 		const config = ctx.github.config;
 		if (!config) throw new ApiError("conflict", "sign-in with GitHub is not set up on this relay");
 		const member = orgCounts(config.who) && (await ctx.github.orgState(account)) === "member";
 		if (!member && !invitesCount(config.who)) throw new ApiError("conflict", `${account.login} is not a member of ${config.organization?.login}, and only members may sign in`);
 		ctx.hub.change(now => {
 			const target = present(ctx, person);
+			// Again: GitHub was asked in between.
+			sameVersion(target, version);
 			const other = identityByAccount(ctx.db, ctx.github.server, account.id);
 			if (other && other.member_id !== person) throw new ApiError("conflict", `${account.login} is linked to ${anyMember(ctx.db, other.member_id)?.name}; unlink it there first`);
 			const own = identityOf(ctx.db, person);
@@ -117,14 +125,15 @@ export const github: Handlers<
 		return personOf(ctx, person);
 	},
 
-	"people.unlinkGithub": (ctx, { person }) => {
+	"people.unlinkGithub": (ctx, { person, version }) => {
 		const keep = ctx.caller.kind === "person" ? ctx.caller.session.hash : "";
 		ctx.hub.change(() => {
 			const member = found(anyMember(ctx.db, person), "person");
+			sameVersion(member, version);
 			const identity = identityOf(ctx.db, person);
 			if (!identity) throw new ApiError("not_found", `${member.name} has no GitHub account linked`);
 			ctx.db.query("DELETE FROM identities WHERE member_id = ?").run(person);
-			ctx.db.query("UPDATE members SET lapsed_at = NULL, version = version + 1 WHERE id = ?").run(person);
+			ctx.db.query("UPDATE members SET lapsed_at = NULL WHERE id = ?").run(person);
 			ctx.db.query("DELETE FROM sessions WHERE member_id = ? AND hash <> ?").run(person, keep);
 			ctx.hub.forgetIdentity(identity.server, identity.subject, person);
 			record(ctx, `${member.name} → GitHub ${identity.login}`, person);
@@ -132,14 +141,14 @@ export const github: Handlers<
 		return personOf(ctx, person);
 	},
 
-	"people.setInvitationEnd": (ctx, { person, ends }) => {
+	"people.setInvitationEnd": (ctx, { person, ends, version }) => {
 		const day = endDay(ctx, ends);
 		ctx.hub.change(now => {
 			const member = present(ctx, person);
+			sameVersion(member, version);
 			const identity = identityOf(ctx.db, person);
 			if (!identity || identity.invited_at === null) throw new ApiError("conflict", `${member.name} was not invited`);
 			ctx.db.query("UPDATE identities SET ends_day = ? WHERE member_id = ?").run(day, person);
-			ctx.db.query("UPDATE members SET version = version + 1 WHERE id = ?").run(person);
 			if (settle(ctx.db, person, ctx.github.config?.who ?? "both", now, ctx.hub.meter.day()) === "last_owner") {
 				throw new ApiError("last_owner", `${member.name} is the only owner; make somebody else an owner first`);
 			}
@@ -159,7 +168,7 @@ export const github: Handlers<
 			login: account.login,
 			account: account.id,
 			name: account.name,
-			person: member && { id: member.id, name: member.name, role: member.role, state: personOf(ctx, member.id).state },
+			person: member && { id: member.id, name: member.name, role: member.role, state: stateOf(member), github: account.login },
 		};
 	},
 
@@ -185,7 +194,6 @@ export const github: Handlers<
 				guardTarget(ctx.caller, member);
 				grant(ctx.db, member.id, projects, teams, actor, now);
 				ctx.db.query("UPDATE identities SET invited_by = ?, invited_at = ?, ends_day = ? WHERE member_id = ?").run(actor, now, day, member.id);
-				ctx.db.query("UPDATE members SET version = version + 1 WHERE id = ?").run(member.id);
 				if (settle(ctx.db, member.id, config.who, now, ctx.hub.meter.day()) === "last_owner") {
 					throw new ApiError("last_owner", `${member.name} is the only owner; an end date would leave none`);
 				}

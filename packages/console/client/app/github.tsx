@@ -1,16 +1,15 @@
 // Visits to GitHub and back: the button that starts one, and what the console says when the browser returns.
-import { GITHUB_OUTCOMES, type GithubOutcome, operations } from "@omp-mesh/api";
+import { type GithubOutcome, operations } from "@omp-mesh/api";
 import { type ReactNode, useRef, useState } from "react";
 import { Failed } from "../kit/states";
-import { explain } from "./store";
+import { visible } from "./format";
+import { cameBack, explain, notify } from "./store";
 
 export interface Visit {
 	outcome: GithubOutcome;
 	/** The GitHub account that was turned away. */
 	login?: string;
 }
-
-const LOGIN = /^[A-Za-z0-9_-]{1,39}$/;
 
 /** An address to link or go to, when it is a web address: never a `javascript:` or `data:` one. */
 export function followable(url: string | undefined): string | undefined {
@@ -19,16 +18,15 @@ export function followable(url: string | undefined): string | undefined {
 	return protocol === "https:" || protocol === "http:" ? url : undefined;
 }
 
-/** Characters that turn or hide the text around them. */
-const UNSEEN = /[\p{Cc}\p{Bidi_Control}\u200B\u2060\uFEFF]/gu;
 const SHOWN = 40;
 
 /**
- * Text that somebody chose on GitHub: without control characters, cut short, and kept in its own direction. A `login`
+ * Text that somebody chose on GitHub: only what can be seen of it, cut short, and kept in its own direction. A `login`
  * is what tells look-alike names apart, so it is shown wherever a name is.
  */
 export function Foreign({ text, login }: { text: string; login?: boolean }) {
-	const clean = text.replace(UNSEEN, "");
+	const clean = visible(text);
+	if (!clean) return null;
 	const points = Array.from(clean);
 	const shown = points.length > SHOWN ? `${points.slice(0, SHOWN - 1).join("")}…` : clean;
 	return (
@@ -36,23 +34,6 @@ export function Foreign({ text, login }: { text: string; login?: boolean }) {
 			{login ? `@${shown}` : shown}
 		</bdi>
 	);
-}
-
-/** Takes what the browser came back with out of the address, so that a reload says it only once. */
-export function takeVisit(): Visit | undefined {
-	const [path, search] = window.location.hash.split("?");
-	const query = new URLSearchParams(search);
-	const said = query.get("github");
-	if (said === null) return;
-	// Anybody can write an address: only what can be a GitHub username is repeated on the page.
-	const named = query.get("login");
-	const login = named !== null && LOGIN.test(named) ? named : undefined;
-	query.delete("github");
-	query.delete("login");
-	const rest = query.size > 0 ? `?${query}` : "";
-	window.history.replaceState(null, "", `${window.location.pathname}${path}${rest}`);
-	const outcome = GITHUB_OUTCOMES.find(each => each === said);
-	return outcome && { outcome, login };
 }
 
 /** Where a visit that starts here comes back to. */
@@ -67,22 +48,30 @@ export function back(): string | undefined {
 }
 
 /** How a visit ended, when it did what was asked. */
-export const DONE: Partial<Record<GithubOutcome, string>> = {
+const DONE: Partial<Record<GithubOutcome, string>> = {
 	linked: "Your GitHub account is linked. You can sign in with it from now on.",
 	created: "The app is registered on GitHub.",
 	installed: "The app is installed on the organization.",
 };
 
+/** What was asked for is said in passing; what was not stays on screen. */
+export function heardVisit(visit: Visit): void {
+	const done = DONE[visit.outcome];
+	if (done) notify(done);
+	else cameBack(visit);
+}
+
 /** Why a visit did not do what was asked, and what to do about it. `organization` is its name, when the relay says it. */
 export function outcomeText({ outcome, login }: Visit, organization = "the organization"): string {
-	const account = login ? `@${login}` : "That GitHub account";
+	const named = login && visible(login);
+	const account = named ? `@${named}` : "That GitHub account";
 	switch (outcome) {
 		case "linked":
 		case "created":
 		case "installed":
 			return DONE[outcome] ?? "";
 		case "not_invited":
-			return `${account} is not invited here. Ask whoever runs this relay to invite ${login ? `@${login}` : "your GitHub account"}, or sign in to GitHub with the account that was invited.`;
+			return `${account} is not invited here. Ask whoever runs this relay to invite ${named ? `@${named}` : "your GitHub account"}, or sign in to GitHub with the account that was invited.`;
 		case "invite_ended":
 			return "Your invitation has ended. Ask whoever runs this relay to extend it.";
 		case "cancelled":

@@ -6,6 +6,7 @@ import { Table, type Column } from "../kit/Table";
 import { Status } from "../kit/states";
 import { listed } from "../app/effects";
 import { ago, day } from "../app/format";
+import { Foreign } from "../app/github";
 import { api } from "../app/store";
 import { Check, Confirm } from "../app/ui";
 
@@ -27,6 +28,26 @@ export function RoleTag({ role }: { role: PersonRef["role"] }) {
 
 export function PersonLink({ person }: { person: Ref }) {
 	return <a href={`#/people/${person.id}`}>{person.name}</a>;
+}
+
+/** The GitHub username of somebody, where it is not their name here: what tells look-alike names apart. */
+const otherLogin = (name: string, github: string | undefined) => (github && github.toLowerCase() !== name.toLowerCase() ? github : undefined);
+
+/** Beside a name in a list. */
+export function Login({ name, github }: { name: string; github: string | undefined }) {
+	const login = otherLogin(name, github);
+	return login ? (
+		<span className="muted">
+			{" "}
+			<Foreign text={login} login />
+		</span>
+	) : null;
+}
+
+/** A name in a picker. */
+export function choice(name: string, github: string | undefined): string {
+	const login = otherLogin(name, github);
+	return login ? `${name} (@${login})` : name;
 }
 
 export function ProjectLink({ project }: { project: Ref }) {

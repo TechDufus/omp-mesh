@@ -1,13 +1,14 @@
 // Settings, owners only: whether people sign in with GitHub, who may, how the last comparison went.
 import { type GithubState, type Me, WAYS_IN, type WayIn } from "@omp-mesh/api";
-import { useState } from "react";
-import { Banner } from "../kit/states";
-import { listed } from "../app/effects";
+import { useRef, useState } from "react";
+import { Banner, Failed } from "../kit/states";
+import { differences, type Facts, listed } from "../app/effects";
 import { moment } from "../app/format";
 import { back, followable, GithubButton } from "../app/github";
 import { useLoad } from "../app/query";
 import { api, changed, explain, notify } from "../app/store";
 import { Confirm, Field, FormDialog, Read, Section } from "../app/ui";
+import { choice } from "./parts";
 
 const WHO: Record<WayIn, { label: string; about: string }> = {
 	invited: { label: "People I invite", about: "Single GitHub accounts you invite by username, each with the projects you give them." },
@@ -112,7 +113,7 @@ function ByHand({ state, chosen, ready }: { state: GithubState; chosen: { who: W
 			<Field label="Client ID" value={id} onChange={setId} />
 			<Field label="Client secret" type="password" value={secret} onChange={setSecret} />
 			<Field label="Private key" value={key} onChange={setKey} lines={4} placeholder="-----BEGIN RSA PRIVATE KEY-----" />
-			{problem && <Banner tone="bad">{problem}</Banner>}
+			{problem && <Failed message={problem} />}
 			<div className="actions">
 				<button type="submit" className="btn" disabled={busy || !ready || !id || !secret || !key}>
 					{busy ? "Saving…" : "Use this app"}
@@ -121,6 +122,11 @@ function ByHand({ state, chosen, ready }: { state: GithubState; chosen: { who: W
 		</form>
 	);
 }
+
+const appFacts = (app: NonNullable<GithubState["app"]>): Facts => ({
+	"Who may sign in": WHO[app.who].label,
+	"The organization": app.organization ?? "none",
+});
 
 function On({ state, app, me }: { state: GithubState; app: NonNullable<GithubState["app"]>; me: Me }) {
 	const [asking, setAsking] = useState<"change" | "off" | "suspend">();
@@ -236,27 +242,40 @@ function On({ state, app, me }: { state: GithubState; app: NonNullable<GithubSta
 					}}
 				/>
 			)}
-			{asking === "suspend" && (
-				<Confirm
-					title={`Suspend ${held}?`}
-					confirm="Suspend"
-					onClose={close}
-					effects={async () => [
-						"They are signed out and their machines disconnected at once, and messages they sent that nobody has read are withdrawn.",
-						"Each comes back by themselves if GitHub says they are in the organization again.",
-					]}
-					onConfirm={async () => {
-						const after = await api("github.check", { allow: state.held_back.map(item => item.person.id) });
-						// The relay never suspends the only owner, whatever is allowed.
-						return after.held_back.length === 0 ? "Suspended." : (after.problem ?? "Not everybody was suspended.");
-					}}
-				/>
-			)}
+			{asking === "suspend" && <SuspendHeld onClose={close} />}
 		</>
 	);
 }
 
+/** The people named are the ones suspended: whoever joins the list later is asked about again. */
+function SuspendHeld({ onClose }: { onClose: () => void }) {
+	const named = useRef<string[]>([]);
+	return (
+		<Confirm
+			title="Suspend the people held back?"
+			confirm="Suspend"
+			onClose={onClose}
+			effects={async () => {
+				const { held_back } = await api("github.get", {});
+				named.current = held_back.map(item => item.person.id);
+				if (held_back.length === 0) return ["Nobody is held back any more."];
+				return [
+					`${listed(held_back.map(item => choice(item.person.name, item.github)).toSorted())} ${held_back.length === 1 ? "is" : "are"} suspended.`,
+					"They are signed out and their machines disconnected at once, and messages they sent that nobody has read are withdrawn.",
+					"Each comes back by themselves if GitHub says they are in the organization again.",
+				];
+			}}
+			onConfirm={async () => {
+				const after = await api("github.check", { allow: named.current });
+				// The relay never suspends the only owner, whatever is allowed.
+				return after.held_back.length === 0 ? "Suspended." : (after.problem ?? "Not everybody was suspended.");
+			}}
+		/>
+	);
+}
+
 function ChangeWho({ app, onClose }: { app: NonNullable<GithubState["app"]>; onClose: () => void }) {
+	const [opened, setOpened] = useState(app);
 	const [who, setWho] = useState<WayIn>(app.who);
 	const [organization, setOrganization] = useState(app.organization ?? "");
 	const named = organization.trim();
@@ -264,9 +283,15 @@ function ChangeWho({ app, onClose }: { app: NonNullable<GithubState["app"]>; onC
 		<FormDialog
 			title="Who may sign in"
 			submit="Change"
-			ready={(who === "invited" || named !== "") && (who !== app.who || (who !== "invited" && named !== app.organization))}
+			ready={(who === "invited" || named !== "") && (who !== opened.who || (who !== "invited" && named !== opened.organization))}
 			onClose={onClose}
 			onSubmit={async () => {
+				// The relay keeps no version of this, so it is read again here.
+				const now = (await api("github.get", {})).app;
+				if (now && (now.who !== opened.who || now.organization !== opened.organization)) {
+					setOpened(now);
+					return { moved: differences(appFacts(opened), appFacts(now)) };
+				}
 				await api("github.update", who === "invited" ? { who } : { who, organization: named });
 				return "Saved.";
 			}}

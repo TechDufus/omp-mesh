@@ -75,6 +75,8 @@ const day = text({ pattern: /^\d{4}-\d{2}-\d{2}$/ });
 /** The GitHub account a person signs in with, and why it lets them in. */
 export const githubAccount = object({
 	login: text(),
+	/** GitHub's number for the account: it stays when the username changes, and is never given to another. */
+	account: int(1),
 	linked_at: time,
 	/** Present when the organization is or was a reason: false once they have left it. */
 	organization: optional(bool),
@@ -98,7 +100,8 @@ export const person = object({
 	github: optional(githubAccount),
 });
 
-export const personRef = object({ id, name: personName, role, state: choice("active", "suspended", "removed") });
+/** `github` is the username of their linked account, which tells apart people whose names look alike. */
+export const personRef = object({ id, name: personName, role, state: choice("active", "suspended", "removed"), github: optional(text()) });
 
 export const personDetail = object({ ...person.shape, teams: list(ref) });
 
@@ -135,7 +138,7 @@ export const teamDetail = object({
 	name,
 	version,
 	created_at: time,
-	members: list(object({ id, name: personName, role, state: choice("active", "suspended", "removed"), by: optional(text()), at: optional(time) })),
+	members: list(object({ id, name: personName, role, state: choice("active", "suspended", "removed"), github: optional(text()), by: optional(text()), at: optional(time) })),
 	projects: list(object({ id, name, hidden: bool, by: optional(text()), at: optional(time) })),
 });
 
@@ -182,10 +185,20 @@ export const serviceKey = object({
 	revoked_at: optional(time),
 });
 
+/**
+ * What did it: a signed-in person, a service key, a machine, the relay by itself, its command line, or somebody who had
+ * not signed in. `unknown` is an entry from before this was recorded that cannot be told apart.
+ */
+export const ACTOR_KINDS = ["person", "key", "machine", "relay", "cli", "stranger", "unknown"] as const;
+
 export const auditEntry = object({
 	id: int(),
 	at: time,
+	/** What the actor is called; `actor_kind` says what it is, whatever the name reads like. */
 	actor: text(),
+	actor_kind: choice(...ACTOR_KINDS),
+	/** The person who acted, or whose key or machine did. */
+	actor_person: optional(id),
 	action: text(),
 	target: text(),
 	address: optional(text()),
@@ -208,7 +221,12 @@ export const health = object({
 	/** Present when sign-in with GitHub is on; `problem` says why the hourly comparison stopped or held back. */
 	github: optional(object({ who: choice(...WAYS_IN), organization: optional(text()), ok_at: optional(time), problem: optional(text()), waiting: bool })),
 	/** People whose invitation ends within two weeks, soonest first. */
-	ending: list(object({ person: ref, ends: day })),
+	ending: list(object({ person: ref, github: optional(text()), ends: day })),
+	/**
+	 * Requests refused since the relay started because the proxy in front does not pass the public `Host` and
+	 * `X-Forwarded-For`; absent when there were none. `problem` is the latest.
+	 */
+	proxy: optional(object({ refused: int(1), at: time, problem: text() })),
 });
 
 export const USAGE_MODES = ["people", "groups"] as const;
@@ -451,15 +469,12 @@ export const githubState = object({
 	/** New connections of linked people wait, because GitHub has not answered for 7 days, or since a restore. */
 	waiting: bool,
 	/** No longer in the organization, but too many at once, or an owner, to suspend without a word: `github.check` with `allow`. */
-	held_back: list(object({ person: ref, role })),
+	held_back: list(object({ person: ref, role, github: optional(text()) })),
 	/** People with a linked GitHub account. */
 	linked: int(),
 });
 
-/**
- * How a visit to GitHub ended, in the address the browser comes back to: `#/<page>?github=<outcome>`. A successful
- * sign-in carries none.
- */
+/** How a visit to GitHub ended, as `session.visit` tells the browser that made it. A successful sign-in has none. */
 export const GITHUB_OUTCOMES = [
 	"linked",
 	/** The app is registered; it still has to be installed on the organization. */
@@ -468,9 +483,9 @@ export const GITHUB_OUTCOMES = [
 	"cancelled",
 	/** Too late, already used, or started in another browser. */
 	"expired",
-	/** Only the organization's members may sign in; `login` in the address names the account. */
+	/** Only the organization's members may sign in. */
 	"not_member",
-	/** Neither invited nor a member; `login` in the address names the account. */
+	/** Neither invited nor a member. */
 	"not_invited",
 	/** The invitation is over. */
 	"invite_ended",

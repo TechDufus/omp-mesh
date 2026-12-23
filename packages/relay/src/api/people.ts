@@ -4,7 +4,7 @@ import { ApiError, type GithubAccount, type Person, type Reason, type Ref } from
 import { dateOf } from "../store/days";
 import { activeDevices, anyMember, createMember, everNamed, freeName, labelOf, MEMBER, type MemberRow } from "../store/directory";
 import { type Identity, identityOf, invitationHolds } from "../store/identities";
-import { actorOf, type Ctx, found, type Handlers, present, record, repeated, requireFresh, sameVersion } from "./context";
+import { actorOf, type Ctx, found, type Handlers, plainName, present, record, repeated, requireFresh, sameVersion } from "./context";
 import { machinesWhere } from "./machines";
 
 export const stateOf = (member: { removed_at: number | null; suspended_at: number | null; lapsed_at: number | null }): Person["state"] =>
@@ -14,6 +14,7 @@ export const stateOf = (member: { removed_at: number | null; suspended_at: numbe
 function accountView(ctx: Ctx, identity: Identity): GithubAccount {
 	return {
 		login: identity.login,
+		account: identity.subject,
 		linked_at: identity.linked_at,
 		organization: identity.org_member === null ? undefined : identity.org_member === 1,
 		invitation:
@@ -162,6 +163,7 @@ export const people: Handlers<
 	"people.create": (ctx, { id, name }) => {
 		ctx.hub.change(now => {
 			if (repeated(ctx, id, { name }, anyMember(ctx.db, id) !== undefined)) return;
+			plainName(name);
 			if (everNamed(ctx.db, name)) {
 				const free = freeName(name, each => everNamed(ctx.db, each) !== undefined);
 				throw new ApiError("name_taken", `somebody has or had the name ${name}, and names are never given out twice; ${free} is free`);
@@ -176,6 +178,7 @@ export const people: Handlers<
 		change(ctx, person, version, () => {
 			const member = present(ctx, person);
 			if (member.name === name) return;
+			plainName(name);
 			if (activeDevices(ctx.db, person).length > 0) {
 				throw new ApiError("conflict", `${member.name} has machines, which signed that name; remove them first`);
 			}
@@ -232,16 +235,17 @@ export const people: Handlers<
 		const member = present(ctx, person);
 		sameVersion(member, version);
 		keepAnOwner(ctx.db, member);
-		// First: it gives back what those devices had taken, which then is refused with the rest.
+		// First: it gives back what those devices had taken, which then is refused with the rest. That raises the version
+		// just compared, and nothing runs in between.
 		for (const device of activeDevices(ctx.db, person)) ctx.hub.revoke(device.id, actorOf(ctx.caller), "removed", true);
-		const changed = change(ctx, person, version, (_, now) => {
+		ctx.hub.change(now => {
 			ctx.db.query("DELETE FROM project_members WHERE member_id = ?").run(person);
 			ctx.db.query("DELETE FROM team_members WHERE member_id = ?").run(person);
 			ctx.db.query("UPDATE members SET removed_at = ?, version = version + 1 WHERE id = ?").run(now, person);
 			record(ctx, member.name, person);
 		});
 		ctx.hub.log(`removed ${member.name} and revoked their devices`);
-		return changed;
+		return personOf(ctx, person);
 	},
 
 	"people.restore": (ctx, { person, version }) => {

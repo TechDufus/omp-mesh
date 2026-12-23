@@ -3,8 +3,8 @@ import { ApiError, type Output, type Project, type Ref } from "@omp-mesh/api";
 import { MAX_FRAME_BYTES, parseRepo, repoOf } from "@omp-mesh/protocol";
 import { refuseProject } from "../store/deliveries";
 import { accessOf, anyMember, anyProjectByName, fullCatalog, isOnProject, memberName, type ProjectRow, projectById, projectMembers, remotesOf } from "../store/directory";
-import { actorOf, type Ctx, found, type Handlers, present, record, repeated, requireFresh, sameVersion, seesAll } from "./context";
-import { reasonsFor, stateOf } from "./people";
+import { actorOf, type Ctx, found, type Handlers, plainName, present, record, repeated, requireFresh, sameVersion, seesAll } from "./context";
+import { accountOf, reasonsFor, stateOf } from "./people";
 
 const PROJECT = "SELECT id, name, hidden, archived_at, version, created_at FROM projects";
 
@@ -117,7 +117,7 @@ export const projects: Handlers<
 			let item = items.get(member);
 			if (!item) {
 				const row = found(anyMember(ctx.db, member), "person");
-				items.set(member, (item = { person: { id: row.id, name: row.name, role: row.role, state: stateOf(row) }, reasons: [] }));
+				items.set(member, (item = { person: { id: row.id, name: row.name, role: row.role, state: stateOf(row), github: accountOf(ctx, row.id)?.login }, reasons: [] }));
 			}
 			item.reasons.push(reason);
 		}
@@ -142,6 +142,7 @@ export const projects: Handlers<
 		if (repos.length === 0) throw new ApiError("bad_request", "give at least one repository of the project");
 		const made = ctx.hub.change(now => {
 			if (repeated(ctx, id, { name, repos, hidden }, projectById(ctx.db, id) !== undefined)) return false;
+			plainName(name);
 			if (anyProjectByName(ctx.db, name)) throw new ApiError("name_taken", `there is a project called ${name} already`);
 			const closed = hidden ?? ctx.db.query<{ new_projects_hidden: number }, []>("SELECT new_projects_hidden FROM settings").get()?.new_projects_hidden === 1;
 			ctx.db.query("INSERT INTO projects(id, name, hidden, created_at) VALUES(?, ?, ?, ?)").run(id, name, closed ? 1 : 0, now);
@@ -198,10 +199,11 @@ export const projects: Handlers<
 		return projectOf(ctx, project);
 	},
 
-	"projects.removeRepository": (ctx, { project, repository }) => {
+	"projects.removeRepository": (ctx, { project, repository, version }) => {
 		const [repo] = repositories([repository]);
 		const name = ctx.hub.change(() => {
 			const row = found(projectById(ctx.db, project), "project");
+			sameVersion(row, version);
 			const removed = ctx.db.query("DELETE FROM project_remotes WHERE project_id = ? AND repo = ?").run(project, repo);
 			if (removed.changes === 0) throw new ApiError("not_found", `${row.name} does not list ${repo}`);
 			record(ctx, `project ${row.name}`);
@@ -222,9 +224,10 @@ export const projects: Handlers<
 		return {};
 	},
 
-	"projects.removePerson": (ctx, { project, person }) => {
+	"projects.removePerson": (ctx, { project, person, version }) => {
 		ctx.hub.change(() => {
 			const row = found(projectById(ctx.db, project), "project");
+			sameVersion(row, version);
 			const removed = ctx.db.query("DELETE FROM project_members WHERE project_id = ? AND member_id = ?").run(project, person);
 			const name = memberName(ctx.db, found(anyMember(ctx.db, person), "person").id);
 			if (removed.changes === 0) {

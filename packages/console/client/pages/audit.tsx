@@ -5,22 +5,48 @@ import { Empty, Failed, Status } from "../kit/states";
 import { type Column, Table } from "../kit/Table";
 import { ACTIONS } from "../app/actions";
 import { moment } from "../app/format";
+import { usePaged } from "../app/paged";
 import { useLoad } from "../app/query";
 import { navigate } from "../app/route";
 import { api, explain, notify } from "../app/store";
 import { Field, PageHead, Read, Section, Select } from "../app/ui";
+import { choice, PersonLink } from "./parts";
 
 /** Without what only rows from before the API are called. */
 const FILTERS = Object.entries(ACTIONS)
 	.filter(([action]) => !PHASE_ONE_ACTIONS.some(old => old === action))
 	.map(([value, [label]]) => ({ value, label }));
 
+/** Who did it, by what kind of thing they are and not by what the name reads like. */
+function Actor({ entry }: { entry: AuditEntry }) {
+	const { actor, actor_kind: kind, actor_person: person } = entry;
+	if (kind === "relay") return "The relay";
+	if (kind === "cli") return "The command line";
+	if (kind === "stranger") return "Somebody not signed in";
+	if (kind === "person") return person ? <PersonLink person={{ id: person, name: actor }} /> : actor;
+	if (kind === "unknown") {
+		return (
+			<>
+				{actor}
+				<span className="cell-sub">From before it was noted what did it</span>
+			</>
+		);
+	}
+	const what = kind === "key" ? "Service key" : "A machine";
+	return (
+		<>
+			{actor}
+			<span className="cell-sub">{person ? <a href={`#/people/${person}`}>{what === "A machine" ? "A person’s machine" : "A person’s service key"}</a> : what}</span>
+		</>
+	);
+}
+
 export function AuditRows({ entries, label }: { entries: readonly AuditEntry[]; label: string }) {
 	const columns: Column<AuditEntry>[] = [
 		// A refused entry is an attempt: nothing in it happened.
 		{ key: "what", header: "What", cell: entry => <span title={entry.action}>{ACTIONS[entry.action]?.[entry.result === "ok" ? 0 : 1] ?? entry.action}</span> },
 		{ key: "target", header: "To what", cell: entry => entry.target },
-		{ key: "actor", header: "Who", cell: entry => (entry.actor === "stranger" ? "Somebody not signed in" : entry.actor) },
+		{ key: "actor", header: "Who", cell: entry => <Actor entry={entry} /> },
 		{
 			key: "result",
 			header: "Result",
@@ -63,7 +89,6 @@ export function AuditPage({ query }: { query: URLSearchParams }) {
 	const [result, setResult] = useState<"" | "ok" | "refused">("");
 	const [from, setFrom] = useState("");
 	const [to, setTo] = useState("");
-	const [pages, setPages] = useState(1);
 	const [problem, setProblem] = useState<string>();
 
 	const filters = {
@@ -75,18 +100,11 @@ export function AuditPage({ query }: { query: URLSearchParams }) {
 	};
 	const filtered = Object.keys(filters).length > 0;
 	const people = useLoad("audit-people", () => api("people.list", {}));
-	// Older entries are read by walking the pages again, so that what is new appears at the top.
-	const log = useLoad(`audit:${JSON.stringify(filters)}:${pages}`, async () => {
-		const items: AuditEntry[] = [];
-		let before: number | undefined;
-		for (let page = 0; page < pages; page++) {
-			const read = await api("audit.list", { ...filters, limit: PAGE, ...(before !== undefined ? { before } : {}) });
-			items.push(...read.items);
-			before = read.next;
-			if (before === undefined) break;
-		}
-		return { items, more: before !== undefined };
-	});
+	const log = usePaged(
+		`audit:${JSON.stringify(filters)}`,
+		(before?: number) => api("audit.list", { ...filters, limit: PAGE, ...(before !== undefined ? { before } : {}) }),
+		entry => entry.id,
+	);
 
 	const download = () => {
 		setProblem(undefined);
@@ -123,7 +141,7 @@ export function AuditPage({ query }: { query: URLSearchParams }) {
 						label="Person"
 						value={person}
 						onChange={value => navigate(value ? `#/audit?person=${value}` : "#/audit")}
-						options={[{ value: "", label: "Anyone" }, ...(people.data?.items ?? []).map(each => ({ value: each.id, label: each.name }))]}
+						options={[{ value: "", label: "Anyone" }, ...(people.data?.items ?? []).map(each => ({ value: each.id, label: choice(each.name, each.github?.login) }))]}
 					/>
 					<Select label="Action" value={action} onChange={setAction} options={[{ value: "", label: "Any action" }, ...FILTERS]} />
 					<Select
@@ -141,15 +159,16 @@ export function AuditPage({ query }: { query: URLSearchParams }) {
 				</div>
 				<p className="section-note">Export gives every entry between these two dates as one JSON object per line; the other filters do not narrow it.</p>
 				<Read from={log} rows={8}>
-					{({ items, more }) =>
+					{({ items, next }) =>
 						items.length === 0 ? (
 							<Empty title={filtered ? "Nothing matches these filters" : "Nothing recorded yet"}>{filtered ? "Widen the dates or choose Anyone and Any action." : "Changes appear here as they are made."}</Empty>
 						) : (
 							<>
 								<AuditRows entries={items} label="Audit log" />
-								{more && (
+								{log.problem && <Failed message={log.problem} />}
+								{next !== undefined && (
 									<div className="actions">
-										<button type="button" className="btn" onClick={() => setPages(count => count + 1)}>
+										<button type="button" className="btn" onClick={log.older} aria-disabled={log.busy || undefined}>
 											Show older entries
 										</button>
 									</div>

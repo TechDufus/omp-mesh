@@ -41,7 +41,8 @@ test("answers carry the headers that keep a browser careful; HSTS only where the
 	await mesh.relay.stop();
 	mesh.relay = await startRelay({ dir: mesh.dir, host: "127.0.0.1", port: 0, now: () => mesh.time, behindProxy: true, publicUrl: "https://mesh.example.org" });
 	base = mesh.relay.url.replace(/^ws/, "http");
-	expect((await get("/")).headers.get("strict-transport-security")).toStartWith("max-age=");
+	const proxied = await get("/", { host: "mesh.example.org", "x-forwarded-for": "203.0.113.7" });
+	expect(proxied.headers.get("strict-transport-security")).toStartWith("max-age=");
 });
 
 test("only the page that hands the app to GitHub may post there", async () => {

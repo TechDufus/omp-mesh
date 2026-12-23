@@ -35,6 +35,22 @@ omp-mesh-relay member add alice --project web-app
 omp-mesh-relay invite --member alice --url wss://mesh.example.org
 ```
 
+A proxy in front must pass the public `Host` on, add the address it saw to `X-Forwarded-For`, and forward WebSockets. With `--behind-proxy` and an https `--public-url` the relay refuses anything else (only `/healthz` is exempt), says why in its log and under Health, and the console's link opens at the public address. Caddy does both headers by itself; nginx needs to be told:
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:7440;
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection $connection_upgrade;
+    proxy_read_timeout 75s;
+}
+```
+
+with `map $http_upgrade $connection_upgrade { default upgrade; '' close; }` beside the `server` block.
+
 Machines reach it over `wss://`. `serve --tls-cert … --tls-key …` does that without a proxy; for a certificate of your own authority, set `NODE_EXTRA_CA_CERTS=<CA file>` on each machine before omp starts. Plain `ws://` works only on the relay's own machine.
 
 On each of your machines:
@@ -52,7 +68,7 @@ A machine is called after its host name, and the people you work with see it. `/
 omp-mesh-relay console alice     # prints a link that works once, within a minute; the first time it makes alice the owner
 ```
 
-Open it on the relay's machine and press "Sign in". It shows people, teams, projects and who has access to what and why, machines, deliveries without their text, audit log, service keys, health and settings, and [metrics](docs/console.md#metrics) per person, team and project: activity, runs, tokens, estimated cost, models, tools, and where something got stuck. Never text, only from conversations of the relay's projects, and everybody sees their own. `serve --time-zone Europe/Berlin` sets what a day is; one setting turns numbers per person off for good. Behind a proxy start the relay with `--public-url https://mesh.example.org`. Everything it does goes through the [API](docs/api.md).
+Open it on the relay's machine (behind a proxy it is the public address) and press "Sign in". It shows people, teams, projects and who has access to what and why, machines, deliveries without their text, audit log, service keys, health and settings, and [metrics](docs/console.md#metrics) per person, team and project: activity, runs, tokens, estimated cost, models, tools, and where something got stuck. Never text, only from conversations of the relay's projects, and everybody sees their own. `serve --time-zone Europe/Berlin` sets what a day is; one setting turns numbers per person off for good. Behind a proxy start the relay with `--public-url https://mesh.example.org`. Everything it does goes through the [API](docs/api.md).
 
 Others sign in with GitHub, as members of your organization or as accounts you invite, once an owner has set it up under Settings in the console: see [signing in](docs/console.md#signing-in). `omp-mesh-relay invite --github <login>` invites from the command line.
 
@@ -77,7 +93,7 @@ Wants=network-online.target
 
 [Service]
 User=omp-mesh
-ExecStart=/usr/local/bin/omp-mesh-relay serve --host 127.0.0.1 --port 7440 --behind-proxy --dir /var/lib/omp-mesh
+ExecStart=/usr/local/bin/omp-mesh-relay serve --host 127.0.0.1 --port 7440 --behind-proxy --public-url https://mesh.example.org --dir /var/lib/omp-mesh
 Restart=on-failure
 
 [Install]

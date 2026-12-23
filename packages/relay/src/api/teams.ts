@@ -1,8 +1,8 @@
 /** Teams: people brought together, and the projects they are on because of it. */
 import { ApiError, type TeamDetail } from "@omp-mesh/api";
 import { anyMember, labelOf, memberName, projectById } from "../store/directory";
-import { actorOf, type Ctx, found, type Handlers, present, record, repeated, sameVersion } from "./context";
-import { stateOf } from "./people";
+import { actorOf, type Ctx, found, type Handlers, plainName, present, record, repeated, sameVersion } from "./context";
+import { accountOf, stateOf } from "./people";
 
 interface TeamRow {
 	id: string;
@@ -25,7 +25,7 @@ export function detail(ctx: Ctx, id: string): TeamDetail {
 		.all(id)
 		.map(row => {
 			const member = found(anyMember(ctx.db, row.id), "person");
-			return { id: member.id, name: member.name, role: member.role, state: stateOf(member), by: by(row.added_by), at: row.added_at };
+			return { id: member.id, name: member.name, role: member.role, state: stateOf(member), github: accountOf(ctx, member.id)?.login, by: by(row.added_by), at: row.added_at };
 		});
 	const projects = ctx.db
 		.query<{ id: string; name: string; hidden: number; added_by: string; added_at: number }, [string]>(
@@ -69,6 +69,7 @@ export const teams: Handlers<
 		ctx.hub.change(now => {
 			const taken = ctx.db.query("SELECT 1 FROM teams WHERE id = ?").get(id) !== null;
 			if (repeated(ctx, id, { name }, taken)) return;
+			plainName(name);
 			freeTeamName(ctx, name, id);
 			ctx.db.query("INSERT INTO teams(id, name, version, created_at) VALUES(?, ?, 1, ?)").run(id, name, now);
 			record(ctx, `team ${name}`);
@@ -81,6 +82,7 @@ export const teams: Handlers<
 			const row = teamById(ctx, team);
 			sameVersion(row, version);
 			if (row.name === name) return;
+			plainName(name);
 			freeTeamName(ctx, name, team);
 			ctx.db.query("UPDATE teams SET name = ?, version = version + 1 WHERE id = ?").run(name, team);
 			record(ctx, `team ${row.name} → ${name}`);
@@ -108,9 +110,11 @@ export const teams: Handlers<
 		return detail(ctx, team);
 	},
 
-	"teams.removeMember": (ctx, { team, person }) => {
+	"teams.removeMember": (ctx, { team, person, version }) => {
 		ctx.hub.change(() => {
-			const { name } = teamById(ctx, team);
+			const current = teamById(ctx, team);
+			sameVersion(current, version);
+			const { name } = current;
 			const removed = ctx.db.query("DELETE FROM team_members WHERE team_id = ? AND member_id = ?").run(team, person);
 			if (removed.changes === 0) throw new ApiError("not_found", `they are not on team ${name}`);
 			record(ctx, `${memberName(ctx.db, person)} → team ${name}`, person);
@@ -129,9 +133,11 @@ export const teams: Handlers<
 		return detail(ctx, team);
 	},
 
-	"teams.removeProject": (ctx, { team, project }) => {
+	"teams.removeProject": (ctx, { team, project, version }) => {
 		ctx.hub.change(() => {
-			const { name } = teamById(ctx, team);
+			const current = teamById(ctx, team);
+			sameVersion(current, version);
+			const { name } = current;
 			const row = found(projectById(ctx.db, project), "project");
 			const removed = ctx.db.query("DELETE FROM team_projects WHERE team_id = ? AND project_id = ?").run(team, project);
 			if (removed.changes === 0) throw new ApiError("not_found", `team ${name} does not have ${row.name}`);

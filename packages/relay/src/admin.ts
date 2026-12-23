@@ -77,10 +77,14 @@ export function auditOf(db: Database): string {
 		return found;
 	};
 	const lines = db
-		.query<{ at: number; actor: string; action: string; subject: string; result: string }, [number]>("SELECT at, actor, action, subject, result FROM audit ORDER BY id DESC LIMIT ?")
+		.query<{ at: number; actor: string; actor_kind: string; action: string; subject: string; result: string }, [number]>("SELECT at, actor, actor_kind, action, subject, result FROM audit ORDER BY id DESC LIMIT ?")
 		.all(AUDIT_ENTRIES)
 		.reverse()
-		.map(row => `${new Date(row.at).toISOString()}  ${label(row.actor)}  ${row.action}  ${label(row.subject)}${row.result === "ok" ? "" : "  (refused)"}`);
+		.map(row => {
+			// In brackets, which no name has: a person called `relay` is not the relay.
+			const actor = row.actor_kind === "relay" || row.actor_kind === "stranger" || row.actor_kind === "cli" ? `[${label(row.actor)}]` : label(row.actor);
+			return `${new Date(row.at).toISOString()}  ${actor}  ${row.action}  ${label(row.subject)}${row.result === "ok" ? "" : "  (refused)"}`;
+		});
 	return lines.join("\n") || "nothing has happened yet";
 }
 
@@ -315,7 +319,7 @@ async function execute(env: AdminEnv, command: AdminCommand): Promise<AdminReply
 		}
 		case "project-remove-remote": {
 			const project = requireProject(db, command.name);
-			const { repositories } = await run(env, "projects.removeRepository", { project: project.id, repository: command.remote });
+			const { repositories } = await run(env, "projects.removeRepository", { project: project.id, repository: command.remote, version: project.version });
 			const repo = repoOf(command.remote) ?? parseRepo(command.remote);
 			return { ok: true, message: `removed ${repo} from ${command.name}${repositories.length ? "" : `; no repository is left, \`project remove ${command.name}\` deletes it`}` };
 		}
@@ -354,7 +358,7 @@ async function execute(env: AdminEnv, command: AdminCommand): Promise<AdminReply
 			}
 			const still: string[] = [];
 			for (const project of projects) {
-				const { remains } = await run(env, "projects.removePerson", { project: project.id, person: member.id });
+				const { remains } = await run(env, "projects.removePerson", { project: project.id, person: member.id, version: requireProject(db, project.name).version });
 				if (remains.length > 0) still.push(`still on ${project.name} through team ${remains.map(reason => reason.team?.name).join(", ")}`);
 			}
 			const message = [`${command.name} is off ${command.projects.join(", ")}`, ...still].join("; ");
@@ -402,8 +406,9 @@ async function execute(env: AdminEnv, command: AdminCommand): Promise<AdminReply
 			}
 			const members = command.members.map(name => requireMember(db, name));
 			const projects = command.projects.map(name => requireProject(db, name));
-			for (const member of members) await run(env, "teams.removeMember", { team: team.id, person: member.id });
-			for (const project of projects) await run(env, "teams.removeProject", { team: team.id, project: project.id });
+			// Each removal raises the team's version.
+			for (const member of members) await run(env, "teams.removeMember", { team: team.id, person: member.id, version: requireTeam(db, command.name).version });
+			for (const project of projects) await run(env, "teams.removeProject", { team: team.id, project: project.id, version: requireTeam(db, command.name).version });
 			const message = `took ${[...command.members, ...command.projects].join(", ")} off team ${command.name}`;
 			hub.log(message);
 			return { ok: true, message };

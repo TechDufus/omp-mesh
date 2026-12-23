@@ -32,10 +32,12 @@ export class Browser {
 		return response;
 	}
 
-	/** Where the relay sends this browser from an address it came to. */
+	/** Where the relay sends this browser from an address it came to, then what its page is told there. */
 	async visit(url: string): Promise<string> {
-		const response = await this.fetch(url);
-		return response.headers.get("location") ?? `status ${response.status}`;
+		const location = (await this.fetch(url)).headers.get("location");
+		if (location === null) throw new Error(`${url} sent the browser nowhere`);
+		const { outcome, login } = await this.call("session.visit", {});
+		return [location, outcome, login].filter(part => part !== undefined).join(" ");
 	}
 
 	/** Signs in with the command line's link, as the console does. */
@@ -65,7 +67,7 @@ export class Browser {
 		const create = /href="(\/apps-create[^"]+)"/.exec(form)?.[1] ?? "";
 		const created = await fetch(`${github.url}${create}`, { redirect: "manual" });
 		const location = await this.visit(created.headers.get("location") ?? "");
-		if (input.organization === undefined || !location.includes("github=created")) return location;
+		if (input.organization === undefined || location !== "/#/settings created") return location;
 		between?.();
 		const app = [...github.apps.values()].at(-1);
 		const installed = await fetch(`${github.url}/apps/${app?.slug}/installations/new?organization=${input.organization}`, { redirect: "manual" });

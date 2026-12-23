@@ -80,13 +80,15 @@ interface AuditRow {
 	id: number;
 	at: number;
 	actor: string;
+	actor_kind: AuditEntry["actor_kind"];
+	actor_person: string | null;
 	action: string;
 	subject: string;
 	address: string | null;
 	result: AuditEntry["result"];
 }
 
-const AUDIT = "SELECT id, at, actor, action, subject, address, result FROM audit";
+const AUDIT = "SELECT id, at, actor, actor_kind, actor_person, action, subject, address, result FROM audit";
 
 /** How many entries an export reads before it lets everything else have a turn. */
 const EXPORT_BATCH = 2000;
@@ -103,6 +105,8 @@ function reader(ctx: Ctx): (row: AuditRow) => AuditEntry {
 		id: row.id,
 		at: row.at,
 		actor: label(row.actor),
+		actor_kind: row.actor_kind,
+		actor_person: row.actor_person ?? undefined,
 		action: row.action,
 		target: /^[0-9a-f-]{36}$/.test(row.subject) ? label(row.subject) : row.subject,
 		address: row.address ?? undefined,

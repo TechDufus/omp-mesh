@@ -1,6 +1,6 @@
 import type { Me } from "@omp-mesh/api";
 import { useState } from "react";
-import { Empty, Failed } from "../kit/states";
+import { Banner, Empty, Failed } from "../kit/states";
 import { counted } from "../app/effects";
 import { duration, moment, size } from "../app/format";
 import { useLoad } from "../app/query";
@@ -15,6 +15,12 @@ export function HealthPage({ me }: { me: Me }) {
 			<Read from={health} rows={8}>
 				{state => (
 					<>
+						{state.proxy && (
+							<Banner tone="bad">
+								The proxy in front of the relay does not pass requests on as it must, and {counted(state.proxy.refused, "request was", "requests were")} refused since the relay started. The latest,{" "}
+								{moment(state.proxy.at)}: {state.proxy.problem}
+							</Banner>
+						)}
 						<Figures
 							items={[
 								{ label: "Running for", value: duration(Math.max(0, Math.round((state.now - state.started_at) / 1000))), hint: <span>since {moment(state.started_at)}</span> },

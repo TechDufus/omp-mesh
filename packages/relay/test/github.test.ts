@@ -38,8 +38,8 @@ const inDays = (days: number) => new Date(mesh.time + days * DAY).toISOString().
 
 /** Registers and installs the app, and links the owner's account. */
 async function setUp(who: "both" | "organization" | "invited" = "both"): Promise<void> {
-	expect(await owner.setUp(github, { who, organization: who === "invited" ? undefined : "acme" })).toBe(who === "invited" ? "/#/settings?github=created" : "/#/settings?github=installed");
-	expect(await owner.github(github, "alice", await owner.call("me.linkGithub", {}))).toBe("/#/me?github=linked");
+	expect(await owner.setUp(github, { who, organization: who === "invited" ? undefined : "acme" })).toBe(who === "invited" ? "/#/settings created" : "/#/settings installed");
+	expect(await owner.github(github, "alice", await owner.call("me.linkGithub", {}))).toBe("/#/me linked");
 }
 
 /** A sign-in in a browser that has nothing yet. */
@@ -71,7 +71,7 @@ describe("setting up from the browser", () => {
 	});
 
 	test("sees an installation made right after a comparison that found none", async () => {
-		expect(await owner.setUp(github, { who: "organization", organization: "acme" }, () => mesh.relay.tick())).toBe("/#/settings?github=installed");
+		expect(await owner.setUp(github, { who: "organization", organization: "acme" }, () => mesh.relay.tick())).toBe("/#/settings installed");
 	});
 
 	test("for invited accounts only, registers a public app of the owner's own with no permission and no installation", async () => {
@@ -140,7 +140,7 @@ describe("signing in", () => {
 	])("refuses %s and keeps no record but an audit entry", async (_, login, outcome) => {
 		const before = (await people()).length;
 		const { browser, at } = await signIn(login);
-		expect(at).toBe(`/#/overview?github=${outcome}&login=${login}`);
+		expect(at).toBe(`/#/overview ${outcome} ${login}`);
 		await expect(browser.call("me.get", {})).rejects.toMatchObject({ status: 401 });
 		expect((await people()).length).toBe(before);
 		expect((await owner.call("audit.list", { limit: 1 })).items[0]).toMatchObject({ actor: "stranger", result: "refused", target: `GitHub account ${login}: ${outcome}` });
@@ -150,10 +150,10 @@ describe("signing in", () => {
 		await signIn("kim");
 		let kim = await person("kim");
 		await owner.call("people.suspend", { person: kim.id, version: kim.version });
-		expect((await signIn("kim")).at).toBe("/#/overview?github=suspended&login=kim");
+		expect((await signIn("kim")).at).toBe("/#/overview suspended kim");
 		kim = await person("kim");
 		await owner.call("people.remove", { person: kim.id, version: kim.version });
-		expect((await signIn("kim")).at).toBe("/#/overview?github=removed&login=kim");
+		expect((await signIn("kim")).at).toBe("/#/overview removed kim");
 	});
 
 	test("says when the person cancelled", async () => {
@@ -161,7 +161,7 @@ describe("signing in", () => {
 		const { url } = await browser.call("session.github", {});
 		const page = await (await fetch(url)).text();
 		const cancel = /href="([^"]*error=access_denied[^"]*)"/.exec(page)?.[1].replace(/&#38;/g, "&") ?? "";
-		expect(await browser.visit(cancel)).toBe("/#/overview?github=cancelled");
+		expect(await browser.visit(cancel)).toBe("/#/overview cancelled");
 	});
 
 	test("works once, in the browser that began it, within ten minutes, with the verifier it kept", async () => {
@@ -169,16 +169,17 @@ describe("signing in", () => {
 		const other = new Browser(mesh);
 		await other.call("session.github", {});
 		const back = await github.approve((await browser.call("session.github", {})).url, "kim");
-		// Another browser, with a flow of its own, is given the address: nobody is signed in there.
-		expect(await other.visit(back)).toBe("/#/overview?github=expired");
-		expect(await new Browser(mesh).visit(back)).toBe("/#/overview?github=expired");
+		// Another browser, with a flow of its own, is given the address: nobody is signed in there, and it is told nothing.
+		expect(await other.visit(back)).toBe("/#/overview");
+		expect(await new Browser(mesh).visit(back)).toBe("/#/overview");
 		expect(await browser.visit(back)).toBe("/#/overview");
-		expect(await browser.visit(back)).toBe("/#/overview?github=expired");
+		expect(await browser.visit(back)).toBe("/#/overview");
+		await expect(other.call("me.get", {})).rejects.toMatchObject({ status: 401 });
 
 		const late = new Browser(mesh);
 		const address = await github.approve((await late.call("session.github", {})).url, "kim");
 		mesh.time += 10 * MINUTE;
-		expect(await late.visit(address)).toBe("/#/overview?github=expired");
+		expect(await late.visit(address)).toBe("/#/overview expired");
 
 		// A code somebody else got for their own sign-in cannot be slipped into this one: the verifier does not fit.
 		const victim = new Browser(mesh);
@@ -187,8 +188,26 @@ describe("signing in", () => {
 		const forged = new URL(`${victim.base}/github/callback`);
 		forged.searchParams.set("state", theirs.searchParams.get("state") ?? "");
 		forged.searchParams.set("code", mine.searchParams.get("code") ?? "");
-		expect(await victim.visit(forged.toString())).toBe("/#/overview?github=expired");
+		expect(await victim.visit(forged.toString())).toBe("/#/overview expired");
 		await expect(victim.call("me.get", {})).rejects.toMatchObject({ status: 401 });
+	});
+
+	test("says nothing because an address says so: what happened is told to the browser it happened to, once", async () => {
+		const browser = new Browser(mesh);
+		for (const path of ["/#/settings?github=installed", "/github/callback?error=access_denied&state=x", "/github/setup?code=x&state=x", "/github/register?state=x", "/github/installed"]) {
+			await browser.fetch(path);
+			expect([path, await browser.call("session.visit", {})]).toEqual([path, {}]);
+		}
+		// Not even with a visit of its own under way.
+		await browser.call("session.github", {});
+		await browser.fetch("/github/callback?error=access_denied&state=x");
+		expect(await browser.call("session.visit", {})).toEqual({});
+
+		const location = (await browser.fetch(await github.approve((await browser.call("session.github", {})).url, "mallory"))).headers.get("location");
+		expect(location).toBe("/#/overview");
+		expect(await new Browser(mesh).call("session.visit", {})).toEqual({});
+		expect(await browser.call("session.visit", {})).toEqual({ outcome: "not_invited", login: "mallory" });
+		expect(await browser.call("session.visit", {})).toEqual({});
 	});
 
 	test("gives a new session each time, which renews the fifteen minutes", async () => {
@@ -208,15 +227,15 @@ describe("signing in", () => {
 		const again = await signIn("kim-renamed");
 		expect(await me(again.browser)).toBe("kim");
 		github.rename("mallory", "kim");
-		expect((await signIn("kim")).at).toBe("/#/overview?github=not_invited&login=kim");
+		expect((await signIn("kim")).at).toBe("/#/overview not_invited kim");
 	});
 
 	test("an installation forged in the address changes nothing, and another organization's counts for nothing", async () => {
 		const [app] = [...github.apps.values()];
 		const foreign = github.install(app, "example-labs");
-		expect(await owner.visit(`/github/installed?installation_id=${foreign.id}&setup_action=install`)).toBe("/#/settings?github=installed");
+		expect(await owner.visit(`/github/installed?installation_id=${foreign.id}&setup_action=install`)).toBe("/#/settings");
 		await owner.call("github.check", {});
-		expect((await signIn("eve")).at).toBe("/#/overview?github=not_invited&login=eve");
+		expect((await signIn("eve")).at).toBe("/#/overview not_invited eve");
 		expect((await owner.call("github.get", {})).app?.organization).toBe("acme");
 		// And somebody who is not an owner is told nothing by that address.
 		expect(await new Browser(mesh).visit(`/github/installed?installation_id=${foreign.id}`)).toBe("/#/overview");
@@ -226,7 +245,7 @@ describe("signing in", () => {
 		const acme = github.organizations.get("acme");
 		if (!acme) throw new Error("no acme");
 		acme.id = 4242;
-		expect((await signIn("kim")).at).toBe("/#/overview?github=app_refused");
+		expect((await signIn("kim")).at).toBe("/#/overview app_refused");
 	});
 });
 
@@ -243,7 +262,7 @@ describe("inviting an account", () => {
 		expect(answer.invitation).toMatchObject({ login: "trent", projects: [{ name: "web-app" }] });
 		expect((await people()).some(each => each.name === "trent")).toBe(false);
 
-		expect((await signIn("mallory")).at).toBe("/#/overview?github=not_invited&login=mallory");
+		expect((await signIn("mallory")).at).toBe("/#/overview not_invited mallory");
 		const { browser } = await signIn("trent");
 		expect((await browser.call("me.access", {})).items.map(each => each.project.name)).toEqual(["web-app"]);
 		expect(await person("trent")).toMatchObject({ role: "member", github: { invitation: { by: "alice" } } });
@@ -264,7 +283,7 @@ describe("inviting an account", () => {
 		await invite("sam");
 		github.rename("sam", "sam-renamed");
 		github.rename("mallory", "sam");
-		expect((await signIn("sam")).at).toBe("/#/overview?github=not_invited&login=sam");
+		expect((await signIn("sam")).at).toBe("/#/overview not_invited sam");
 		const { browser } = await signIn("sam-renamed");
 		expect(await me(browser)).toBe("sam-renamed");
 	});
@@ -281,9 +300,9 @@ describe("inviting an account", () => {
 		const file = join(mesh.dir, "backup.db");
 		await mesh.admin({ cmd: "backup", file });
 		await owner.call("invitations.withdraw", { invitation: invitation?.id ?? "" });
-		expect((await signIn("trent")).at).toBe("/#/overview?github=not_invited&login=trent");
+		expect((await signIn("trent")).at).toBe("/#/overview not_invited trent");
 		await restore(file);
-		expect((await signIn("trent")).at).toBe("/#/overview?github=not_invited&login=trent");
+		expect((await signIn("trent")).at).toBe("/#/overview not_invited trent");
 	});
 
 	test("an account already here gets the projects at once instead of a second person", async () => {
@@ -313,17 +332,17 @@ describe("inviting an account", () => {
 		expect(await trent.closed).toBe(CLOSE.suspended);
 		owner = await new Browser(mesh).console("alice");
 		expect(await person("trent")).toMatchObject({ state: "suspended", suspended_for: ["invite_ended"] });
-		expect((await signIn("trent")).at).toBe("/#/overview?github=invite_ended&login=trent");
+		expect((await signIn("trent")).at).toBe("/#/overview invite_ended trent");
 		const suspended = await person("trent");
 		await expect(owner.call("people.unsuspend", { person: suspended.id, version: suspended.version })).rejects.toMatchObject({ code: "conflict" });
-		await owner.call("people.setInvitationEnd", { person: suspended.id, ends: inDays(30) });
+		await owner.call("people.setInvitationEnd", { person: suspended.id, ends: inDays(30), version: suspended.version });
 		expect((await signIn("trent")).at).toBe("/#/overview");
 	});
 
 	test("an invitation that ran out before it was used lets nobody in", async () => {
 		await invite("trent", { ends: inDays(1) });
 		mesh.advance(DAY);
-		expect((await signIn("trent")).at).toBe("/#/overview?github=invite_ended&login=trent");
+		expect((await signIn("trent")).at).toBe("/#/overview invite_ended trent");
 	});
 });
 
@@ -345,7 +364,7 @@ describe("the hourly comparison with the organization", () => {
 		await owner.call("github.check", {});
 		expect((await kim.next("error")).code).toBe("suspended");
 		expect(await person("kim")).toMatchObject({ state: "suspended", suspended_for: ["not_in_org"], github: { organization: false } });
-		expect((await signIn("kim")).at).toBe("/#/overview?github=not_member&login=kim");
+		expect((await signIn("kim")).at).toBe("/#/overview not_member kim");
 		github.setMember("acme", "kim", "active");
 		await owner.call("github.check", {});
 		expect(await person("kim")).toMatchObject({ state: "active", suspended_for: [] });
@@ -434,11 +453,47 @@ describe("the hourly comparison with the organization", () => {
 		await mesh.admin({ cmd: "backup", file });
 		github.failing = "down";
 		await restore(file);
-		expect((await signIn("kim")).at).toBe("/#/overview?github=waiting");
+		expect((await signIn("kim")).at).toBe("/#/overview waiting");
 		github.failing = undefined;
 		owner = await new Browser(mesh).console("alice");
 		await owner.call("github.check", {});
 		expect((await signIn("kim")).at).toBe("/#/overview");
+	});
+});
+
+describe("telling people apart", () => {
+	beforeEach(() => setUp());
+
+	test("member lists carry the GitHub username, and the person its number", async () => {
+		await signIn("kim");
+		const kim = await person("kim");
+		expect(kim.github).toMatchObject({ login: "kim", account: 2001 });
+		const project = await projectId("web-app");
+		await owner.call("projects.addPerson", { project, person: kim.id });
+		const team = await owner.call("teams.create", { id: id(), name: "platform" });
+		expect((await owner.call("teams.addMember", { team: team.id, person: kim.id })).members).toMatchObject([{ name: "kim", github: "kim" }]);
+		expect((await owner.call("projects.access", { project })).items.find(each => each.person.id === kim.id)?.person.github).toBe("kim");
+	});
+
+	test("gives nobody new a name the audit log uses for others, and shows who already has one for what they are", async () => {
+		github.rename("kim", "stranger");
+		const first = await signIn("stranger");
+		expect(await me(first.browser)).toBe("stranger-2");
+		const refused = { code: "bad_request", message: expect.stringContaining("audit log") };
+		await expect(owner.call("people.create", { id: id(), name: "relay" })).rejects.toMatchObject(refused);
+		await expect(owner.call("teams.create", { id: id(), name: "command-line" })).rejects.toMatchObject(refused);
+		await expect(owner.call("projects.create", { id: id(), name: "stranger", repositories: ["github.com/acme/x"] })).rejects.toMatchObject(refused);
+		await expect(owner.call("keys.create", { id: id(), name: "Command line", scopes: ["audit:read"] })).rejects.toMatchObject(refused);
+
+		// Somebody from before this rule keeps the name and everything that goes with it.
+		const db = new Database(join(mesh.dir, "relay.db"));
+		db.run("UPDATE members SET name = 'stranger' WHERE name = 'stranger-2'");
+		db.close();
+		const stranger = await person("stranger");
+		await owner.call("people.setRole", { person: stranger.id, role: "admin", version: stranger.version });
+		const { browser } = await signIn("stranger");
+		await browser.call("teams.create", { id: id(), name: "platform" });
+		expect((await owner.call("audit.list", { limit: 1 })).items[0]).toMatchObject({ actor: "stranger", actor_kind: "person", actor_person: stranger.id, action: "teams.create" });
 	});
 });
 
@@ -451,7 +506,7 @@ describe("who may sign in", () => {
 		await owner.call("invitations.create", { id: id(), login: "kim" });
 		await owner.call("invitations.create", { id: id(), login: "alice" });
 		expect((await owner.call("github.update", { who: "invited" })).app?.who).toBe("invited");
-		expect((await signIn("erin")).at).toBe("/#/overview?github=not_invited&login=erin");
+		expect((await signIn("erin")).at).toBe("/#/overview not_invited erin");
 	});
 
 	test("turned off, the command line's link still gets the owner in", async () => {

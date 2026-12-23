@@ -10,7 +10,9 @@ const stamp = (at: number | undefined): string | undefined => (at === undefined 
 
 function rows(header: readonly string[], lines: Cell[][]): string {
 	const cell = (value: Cell): string => {
-		const text = value === undefined ? "" : String(value);
+		let text = value === undefined ? "" : String(value);
+		// A spreadsheet runs a cell that starts so as a formula; after an apostrophe it is text.
+		if (typeof value === "string" && /^[=+\-@\t\r]/.test(text)) text = `'${text}`;
 		return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 	};
 	return [header, ...lines].map(line => `${line.map(cell).join(",")}\r\n`).join("");

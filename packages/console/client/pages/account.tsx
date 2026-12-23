@@ -7,6 +7,7 @@ import { counted } from "../app/effects";
 import { calendar, day, moment } from "../app/format";
 import { Foreign, GithubButton } from "../app/github";
 import { useLoad } from "../app/query";
+import { usePerson } from "../app/opened";
 import { api } from "../app/store";
 import { Confirm, Field, FormDialog, Read, Section } from "../app/ui";
 
@@ -19,6 +20,8 @@ function AccountFacts({ account }: { account: GithubAccount }) {
 			<dd>
 				<Foreign text={account.login} login />, linked {day(account.linked_at)}
 			</dd>
+			<dt>GitHub’s number for it</dt>
+			<dd className="mono">{account.account}</dd>
 			{account.organization !== undefined && (
 				<>
 					<dt>Organization</dt>
@@ -69,44 +72,55 @@ export function PersonGithub({ person, me, may }: { person: PersonDetail; me: Me
 		>
 			{account ? <AccountFacts account={account} /> : <p className="section-note">No GitHub account is linked, so {person.name} cannot sign in with GitHub.</p>}
 			{asking === "link" && <LinkAccount person={person} onClose={close} />}
-			{asking === "ends" && <EndDate person={person} ends={account?.invitation?.ends} onClose={close} />}
-			{asking === "unlink" && account && (
-				<Confirm
-					title={`Unlink @${account.login} from ${person.name}?`}
-					confirm="Unlink"
-					onClose={close}
-					effects={async () => [
-						`${person.name} is signed out, and cannot sign in with GitHub until an account is linked again.`,
-						"They are no longer compared with the organization.",
-						"Their projects, teams and machines stay as they are.",
-					]}
-					onConfirm={async () => {
-						await api("people.unlinkGithub", { person: person.id });
-						return `Unlinked the GitHub account of ${person.name}.`;
-					}}
-				/>
-			)}
+			{asking === "ends" && <EndDate person={person} onClose={close} />}
+			{asking === "unlink" && account && <Unlink person={person} login={account.login} onClose={close} />}
 		</Section>
 	);
 }
 
+function Unlink({ person, login, onClose }: { person: PersonDetail; login: string; onClose: () => void }) {
+	const { opened, renew } = usePerson(person);
+	return (
+		<Confirm
+			title={`Unlink @${login} from ${opened.name}?`}
+			confirm="Unlink"
+			onClose={onClose}
+			ready={opened.github?.login === login}
+			of={opened.version}
+			renew={renew}
+			effects={async () => [
+				`${opened.name} is signed out, and cannot sign in with GitHub until an account is linked again.`,
+				"They are no longer compared with the organization.",
+				"Their projects, teams and machines stay as they are.",
+			]}
+			onConfirm={async () => {
+				await api("people.unlinkGithub", { person: opened.id, version: opened.version });
+				return `Unlinked the GitHub account of ${opened.name}.`;
+			}}
+		/>
+	);
+}
+
 function LinkAccount({ person, onClose }: { person: PersonDetail; onClose: () => void }) {
+	const { opened, renew } = usePerson(person);
 	const [login, setLogin] = useState("");
-	const [found, setFound] = useState<{ login: string; name?: string; person?: { name: string } }>();
+	const [found, setFound] = useState<{ login: string; account: number; name?: string; person?: { name: string } }>();
 	const typed = login.trim().replace(/^@/, "");
 	return (
 		<FormDialog
-			title={`Link a GitHub account to ${person.name}`}
+			title={`Link a GitHub account to ${opened.name}`}
 			submit={found ? "Link" : "Look up"}
-			ready={typed !== "" && !found?.person}
+			ready={typed !== "" && !found?.person && !opened.github}
 			onClose={onClose}
+			renew={renew}
 			onSubmit={async () => {
 				if (!found) {
 					setFound(await api("invitations.lookup", { login: typed }));
 					return null;
 				}
-				await api("people.linkGithub", { person: person.id, login: found.login });
-				return `Linked @${found.login} to ${person.name}.`;
+				// The account that was looked up, not whoever holds the username by now.
+				await api("people.linkGithub", { person: opened.id, login: found.login, account: found.account, version: opened.version });
+				return `Linked @${found.login} to ${opened.name}.`;
 			}}
 		>
 			<Field
@@ -132,17 +146,19 @@ function LinkAccount({ person, onClose }: { person: PersonDetail; onClose: () =>
 	);
 }
 
-function EndDate({ person, ends, onClose }: { person: PersonDetail; ends?: string; onClose: () => void }) {
-	const [date, setDate] = useState(ends ?? "");
+function EndDate({ person, onClose }: { person: PersonDetail; onClose: () => void }) {
+	const { opened, renew } = usePerson(person);
+	const [date, setDate] = useState(person.github?.invitation?.ends ?? "");
 	return (
 		<FormDialog
-			title={`When ${person.name}’s invitation ends`}
+			title={`When ${opened.name}’s invitation ends`}
 			submit="Save"
-			ready={date !== (ends ?? "")}
+			ready={date !== (opened.github?.invitation?.ends ?? "")}
 			onClose={onClose}
+			renew={renew}
 			onSubmit={async () => {
-				await api("people.setInvitationEnd", { person: person.id, ...(date ? { ends: date } : {}) });
-				return date ? `The invitation of ${person.name} ends ${calendar(date, true)}.` : `The invitation of ${person.name} has no end now.`;
+				await api("people.setInvitationEnd", { person: opened.id, version: opened.version, ...(date ? { ends: date } : {}) });
+				return date ? `The invitation of ${opened.name} ends ${calendar(date, true)}.` : `The invitation of ${opened.name} has no end now.`;
 			}}
 		>
 			<Field label="Access ends on" type="date" value={date} onChange={setDate} autoFocus hint="On that day they are suspended. Leave it empty for no end." />

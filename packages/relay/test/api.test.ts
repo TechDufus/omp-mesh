@@ -103,6 +103,7 @@ afterAll(() => mesh.stop());
 const RULES: { [K in OperationId]: Rule & { input: (target: Target) => Input<K> } } = {
 	"session.open": { who: "anyone", key: true, input: () => ({ token: newSecret() }) },
 	"session.options": { who: "anyone", key: true, input: () => ({}) },
+	"session.visit": { who: "anyone", key: true, input: () => ({}) },
 	"session.github": { who: "anyone", key: true, input: () => ({}) },
 	"me.sessions": { who: "member", key: false, input: () => ({}) },
 	"me.endSession": { who: "member", key: false, input: () => ({ session: NOBODY }) },
@@ -110,9 +111,9 @@ const RULES: { [K in OperationId]: Rule & { input: (target: Target) => Input<K> 
 	// Ending every other session would sign out the other callers; a stranger to the walk asks for these.
 	"me.endOtherSessions": { who: "member", key: false, input: () => ({}) },
 	"sessions.endAll": { who: "owner", key: false, input: () => ({}) },
-	"people.linkGithub": { who: "owner", key: false, input: () => ({ person: targets.member.person, login: "kim" }) },
-	"people.unlinkGithub": { who: "owner", key: false, input: () => ({ person: targets.member.person }) },
-	"people.setInvitationEnd": { who: "admin", key: true, on: "person", input: t => ({ person: t.person }) },
+	"people.linkGithub": { who: "owner", key: false, input: () => ({ person: targets.member.person, login: "kim", version: STALE }) },
+	"people.unlinkGithub": { who: "owner", key: false, input: () => ({ person: targets.member.person, version: STALE }) },
+	"people.setInvitationEnd": { who: "admin", key: true, on: "person", input: t => ({ person: t.person, version: STALE }) },
 	"invitations.list": { who: "admin", key: true, input: () => ({}) },
 	"invitations.lookup": { who: "admin", key: true, input: () => ({ login: "kim" }) },
 	"invitations.create": { who: "admin", key: true, input: () => ({ id: id(), login: "kim" }) },
@@ -156,9 +157,9 @@ const RULES: { [K in OperationId]: Rule & { input: (target: Target) => Input<K> 
 	"teams.rename": { who: "admin", key: true, input: () => ({ team: NOBODY, name: "other", version: STALE }) },
 	"teams.delete": { who: "admin", key: true, input: () => ({ team: NOBODY, version: STALE }) },
 	"teams.addMember": { who: "admin", key: true, on: "person", input: t => ({ team: NOBODY, person: t.person }) },
-	"teams.removeMember": { who: "admin", key: true, on: "person", input: t => ({ team: NOBODY, person: t.person }) },
+	"teams.removeMember": { who: "admin", key: true, on: "person", input: t => ({ team: NOBODY, person: t.person, version: STALE }) },
 	"teams.addProject": { who: "admin", key: true, input: () => ({ team: NOBODY, project: webApp }) },
-	"teams.removeProject": { who: "admin", key: true, input: () => ({ team: NOBODY, project: webApp }) },
+	"teams.removeProject": { who: "admin", key: true, input: () => ({ team: NOBODY, project: webApp, version: STALE }) },
 	"projects.list": { who: "member", key: true, input: () => ({}) },
 	"projects.get": { who: "member", key: true, input: () => ({ project: webApp }) },
 	"projects.access": { who: "member", key: true, input: () => ({ project: webApp }) },
@@ -167,9 +168,9 @@ const RULES: { [K in OperationId]: Rule & { input: (target: Target) => Input<K> 
 	"projects.update": { who: "admin", key: true, input: () => ({ project: webApp, hidden: true, version: STALE }) },
 	"projects.delete": { who: "admin", key: true, input: () => ({ project: webApp, version: STALE }) },
 	"projects.addRepositories": { who: "admin", key: true, input: () => ({ project: NOBODY, repositories: ["github.com/acme/more"] }) },
-	"projects.removeRepository": { who: "admin", key: true, input: () => ({ project: NOBODY, repository: "github.com/acme/more" }) },
+	"projects.removeRepository": { who: "admin", key: true, input: () => ({ project: NOBODY, repository: "github.com/acme/more", version: STALE }) },
 	"projects.addPerson": { who: "admin", key: true, on: "person", input: t => ({ project: NOBODY, person: t.person }) },
-	"projects.removePerson": { who: "admin", key: true, on: "person", input: t => ({ project: NOBODY, person: t.person }) },
+	"projects.removePerson": { who: "admin", key: true, on: "person", input: t => ({ project: NOBODY, person: t.person, version: STALE }) },
 	"machines.list": { who: "admin", key: true, input: () => ({}) },
 	"machines.get": { who: "admin", key: true, input: () => ({ machine: targets.owner.machine }) },
 	"machines.remove": { who: "admin", key: true, on: "machine", input: t => ({ machine: t.machine }) },
@@ -223,7 +224,7 @@ test("the walk covers every operation of the table", () => {
 });
 
 test("without signing in there is only the sign-in itself and the one-time link", async () => {
-	expect(OPERATION_IDS.filter(each => operations[each].role === "anyone").sort()).toEqual(["session.github", "session.open", "session.options"]);
+	expect(OPERATION_IDS.filter(each => operations[each].role === "anyone").sort()).toEqual(["session.github", "session.open", "session.options", "session.visit"]);
 	// Whatever else is asked, with whatever input, the answer is the same: nothing about what exists.
 	for (const operation of OPERATION_IDS) {
 		if (operations[operation].role === "anyone") continue;

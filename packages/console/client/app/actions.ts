@@ -5,6 +5,7 @@ export const ACTIONS: Readonly<Record<string, readonly [done: string, tried: str
 	"session.open": ["Signed in", "Tried to sign in"],
 	"session.close": ["Signed out", "Tried to sign out"],
 	"session.github": ["Signed in with GitHub", "Tried to sign in with GitHub"],
+	"session.visit": ["Read how a visit to GitHub ended", "Tried to read how a visit to GitHub ended"],
 	"me.endSession": ["Signed out another browser", "Tried to sign out another browser"],
 	"me.endOtherSessions": ["Signed out their other browsers", "Tried to sign out their other browsers"],
 	"sessions.endAll": ["Signed everybody out", "Tried to sign everybody out"],

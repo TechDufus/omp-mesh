@@ -3,6 +3,7 @@
  * from nothing, who gets in and what the others are told, and what stays on screen when a sign-in is wanted again.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { GITHUB_OUTCOMES } from "@omp-mesh/api";
 import { Browser as Visitor } from "../../relay/test/browser";
 import { Mesh } from "../../relay/test/harness";
 import { type InventedGithub, startGithub } from "../../relay/src/seed-github";
@@ -120,6 +121,22 @@ describe.skipIf(!chrome)("sign-in with GitHub in a browser", () => {
 		nothingWrong();
 	}, 30_000);
 
+	test("a username that is not the name here is shown beside it, and GitHub’s number on the person’s page", async () => {
+		github.rename("kim", "kimberly");
+		await new Visitor(mesh).signIn(github, "kimberly");
+		await signOut();
+		await signInAs("alice");
+		await arrive("alice, owner");
+		await browser.go("#/people");
+		await arrive("kim @kimberly");
+		await browser.click("kim");
+		await arrive("GitHub’s number for it");
+		await arrive(String(github.user("kimberly").id));
+		github.rename("kimberly", "kim");
+		await new Visitor(mesh).signIn(github, "kim");
+		nothingWrong();
+	}, 40_000);
+
 	test("somebody outside, somebody suspended and somebody who cancels are each told why and what to do", async () => {
 		await signOut();
 		await signInAs("mallory");
@@ -140,14 +157,17 @@ describe.skipIf(!chrome)("sign-in with GitHub in a browser", () => {
 		nothingWrong();
 	}, 40_000);
 
-	test("an address cannot put words on the page", async () => {
-		await browser.load(`${base}/#/overview?github=not_invited&login=${encodeURIComponent("Your password expired, go to example.org")}`);
-		await arrive("That GitHub account is not invited here.");
-		expect(await browser.view.evaluate<boolean>(`document.body.innerText.includes("expired, go")`)).toBe(false);
+	test("an address cannot make the console claim that something happened", async () => {
+		for (const outcome of GITHUB_OUTCOMES) {
+			await browser.load(`${base}/#/overview?github=${outcome}&login=mallory`);
+			await arrive("Sign in with GitHub");
+			const said = await browser.view.evaluate<string>(`document.querySelector("main").innerText`);
+			expect([outcome, said.includes("mallory"), await browser.view.evaluate<boolean>(`document.querySelector(".banner") !== null`)]).toEqual([outcome, false, false]);
+		}
 		await browser.load(`${base}/#/people/%`);
 		await arrive("Sign in to omp-mesh");
 		nothingWrong();
-	}, 20_000);
+	}, 30_000);
 
 	test("an owner invites one account, sees it open, and it gets in", async () => {
 		// A name as somebody hostile might choose it: turned around, and very long.
@@ -159,6 +179,8 @@ describe.skipIf(!chrome)("sign-in with GitHub in a browser", () => {
 		await browser.fill("GitHub username", "mallory");
 		await browser.click("Look up");
 		await arrive("@mallory");
+		// The button that was pressed was disabled meanwhile; the focus is still in the dialog.
+		expect(await browser.view.evaluate<boolean>(`document.querySelector("dialog[open]").contains(document.activeElement)`)).toBe(true);
 		const name = await browser.view.evaluate<string>(`document.querySelector("dialog[open] .found > bdi").textContent`);
 		expect([name.includes("\u202E"), name.length]).toEqual([false, 40]);
 		await browser.click("web-app");
@@ -182,13 +204,18 @@ describe.skipIf(!chrome)("sign-in with GitHub in a browser", () => {
 		await browser.go(`#/people/${kim?.id}`);
 		await arrive("an admin suspended them");
 		mesh.time += 16 * MINUTE;
+		// Giving access back is asked about first.
 		await browser.click("Lift suspension");
+		await arrive("kim can sign in again, as a member.");
+		await browser.click("Let them back in");
 		await arrive("Nothing was changed.");
 		browser.forgive(/ 403 /);
+		// Nothing was typed, so GitHub is visited from this tab.
 		await browser.click("Sign in with GitHub");
 		await as("alice");
 		await press("Lift suspension", "an admin suspended them");
-		await arrive("Suspension lifted.");
+		await browser.click("Let them back in");
+		await arrive("Lifted the suspension of kim.");
 		nothingWrong();
 	}, 40_000);
 
@@ -215,7 +242,7 @@ describe.skipIf(!chrome)("sign-in with GitHub in a browser", () => {
 		await elsewhere.call("sessions.endAll", {});
 		await elsewhere.call("me.endOtherSessions", {});
 		await browser.click("Add person");
-		await arrive("What you typed is still here.");
+		await arrive("What you typed as alice is still here.");
 		await browser.click("I have signed in");
 		await arrive("You are not signed in yet.");
 		// Signing in in another tab of this browser.
@@ -291,8 +318,11 @@ describe.skipIf(!chrome)("sign-in with GitHub in a browser", () => {
 		const tab = await newTab("/login/oauth/authorize");
 		await clickInTab(tab, "continue as alice");
 		await newTab("#/people");
+		// Coming back to this tab, the question of signing in answers itself.
+		await browser.view.cdp("Target.activateTarget", { targetId: tab });
+		await browser.view.cdp("Page.bringToFront");
+		await browser.until(`document.querySelectorAll("dialog[open]").length === 1`, "the question going");
 		await browser.view.cdp("Target.closeTarget", { targetId: tab });
-		await browser.click("Done");
 		expect(await browser.view.evaluate<string>(`document.querySelector("dialog[open] input").value`)).toBe("eve");
 		await browser.click("Invite");
 		await arrive("The link by itself grants nothing.");
@@ -354,7 +384,7 @@ describe.skipIf(!chrome)("sign-in with GitHub in a browser", () => {
 
 	test("people held back by the comparison are suspended only when the owner says so", async () => {
 		const gone = ["carol", "dave", "erin", "grace"];
-		for (const login of gone) await new Visitor(mesh).signIn(github, login);
+		for (const login of [...gone, "heidi"]) await new Visitor(mesh).signIn(github, login);
 		for (const login of gone) github.setMember("acme", login, undefined);
 		await browser.go("#/settings");
 		await browser.click("Check now");
@@ -367,6 +397,13 @@ describe.skipIf(!chrome)("sign-in with GitHub in a browser", () => {
 		expect(await browser.view.evaluate<number>(`document.body.innerText.split("not members any more").length - 1`)).toBe(1);
 		await browser.click("Suspend them");
 		await arrive("Each comes back by themselves");
+		// One more is held back while the question is open: nobody is suspended unnamed, so it is asked again.
+		github.setMember("acme", "heidi", undefined);
+		await (await new Visitor(mesh).console("alice")).call("github.check", {});
+		await browser.click("Suspend");
+		await arrive("This changed while the dialog was open, and nothing was done.");
+		await arrive("carol, dave, erin, grace and heidi are suspended.");
+		expect(await states()).toEqual(["active", "active", "active", "active"]);
 		await browser.click("Suspend");
 		await browser.until(`!document.body.innerText.includes("then confirm")`, "the warning leaving");
 		expect(await states()).toEqual(["suspended", "suspended", "suspended", "suspended"]);
@@ -436,7 +473,7 @@ describe.skipIf(!chrome)("sign-in with GitHub in a browser", () => {
 		await browser.fill("Client secret", "not-the-secret");
 		await browser.fill("Private key", "not a key");
 		await browser.click("Use this app");
-		await browser.until(`document.querySelector("form .banner") !== null`, "why the app was refused");
+		await browser.until(`document.querySelector("form [role=alert]") !== null`, "why the app was refused, announced");
 		const replace = (label: string, text: string) =>
 			browser.focus(label).then(() => browser.view.evaluate(`document.activeElement.select()`)).then(() => browser.view.type(text));
 		await replace("Client secret", app.client_secret);

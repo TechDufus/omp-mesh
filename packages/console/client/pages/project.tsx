@@ -1,17 +1,18 @@
-import type { Me, Person, Project, Reason, Ref, Team } from "@omp-mesh/api";
+import type { Me, Person, PersonRef, Project, Reason, Ref, Team } from "@omp-mesh/api";
 import { useState } from "react";
 import { Empty } from "../kit/states";
 import { type Column, Table } from "../kit/Table";
 import { changeText, counted, ENDS, listed, teamChange, without } from "../app/effects";
+import { useProject, useTeam } from "../app/opened";
 import { useLoad } from "../app/query";
 import { navigate } from "../app/route";
 import { api } from "../app/store";
 import { Check, Confirm, Field, Figures, FormDialog, PageHead, Read, Reasons, Section, Select } from "../app/ui";
 import { NumbersSection } from "./numbers";
-import { mayTouch, PersonLink, PersonState, repositoryList, RoleTag, Visibility, workText } from "./parts";
+import { choice, Login, mayTouch, PersonLink, PersonState, repositoryList, RoleTag, Visibility, workText } from "./parts";
 
 interface Access {
-	person: Ref & { role: Person["role"]; state: Person["state"] };
+	person: PersonRef;
 	reasons: readonly Reason[];
 }
 
@@ -49,7 +50,7 @@ export function ProjectPage({ id, me }: { id: string; me: Me }) {
 										? "Only the people on it can see that it exists."
 										: "Everyone on this relay can see its name and repositories and ask it questions. Only its people see who is working on it."
 							}
-							actions={admin && <ProjectActions project={detail} access={access} />}
+							actions={admin && <ProjectActions project={detail} />}
 						>
 							<Visibility project={detail} />
 							{detail.archived && <span className="badge">Archived</span>}
@@ -88,14 +89,90 @@ export function ProjectPage({ id, me }: { id: string; me: Me }) {
 	);
 }
 
-function ProjectActions({ project, access }: { project: Project; access: readonly Access[] }) {
+/** Who would lose the project, as the relay says now. */
+async function losing(project: Project): Promise<string> {
+	const names = (await api("projects.access", { project: project.id })).items.map(item => item.person.name).toSorted();
+	return names.length > 0 ? `${listed(names)} ${names.length === 1 ? "loses" : "lose"} ${project.name}.` : "Nobody is on it.";
+}
+
+interface ProjectDialog {
+	project: Project;
+	onClose: () => void;
+}
+
+function ChangeVisibility({ project, onClose }: ProjectDialog) {
+	const { opened, renew } = useProject(project);
+	// What was asked for, whatever becomes of the project meanwhile.
+	const [hidden] = useState(!project.hidden);
+	return (
+		<Confirm
+			gives={!hidden}
+			title={hidden ? `Show ${opened.name} only to its people?` : `Open ${opened.name} to everyone?`}
+			confirm={hidden ? "Show only to its people" : "Open to everyone"}
+			onClose={onClose}
+			ready={opened.hidden !== hidden}
+			of={opened.version}
+			renew={renew}
+			effects={async () =>
+				hidden
+					? [`People who are not on ${opened.name} no longer see it, and cannot ask it questions.`, "Nobody on it loses anything."]
+					: [`Everyone on this relay will see the name ${opened.name} and its repositories.`, `Anyone can ask it a question, as anyone@${opened.name}.`, "Who is working on it stays visible only to its people."]
+			}
+			onConfirm={async () => {
+				await api("projects.update", { project: opened.id, version: opened.version, hidden });
+				return hidden ? `${opened.name} is now visible only to its people.` : `${opened.name} is now open to everyone here.`;
+			}}
+		/>
+	);
+}
+
+function Archive({ project, onClose }: ProjectDialog) {
+	const { opened, renew } = useProject(project);
+	const [archived] = useState(!project.archived);
+	return (
+		<Confirm
+			gives={!archived}
+			title={archived ? `Archive ${opened.name}?` : `Bring ${opened.name} back?`}
+			confirm={archived ? "Archive project" : "Bring back"}
+			onClose={onClose}
+			ready={opened.archived !== archived}
+			of={opened.version}
+			renew={renew}
+			effects={async () =>
+				archived
+					? [await losing(opened), ENDS, "Nothing is deleted. You can bring the project back, with the same people and teams."]
+					: [`The people and teams that were on ${opened.name} get it back.`, "Their conversations connect to it again by themselves."]
+			}
+			onConfirm={async () => {
+				await api("projects.update", { project: opened.id, version: opened.version, archived });
+				return archived ? `Archived ${opened.name}.` : `${opened.name} is back.`;
+			}}
+		/>
+	);
+}
+
+function DeleteProject({ project, onClose }: ProjectDialog) {
+	const { opened, renew } = useProject(project);
+	return (
+		<Confirm
+			title={`Delete ${opened.name}?`}
+			confirm="Delete project"
+			onClose={onClose}
+			of={opened.version}
+			renew={renew}
+			effects={async () => [await losing(opened), "The record of messages sent for it is deleted too.", "This cannot be undone. To stop it without losing anything, archive it instead."]}
+			onConfirm={async () => {
+				await api("projects.delete", { project: opened.id, version: opened.version });
+				navigate("#/projects");
+				return `Deleted ${opened.name}.`;
+			}}
+		/>
+	);
+}
+
+function ProjectActions({ project }: { project: Project }) {
 	const [asking, setAsking] = useState<"visibility" | "archive" | "delete">();
 	const close = () => setAsking(undefined);
-	const losing = () => {
-		const names = access.map(item => item.person.name).toSorted();
-		return names.length > 0 ? `${listed(names)} ${names.length === 1 ? "loses" : "lose"} ${project.name}.` : "Nobody is on it.";
-	};
-	const update = (change: { hidden?: boolean; archived?: boolean }) => api("projects.update", { project: project.id, version: project.version, ...change });
 	return (
 		<>
 			{!project.archived && (
@@ -109,51 +186,9 @@ function ProjectActions({ project, access }: { project: Project; access: readonl
 			<button type="button" className="btn btn-danger" onClick={() => setAsking("delete")}>
 				Delete
 			</button>
-			{asking === "visibility" && (
-				<Confirm
-					title={project.hidden ? `Open ${project.name} to everyone?` : `Show ${project.name} only to its people?`}
-					confirm={project.hidden ? "Open to everyone" : "Show only to its people"}
-					onClose={close}
-					effects={async () =>
-						project.hidden
-							? [`Everyone on this relay will see the name ${project.name} and its repositories.`, `Anyone can ask it a question, as anyone@${project.name}.`, "Who is working on it stays visible only to its people."]
-							: [`People who are not on ${project.name} no longer see it, and cannot ask it questions.`, "Nobody on it loses anything."]
-					}
-					onConfirm={async () => {
-						await update({ hidden: !project.hidden });
-						return project.hidden ? `${project.name} is now open to everyone here.` : `${project.name} is now visible only to its people.`;
-					}}
-				/>
-			)}
-			{asking === "archive" && (
-				<Confirm
-					title={project.archived ? `Bring ${project.name} back?` : `Archive ${project.name}?`}
-					confirm={project.archived ? "Bring back" : "Archive project"}
-					onClose={close}
-					effects={async () =>
-						project.archived
-							? [`The people and teams that were on ${project.name} get it back.`, "Their conversations connect to it again by themselves."]
-							: [losing(), ENDS, "Nothing is deleted. You can bring the project back, with the same people and teams."]
-					}
-					onConfirm={async () => {
-						await update({ archived: !project.archived });
-						return project.archived ? `${project.name} is back.` : `Archived ${project.name}.`;
-					}}
-				/>
-			)}
-			{asking === "delete" && (
-				<Confirm
-					title={`Delete ${project.name}?`}
-					confirm="Delete project"
-					onClose={close}
-					effects={async () => [losing(), "The record of messages sent for it is deleted too.", "This cannot be undone. To stop it without losing anything, archive it instead."]}
-					onConfirm={async () => {
-						await api("projects.delete", { project: project.id, version: project.version });
-						navigate("#/projects");
-						return `Deleted ${project.name}.`;
-					}}
-				/>
-			)}
+			{asking === "visibility" && <ChangeVisibility project={project} onClose={close} />}
+			{asking === "archive" && <Archive project={project} onClose={close} />}
+			{asking === "delete" && <DeleteProject project={project} onClose={close} />}
 		</>
 	);
 }
@@ -171,7 +206,8 @@ function People({ project, access, people, me }: { project: Project; access: rea
 			header: "Name",
 			cell: item => (
 				<>
-					{admin ? <PersonLink person={item.person} /> : item.person.name} <RoleTag role={item.person.role} />
+					{admin ? <PersonLink person={item.person} /> : item.person.name}
+					<Login name={item.person.name} github={item.person.github} /> <RoleTag role={item.person.role} />
 					{item.person.state !== "active" && (
 						<span className="cell-sub">
 							<PersonState person={item.person} />
@@ -218,23 +254,30 @@ function People({ project, access, people, me }: { project: Project; access: rea
 				</>
 			)}
 			{adding && <AddPerson project={project} people={open} onClose={() => setAdding(false)} />}
-			{removing && (
-				<Confirm
-					title={`Remove ${removing.person.name} from ${project.name}?`}
-					confirm="Remove direct access"
-					onClose={() => setRemoving(undefined)}
-					effects={async () => {
-						const { items } = await api("people.access", { person: removing.person.id });
-						const change = without(items, (reason, each) => each.id === project.id && reason.via === "direct");
-						return [...changeText(removing.person.name, change), ...(change.loses.length > 0 ? [ENDS] : [])];
-					}}
-					onConfirm={async () => {
-						const { remains } = await api("projects.removePerson", { project: project.id, person: removing.person.id });
-						return remains.length > 0 ? `${removing.person.name} is no longer added directly, and still has ${project.name}.` : `${removing.person.name} no longer has ${project.name}.`;
-					}}
-				/>
-			)}
+			{removing && <RemovePerson project={project} person={removing.person} onClose={() => setRemoving(undefined)} />}
 		</Section>
+	);
+}
+
+function RemovePerson({ project, person, onClose }: { project: Project; person: Ref; onClose: () => void }) {
+	const { opened, renew } = useProject(project);
+	return (
+		<Confirm
+			title={`Remove ${person.name} from ${opened.name}?`}
+			confirm="Remove direct access"
+			onClose={onClose}
+			of={opened.version}
+			renew={renew}
+			effects={async () => {
+				const { items } = await api("people.access", { person: person.id });
+				const change = without(items, (reason, each) => each.id === opened.id && reason.via === "direct");
+				return [...changeText(person.name, change), ...(change.loses.length > 0 ? [ENDS] : [])];
+			}}
+			onConfirm={async () => {
+				const { remains } = await api("projects.removePerson", { project: opened.id, person: person.id, version: opened.version });
+				return remains.length > 0 ? `${person.name} is no longer added directly, and still has ${opened.name}.` : `${person.name} no longer has ${opened.name}.`;
+			}}
+		/>
 	);
 }
 
@@ -257,7 +300,7 @@ function AddPerson({ project, people, onClose }: { project: Project; people: rea
 				value={chosen}
 				onChange={setChosen}
 				autoFocus
-				options={[{ value: "", label: "Choose a person" }, ...people.map(each => ({ value: each.id, label: each.name }))]}
+				options={[{ value: "", label: "Choose a person" }, ...people.map(each => ({ value: each.id, label: choice(each.name, each.github?.login) }))]}
 				hint="They can write to the others on it, and see who is working on what."
 			/>
 		</FormDialog>
@@ -266,7 +309,7 @@ function AddPerson({ project, people, onClose }: { project: Project; people: rea
 
 function Teams({ project, teams }: { project: Project; teams: readonly Team[] }) {
 	const [adding, setAdding] = useState(false);
-	const [removing, setRemoving] = useState<Ref>();
+	const [removing, setRemoving] = useState<Team>();
 	const linked = project.teams ?? [];
 	const others = teams.filter(team => !linked.some(each => each.id === team.id));
 	const add = !project.archived && others.length > 0 && (
@@ -293,7 +336,7 @@ function Teams({ project, teams }: { project: Project; teams: readonly Team[] })
 							<a className="row-title row-main" href={`#/teams/${team.id}`}>
 								{team.name}
 							</a>
-							<button type="button" className="btn btn-small btn-danger" onClick={() => setRemoving(team)}>
+							<button type="button" className="btn btn-small btn-danger" onClick={() => setRemoving(teams.find(each => each.id === team.id))}>
 								Take away<span className="sr-only"> from {team.name}</span>
 							</button>
 						</li>
@@ -301,22 +344,29 @@ function Teams({ project, teams }: { project: Project; teams: readonly Team[] })
 				</ul>
 			)}
 			{adding && <GiveTeam project={project} teams={others} onClose={() => setAdding(false)} />}
-			{removing && (
-				<Confirm
-					title={`Take ${project.name} away from team ${removing.name}?`}
-					confirm="Take project away"
-					onClose={() => setRemoving(undefined)}
-					effects={async () => {
-						const { items } = await api("projects.access", { project: project.id });
-						return [...teamChange([{ project, people: items }], removing.id), ENDS];
-					}}
-					onConfirm={async () => {
-						await api("teams.removeProject", { team: removing.id, project: project.id });
-						return `Team ${removing.name} no longer has ${project.name}.`;
-					}}
-				/>
-			)}
+			{removing && <TakeFromTeam project={project} team={removing} onClose={() => setRemoving(undefined)} />}
 		</Section>
+	);
+}
+
+function TakeFromTeam({ project, team, onClose }: { project: Project; team: Team; onClose: () => void }) {
+	const { opened, renew } = useTeam(team);
+	return (
+		<Confirm
+			title={`Take ${project.name} away from team ${opened.name}?`}
+			confirm="Take project away"
+			onClose={onClose}
+			of={opened.version}
+			renew={renew}
+			effects={async () => {
+				const { items } = await api("projects.access", { project: project.id });
+				return [...teamChange([{ project, people: items }], opened.id), ENDS];
+			}}
+			onConfirm={async () => {
+				await api("teams.removeProject", { team: opened.id, project: project.id, version: opened.version });
+				return `Team ${opened.name} no longer has ${project.name}.`;
+			}}
+		/>
 	);
 }
 
@@ -375,19 +425,27 @@ function Repositories({ project, admin }: { project: Project; admin: boolean }) 
 				</ul>
 			)}
 			{adding && <AddRepositories project={project} onClose={() => setAdding(false)} />}
-			{removing && (
-				<Confirm
-					title={`Remove ${removing}?`}
-					confirm="Remove repository"
-					onClose={() => setRemoving(undefined)}
-					effects={async () => [`Conversations in ${removing} no longer connect to ${project.name}.`, "Nobody is removed from the project, and nothing in the repository changes."]}
-					onConfirm={async () => {
-						await api("projects.removeRepository", { project: project.id, repository: removing });
-						return `Removed ${removing}.`;
-					}}
-				/>
-			)}
+			{removing && <RemoveRepository project={project} repository={removing} onClose={() => setRemoving(undefined)} />}
 		</Section>
+	);
+}
+
+function RemoveRepository({ project, repository, onClose }: { project: Project; repository: string; onClose: () => void }) {
+	const { opened, renew } = useProject(project);
+	return (
+		<Confirm
+			title={`Remove ${repository}?`}
+			confirm="Remove repository"
+			onClose={onClose}
+			ready={opened.repositories.includes(repository)}
+			of={opened.version}
+			renew={renew}
+			effects={async () => [`Conversations in ${repository} no longer connect to ${opened.name}.`, "Nobody is removed from the project, and nothing in the repository changes."]}
+			onConfirm={async () => {
+				await api("projects.removeRepository", { project: opened.id, repository, version: opened.version });
+				return `Removed ${repository}.`;
+			}}
+		/>
 	);
 }
 

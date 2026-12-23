@@ -1,7 +1,8 @@
 import type { Me, Settings } from "@omp-mesh/api";
 import { useId, useState } from "react";
 import { Failed } from "../kit/states";
-import { counted } from "../app/effects";
+import { counted, type Facts } from "../app/effects";
+import { useOpened } from "../app/opened";
 import { useLoad } from "../app/query";
 import { api, changed, explain, notify } from "../app/store";
 import { Check, Confirm, PageHead, Read, Section } from "../app/ui";
@@ -47,6 +48,66 @@ function EndSessions() {
 	);
 }
 
+const settingsFacts = (settings: Settings): Facts => ({
+	"How numbers are collected": settings.metrics === "groups" ? "only sums of groups" : "per person",
+	"A new project": settings.new_projects_hidden ? "visible only to its people" : "visible to everyone",
+	"The time zone": settings.time_zone,
+});
+
+const useSettings = (settings: Settings) => useOpened(settings, () => api("settings.get", {}), settingsFacts);
+
+function ChangeNumbers({ settings, metrics, onClose }: { settings: Settings; metrics: Settings["metrics"]; onClose: () => void }) {
+	const { opened, renew } = useSettings(settings);
+	return (
+		<Confirm
+			gives={metrics === "people"}
+			title={metrics === "groups" ? "Collect only sums of groups?" : "Collect numbers per person?"}
+			confirm={metrics === "groups" ? "Collect only sums" : "Collect per person"}
+			onClose={onClose}
+			ready={opened.metrics !== metrics}
+			of={opened.version}
+			renew={renew}
+			effects={async () =>
+				metrics === "groups"
+					? [
+							"Nothing more is collected per person, from anybody.",
+							"Everything already recorded per person is folded into the sums of groups. This cannot be undone, not even by switching back.",
+							"No page shows a person’s numbers any more.",
+						]
+					: [
+							"From now on numbers are kept for each person, and every admin sees them.",
+							"Nothing is filled in for the time only sums were kept.",
+							"Tell the people first: in many places they have a right to know, and in some a works council has to agree.",
+						]
+			}
+			onConfirm={async () => {
+				await api("settings.update", { metrics, version: opened.version });
+				return metrics === "groups" ? "Only sums of groups are collected now." : "Numbers are now collected per person.";
+			}}
+		/>
+	);
+}
+
+function OpenNewProjects({ settings, onClose }: { settings: Settings; onClose: () => void }) {
+	const { opened, renew } = useSettings(settings);
+	return (
+		<Confirm
+			gives
+			title="Show new projects to everyone?"
+			confirm="Show them to everyone"
+			onClose={onClose}
+			ready={opened.new_projects_hidden}
+			of={opened.version}
+			renew={renew}
+			effects={async () => ["Everyone on this relay will see the name and repositories of a project created from now on, and can ask it questions.", "No project that exists changes."]}
+			onConfirm={async () => {
+				await api("settings.update", { new_projects_hidden: false, version: opened.version });
+				return "Saved.";
+			}}
+		/>
+	);
+}
+
 const MODES = [
 	{
 		value: "people",
@@ -64,6 +125,7 @@ function Form({ settings, owner }: { settings: Settings; owner: boolean }) {
 	const [busy, setBusy] = useState(false);
 	const [problem, setProblem] = useState<string>();
 	const [asking, setAsking] = useState<Settings["metrics"]>();
+	const [opening, setOpening] = useState(false);
 	const [zone, setZone] = useState(settings.time_zone);
 	const zones = useId();
 
@@ -93,7 +155,8 @@ function Form({ settings, owner }: { settings: Settings; owner: boolean }) {
 					hint="Whoever creates a project can still choose otherwise. This changes no project that already exists."
 					checked={settings.new_projects_hidden}
 					disabled={!owner || busy}
-					onChange={hidden => save({ new_projects_hidden: hidden })}
+					// Opening what comes later to everyone is asked about first; closing it is not.
+					onChange={hidden => (hidden ? save({ new_projects_hidden: true }) : setOpening(true))}
 				/>
 			</Section>
 			<Section title="Numbers about people">
@@ -147,30 +210,8 @@ function Form({ settings, owner }: { settings: Settings; owner: boolean }) {
 					Set when the relay starts, with <code>omp-mesh-relay serve --public-url</code>. It cannot be changed here.
 				</p>
 			</Section>
-			{asking && (
-				<Confirm
-					title={asking === "groups" ? "Collect only sums of groups?" : "Collect numbers per person?"}
-					confirm={asking === "groups" ? "Collect only sums" : "Collect per person"}
-					onClose={() => setAsking(undefined)}
-					effects={async () =>
-						asking === "groups"
-							? [
-									"Nothing more is collected per person, from anybody.",
-									"Everything already recorded per person is folded into the sums of groups. This cannot be undone, not even by switching back.",
-									"No page shows a person’s numbers any more.",
-								]
-							: [
-									"From now on numbers are kept for each person, and every admin sees them.",
-									"Nothing is filled in for the time only sums were kept.",
-									"Tell the people first: in many places they have a right to know, and in some a works council has to agree.",
-								]
-					}
-					onConfirm={async () => {
-						await api("settings.update", { metrics: asking, version: settings.version });
-						return asking === "groups" ? "Only sums of groups are collected now." : "Numbers are now collected per person.";
-					}}
-				/>
-			)}
+			{asking && <ChangeNumbers settings={settings} metrics={asking} onClose={() => setAsking(undefined)} />}
+			{opening && <OpenNewProjects settings={settings} onClose={() => setOpening(false)} />}
 		</>
 	);
 }

@@ -10,7 +10,7 @@ import { navigate } from "../app/route";
 import { api, type Days, useStore } from "../app/store";
 import { Check, Field, FormDialog, nameProblem, PageHead, Read, Section } from "../app/ui";
 import { InviteDialog, Invitations } from "./invite";
-import { PersonState, RoleTag } from "./parts";
+import { Login, PersonState, RoleTag } from "./parts";
 
 const COLUMNS: Column<Person>[] = [
 	{
@@ -18,7 +18,8 @@ const COLUMNS: Column<Person>[] = [
 		header: "Name",
 		cell: person => (
 			<>
-				<a href={`#/people/${person.id}`}>{person.name}</a> <RoleTag role={person.role} />
+				<a href={`#/people/${person.id}`}>{person.name}</a>
+				<Login name={person.name} github={person.github?.login} /> <RoleTag role={person.role} />
 			</>
 		),
 		sort: person => person.name,

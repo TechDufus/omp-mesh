@@ -1,12 +1,13 @@
 import { type Delivery, DELIVERY_STATES } from "@omp-mesh/api";
 import { type ComponentProps, useState } from "react";
-import { Empty, Status } from "../kit/states";
+import { Empty, Failed, Status } from "../kit/states";
 import { type Column, Table } from "../kit/Table";
 import { moment } from "../app/format";
+import { usePaged } from "../app/paged";
 import { useLoad } from "../app/query";
 import { api } from "../app/store";
 import { PageHead, Read, Section, Select } from "../app/ui";
-import { PersonLink, ProjectLink } from "./parts";
+import { choice, PersonLink, ProjectLink } from "./parts";
 
 type State = Delivery["state"];
 type Mark = ComponentProps<typeof Status>;
@@ -98,25 +99,15 @@ export function DeliveriesPage() {
 	const [state, setState] = useState<State | "open" | "">("");
 	const [person, setPerson] = useState("");
 	const [project, setProject] = useState("");
-	const [pages, setPages] = useState(1);
 	const filters = { ...(state ? { state } : {}), ...(person ? { person } : {}), ...(project ? { project } : {}) };
 	const choices = useLoad("delivery-filters", async () => {
 		const [people, projects] = await Promise.all([api("people.list", {}), api("projects.list", {})]);
 		return { people: people.items, projects: projects.items };
 	});
-	const deliveries = useLoad(
-		`deliveries:${JSON.stringify(filters)}:${pages}`,
-		async () => {
-			const items: Delivery[] = [];
-			let before: string | undefined;
-			for (let page = 0; page < pages; page++) {
-				const read = await api("deliveries.list", { ...filters, limit: PAGE, ...(before !== undefined ? { before } : {}) });
-				items.push(...read.items);
-				before = read.next;
-				if (before === undefined) break;
-			}
-			return { items, more: before !== undefined };
-		},
+	const deliveries = usePaged(
+		`deliveries:${JSON.stringify(filters)}`,
+		(before?: string) => api("deliveries.list", { ...filters, limit: PAGE, ...(before !== undefined ? { before } : {}) }),
+		delivery => delivery.id,
 		5000,
 	);
 	const filtered = state !== "" || person !== "" || project !== "";
@@ -132,11 +123,11 @@ export function DeliveriesPage() {
 						onChange={value => setState(value === "open" ? "open" : (DELIVERY_STATES.find(each => each === value) ?? ""))}
 						options={[{ value: "", label: "Any state" }, { value: "open", label: "Still under way" }, ...DELIVERY_STATES.map(each => ({ value: each, label: STATES[each].label }))]}
 					/>
-					<Select label="Person" value={person} onChange={setPerson} options={[{ value: "", label: "Anyone" }, ...(choices.data?.people ?? []).map(each => ({ value: each.id, label: each.name }))]} />
+					<Select label="Person" value={person} onChange={setPerson} options={[{ value: "", label: "Anyone" }, ...(choices.data?.people ?? []).map(each => ({ value: each.id, label: choice(each.name, each.github?.login) }))]} />
 					<Select label="Project" value={project} onChange={setProject} options={[{ value: "", label: "Any project" }, ...(choices.data?.projects ?? []).map(each => ({ value: each.id, label: each.name }))]} />
 				</div>
 				<Read from={deliveries} rows={8}>
-					{({ items, more }) =>
+					{({ items, next }) =>
 						items.length === 0 ? (
 							<Empty title={filtered ? "No message matches" : "No messages yet"}>
 								{filtered ? "Choose Any state, Anyone and Any project to see all of them." : "They appear here when agents of people on a project write to each other."}
@@ -144,9 +135,10 @@ export function DeliveriesPage() {
 						) : (
 							<>
 								<Table label="Deliveries, newest first" columns={COLUMNS} rows={items} rowKey={delivery => delivery.id} />
-								{more && (
+								{deliveries.problem && <Failed message={deliveries.problem} />}
+								{next !== undefined && (
 									<div className="actions">
-										<button type="button" className="btn" onClick={() => setPages(count => count + 1)}>
+										<button type="button" className="btn" onClick={deliveries.older} aria-disabled={deliveries.busy || undefined}>
 											Show older messages
 										</button>
 									</div>

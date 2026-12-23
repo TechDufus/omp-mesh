@@ -6,6 +6,12 @@ export function day(at: number): string {
 	return DAY.format(at);
 }
 
+/** Characters that turn, hide or are nothing to see. */
+const UNSEEN = /[\p{Cc}\p{Cf}\p{Bidi_Control}\p{Default_Ignorable_Code_Point}]/gu;
+
+/** Text somebody else chose, with only what can be seen; empty when nothing of it can. */
+export const visible = (text: string): string => text.replace(UNSEEN, "").trim();
+
 const CALENDAR = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 const CALENDAR_LONG = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 

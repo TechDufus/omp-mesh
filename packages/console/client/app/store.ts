@@ -9,14 +9,20 @@ export interface Notice {
 	text: string;
 }
 
+/** The session behind the page stopped being the shown person's while something was typed, which stays on screen. */
+export interface Ended {
+	why: string;
+	/** Who is signed in instead, when somebody is. */
+	other?: Me;
+}
+
 /**
  * `link`: a one-time link was opened and waits for the button, with `me` when somebody is signed in already. Its token
  * lives only here and in `unreachable`, in memory, until it is sent or the page goes.
  */
 export type SessionState =
 	| { status: "loading" }
-	/** `ended`: the session stopped holding while something was typed, which stays on screen until they sign in again. */
-	| { status: "in"; me: Me; ended?: string }
+	| { status: "in"; me: Me; ended?: Ended }
 	| { status: "out"; why?: string }
 	| { status: "link"; token: string; me?: Me }
 	| { status: "unreachable"; token?: string };
@@ -81,8 +87,71 @@ export function freshEnough(): void {
 	set({ stale: false });
 }
 
+/** The other tabs of this browser share the session, and are told when it is over. */
+export const tabs = new BroadcastChannel("omp-mesh");
+
 export function signedOut(why?: string): void {
-	set({ session: { status: "out", why } });
+	if (state.session.status !== "in") return set({ session: { status: "out", why }, stale: false });
+	tabs.postMessage("out");
+	// Nothing said to or about whoever was here is left for whoever comes next.
+	set({ session: { status: "out", why }, notice: null, visit: undefined, stale: false });
+}
+
+/** The relay said who is here. Somebody else than the page shows gets a page of their own. */
+export function met(me: Me): void {
+	const { session } = state;
+	if (session.status !== "in") return signedIn(me);
+	// Only a sign-in since answers the question of one; looking at another tab and back does not.
+	if (session.me.id === me.id) return set({ session: { status: "in", me }, stale: state.stale && me.signed_in_at === session.me.signed_in_at });
+	const why = `${me.name} is signed in here now.`;
+	if (typing()) return set({ session: { status: "in", me: session.me, ended: { why, other: me } }, stale: false });
+	set({ visit: undefined });
+	signedIn(me);
+	notify(why);
+}
+
+/** Asks who is here, after something may have changed it: another tab, or time this one spent out of sight. */
+export function recheck(): void {
+	const { session } = state;
+	if (session.status !== "in" || session.ended !== undefined) return;
+	api("me.get", {}).then(met, () => {});
+}
+
+/**
+ * After the session was lost under something typed: goes on when the same person is signed in again. Says why not
+ * otherwise, unless somebody else is, which the dialog shows.
+ */
+export async function resume(): Promise<string | undefined> {
+	const { session } = state;
+	if (session.status !== "in" || !session.ended) return;
+	try {
+		const me = await api("me.get", {});
+		// Somebody else: the dialog then offers to go on as them.
+		if (me.id !== session.me.id) met(me);
+		else {
+			signedIn(me);
+			changed();
+		}
+	} catch (cause) {
+		return cause instanceof ApiError && cause.code === "unauthorized" ? "You are not signed in yet." : explain(cause);
+	}
+}
+
+/**
+ * Asks the relay who is here. Opening a one-time link does not use it up, since a browser may open an address in more
+ * than one document, as prefetchers and link scanners do: it is sent only by the button. An owner whose sign-in is still
+ * fresh needs neither, and the token is dropped.
+ */
+export function loadSession(token?: string): void {
+	api("me.get", {}).then(
+		me => (token === undefined || (me.role === "owner" && me.fresh_until > Date.now()) ? signedIn(me) : offerLink(token, me)),
+		(cause: unknown) => {
+			// Only the relay saying so means nobody is signed in; any other failure says nothing about that.
+			if (!(cause instanceof ApiError && cause.code === "unauthorized")) return unreachable(token);
+			if (token === undefined) return signedOut();
+			offerLink(token);
+		},
+	);
 }
 
 export function unreachable(token?: string): void {
@@ -106,20 +175,36 @@ export function changed(): void {
 	set({ revision: state.revision + 1 });
 }
 
-/** Something on screen holds what somebody typed: an open dialog's form, or what is marked to be kept. */
+/**
+ * Something on screen holds what somebody typed or chose: an open dialog with fields, or what is marked to be kept. A
+ * question with nothing but buttons holds nothing.
+ */
 export function typing(): boolean {
-	return document.querySelector("dialog[open] form, [data-keep]") !== null;
+	return document.querySelector("dialog[open] form :is(input, textarea, select), [data-keep]") !== null;
 }
 
 /** A session stopped holding: straight to the signed-out page, unless that would lose what is typed. */
 function sessionEnded(me: Me): void {
 	const why = "Your session has ended.";
-	if (typing()) set({ session: { status: "in", me, ended: why } });
-	else signedOut(why);
+	if (!typing()) return signedOut(why);
+	tabs.postMessage("out");
+	set({ session: { status: "in", me, ended: { why } } });
+}
+
+/** Whether an answer says who is signed in; something in front of the relay may answer in its place. */
+function isMe(answer: unknown): boolean {
+	return typeof answer === "object" && answer !== null && "id" in answer && typeof answer.id === "string" && "role" in answer && typeof answer.role === "string";
 }
 
 /** A request that hangs is given up, so that a slow relay is said to be away instead of waited for without end. */
-const call = createClient({ fetch: (url, init) => fetch(url, { ...init, signal: AbortSignal.timeout(60_000) }) });
+const send = (url: string, init: RequestInit) => fetch(url, { ...init, signal: AbortSignal.timeout(60_000) });
+
+/** Every request names the person the page shows, so that it is never done as somebody else. */
+const asShown = createClient({ fetch: send, person: () => (state.session.status === "in" ? state.session.me.id : undefined) });
+
+/** For the requests that ask or change who is signed in. */
+const asAnyone = createClient({ fetch: send });
+const ABOUT_THE_SESSION: readonly OperationId[] = ["me.get", "session.open", "session.options", "session.github", "session.visit"];
 
 /** What a proxy in front of the relay answers while the relay is restarting. */
 const AWAY = [502, 503, 504];
@@ -127,7 +212,8 @@ const AWAY = [502, 503, 504];
 /** `call`, keeping track of whether the relay answers and whether the session still holds. */
 export async function api<K extends OperationId>(id: K, input: Input<K>): Promise<Output<K>> {
 	try {
-		const output = await call(id, input);
+		const output = await (ABOUT_THE_SESSION.includes(id) ? asAnyone : asShown)(id, input);
+		if ((id === "me.get" || id === "session.open") && !isMe(output)) throw new Error("the answer does not say who is signed in");
 		set({ offline: false, readAt: Date.now() });
 		return output;
 	} catch (error) {
@@ -137,6 +223,7 @@ export async function api<K extends OperationId>(id: K, input: Input<K>): Promis
 		}
 		if (state.offline) set({ offline: false });
 		if (error.code === "unauthorized" && state.session.status === "in" && !state.session.ended) sessionEnded(state.session.me);
+		if (error.code === "other_person") recheck();
 		if (error.code === "fresh_sign_in") set({ stale: true });
 		throw error;
 	}

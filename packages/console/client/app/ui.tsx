@@ -1,11 +1,11 @@
 // The pieces every page is made of: heading, section, dialogs that ask before they act, and fields.
-import type { Check as Checker, Reason } from "@omp-mesh/api";
+import { ApiError, type Check as Checker, type Reason } from "@omp-mesh/api";
 import { ChevronLeft, Copy, User, Users } from "lucide-react";
 import { type ReactNode, type SubmitEvent, useEffect, useId, useRef, useState } from "react";
 import { Boundary } from "../kit/Boundary";
 import { Dialog } from "../kit/Dialog";
 import { Sparkline } from "../kit/Sparkline";
-import { Failed, Loading } from "../kit/states";
+import { Banner, Failed, Loading } from "../kit/states";
 import { day } from "./format";
 import type { Loaded } from "./query";
 import { changed, explain, notify, useStore } from "./store";
@@ -149,15 +149,29 @@ interface FormDialogProps {
 	/** Not until this is true, as while what would happen is still being worked out. */
 	ready?: boolean;
 	onClose: () => void;
-	/** Returns what to say was done. The dialog closes unless it returns `null`. */
-	onSubmit: () => Promise<string | null>;
+	/** Returns what to say was done. The dialog stays on `null`, for a further step, and on `Moved`. */
+	onSubmit: () => Promise<string | null | Moved>;
+	/**
+	 * For a change the relay checks against a version: reads anew what the dialog was opened on, and says what differs.
+	 * Without it, a refusal for that reason is only reported.
+	 */
+	renew?: () => Promise<readonly string[]>;
 	children: ReactNode;
 }
 
+/** What was to be confirmed is no longer as it was shown: nothing was done, and it is asked again. */
+export interface Moved {
+	moved: readonly string[];
+}
+
 /** A dialog that changes something: it says why it could not, and stays open until it could. */
-export function FormDialog({ title, submit, danger, ready = true, onClose, onSubmit, children }: FormDialogProps) {
+export function FormDialog({ title, submit, danger, ready = true, onClose, onSubmit, renew, children }: FormDialogProps) {
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string>();
+	const [moved, setMoved] = useState<readonly string[]>();
+	/** Counts the answers that left the dialog open. */
+	const [stayed, setStayed] = useState(0);
+	const form = useRef<HTMLFormElement>(null);
 	const alive = useRef(true);
 	useEffect(() => {
 		alive.current = true;
@@ -166,33 +180,60 @@ export function FormDialog({ title, submit, danger, ready = true, onClose, onSub
 		};
 	}, []);
 
+	// A button that was disabled under the finger lets the focus fall out of the dialog.
+	useEffect(() => {
+		if (stayed === 0 || form.current?.contains(document.activeElement)) return;
+		form.current?.querySelector<HTMLElement>("button[type=submit]:not(:disabled), input, select, button")?.focus();
+	}, [stayed]);
+
+	const stay = () => {
+		setBusy(false);
+		setStayed(count => count + 1);
+	};
 	const send = (event: SubmitEvent) => {
 		event.preventDefault();
 		if (busy || !ready) return;
 		setBusy(true);
 		setError(undefined);
+		setMoved(undefined);
 		onSubmit().then(
 			done => {
 				changed();
-				// The dialog stays for a further step.
-				if (done === null) return alive.current ? setBusy(false) : undefined;
-				if (done) notify(done);
-				if (alive.current) onClose();
+				if (done !== null && typeof done !== "object") {
+					if (done) notify(done);
+					if (alive.current) onClose();
+					return;
+				}
+				if (!alive.current) return;
+				if (done !== null) setMoved(done.moved);
+				stay();
 			},
-			(cause: unknown) => {
+			async (cause: unknown) => {
 				// A change that failed because another came first must be shown what there is now.
 				changed();
 				if (!alive.current) return;
-				setBusy(false);
-				setError(explain(cause));
+				try {
+					if (renew && cause instanceof ApiError && cause.code === "version_mismatch") setMoved(await renew());
+					else setError(explain(cause));
+				} catch (unread) {
+					setError(explain(unread));
+				}
+				if (alive.current) stay();
 			},
 		);
 	};
 
 	return (
 		<Dialog title={title} onClose={onClose}>
-			<form onSubmit={send} noValidate>
+			<form ref={form} onSubmit={send} noValidate>
 				<div className="dialog-body">
+					{moved && (
+						<div role="alert">
+							<Banner tone="warn">
+								{["This changed while the dialog was open, and nothing was done.", ...moved, "Check it, then confirm again."].join(" ")}
+							</Banner>
+						</div>
+					)}
 					{children}
 					{error && <Failed message={error} />}
 				</div>
@@ -200,7 +241,7 @@ export function FormDialog({ title, submit, danger, ready = true, onClose, onSub
 					<button type="button" className="btn" onClick={onClose} data-autofocus={danger || undefined}>
 						Cancel
 					</button>
-					<button type="submit" className={danger ? "btn btn-danger-fill" : "btn btn-primary"} disabled={busy || !ready}>
+					<button type="submit" className={danger ? "btn btn-danger-fill" : "btn btn-primary"} disabled={!ready} aria-disabled={busy || undefined}>
 						{busy ? "Working…" : submit}
 					</button>
 				</div>
@@ -216,19 +257,36 @@ interface ConfirmProps {
 	effects: () => Promise<readonly string[]>;
 	onClose: () => void;
 	onConfirm: () => Promise<string | null>;
+	/** False once there is nothing left to do. */
+	ready?: boolean;
+	/** The version the dialog stands on; another one has the effects worked out again. */
+	of?: number;
+	renew?: () => Promise<readonly string[]>;
+	/** Confirming gives something rather than takes it away. */
+	gives?: boolean;
 	children?: ReactNode;
 }
 
-/** Asks before what cannot be undone by the same button. Nothing can be confirmed before its effects are on screen. */
-export function Confirm({ title, confirm, effects, onClose, onConfirm, children }: ConfirmProps) {
+/**
+ * Asks before anything is taken away or given. Nothing can be confirmed before its effects are on screen, and they are
+ * worked out once more when it is: if they differ from what was shown, nothing is done and the new ones are shown.
+ */
+export function Confirm({ title, confirm, effects, onClose, onConfirm, ready = true, of, renew, gives, children }: ConfirmProps) {
 	const [lines, setLines] = useState<readonly string[]>();
 	const [error, setError] = useState<string>();
 	const work = useRef(effects);
+	work.current = effects;
 	useEffect(() => {
 		work.current().then(setLines, (cause: unknown) => setError(explain(cause)));
-	}, []);
+	}, [of]);
+	const submit = async () => {
+		const now = await work.current();
+		if (now.join("\n") === lines?.join("\n")) return onConfirm();
+		setLines(now);
+		return { moved: (await renew?.()) ?? [] };
+	};
 	return (
-		<FormDialog title={title} submit={confirm} danger ready={lines !== undefined} onClose={onClose} onSubmit={onConfirm}>
+		<FormDialog title={title} submit={confirm} danger={!gives} ready={ready && lines !== undefined} onClose={onClose} onSubmit={submit} renew={renew}>
 			{error && <Failed message={`Could not work out what this would change. ${error}`} />}
 			{!lines && !error && <Loading rows={2} />}
 			{lines && (

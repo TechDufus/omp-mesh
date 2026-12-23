@@ -8,7 +8,7 @@ import { useLoad } from "../app/query";
 import { api } from "../app/store";
 import { Figures, PageHead, Read, Section } from "../app/ui";
 import { Glance } from "./metrics";
-import { PersonLink, workText } from "./parts";
+import { Login, PersonLink, workText } from "./parts";
 
 interface Online {
 	person: Machine["person"];
@@ -33,6 +33,17 @@ const DAY_MS = 86_400_000;
 function attention(health: Health, people: readonly Person[], machines: readonly Machine[], keys: readonly ServiceKey[], me: Me): Attention[] {
 	const found: Attention[] = [];
 	const { failed_24h, held } = health.deliveries;
+	if (health.proxy) {
+		found.push({
+			id: "proxy",
+			tone: "bad",
+			text: (
+				<>
+					The proxy in front of the relay does not pass requests on as it must, and some are refused. <a href="#/health">See Health</a>
+				</>
+			),
+		});
+	}
 	if (health.github?.problem !== undefined) {
 		found.push({
 			id: "github",
@@ -46,13 +57,15 @@ function attention(health: Health, people: readonly Person[], machines: readonly
 			),
 		});
 	}
-	for (const { person, ends } of health.ending) {
+	for (const { person, github, ends } of health.ending) {
 		found.push({
 			id: `ending-${person.id}`,
 			tone: "warn",
 			text: (
 				<>
-					<PersonLink person={person} />’s invitation ends on {calendar(ends, true)}, and they are suspended then. Set a later date on their page if they stay.
+					<PersonLink person={person} />
+					<Login name={person.name} github={github} />
+					’s invitation ends on {calendar(ends, true)}, and they are suspended then. Set a later date on their page if they stay.
 				</>
 			),
 		});

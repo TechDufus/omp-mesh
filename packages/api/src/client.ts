@@ -5,12 +5,17 @@ import type { Shape } from "./check";
 
 export const API_BASE = "/api/v1";
 
+/** Names the person a page shows, so that the relay refuses a request made with somebody else's session. */
+export const PERSON_HEADER = "x-mesh-person";
+
 export interface ClientOptions {
 	/** Where the API is; the default is the page's own origin. */
 	base?: string;
 	fetch?: (url: string, init: RequestInit) => Promise<Response>;
 	/** Added to every request, such as `authorization` for a service key. */
 	headers?: Record<string, string>;
+	/** The id of the person the page shows, asked before each request; see `PERSON_HEADER`. */
+	person?: () => string | undefined;
 }
 
 export type Call = <K extends OperationId>(id: K, input: Input<K>) => Promise<Output<K>>;
@@ -35,13 +40,15 @@ function fill(op: Operation<Shape, unknown>, input: object): { path: string; res
 	return { path, rest };
 }
 
-export function createClient({ base = "", fetch: send = globalThis.fetch, headers = {} }: ClientOptions = {}): Call {
+export function createClient({ base = "", fetch: send = globalThis.fetch, headers = {}, person }: ClientOptions = {}): Call {
 	return async <K extends OperationId>(id: K, input: Input<K>): Promise<Output<K>> => {
 		const op: Operation<Shape, unknown> = operations[id];
 		const filled = fill(op, input);
 		const { rest } = filled;
 		let { path } = filled;
 		const request: Record<string, string> = { accept: op.lines ? "application/x-ndjson" : "application/json", ...headers };
+		const shown = person?.();
+		if (shown !== undefined) request[PERSON_HEADER] = shown;
 		if (op.versioned) {
 			request["if-match"] = `"${rest.get("version")}"`;
 			rest.delete("version");

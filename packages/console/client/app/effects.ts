@@ -75,5 +75,15 @@ export function teamChange(on: readonly { project: Ref; people: readonly { perso
 	return lines.length > 0 ? lines : ["Nobody loses a project."];
 }
 
+/** What a dialog was opened on, as named facts in words. */
+export type Facts = Readonly<Record<string, string>>;
+
+/** `Role was member, now admin.` for every fact that differs. */
+export function differences(before: Facts, after: Facts): string[] {
+	return Object.keys(after)
+		.filter(name => before[name] !== after[name])
+		.map(name => `${name} was ${before[name]}, now ${after[name]}.`);
+}
+
 /** What follows for anything that ends access, after the list of who loses what. */
 export const ENDS = "Messages still waiting for those projects are refused, and replies to conversations there stop working.";

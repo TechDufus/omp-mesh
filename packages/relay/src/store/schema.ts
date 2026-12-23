@@ -353,4 +353,84 @@ CREATE TABLE github_check(
 	invites INTEGER NOT NULL DEFAULT 0
 ) STRICT;
 `,
+	`
+-- A version rises with everything a confirmation can rest on, however it was changed, so that If-Match fails when the
+-- facts moved. A person's: what they are on, their linked account, their machines. A project's: who is on it and its
+-- repositories. A team's: its people and projects, and anything about one of those projects.
+CREATE TRIGGER version_project_member_added AFTER INSERT ON project_members BEGIN
+	UPDATE members SET version = version + 1 WHERE id = new.member_id;
+	UPDATE projects SET version = version + 1 WHERE id = new.project_id;
+END;
+CREATE TRIGGER version_project_member_removed AFTER DELETE ON project_members BEGIN
+	UPDATE members SET version = version + 1 WHERE id = old.member_id;
+	UPDATE projects SET version = version + 1 WHERE id = old.project_id;
+END;
+CREATE TRIGGER version_team_member_added AFTER INSERT ON team_members BEGIN
+	UPDATE members SET version = version + 1 WHERE id = new.member_id;
+	UPDATE teams SET version = version + 1 WHERE id = new.team_id;
+	UPDATE projects SET version = version + 1 WHERE id IN (SELECT project_id FROM team_projects WHERE team_id = new.team_id);
+END;
+CREATE TRIGGER version_team_member_removed AFTER DELETE ON team_members BEGIN
+	UPDATE members SET version = version + 1 WHERE id = old.member_id;
+	UPDATE teams SET version = version + 1 WHERE id = old.team_id;
+	UPDATE projects SET version = version + 1 WHERE id IN (SELECT project_id FROM team_projects WHERE team_id = old.team_id);
+END;
+CREATE TRIGGER version_team_project_added AFTER INSERT ON team_projects BEGIN
+	UPDATE teams SET version = version + 1 WHERE id = new.team_id;
+	UPDATE projects SET version = version + 1 WHERE id = new.project_id;
+	UPDATE members SET version = version + 1 WHERE id IN (SELECT member_id FROM team_members WHERE team_id = new.team_id);
+END;
+CREATE TRIGGER version_team_project_removed AFTER DELETE ON team_projects BEGIN
+	UPDATE teams SET version = version + 1 WHERE id = old.team_id;
+	UPDATE projects SET version = version + 1 WHERE id = old.project_id;
+	UPDATE members SET version = version + 1 WHERE id IN (SELECT member_id FROM team_members WHERE team_id = old.team_id);
+END;
+CREATE TRIGGER version_repository_added AFTER INSERT ON project_remotes BEGIN
+	UPDATE projects SET version = version + 1 WHERE id = new.project_id;
+END;
+CREATE TRIGGER version_repository_removed AFTER DELETE ON project_remotes BEGIN
+	UPDATE projects SET version = version + 1 WHERE id = old.project_id;
+END;
+CREATE TRIGGER version_project_changed AFTER UPDATE OF version ON projects BEGIN
+	UPDATE teams SET version = version + 1 WHERE id IN (SELECT team_id FROM team_projects WHERE project_id = new.id);
+END;
+CREATE TRIGGER version_project_archived AFTER UPDATE OF archived_at ON projects BEGIN
+	UPDATE members SET version = version + 1 WHERE id IN (
+		SELECT member_id FROM project_members WHERE project_id = new.id
+		UNION SELECT y.member_id FROM team_projects x JOIN team_members y ON y.team_id = x.team_id WHERE x.project_id = new.id);
+END;
+CREATE TRIGGER version_account_linked AFTER INSERT ON identities BEGIN
+	UPDATE members SET version = version + 1 WHERE id = new.member_id;
+END;
+CREATE TRIGGER version_account_unlinked AFTER DELETE ON identities BEGIN
+	UPDATE members SET version = version + 1 WHERE id = old.member_id;
+END;
+-- Not for the hourly note of when GitHub was last asked.
+CREATE TRIGGER version_account_changed AFTER UPDATE ON identities
+WHEN old.login IS NOT new.login OR old.org_member IS NOT new.org_member OR old.invited_at IS NOT new.invited_at OR old.ends_day IS NOT new.ends_day BEGIN
+	UPDATE members SET version = version + 1 WHERE id = new.member_id;
+END;
+CREATE TRIGGER version_machine_added AFTER INSERT ON devices BEGIN
+	UPDATE members SET version = version + 1 WHERE id = new.member_id;
+END;
+CREATE TRIGGER version_machine_removed AFTER UPDATE OF revoked_at ON devices BEGIN
+	UPDATE members SET version = version + 1 WHERE id = new.member_id;
+END;
+
+-- What kind of thing an actor is, and the person behind it, so that no name can pass for the relay or a stranger.
+-- Entries from before say 'unknown' where their actor is nothing this relay still knows.
+ALTER TABLE audit ADD COLUMN actor_kind TEXT NOT NULL DEFAULT 'unknown';
+ALTER TABLE audit ADD COLUMN actor_person TEXT;
+UPDATE audit SET
+	actor_kind = CASE
+		WHEN actor IN ('cli', 'relay', 'stranger') THEN actor
+		WHEN EXISTS(SELECT 1 FROM members WHERE id = audit.actor) THEN 'person'
+		WHEN EXISTS(SELECT 1 FROM service_keys WHERE id = audit.actor) THEN 'key'
+		WHEN EXISTS(SELECT 1 FROM devices WHERE id = audit.actor) THEN 'machine'
+		ELSE 'unknown' END,
+	actor_person = coalesce(
+		(SELECT id FROM members WHERE id = audit.actor),
+		(SELECT maker FROM service_keys WHERE id = audit.actor),
+		(SELECT member_id FROM devices WHERE id = audit.actor));
+`,
 ];

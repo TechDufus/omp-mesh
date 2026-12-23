@@ -57,9 +57,8 @@ const TEAMS: [name: string, people: string[], projects: string[]][] = [
 	["data", ["grace", "judy"], ["data-pipeline", "billing"]],
 ];
 
-/** Where `--live` serves the invented GitHub, and where the seeded relay is reached. */
-const GITHUB_PORT = 8766;
-const GITHUB_URL = `http://127.0.0.1:${GITHUB_PORT}`;
+/** Where `--live` serves the invented GitHub unless `--github-port` says otherwise, and where the relay is reached. */
+const GITHUB_PORT = "8766";
 const RELAY_ORIGINS = ["http://127.0.0.1:8765", "http://localhost:8765"];
 
 /** Who has linked their account of the invented GitHub. frank has since left acme, so the first comparison suspends him. */
@@ -136,8 +135,8 @@ function stayConnected(url: string, relayKey: string, device: DemoMachine, [, , 
 /** The invented GitHub as the directory was set up with: its app, installed on acme and, first, on a stranger's. */
 function serveGithub(dir: string, url: string): InventedGithub | undefined {
 	const config = readConfig(dir);
-	if (config?.server !== GITHUB_URL) return undefined;
-	const github = startGithub({ port: GITHUB_PORT });
+	if (!config?.server.startsWith("http://127.0.0.1:")) return undefined;
+	const github = startGithub({ port: Number(new URL(config.server).port) });
 	const relay = new URL(url.replace(/^ws/, "http"));
 	const { owner, public: _, ...app } = config.app;
 	const made = github.createApp({
@@ -169,11 +168,13 @@ function live(dir: string, url: string): void {
 	if (github) console.log(`invented GitHub at ${github.url}`);
 }
 
-async function seed(dir: string): Promise<void> {
+async function seed(dir: string, githubPort: number): Promise<void> {
 	prepareDir(dir);
 	if (existsSync(join(dir, DB_FILE))) throw new Error(`${dir} already holds a relay; name an empty directory`);
 	// The people and projects were there before the first number.
 	let time = Date.now() - (DEMO_DAYS + 2) * DAY;
+	// First: a port in use must stop the seeding before anything is written.
+	const github = startGithub({ port: githubPort, now: () => time });
 	const store = Store.open(dir, () => time);
 	const key = generateKey();
 	await Bun.write(join(dir, KEY_FILE), exportKey(key), { mode: 0o600 });
@@ -181,7 +182,7 @@ async function seed(dir: string): Promise<void> {
 	// Chooses this machine's time zone, which the days of the numbers are in.
 	hub.start();
 	const db = store.db;
-	const signIn = new GithubSignIn({ hub, dir, server: GITHUB_URL, origins: RELAY_ORIGINS, log: line => console.log(line) });
+	const signIn = new GithubSignIn({ hub, dir, server: github.url, origins: RELAY_ORIGINS, log: line => console.log(line) });
 	const env: Env = { hub, dir, startedAt: time, codeUrl: "ws://127.0.0.1:8765", github: signIn };
 	const later = (ms: number) => {
 		time += ms;
@@ -303,7 +304,6 @@ async function seed(dir: string): Promise<void> {
 
 	// Sign-in through the invented GitHub: some accounts linked, one of somebody outside acme, one invitation open.
 	time = Date.now();
-	const github = startGithub({ port: GITHUB_PORT, now: () => time });
 	try {
 		const app = github.createApp({ owner: { login: "acme", id: 9001, type: "Organization" }, public: true, members: true, callbacks: signIn.callbacks });
 		github.install(app, "example-labs");
@@ -323,9 +323,9 @@ async function seed(dir: string): Promise<void> {
 }
 
 if (import.meta.main) {
-	const { positionals, values } = parseArgs({ args: process.argv.slice(2), allowPositionals: true, options: { live: { type: "string" } } });
+	const { positionals, values } = parseArgs({ args: process.argv.slice(2), allowPositionals: true, options: { live: { type: "string" }, "github-port": { type: "string", default: GITHUB_PORT } } });
 	if (positionals.length !== 1) {
-		console.error("usage: bun packages/relay/src/seed-demo.ts <empty data directory>\n       bun packages/relay/src/seed-demo.ts <seeded directory> --live ws://127.0.0.1:8765");
+		console.error("usage: bun packages/relay/src/seed-demo.ts <empty data directory> [--github-port 8766]\n       bun packages/relay/src/seed-demo.ts <seeded directory> --live ws://127.0.0.1:8765");
 		process.exit(1);
 	}
 	const dir = resolve(positionals[0]);
@@ -340,10 +340,11 @@ if (import.meta.main) {
 			fail(error);
 		}
 	} else {
-		seed(dir).then(
+		const port = Number(values["github-port"]);
+		seed(dir, port).then(
 			() =>
 				console.log(
-					`seeded ${join(dir, DB_FILE)}\nnow: bun packages/relay/src/main.ts serve --dir ${dir} --host 127.0.0.1 --port 8765 --github-url ${GITHUB_URL}\nand: bun packages/relay/src/main.ts console --dir ${dir}\nto see people connected: bun packages/relay/src/seed-demo.ts ${dir} --live ws://127.0.0.1:8765`,
+					`seeded ${join(dir, DB_FILE)}\nnow: bun packages/relay/src/main.ts serve --dir ${dir} --host 127.0.0.1 --port 8765 --github-url http://127.0.0.1:${port}\nand: bun packages/relay/src/main.ts console --dir ${dir}\nto see people connected: bun packages/relay/src/seed-demo.ts ${dir} --live ws://127.0.0.1:8765`,
 				),
 			fail,
 		);

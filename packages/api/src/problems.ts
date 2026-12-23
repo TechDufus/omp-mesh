@@ -6,6 +6,7 @@ export const PROBLEMS = {
 	forbidden: { status: 403, title: "You may not do this" },
 	wrong_origin: { status: 403, title: "The request came from another site" },
 	fresh_sign_in: { status: 403, title: "Sign in again to do this" },
+	other_person: { status: 409, title: "Somebody else is signed in here now" },
 	not_found: { status: 404, title: "Not found" },
 	id_conflict: { status: 409, title: "This id was used for something else" },
 	name_taken: { status: 409, title: "That name is taken" },

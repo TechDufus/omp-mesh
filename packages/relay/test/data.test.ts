@@ -116,6 +116,7 @@ function phaseOne(path: string, device: Device, now: number): void {
 		 SELECT 'e', 'm', 'a', id, 'alice@laptop.1', 'web-app', 1, 'message', 'alice@web-app', 'web-app', ?, 0, 1, 's', 'f', ?, ? FROM devices`,
 	).run(SECRET, now - 2 * DAY, now - DAY);
 	db.run("INSERT INTO deliveries(envelope_id, from_member, from_agent, bytes, to_member, anyone, project_id, state, expires_at) VALUES('e', 'm', 'a', 1, 'm', 0, 'p', 'recorded', 1)");
+	db.query("INSERT INTO audit(at, actor, action, subject) VALUES(1, 'cli', 'member_add', 'alice'), (2, ?, 'enroll', 'x'), (3, 'gone', 'revoke', 'x')").run(device.id);
 	db.close();
 }
 
@@ -140,6 +141,14 @@ describe("an older file", () => {
 		phaseOne(join(mesh.dir, "relay.db"), device, mesh.time);
 		await mesh.boot();
 		await upgraded(device);
+		const db = new Database(join(mesh.dir, "relay.db"), { readonly: true });
+		// What an old entry's actor was is read where it can be told, and never guessed.
+		expect(db.query("SELECT actor_kind, actor_person FROM audit WHERE at IN (1, 2, 3) ORDER BY at").all()).toEqual([
+			{ actor_kind: "cli", actor_person: null },
+			{ actor_kind: "machine", actor_person: "m" },
+			{ actor_kind: "unknown", actor_person: null },
+		]);
+		db.close();
 	});
 
 	test("several processes may open a new or an old database at once", async () => {
