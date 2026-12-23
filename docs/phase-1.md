@@ -194,16 +194,16 @@ One row per finding of the [security review](research/07-review-security.md). Te
 
 | # | Attack | Tests |
 |---|---|---|
-| 1 | A relay or stolen key writes as you and starts tools | plugin `inbound`, `devices`; e2e "a signed, hostile message starts no tool" |
+| 1 | A relay or stolen key writes as you and starts tools | plugin `inbound`, `devices`; refused unread unless a trusted machine signed it. A stolen or misled machine of yours is an accepted risk (D53) |
 | 2 | A client's private fork, or a planted git configuration, connects silently | plugin `binding`, `repos` |
 | 3 | "Public" is faked, or a public clone holds private files | plugin `public`, `hold`, `repos` |
-| 4 | Text of a relay or teammate reaches the model outside the message body | plugin `wording`; `protocol`; e2e as in 1 |
+| 4 | Text of a relay or teammate reaches the model outside the message body | plugin `wording`; `protocol`; e2e "a message forges no instruction of omp's" |
 | 5 | A held conversation publishes through its branch name | e2e "after reading a foreign repository" |
 | 6 | A code or key is given to an impostor, or used twice | plugin `link`; relay `security`, enrollment |
 | 7 | Accepting an owner covers repositories nobody listed | plugin `hold`, `binding` |
 | 8 | The list of projects names hidden ones, or is forged | relay `routing`; plugin `devices`, `binding` |
 | 9 | Mentions, omp URLs or old conversations get past the hold | plugin `hold`, `binding`, `sessions` |
-| 10 | A stolen key takes a person's messages unseen | relay `security`, revocation; e2e "news waits" |
+| 10 | A stolen key takes a person's messages unseen | relay `security`, revocation; e2e "a progress note wakes nobody" |
 
 Open by design: an unpacked archive whose only planted remote is a project repository connects like a real checkout.
 
@@ -215,6 +215,7 @@ Open by design: an unpacked archive whose only planted remote is a project repos
 - Process start times, which tell a reused process id apart, are tested on Linux only.
 - A message that enters a conversation while a tool runs counts as read only at the end of that run.
 - After Esc, a message that was already queued starts the agent again, as omp does for messages of local agents.
+- In omp's plan mode a message enters the conversation but wakes nobody, and its sender is not told.
 - A backup does not know of machines removed after it was made. `restore` keeps those that the folder's `revoked.json` still names.
 - A suspended machine looks present for up to two minutes, until the relay misses it.
 - Git aliases and local tag messages in a public clone are not recognised as unpublished text.

@@ -2,8 +2,6 @@
 
 Status: **decided** (D26 to D42 in [`decisions.md`](decisions.md)), changed by D53: between your own machines nothing asks before a message leaves, so what a conversation read elsewhere can leave with it. The wall against that is [a profile per relay](#the-wall-a-profile-per-relay). [Probed](../spikes/native-refs/README.md) on omp 19.8.9.
 
-What follows is about [probed](../spikes/native-refs/README.md) on omp 19.8.9.
-
 ## The problem
 
 One laptop holds work repositories, personal repositories and perhaps a client's. Each group may have its own relay. Nothing from one group may reach another group's relay: no messages, no presence, not even the names of its repositories.
@@ -45,7 +43,7 @@ flowchart TD
 
 A conversation is held once it has read from a private git repository that does not belong to its relay, including one bound to nothing: the most sensitive repository may be a client's with no relay at all.
 
-Two cases never hold, so that prompts stay rare: repositories the relay lists, and committed files of verified public ones. What counts as public, and which omp URLs hold, is in [phase 1](phase-1.md#which-conversations-connect).
+Two cases never hold: repositories the relay lists, and committed files of verified public ones. What counts as public, and which omp URLs hold, is in [phase 1](phase-1.md#which-conversations-connect).
 
 - Other people no longer see its branch or issue, which are free text an agent can choose, and nothing of it is counted.
 - It sends, answers and acts on messages like any other conversation (D53). Its text can therefore reach the relay and your other machines, though a secret is still refused.

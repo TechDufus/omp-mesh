@@ -162,6 +162,8 @@ export class Mesh {
 	#runOver = false;
 	/** Hops of the message that caused what the agent does now; undefined after a person typed. */
 	#cause: number | undefined;
+	/** The run that cause belongs to is over: the next message that wakes the agent starts a count of its own. */
+	#causeOver = false;
 	#code: PromiseWithResolvers<{ id: string; secret: string }> | undefined;
 	/** For the life of the process, like what omp journals. */
 	readonly meter = new Meter(
@@ -237,7 +239,7 @@ export class Mesh {
 
 	/**
 	 * On a worker thread, where omp puts subagents when there are many, there is no conversation of its own: the guards
-	 * there follow the main thread's through the files both can read. Nobody can be asked there, so what would ask is refused.
+	 * there follow the main thread's through the files both can read.
 	 */
 	follow(): LocalSession | undefined {
 		const own = this.locals.get(process.pid);
@@ -339,6 +341,7 @@ export class Mesh {
 		this.#facts = [];
 		this.#told = "";
 		this.#cause = undefined;
+		this.#causeOver = false;
 		this.#typedAt = undefined;
 		this.#runOver = false;
 		this.#joined = [];
@@ -910,6 +913,7 @@ export class Mesh {
 		this.#runOver = !willContinue;
 		this.meter.runEnded(willContinue);
 		if (!willContinue) {
+			this.#causeOver = true;
 			this.meter.tally.freeze();
 			this.#sendNumbers();
 		}
@@ -1160,7 +1164,11 @@ export class Mesh {
 					this.#publishLocal();
 				}
 				// What came along with a prompt did not cause what follows; the person did.
-				if (how !== "prompt") this.#cause = Math.max(this.#cause ?? 0, envelope.hops);
+				if (how !== "prompt") {
+					// Several that wake one run count as the highest. Without a message, as for a background job, the old count stays.
+					this.#cause = this.#causeOver && how !== "aside" ? envelope.hops : Math.max(this.#cause ?? 0, envelope.hops);
+					if (how !== "aside") this.#causeOver = false;
+				}
 				if (envelope.kind === "message" && !(envelope.reply_to && this.#asked.has(envelope.reply_to))) {
 					this.#owed.set(envelope.sender.address, envelope);
 				}
@@ -1188,7 +1196,11 @@ export class Mesh {
 					if (!this.#open(to)) this.#standIns.answered(to);
 				}
 			},
-			queued: from => mainSession()?.hasQueuedIrcFrom(from) ?? false,
+			queued: from => {
+				const session = mainSession();
+				// While omp compacts it keeps messages elsewhere than in its queue.
+				return session !== undefined && (session.hasQueuedIrcFrom(from) || session.ircWakesPending);
+			},
 			recorded: () => this.#recorded(),
 			persist: async () => sessionManager?.ensureOnDisk(),
 			heldHere: (id, from, reason) => this.#heldHere(id, from, reason),
@@ -1212,6 +1224,7 @@ export class Mesh {
 	/** A person typed a prompt. */
 	async typed(): Promise<void> {
 		this.#cause = undefined;
+		this.#causeOver = false;
 		this.#typedAt = Date.now();
 		this.meter.prompt();
 		this.#link?.reclaim();

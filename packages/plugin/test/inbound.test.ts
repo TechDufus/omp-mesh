@@ -181,6 +181,15 @@ describe("a message while a run is going on", () => {
 		expect(order).toEqual(["entering:wake", "hand"]);
 	});
 
+	test("is left to the person if it grew old before the run ended", async () => {
+		await deliver(envelope());
+		setSystemTime(Date.now() + 11 * MINUTE);
+		inbound.runEnded();
+		await quiet();
+		expect(handed).toHaveLength(0);
+		expect(acks(sent)).toEqual(["held:waiting"]);
+	});
+
 	test("over the hop limit does not join: its sender is told", async () => {
 		expect(acks(await deliver(envelope({ hops: MAX_HOPS + 1 })))).toEqual(["held:limit"]);
 		inbound.toolEnded("call");

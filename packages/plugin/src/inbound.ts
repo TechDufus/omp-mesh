@@ -78,6 +78,8 @@ interface Item {
 	attempt: number;
 	/** Why it waits for the person. */
 	reason?: Reason;
+	/** Until when it is fresh enough to start a run. */
+	freshUntil?: number;
 	handedAt?: number;
 }
 
@@ -209,7 +211,7 @@ export class Inbound {
 		if ((lane === "answer") !== (taking.lane === "answer") || !this.#mayRun(envelope, may_run)) return this.#park(item, "waiting");
 		if (kind === "message") this.#runs.push({ at: Date.now(), member: sender.member });
 		if (lane === "aside") {
-			this.#ready.set(delivery, item);
+			this.#ready.set(delivery, { ...item, freshUntil: Date.now() + MAX_RUN_AGE_MS - ageMs });
 			// A `wait` in progress ends for it, as for a local agent's message; any other tool finishes first.
 			if (this.#waits.size > 0) this.#join();
 		} else this.#hand(item, lane).catch(() => this.#putBack(item));
@@ -333,7 +335,10 @@ export class Inbound {
 		this.stepStarted();
 		this.#prompted.clear();
 		this.#fetching = false;
-		for (const item of [...this.#ready.values()]) this.#hand(item, "wake").catch(() => this.#putBack(item));
+		for (const item of [...this.#ready.values()]) {
+			if (Date.now() > (item.freshUntil ?? 0)) this.#park(item, "waiting");
+			else this.#hand(item, "wake").catch(() => this.#putBack(item));
+		}
 	}
 
 	/** Waiting messages, oldest first. */

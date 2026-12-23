@@ -55,6 +55,23 @@ describe("delivery", () => {
 		expect(peerMessages(laptop, "staging port changed")).toBe(1);
 	}, 60_000);
 
+	test("an agent nobody types at still answers new questions after one long exchange", async () => {
+		const { relay, desktop, laptop, lap } = await pair(world, "counts");
+		const ask = (mark: string): [string, object][] => [["write", { path: `agent://${lap}`, content: `SIDEQ ${mark}` }], ["wait", {}]];
+		// Each goes on from the answer before it, up to the limit of replies between agents without a person.
+		await desktop.turn([...ask("one"), ...ask("two"), ...ask("three")]).done(50_000);
+		await until("the last answer to be held", async () => ((await command(desktop, "/mesh")).includes("wait for your next prompt") ? true : undefined));
+		relay.ahead += 11 * 60_000;
+		// The person types on the desktop, never on the laptop.
+		await desktop.turn([], "go on\n").done();
+		const from = desktop.requests.length;
+		const answers = () => desktop.requests.at(-1)?.messages.filter(message => JSON.stringify(message.content).includes("SIDE-ANSWER")).length ?? 0;
+		const before = answers();
+		await desktop.turn(ask("a new one")).done(50_000);
+		await until("its answer", () => (desktop.requests.length > from && answers() > before ? true : undefined));
+		expect(heard(laptop)).toContain("a new one");
+	}, 120_000);
+
 	test("an answer that comes while a slow hook holds up the end of a run enters once", async () => {
 		// omp takes the answer from its queue, waits for the hook, and records the answer when the run goes on.
 		const hook = join(world.root, "stop-hook.js");
