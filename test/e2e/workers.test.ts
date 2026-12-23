@@ -110,10 +110,10 @@ describe("subagents on worker threads", () => {
 		await second.close();
 	}, 120_000);
 
-	test("what they read there holds the conversation, and what would ask the person is refused", async () => {
+	test("what they read there hides the conversation's branch, and stops no message", async () => {
 		const { desk, laptop, log } = await machines("guarded");
 		const foreign = await world.checkout("laptop", "client", "git@github.com:other/client.git");
-		// Another session of the same machine and relay: a held conversation asks before it writes to one.
+		// Another session of the same machine and relay.
 		const beside = await world.omp("laptop", join(world.root, "laptop/code/guarded"));
 		await connected(beside);
 		// With eight at work on the main thread, omp puts the next four on a worker: what is seen of them happens there.
@@ -128,15 +128,13 @@ describe("subagents on worker threads", () => {
 		const reads = (await calls(log)).filter(call => call.tool === "read");
 		expect(reads).toHaveLength(4);
 		expect(reads.every(call => call.worker)).toBe(true);
-		// Workers read the machine's model settings anew, and those now name the other session's model.
-		expect(toolResults(beside)).toContain("did not approve the message");
-		expect(toolResults(beside)).not.toContain("Delivered to");
-		// The hold a subagent found is the conversation's: its next send asks.
+		await until("the other session to read a subagent's message", () => (heard(beside).includes("from a worker") ? true : undefined));
+		// What a subagent read counts for the conversation, and its next send goes out unasked.
+		expect(await command(laptop, "/mesh")).toContain("This conversation read github.com/other/client, which is outside this relay");
 		const turn = laptop.turn([["write", { path: `agent://${desk}`, content: "after the subagents" }]]);
-		const ask = await laptop.frame("the question", turn.mark, frame => frame.type === "extension_ui_request" && frame.method === "select");
-		expect(JSON.stringify(ask)).toContain("github.com/other/client");
-		laptop.send({ type: "extension_ui_response", id: ask.id, cancelled: true });
 		await turn.done();
+		expect(turn.outcomes()[0].text).toContain(`Sent to ${desk}`);
+		expect(laptop.frames.filter(frame => frame.type === "extension_ui_request" && frame.method === "select")).toEqual([]);
 	}, 120_000);
 
 	test.skipIf(!TERN)("twelve finish in Tern, where omp draws them, with a teammate there", async () => {

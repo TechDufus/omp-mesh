@@ -51,10 +51,6 @@ export default function ompMesh(pi: ExtensionAPI): void {
 	});
 	pi.on("turn_start", main(() => mesh.stepStarted()));
 	pi.on("message_end", main(() => mesh.changed()));
-	// Awaited before every model call: the last moment to stop a run that no person asked for.
-	pi.on("context", (event, ctx) => {
-		if (ctx.agent.kind === "main" && mesh.startedByStranded(event.messages)) ctx.abort();
-	});
 
 	pi.on("input", async (event, ctx) => {
 		if (ctx.agent.kind !== "main" || event.source === "extension") return;
@@ -108,7 +104,7 @@ function guard(pi: ExtensionAPI, mesh: Mesh): void {
 		if (!Bun.isMainThread) mesh.follow();
 		await mesh.ready;
 		const input: Record<string, unknown> = { ...event.input };
-		const refused = (await localRefusal(mesh, event.toolName, input, ctx)) ?? writeRefusal(mesh, event.toolName, input);
+		const refused = localRefusal(mesh, event.toolName, input) ?? writeRefusal(mesh, event.toolName, input);
 		if (refused) return { block: true, reason: refused };
 		mesh.alias(input);
 		const scope = mesh.holdScope(ctx.cwd);
@@ -175,7 +171,7 @@ function withJson(text: string, more: object[]): string | undefined {
 }
 
 /** Keeps sessions of different relays from passing text to each other through omp's local messages. */
-async function localRefusal(mesh: Mesh, toolName: string, input: Record<string, unknown>, ctx: ExtensionContext): Promise<string | undefined> {
+function localRefusal(mesh: Mesh, toolName: string, input: Record<string, unknown>): string | undefined {
 	const targets = localTargets(toolName, input);
 	if (!targets) return undefined;
 	const own = mesh.record;
@@ -185,14 +181,5 @@ async function localRefusal(mesh: Mesh, toolName: string, input: Record<string, 
 		const relay = mesh.locals.get(pid)?.relay ?? null;
 		if (relay !== own.relay) return `omp-mesh: session ${pid} does not belong to the same relay as this one, so they do not message each other.`;
 	}
-	if (own.held && targets.pids.length > 0 && !(await mesh.release(targets.pids.map(pid => `the local session ${pid}`).join(", "), describe(toolName, input), ctx))) {
-		return "omp-mesh: this conversation has read something from outside its relay, and its person did not approve the message.";
-	}
 	return undefined;
-}
-
-/** A call as the person is shown it: whole, so that they approve what runs. */
-function describe(toolName: string, input: Record<string, unknown>): string {
-	const [only] = ["command", "code"].flatMap(key => (typeof input[key] === "string" ? [input[key]] : []));
-	return `${toolName}: ${only ?? JSON.stringify(input, null, 2)}`;
 }

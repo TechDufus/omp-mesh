@@ -12,7 +12,7 @@ afterAll(() => world.dispose());
 
 test("keeps records privately and forgets them on request", () => {
 	const file = path.join(world.dir, "one/sessions.json");
-	const record: SessionRecord = { relay: "r1", held: { kind: "url", what: "pr://acme/x/1" }, allowed: ["github.com/acme/lib"] };
+	const record: SessionRecord = { relay: "r1", held: { kind: "url", what: "pr://acme/x/1" } };
 	new Sessions(file).set("../a/b", record);
 	const sessions = new Sessions(file);
 	expect(sessions.get("../a/b")).toEqual(record);

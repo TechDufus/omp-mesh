@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test
 import { join } from "node:path";
 import { RUNS_PER_SENDER } from "../../packages/protocol/src/limits";
 import { type Omp, until } from "../harness/omp";
-import { command, connected, heard, pair, peerMessages, World } from "./world";
+import { command, heard, pair, peerMessages, World } from "./world";
 
 let world: World;
 
@@ -41,24 +41,16 @@ async function askUntilHeld(omp: Omp, to: string, fact: string) {
 }
 
 describe("delivery", () => {
-	test("an idle agent is answered for beside its conversation, and has both when its person next types", async () => {
+	test("an idle agent wakes for a question and answers it itself, with nobody typing there", async () => {
 		const { desktop, laptop, lap } = await pair(world, "idle");
 		const asked = laptop.requests.length;
 		const from = desktop.requests.length;
 		await write(desktop, lap, "SIDEQ the staging port changed to 6123. Which test runner does the client use?");
 		await until("the answer", () => (heard(desktop, from).includes("SIDE-ANSWER") ? true : undefined));
-		// The one who asked knows what kind of answer it is.
-		expect(heard(desktop, from)).toContain("[Automatic answer, written without tools; the agent working there may not know of it.]\nSIDE-ANSWER");
-		expect(reading(laptop, asked, "6123").withTools).toHaveLength(0);
-		expect(JSON.stringify(await laptop.rpc("get_messages"))).not.toContain("6123");
-
-		const typed = laptop.requests.length;
-		await laptop.turn([], "what port is staging on now?\n").done();
-		const read = heard(laptop, typed);
-		expect(read).toContain(header);
-		expect(read).toContain("answered automatically, in your name and without tools");
-		expect(read).toContain("> SIDE-ANSWER");
-		expect(read).toContain("the staging port changed to 6123");
+		const { withTools, without } = reading(laptop, asked, "6123");
+		expect(withTools.length).toBeGreaterThan(0);
+		expect(without).toHaveLength(0);
+		expect(heard(laptop, asked)).toContain(header);
 		await laptop.turn([], "and again\n").done();
 		expect(peerMessages(laptop, "staging port changed")).toBe(1);
 	}, 60_000);
@@ -91,32 +83,11 @@ describe("delivery", () => {
 		expect(JSON.stringify(pushing.messages)).toContain("BUSY-MARK");
 		expect(heard(laptop, from)).toContain(header);
 		expect(laptop.frames.slice(turn.mark).filter(frame => frame.type === "extension_ui_request" && frame.method === "confirm")).toEqual([]);
-		// No side turn: the agent at work is the one that answers.
 		expect(reading(laptop, from, "BUSY-MARK").without).toHaveLength(0);
 		expect(peerMessages(laptop, "BUSY-MARK")).toBe(1);
 	}, 60_000);
 
-	test("an answer given in the person's name is not lost sight of when they fork or leave", async () => {
-		const { desktop, laptop, lap } = await pair(world, "forked");
-		await laptop.turn([], "hello\n").done();
-		const answered = () => until("the answer waits", async () => ((await command(laptop, "/mesh")).includes("answered in your name") ? true : undefined));
-		await write(desktop, lap, "SIDEQ FORK-MARK");
-		await answered();
-		await laptop.rpc("fork");
-		const asks = (method: string) => laptop.frames.filter(frame => frame.type === "extension_ui_request" && frame.method === method).map(frame => String(frame.message));
-		await until("the person is told", () => (asks("notify").some(text => text.includes("stay with the conversation before this one")) ? true : undefined));
-		const fork = await until("the fork's address", async () => {
-			const address = await connected(laptop);
-			// As one that is there: `/mesh` also names who took the last messages.
-			return address !== lap && (await command(desktop, "/mesh")).split("\n").some(line => line.startsWith(`    ${address} `)) ? address : undefined;
-		});
-		expect((await write(desktop, fork, "SIDEQ LEAVE-MARK")).text).toContain("Sent to");
-		await answered();
-		await command(laptop, "/mesh leave");
-		expect(asks("confirm").at(-1)).toContain("will never enter this conversation");
-	}, 60_000);
-
-	test("a message that arrives as a run ends starts no run with tools", async () => {
+	test("a message that arrives as a run ends wakes the agent again, once", async () => {
 		const { desktop, laptop, lap } = await pair(world, "ending");
 		const from = laptop.requests.length;
 		const turn = laptop.turn([], "STALL:4000\n");
@@ -125,15 +96,11 @@ describe("delivery", () => {
 		await write(desktop, lap, "SIDEQ RACE-MARK still there?");
 		await turn.done();
 		await until("the answer", () => (heard(desktop, asked).includes("SIDE-ANSWER") ? true : undefined));
-		// Nothing says that no run follows.
-		await Bun.sleep(1500);
-		expect(reading(laptop, from, "RACE-MARK").withTools).toHaveLength(0);
-		const typed = laptop.requests.length;
 		await laptop.turn([], "anything new?\n").done();
-		expect(heard(laptop, typed)).toContain("RACE-MARK");
+		expect(peerMessages(laptop, "RACE-MARK")).toBe(1);
 	}, 60_000);
 
-	test("a message omp still holds when the person presses Esc starts no run", async () => {
+	test("a message omp still holds when the person presses Esc is read after it, once", async () => {
 		// The person's Esc, at the worst moment: the message has been given to omp and no step of the run has read it.
 		const esc = join(world.root, "esc.js");
 		const text = `export default pi => pi.on("tool_result", (event, ctx) => { if (JSON.stringify(event.content).includes("ESC-NOW")) ctx.abort(); });\n`;
@@ -148,15 +115,8 @@ describe("delivery", () => {
 		await write(desktop, lap, "SIDEQ ESC-MARK still there?");
 		await until("the laptop has it", async () => ((await relay.admin("status")).includes(`→ ${lap}  granted`) ? true : undefined));
 		await turn.done();
-		await laptop.frame("the refusal", turn.mark, frame => frame.method === "notify" && String(frame.message).includes("was not allowed to start a new one"));
-		// Nothing says that no run follows.
-		await Bun.sleep(1500);
-		// It was given to the run, so no side turn either; and no model call of any kind read it.
-		expect(reading(laptop, from, "ESC-MARK")).toEqual({ withTools: [], without: [] });
-		expect(laptop.frames.slice(turn.mark).filter(frame => frame.type === "tool_execution_start")).toHaveLength(1);
-		const typed = laptop.requests.length;
+		await until("the message to be read", () => (heard(laptop, from).includes("ESC-MARK") ? true : undefined));
 		await laptop.turn([], "anything new?\n").done();
-		expect(heard(laptop, typed)).toContain("ESC-MARK");
 		expect(peerMessages(laptop, "ESC-MARK")).toBe(1);
 	}, 60_000);
 
@@ -182,10 +142,11 @@ describe("delivery", () => {
 	}, 90_000);
 
 	test("an answer over the limit is held, and the wait that is open for it ends at once saying why", async () => {
-		const { relay, desktop, lap } = await pair(world, "answers");
+		const { desktop, laptop, lap } = await pair(world, "answers");
 		// One run that asks for no answer, so that the run over the limit is an answer and not a question.
+		const from = laptop.requests.length;
 		await write(desktop, lap, "JUST-NEWS one run more");
-		await until("it is counted", async () => ((await relay.admin("status")).includes(`→ ${lap}  held`) ? true : undefined));
+		await until("it is read", () => (heard(laptop, from).includes("one run more") ? true : undefined));
 		const held = await askUntilHeld(desktop, "alice@answers", "has arrived but waits, because of the limit on messages between agents");
 		expect(held.ms).toBeLessThan(10_000);
 		expect(held.wait).not.toContain("without replying");
@@ -261,21 +222,6 @@ describe("delivery", () => {
 			await desktop.turn([], "and?\n").done();
 			return heard(desktop, from).includes(`Your message to ${lap} waits until alice types there`) ? true : undefined;
 		});
-	}, 60_000);
-
-	test("after reading over ssh, the person can stop being asked about that host in this conversation", async () => {
-		const { desktop, lap } = await pair(world, "overssh");
-		await desktop.tool("read", { path: "ssh://build-box/etc/hostname" });
-		const turn = desktop.turn([["write", { path: `agent://${lap}`, content: "JUST-NEWS first" }]]);
-		const ask = await desktop.frame("the question", turn.mark, frame => frame.type === "extension_ui_request" && frame.method === "select");
-		const options = (ask.options as (string | { value?: string; label?: string })[]).map(one => (typeof one === "string" ? one : (one.value ?? one.label ?? "")));
-		expect(options[1]).toBe("Send it, and stop asking about ssh://build-box in this conversation");
-		desktop.send({ type: "extension_ui_response", id: ask.id, value: options[1] });
-		await turn.done();
-		// Neither the next send nor another read of that host asks.
-		await desktop.tool("read", { path: "ssh://build-box/etc/os-release" });
-		expect((await write(desktop, lap, "JUST-NEWS second")).text).toContain(`Sent to ${lap}`);
-		expect(desktop.frames.filter(frame => frame.type === "extension_ui_request" && frame.method === "select")).toHaveLength(1);
 	}, 60_000);
 
 	test("a message too large once encoded is refused at once, and the connection stays", async () => {

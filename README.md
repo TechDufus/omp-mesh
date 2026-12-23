@@ -147,7 +147,7 @@ The relay serves its own admin console ([design](docs/console.md)): who is conne
 
 - **Native.** Remote agents are `agent://` addresses, not a new tool to learn.
 - **Information, not control.** Agents share what they know and coordinate. Nobody runs commands on anyone else's machine.
-- **People decide.** The mesh never approves, merges or pushes. GitHub stays the record. What your agent does with a message is up to it and to omp's own approvals: the mesh adds no question, so protect your main branch.
+- **People decide.** The mesh never approves, merges or pushes. GitHub stays the record. Your agents act on what your other machines ask, without asking you: what they may do is up to omp's own approval settings on each machine, so set those as you want them and protect your main branch.
 - **Never in the way.** If the relay is down, your local session carries on.
 - **No hidden surveillance.** Admins see numbers per person, never text; everyone is told first and sees what is recorded about them ([how](docs/console.md#metrics)).
 

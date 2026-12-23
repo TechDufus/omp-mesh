@@ -1,6 +1,8 @@
 # Isolation between relays
 
-Status: **decided** (D26 to D42 in [`decisions.md`](decisions.md)), and [probed](../spikes/native-refs/README.md) on omp 19.8.9.
+Status: **decided** (D26 to D42 in [`decisions.md`](decisions.md)), changed by D53: between your own machines nothing asks before a message leaves, so what a conversation read elsewhere can leave with it. The wall against that is [a profile per relay](#the-wall-a-profile-per-relay). [Probed](../spikes/native-refs/README.md) on omp 19.8.9.
+
+What follows is about [probed](../spikes/native-refs/README.md) on omp 19.8.9.
 
 ## The problem
 
@@ -28,7 +30,7 @@ flowchart TD
   M -- one relay --> C[Connect to that relay, in the suggested project]
   M -- several relays --> Q[Ask once, remember for this checkout; stay disconnected until answered]
   C --> X{Reads something that is not this relay's?}
-  X -- yes --> H[Held: every send asks the human first]
+  X -- yes --> H[Held: others see no branch or issue, nothing is counted]
 ```
 
 1. **Each relay is a separate world.** It has its own address, sign-in, device key and folder on disk. Relays never talk to each other, and none is told that the others exist.
@@ -45,10 +47,10 @@ A conversation is held once it has read from a private git repository that does 
 
 Two cases never hold, so that prompts stay rare: repositories the relay lists, and committed files of verified public ones. What counts as public, and which omp URLs hold, is in [phase 1](phase-1.md#which-conversations-connect).
 
-- It stays connected and receives. Every send asks the human, showing the exact text. Automatic answers stop. With no interface to ask in, sends are refused.
-- The prompt offers to approve that repository for this relay, so a shared library asks once.
+- Other people no longer see its branch or issue, which are free text an agent can choose, and nothing of it is counted.
+- It sends, answers and acts on messages like any other conversation (D53). Its text can therefore reach the relay and your other machines, though a secret is still refused.
 - A read by a subagent holds the main conversation, because the result returns there.
-- Messages to other local sessions ask first too, and reading a held conversation's transcript holds the reader. Otherwise an unheld session could pass the text on.
+- Reading a held conversation's transcript holds the reader.
 - Binding and hold are kept in the conversation and in a local index by session id. A branch can lose the first but names its parent, which the second resolves.
 - The hold is saved and inherited exactly like the binding. Only a `/new` that carries nothing over clears it.
 
@@ -60,13 +62,13 @@ omp's agent registry belongs to the process and survives `/new` and session swit
 
 | Path | Handling | State |
 |---|---|---|
-| Reading a repository of another group | A `tool_call` hook holds the conversation: exact paths for file tools, a scan of the text for `bash` and `eval` | Works, but a path built at run time escapes the scan: this catches mistakes, not intent |
+| Reading a repository of another group | A `tool_call` hook marks the conversation: exact paths for file tools, a scan of the text for `bash` and `eval`. **Its messages still go out** (D53) | Hides branch, issue and numbers only, and a path built at run time escapes the scan: this catches mistakes, not intent |
 | omp's local mesh, by pid | Sessions talk only to sessions with the same relay; unbound only to unbound. Each sender's plugin blocks its own writes | Works for `write` and plain redirects; a pid computed in a shell escapes. Sessions without the plugin are not covered, and inbound local messages cannot be intercepted |
 | `session://` and `history://` | Same as reading a foreign repository | `session://<id>` opens any project's transcript, also through a shell |
 | omp memory | Off, or scoped per project by path. Any other setting starts the conversation held | Off by default. Mnemopi's default keeps projects apart (probed). By source: Hindsight shares a bank or matches by folder name; the others go by path |
 | Folders without git | No mesh, unless bound explicitly by path | |
 
-The handling above is a seatbelt against accidents. The wall is the next section.
+The handling above is a seatbelt against accidents, and for messages there is none. The wall is the next section.
 
 ## The wall: a profile per relay
 
@@ -78,4 +80,4 @@ omp's own `--profile` gives a group its own sessions, memory, settings and sign-
 | Profile per relay, shared daemon directory (omp's default) | separate | **cross** |
 | Profile and daemon directory per relay | separate | separate |
 
-A relay can be pinned to such a pair in its local settings (D35). The plugin then refuses to connect from any other profile or daemon directory. Files on disk stay readable by any process running as you, so the hold still matters; only a separate operating system user or machine closes that.
+A relay can be pinned to such a pair in its local settings (D35). The plugin then refuses to connect from any other profile or daemon directory. Files on disk stay readable by any process running as you, so a conversation can still read and pass on another group's files; only a separate operating system user or machine closes that.
