@@ -57,7 +57,10 @@ function heldText(address: string, reason?: Reason): string {
 			? ", because the limit on messages between agents was reached"
 			: reason === "held_conversation"
 				? ", because that conversation does not answer by itself"
-				: "";
+				: // A note, an old message, one to an earlier conversation, or a side turn that failed: the relay does not say which.
+					reason === "waiting"
+					? ". It got no automatic answer, which is normal when it needs none"
+					: "";
 	return `Your message to ${address} waits until ${who(address)} types there${because}. Not lost; do not resend. Go on without the answer.`;
 }
 
