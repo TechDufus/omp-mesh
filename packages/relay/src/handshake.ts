@@ -70,6 +70,7 @@ function hi(hub: Hub, limiter: SourceLimiter, conn: Conn, frame: ClientFrameOf<"
 	if (frame.code && (!code || code.expires_at <= hub.store.now() || !memberById(db, code.member_id))) return turnAway(hub, limiter, conn);
 	const open = code?.device_id === null ? code : undefined;
 	const owners = open ? ownersFor(db, open.member_id) : [];
+	const joins = open ? memberName(db, open.member_id) : undefined;
 	conn.stage = "challenged";
 	conn.clientNonce = frame.nonce;
 	conn.relayNonce = newNonce();
@@ -81,7 +82,8 @@ function hi(hub: Hub, limiter: SourceLimiter, conn: Conn, frame: ClientFrameOf<"
 		relay_key: hub.key.publicKey,
 		nonce: conn.relayNonce,
 		owners,
-		sig: signStatement(hub.key, ["challenge", hub.key.publicKey, frame.nonce, conn.relayNonce, owners]),
+		member: joins,
+		sig: signStatement(hub.key, ["challenge", hub.key.publicKey, frame.nonce, conn.relayNonce, owners, joins ?? ""]),
 	});
 }
 
@@ -217,6 +219,7 @@ function hello(hub: Hub, conn: Conn, frame: ClientFrameOf<"hello">): void {
 		welcomed: "",
 		waiting: -1,
 		limitLoggedAt: previous?.limitLoggedAt ?? 0,
+		vouched: device.vouched === 1,
 	};
 	const before = previous ? hub.joined(previous) : [];
 	hub.live.set(agent.id, conversation);
@@ -235,7 +238,7 @@ function hello(hub: Hub, conn: Conn, frame: ClientFrameOf<"hello">): void {
 	hub.send(conn, hub.catalogFrame(conversation.catalog));
 	hub.sendPresenceTo(conversation);
 	for (const row of openSends(db, device.member_id, agent.id)) hub.send(conn, receiptOf(row));
-	hub.send(conn, { t: "landed", items: landed(db, device.member_id, hub.store.now()) });
+	if (conversation.vouched) hub.send(conn, { t: "landed", items: landed(db, device.member_id, hub.store.now()) });
 	hub.syncWaiting();
 	hub.log(`${conversation.address} connected`);
 	hub.markPresence([...before, ...hub.joined(conversation)]);

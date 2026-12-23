@@ -37,7 +37,8 @@ export const sha256 = (text: string): string => createHash("sha256").update(text
  * a JSON array, so no two different lists give the same bytes.
  */
 export type Statement =
-	| ["challenge", relayKey: string, clientNonce: string, relayNonce: string, owners: string[]]
+	/** `member` is `""` when the challenge names none. */
+	| ["challenge", relayKey: string, clientNonce: string, relayNonce: string, owners: string[], member: string]
 	| ["enroll", relayKey: string, clientNonce: string, relayNonce: string, code: string, secret: string, deviceKey: string, name: string]
 	| ["catalog-get", relayKey: string, clientNonce: string, relayNonce: string, device: string]
 	| ["leave", relayKey: string, clientNonce: string, relayNonce: string, device: string]

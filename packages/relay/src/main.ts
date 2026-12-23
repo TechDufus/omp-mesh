@@ -50,6 +50,7 @@ const COMMANDS: Record<string, Spec> = {
 		options: ["project"],
 		words: [1, 1],
 	},
+	"member restore": { takes: "<name>", about: "bring a removed member back, with no project and no device", options: [], words: [1, 1] },
 	"member list": { takes: "", about: "the members, their projects, devices and who is online", options: [], words: [0, 0] },
 	status: { takes: "", about: "members, who is online, projects and messages under way", options: [], words: [0, 0] },
 	audit: { takes: "", about: "what was done and by whom: the latest 200 entries", options: [], words: [0, 0] },
@@ -172,6 +173,8 @@ function request(name: string, args: string[], values: Values): AdminCommand {
 			return { cmd: "member-add", name: args[0], projects: values.project ?? need("project") };
 		case "member remove":
 			return { cmd: "member-remove", name: args[0], projects: values.project ?? [] };
+		case "member restore":
+			return { cmd: "member-restore", name: args[0] };
 		case "audit":
 			return { cmd: "audit" };
 		case "revoke":
@@ -209,7 +212,12 @@ function describeMembers(status: RelayStatus): string[] {
 	return [
 		"members:",
 		...status.members.map(member => {
-			const devices = member.devices.map(d => (d.revoked ? `${d.name} (revoked)` : d.online.length ? `${d.name} (online: ${d.online.join(", ")})` : d.name)).join(", ");
+			const devices = member.devices
+				.map(d => {
+					const notes = d.revoked ? ["revoked"] : [...(d.vouched ? [] : ["not vouched for: gets no messages"]), ...(d.online.length ? [`online: ${d.online.join(", ")}`] : [])];
+					return notes.length ? `${d.name} (${notes.join("; ")})` : d.name;
+				})
+				.join(", ");
 			return `  ${member.name}  projects: ${member.projects.join(", ") || "none"}  devices: ${devices || "none"}`;
 		}),
 	];

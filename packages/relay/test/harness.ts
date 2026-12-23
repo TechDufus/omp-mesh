@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -290,12 +291,21 @@ export class Mesh {
 		return client;
 	}
 
-	async device(member: string, name = "laptop"): Promise<Device> {
+	/**
+	 * A machine of a member's, joined with the operator's code. A second one is taken as already vouched for by their
+	 * others, which is what a test of anything else wants; `vouched: false` leaves it as the relay does.
+	 */
+	async device(member: string, name = "laptop", { vouched = true } = {}): Promise<Device> {
 		const code = await this.code(member);
 		const key = generateKey();
 		const client = await this.enroll(code, key, name);
 		const enrolled = await client.next("enrolled");
 		await client.closed;
+		if (vouched) {
+			const db = new Database(join(this.dir, "relay.db"));
+			db.run("UPDATE devices SET vouched = 1 WHERE id = ?", [enrolled.device]);
+			db.close();
+		}
 		return { member, id: enrolled.device, name: enrolled.name, key };
 	}
 

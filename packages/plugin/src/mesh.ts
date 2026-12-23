@@ -52,6 +52,7 @@ import {
 	sentText,
 	storedText,
 	SWITCHED_OFF,
+	UNVOUCHED,
 	waitsHereText,
 } from "./wording";
 
@@ -116,6 +117,8 @@ export class Mesh {
 	#projects: string[] = [];
 	#peers = new Map<string, Peer[]>();
 	#devices: MeshDevice[] = [];
+	/** False while the relay waits for another of the person's machines to vouch for this one. */
+	#vouched = true;
 	#landed: { items: RelayFrameOf<"landed">["items"]; at: number } = { items: [], at: 0 };
 
 	/** Open questions of this conversation: message id to the address it went to. */
@@ -173,6 +176,9 @@ export class Mesh {
 	}
 	get linkState(): LinkState | undefined {
 		return this.#link?.state;
+	}
+	get vouched(): boolean {
+		return this.#vouched;
 	}
 	get waiting(): number {
 		return this.#inbound?.waiting ?? 0;
@@ -242,6 +248,7 @@ export class Mesh {
 		this.#owed.clear();
 		this.#peers.clear();
 		this.#devices = [];
+		this.#vouched = true;
 		this.#landed = { items: [], at: 0 };
 		this.#facts = [];
 		this.#told = "";
@@ -513,6 +520,7 @@ export class Mesh {
 				if (left.length > 0) this.notice(`omp-mesh: you are no longer on ${left.join(", ")}. Its people and messages are not reached from here.`);
 				this.#address = frame.address;
 				this.#joined = frame.joined;
+				this.#vouched = frame.vouched;
 				// Only the first connection counts as the person opening the conversation.
 				this.#opened = false;
 				this.#inbound?.reconcile(frame.open);
@@ -539,7 +547,7 @@ export class Mesh {
 				break;
 			case "error":
 				if (frame.id) this.#sending.get(frame.id)?.settle({ code: frame.code, retry_after_ms: frame.retry_after_ms });
-				else this.#code?.reject(new Error(frame.code === "rate_limited" ? "you have too many unused codes; they expire within ten minutes" : "the relay refused it"));
+				else this.#code?.reject(new Error(frame.code === "unvouched" ? UNVOUCHED : frame.code === "rate_limited" ? "you have too many unused codes; they expire within ten minutes" : "the relay refused it"));
 				break;
 			case "waiting":
 				this.#inbound?.held(frame.count);
@@ -783,7 +791,7 @@ export class Mesh {
 		const conversations = this.roster()?.joined.flatMap(({ peers }) => peers.flatMap(peer => peer.conversations.filter(one => one.state !== "away").map(one => one.address))) ?? [];
 		const there = new Set(conversations).size;
 		const up = `${there} agent${there === 1 ? "" : "s"} here`;
-		const state = this.linkState === "up" ? up : this.linkState === "replaced" ? "open elsewhere" : this.linkState === "revoked" ? "removed" : "reconnecting";
+		const state = this.linkState === "up" ? (this.#vouched ? up : "not vouched for, see /mesh") : this.linkState === "replaced" ? "open elsewhere" : this.linkState === "revoked" ? "removed" : "reconnecting";
 		const project = this.#joined[0] ?? this.#projects[0] ?? "";
 		const extra = [...(this.#record.held ? ["asks before sending"] : []), ...(this.waiting ? [`${this.waiting} waiting`] : [])];
 		this.#ctx.ui.setStatus(ENTRY, `mesh ${project} · ${[state, ...extra].join(" · ")}`);

@@ -135,6 +135,8 @@ const errorCode = oneOf(
 	"removed",
 	/** A join code was used a second time, so the device that first joined with it was removed. */
 	"code_reused",
+	/** No device of this person has vouched for this one yet (`welcome.vouched`). */
+	"unvouched",
 );
 
 const peerConversation = object({
@@ -196,12 +198,17 @@ const clientFrames = {
 };
 
 const relayFrames = {
-	challenge: object({ relay_key: key, nonce: key, owners: list(owner, 256), sig: signature }),
+	/** `member` is who the open code of `hi` joins, so that the person is asked with the name. */
+	challenge: object({ relay_key: key, nonce: key, owners: list(owner, 256), member: optional(member), sig: signature }),
 	/** `others` counts the member's other active devices. */
 	enrolled: object({ device: uuid, member, name, others: int(0, 1000) }),
 	left: object({}),
 	catalog: object({ payload: text("catalog", value => value.length <= MAX_FRAME_BYTES), sig: signature }),
-	welcome: object({ address: conversation, member, joined: list(name, 64), visiting: list(name, 64), open: list(openDelivery, 256), epoch: uuid }),
+	/**
+	 * `vouched` is false while the person has other devices and none has vouched for this one: it gets no mail, nobody's
+	 * presence and no `landed`, and cannot send. A new `welcome` says when that is over.
+	 */
+	welcome: object({ address: conversation, member, joined: list(name, 64), visiting: list(name, 64), open: list(openDelivery, 256), epoch: uuid, vouched: bool }),
 	devices: object({ devices: list(device, 64) }),
 	presence: object({ project: name, peers: list(peer, 256) }),
 	accepted: object({ id: uuid, state: deliveryState }),

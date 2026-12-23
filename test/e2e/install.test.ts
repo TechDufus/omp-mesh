@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test";
 import { cp, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isolatedEnv, leftovers } from "../harness/omp";
 import { OMP, PATH } from "./world";
 
 test("the built folder installs with omp's own command, and /mesh is there afterwards", async () => {
-	const root = await mkdtemp("/tmp/mesh-install-");
+	const root = await mkdtemp(join(tmpdir(), "mesh-install-"));
 	try {
 		const env = isolatedEnv(root, PATH);
 		const project = join(root, "project");

@@ -16,7 +16,7 @@ Ed25519. Keys, nonces and secrets are 32 bytes, signatures 64, all base64url wit
 
 | Label | Then, in this order |
 |---|---|
-| `challenge` | relay key, client nonce, relay nonce, owners |
+| `challenge` | relay key, client nonce, relay nonce, owners, member or `""` |
 | `enroll` | relay key, client nonce, relay nonce, code id, secret, device key, name |
 | `catalog-get`, `leave` | relay key, client nonce, relay nonce, device id |
 | `hello` | relay key, client nonce, relay nonce, device id, instance, agent key, projects, opened |
@@ -53,8 +53,9 @@ sequenceDiagram
 ```
 
 - A join code reads `ompm1:<id>:<secret>:<relay key>[:<device key>:<vouch secret>]@<url>`. The last two are there when a machine made it. Send the vouching MAC in `enroll`; never send the vouch secret.
-- A `hi` naming a code that is unknown, expired or of a removed member gets `error` `unauthorized` and close 4001 instead of a challenge. `owners` is filled only for a code that can still be used.
+- A `hi` naming a code that is unknown, expired or of a removed member gets `error` `unauthorized` and close 4001 instead of a challenge. `owners` and `member` are filled only for a code that can still be used: ask the person to join as `member`.
 - `enrolled.name` is the name the relay gave: one that was ever used gets a number.
+- A device that joins while its person has other active devices waits for one of them to `certify` it. Until then `welcome.vouched` is false: no `offer`, `presence`, `landed` or `waiting`, `take_held` gives nothing, `send` and `invite` give `unvouched`, and nobody else sees it. A device that joined with a code another one made is certified as soon as that one is connected. When it happens, or when no other device is left, a new `welcome` says so and the rest follows, without reconnecting. `certify` by a device that is itself waiting counts once it is vouched for.
 - `instance` is a new UUID per process. When a second process connects with the same `agent_key`, the older one is closed with 4009.
 - `opened` says that a person opened this conversation now, as opposed to a reconnect.
 - After connecting, settle every delivery listed in `welcome.open`.
@@ -88,11 +89,11 @@ A field with `?` may be left out or be `null`.
 
 | Frame | Fields | When |
 |---|---|---|
-| `challenge` | `relay_key`, `nonce`, `owners`, `sig` | after `hi` |
+| `challenge` | `relay_key`, `nonce`, `owners`, `member?`, `sig` | after `hi` |
 | `enrolled` | `device`, `member`, `name`, `others` | joined; `others` counts your other devices |
 | `left` | none | this device was removed at its own request |
 | `catalog` | `payload`, `sig` | the projects, as JSON in `payload`; sent again when they change |
-| `welcome` | `address`, `member`, `joined`, `visiting`, `open`, `epoch` | on connecting and when your projects change. A new `epoch`: the relay was restored from a backup |
+| `welcome` | `address`, `member`, `joined`, `visiting`, `open`, `epoch`, `vouched` | on connecting, when your projects change and when this device is vouched for. A new `epoch`: the relay was restored from a backup |
 | `devices` | `devices` | on connecting and when your devices change |
 | `presence` | `project`, `peers` | who is on a project and there now, at most once a second |
 | `accepted` | `id`, `state` | the message is stored |
@@ -144,6 +145,7 @@ A field with `?` may be left out or be `null`.
 ## Messages
 
 - `from` is your address from `welcome`. `project` must be the one in a `name@project` address.
+- A conversation address takes a message from whoever shares a project with that person. Without one, only the answer to an `anyone@` question that conversation asked you, with its id in `reply_to`, while it is unanswered and you are still on the project it asked.
 - Without an answer to `send`, send the same envelope again: an id is stored once.
 - `held` means that nothing happens until the recipient's person types.
 - Receiving is `offer`, `take`, `grant`, `ack`; every step repeats `delivery` and `attempt`. Check the signature, the sender's device key, the address and the project yourself, since a relay can lie.
@@ -187,6 +189,7 @@ A refused `hi`, `enroll`, `catalog_get`, `leave` or `hello` closes after the `er
 | `unsupported` | Another protocol version (`proto` is the relay's), or an unknown `kind` |
 | `removed` | This device was removed |
 | `code_reused` | It was removed because its join code was used twice |
+| `unvouched` | No device of yours has vouched for this one yet |
 
 ## Closing
 
@@ -212,5 +215,5 @@ A refused `hi`, `enroll`, `catalog_get`, `leave` or `hello` closes after the `er
 | `anyone@` questions without an answer | 1 per project and conversation, 3 per conversation |
 | Devices per member; unused join codes | 16; 10 |
 | Failed joins from one address | 10 a minute |
-| Lifetime of a message; right to answer its sender | 24 hours each |
+| Lifetime of a message | 24 hours |
 | Automatic runs, hops, age | [phase 1](phase-1.md#limits-d19) |

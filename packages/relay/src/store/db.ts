@@ -58,7 +58,7 @@ export class Store {
 			db.run("PRAGMA synchronous = FULL");
 			db.run("PRAGMA foreign_keys = ON");
 			migrate(db);
-			db.run("INSERT OR IGNORE INTO meta(id, epoch, restored, clock, catalog_version) VALUES(1, ?, 0, 0, 1)", [crypto.randomUUID()]);
+			db.run("INSERT OR IGNORE INTO meta(id, epoch, restored, clock) VALUES(1, ?, 0, 0)", [crypto.randomUUID()]);
 			const store = new Store(db, now);
 			store.#clock = db.query<{ clock: number }, []>("SELECT clock FROM meta").get()?.clock ?? 0;
 			return store;

@@ -138,4 +138,12 @@ ALTER TABLE deliveries ADD COLUMN side_answered INTEGER NOT NULL DEFAULT 0;
 -- A join secret is too long to guess, so wrong ones are limited by address and never use a code up.
 ALTER TABLE enroll_codes DROP COLUMN failures;
 `,
+	`
+-- A catalog is versioned by what its reader can see, so that a change to a hidden project shows nobody else anything.
+ALTER TABLE members ADD COLUMN catalog_version INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE members ADD COLUMN catalog_hash TEXT;
+ALTER TABLE meta DROP COLUMN catalog_version;
+-- 0 until another device of the person vouched for this one, or none other was left.
+ALTER TABLE devices ADD COLUMN vouched INTEGER NOT NULL DEFAULT 1;
+`,
 ];

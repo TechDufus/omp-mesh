@@ -117,7 +117,7 @@ function dial(url: string, relayKey: string, code?: string): Promise<{ socket: W
 			const challenge = parseRelayFrame(String(event.data));
 			if (challenge.t === "error") return fail(challenge.code === "unsupported" ? wrongVersion(host, challenge.proto) : notJoined(challenge, host));
 			if (challenge.t !== "challenge") return fail(stranger());
-			const statement = ["challenge", relayKey, clientNonce, challenge.nonce, challenge.owners] as const;
+			const statement = ["challenge", relayKey, clientNonce, challenge.nonce, challenge.owners, challenge.member ?? ""] as const;
 			if (challenge.relay_key !== relayKey || !verifyStatement(relayKey, [...statement], challenge.sig)) {
 				return fail(
 					new LinkError(
@@ -168,13 +168,14 @@ export interface Joined {
 
 /**
  * Joins the relay a code names, under `deviceName` or a free name close to it. `agree` is asked with the repository owners
- * before the code's secret is sent; undefined when the person said no.
+ * and with whose machine this becomes before the code's secret is sent; undefined when the person said no. The relay
+ * names nobody for a code that was used: going on then only finishes an answer that got lost, or reports the reuse.
  */
-export async function join(root: string, code: EnrollCode, deviceName: string, agree: (owners: string[]) => Promise<boolean>): Promise<Joined | undefined> {
+export async function join(root: string, code: EnrollCode, deviceName: string, agree: (owners: string[], member: string | undefined) => Promise<boolean>): Promise<Joined | undefined> {
 	const first = await dial(code.url, code.relayKey, code.id);
-	const owners = first.challenge.owners;
+	const { owners, member } = first.challenge;
 	first.socket.close();
-	if (!(await agree(owners))) return undefined;
+	if (!(await agree(owners, member))) return undefined;
 	// A new connection: the person may have thought longer than the relay waits.
 	const { socket, clientNonce, challenge } = await dial(code.url, code.relayKey, code.id);
 	// Kept until the relay has answered: a second try with another key would look like somebody else using the code.
@@ -195,6 +196,7 @@ export async function join(root: string, code: EnrollCode, deviceName: string, a
 		throw notJoined(refusal, hostOf(code.url));
 	}
 	rmSync(pending, { force: true });
+	if (member !== undefined && enrolled.member !== member) throw new LinkError(`the relay at ${hostOf(code.url)} asked about joining as ${member} and then answered as ${enrolled.member}. Nothing was saved; tell whoever runs it`);
 	const store = RelayStore.create(
 		root,
 		{

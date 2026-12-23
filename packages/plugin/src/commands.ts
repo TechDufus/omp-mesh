@@ -8,6 +8,7 @@ import { RelayStore } from "./config";
 import { join, leaveRelay } from "./link";
 import type { Mesh } from "./mesh";
 import { checkoutOf } from "./repos";
+import { UNVOUCHED } from "./wording";
 
 const HELP = "/mesh shows who is here. /mesh connect <code> [as <name>] joins a relay; without a code it makes one for another machine of yours. /mesh leave removes this machine's access.";
 
@@ -74,11 +75,17 @@ async function connect(pi: ExtensionAPI, mesh: Mesh, text: string, ctx: Extensio
 	const { code, name } = joinArguments(text);
 	// Read before joining writes over it: its key is what can still remove the old device.
 	const known = RelayStore.all(mesh.root, () => {}).find(store => store.settings.key === code.relayKey);
-	const joined = await join(mesh.root, code, name ?? hostname(), async owners => {
+	const { host } = new URL(code.url);
+	const joined = await join(mesh.root, code, name ?? hostname(), async (owners, member) => {
 		const list = owners.length ? owners.map(owner => `  ${owner}`).join("\n") : "  (no repositories yet; you are asked when there are some)";
+		const whose =
+			member === undefined
+				? "The relay does not say whose this machine would become: this code was used before."
+				: `This machine will then count as ${member}'s, so say No if the code came from somebody else, or if ${member} is not you.`;
+		const before = known && member !== undefined && known.settings.member !== member ? `\nIt is joined there as ${known.settings.member} now; going on replaces that.` : "";
 		return ctx.ui.confirm(
-			`Join ${new URL(code.url).host}?`,
-			`It covers repositories of:\n${list}\n\nWhen you work in one of its repositories, omp connects by itself. People on that project see that you are there, your branch and issue, and can ask your agents.`,
+			member === undefined ? `Join ${host}?` : `Join ${host} as ${member}?`,
+			`${whose}${before}\n\nIt covers repositories of:\n${list}\n\nWhen you work in one of its repositories, omp connects by itself. People on that project see that you are there, your branch and issue, and can ask your agents.`,
 		);
 	});
 	if (!joined) return;
@@ -93,11 +100,8 @@ async function connect(pi: ExtensionAPI, mesh: Mesh, text: string, ctx: Extensio
 	ctx.ui.notify(`Joined as ${member} on ${deviceName}${renamed}. ${next}`);
 	// The old device counted among the person's others, unless the relay had removed it before.
 	const others = known && (await replace(known, code.url, ctx)) ? joined.others - 1 : joined.others;
-	if (!code.vouch && others > 0)
-		ctx.ui.notify(
-			`The relay has ${others} other machine(s) of yours, which do not know this one and hold back what it sends them. To have them trust it: /mesh leave here, run /mesh connect on one of them, and paste that code here.`,
-			"warning",
-		);
+	// With no vouching code, only the person's having no other machine lets this one in.
+	if (!code.vouch && others > 0) ctx.ui.notify(`omp-mesh: ${UNVOUCHED}. The relay has ${others} other machine(s) of yours.`, "warning");
 }
 
 /** Removes what this machine was on the relay before it joined again. False when the relay had already done that. */
@@ -181,6 +185,7 @@ function describe(mesh: Mesh, store: RelayStore): string {
 	const { member, deviceName } = store.settings;
 	const lines = [`${store.label}: ${STATES[linkState]} as ${mesh.address ?? `${member} (${deviceName})`}`];
 	if (mesh.linkProblem) lines.push(`Because ${mesh.linkProblem}.`);
+	if (!mesh.vouched) lines.push(`Not vouched for: ${UNVOUCHED}.`);
 	if (record.held) lines.push(`Asks before sending: this conversation read ${record.held.what}.`);
 	if (record.mesh) lines.push("Messages from the mesh are part of this conversation: pushes, GitHub writes and deploys ask first.");
 	if (mesh.waiting) lines.push(`${mesh.waiting} message(s) wait for your next prompt.`);

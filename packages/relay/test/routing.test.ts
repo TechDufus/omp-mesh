@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { GRACE_MS, HOUR, MINUTE, type RelayFrameOf, RELAY_WARMUP_MS, REPLY_RIGHT_MS } from "@omp-mesh/protocol";
+import { GRACE_MS, HOUR, MESSAGE_TTL_MS, MINUTE, type RelayFrameOf, RELAY_WARMUP_MS } from "@omp-mesh/protocol";
 import { type Device, Mesh, type Peer } from "./harness";
 
 let mesh: Mesh;
@@ -146,18 +146,41 @@ describe("what an address may reach", () => {
 		expect(JSON.parse((await sender.next("catalog")).payload).projects).toHaveLength(3);
 	});
 
-	test("being written to grants a day in which to write back, and no longer", async () => {
+	test("somebody who shares no project may only answer the open question they were asked", async () => {
 		const sender = await mesh.open(devices.carol, { projects: ["api", "secret"] });
 		const stranger = await alice();
 		const question = await stranger.say(askApi);
 		const grant = await sender.accept(question.id);
-		// Carol shares no project with Alice; the question is the reason she may answer.
 		const reply = { to: stranger.address, project: grant.envelope.sender.project, reply_to: question.id };
+		expect((await sender.say({ ...reply, reply_to: undefined })).error).toBe("not_found");
+		expect((await sender.say({ ...reply, kind: "progress" })).error).toBeUndefined();
 		expect((await sender.say(reply)).error).toBeUndefined();
-		mesh.advance(REPLY_RIGHT_MS - 1);
-		expect((await sender.say(reply)).error).toBeUndefined();
-		mesh.advance(1);
+		// Answered: the question was the only reason she might write.
 		expect((await sender.say(reply)).error).toBe("not_found");
+		expect((await stranger.say({ to: sender.address, project: "web-app" })).error).toBe("not_found");
+
+		const later = await stranger.say(askApi);
+		await sender.accept(later.id);
+		mesh.advance(MESSAGE_TTL_MS);
+		expect((await sender.say({ ...reply, reply_to: later.id })).error).toBe("not_found");
+	});
+
+	test("being taken off a project ends the right to write back, and to answer for it", async () => {
+		const bob = await mesh.open(devices.bob, { projects: ["web-app", "api"] });
+		const colleague = await alice();
+		const asked = await colleague.say(askApi);
+		await bob.accept(asked.id);
+		const hello = await colleague.say({ to: "bob@web-app", project: "web-app" });
+		await bob.accept(hello.id);
+		const back = { to: colleague.address, project: "web-app" };
+		expect((await bob.say(back)).error).toBeUndefined();
+
+		// Off web-app he shares nothing with her, but still sits on api, which she asked.
+		await mesh.admin({ cmd: "member-remove", name: "bob", projects: ["web-app"] });
+		expect((await bob.say(back)).error).toBe("not_found");
+		expect((await bob.say({ ...back, project: "api" })).error).toBe("not_found");
+		await mesh.admin({ cmd: "member-remove", name: "bob", projects: ["api"] });
+		expect((await bob.say({ ...back, project: "api", reply_to: asked.id })).error).toBe("not_found");
 	});
 });
 

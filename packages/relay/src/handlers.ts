@@ -15,7 +15,6 @@ import {
 	OPEN_ANYONE_PER_PROJECT,
 	OPEN_ANYONE_TOTAL,
 	parseAddress,
-	REPLY_RIGHT_MS,
 	type SendEnvelope,
 	SENDS_PER_MINUTE,
 	sha256,
@@ -24,7 +23,7 @@ import {
 import type { Conn, Conversation, Hub } from "./hub";
 import { issueText } from "./hub";
 import { ack, deliveryById, envelopeOf, type Holder, openLoad, receiptOf, take, takeHeld, withdrawOffers } from "./store/deliveries";
-import { audit, createCode, deviceByKey, isOnProject, memberByName, projectByName, remotesOf, shareProject, splitProjects } from "./store/directory";
+import { audit, createCode, deviceByKey, isOnProject, memberByName, projectByName, remotesOf, settleVouched, shareProject, splitProjects } from "./store/directory";
 
 export function handle(hub: Hub, conn: Conn, conversation: Conversation, frame: ClientFrame): void {
 	const db = hub.store.db;
@@ -52,6 +51,7 @@ export function handle(hub: Hub, conn: Conn, conversation: Conversation, frame: 
 			return hub.route();
 		}
 		case "take_held": {
+			if (!conversation.vouched) return;
 			const declared = new Set(
 				conversation.declared.flatMap(name => {
 					const project = projectByName(db, name);
@@ -123,6 +123,7 @@ function send(hub: Hub, conn: Conn, conversation: Conversation, envelope: SendEn
 	member.push(now);
 	conversation.activeAt = now;
 
+	if (!conversation.vouched) return fail("unvouched");
 	if (envelope.from !== conversation.address) return fail("forbidden");
 	const signed = verifyStatement(
 		conversation.deviceKey,
@@ -148,15 +149,21 @@ interface Target {
 	projectId: string;
 }
 
-/** Whether that conversation wrote to this person lately, which lets them write back. */
-function mayReply(hub: Hub, agentId: string, memberId: string, now: number): boolean {
+/**
+ * Whether this answers a question that conversation asked anyone on a project, for which this person was picked and is
+ * still on it. That is the one way to write to somebody who shares no project with you.
+ */
+function answersAnyone(hub: Hub, agentId: string, memberId: string, question: string | undefined, now: number): boolean {
 	return (
+		question !== undefined &&
 		hub.store.db
 			.query(
 				`SELECT 1 FROM envelopes e JOIN deliveries d ON d.envelope_id = e.id
-				 WHERE e.from_agent = ? AND d.to_member = ? AND e.accepted_at > ? AND d.state NOT IN ('pending','refused','expired')`,
+				 JOIN project_members p ON p.project_id = d.project_id AND p.member_id = d.to_member
+				 WHERE e.id = ? AND e.from_agent = ? AND d.to_member = ? AND d.anyone = 1 AND e.answered_at IS NULL AND e.expires_at > ?
+				 AND d.state NOT IN ('pending','refused','expired')`,
 			)
-			.get(agentId, memberId, now - REPLY_RIGHT_MS) !== null
+			.get(question, agentId, memberId, now) !== null
 	);
 }
 
@@ -190,10 +197,12 @@ function resolve(hub: Hub, conversation: Conversation, envelope: SendEnvelope, n
 		return { toMember: member.id, anyone: false, wantAgent: null, projectId: project.id };
 	}
 
-	const agent = db.query<{ id: string }, [string, string]>("SELECT id FROM agents WHERE member_id = ? AND handle = ?").get(member.id, `${address.device}.${address.n}`);
+	const agent = db
+		.query<{ id: string }, [string, string]>("SELECT a.id FROM agents a JOIN devices d ON d.id = a.device_id WHERE a.member_id = ? AND a.handle = ? AND d.vouched = 1")
+		.get(member.id, `${address.device}.${address.n}`);
 	if (!agent || agent.id === conversation.agentId) return "not_found";
-	const reply = mayReply(hub, agent.id, conversation.memberId, now);
-	if (!(reply || (visible && (member.id === conversation.memberId || shareProject(db, conversation.memberId, member.id))))) return "not_found";
+	const shared = visible && (member.id === conversation.memberId || shareProject(db, conversation.memberId, member.id));
+	if (!shared && !answersAnyone(hub, agent.id, conversation.memberId, envelope.reply_to, now)) return "not_found";
 	return { toMember: member.id, anyone: false, wantAgent: agent.id, projectId: project.id };
 }
 
@@ -310,6 +319,8 @@ function projects(hub: Hub, conn: Conn, conversation: Conversation, names: strin
 
 function invite(hub: Hub, conn: Conn, conversation: Conversation): void {
 	const db = hub.store.db;
+	// A code is how a machine gets in; one that is not in itself makes none.
+	if (!conversation.vouched) return hub.send(conn, { t: "error", code: "unvouched" });
 	const reply = hub.store.tx(now => {
 		const open = db
 			.query<{ n: number; first: number | null }, [string, number]>("SELECT count(*) AS n, min(expires_at) AS first FROM enroll_codes WHERE member_id = ? AND device_id IS NULL AND expires_at > ?")
@@ -338,7 +349,10 @@ function certify(hub: Hub, conn: Conn, conversation: Conversation, frame: Client
 		db.query("INSERT OR REPLACE INTO device_certs(device_id, by_key, sig, created_at) VALUES(?, ?, ?, ?)").run(about.id, conversation.deviceKey, frame.sig, now);
 		db.query("UPDATE devices SET vouch_code = NULL, vouch_mac = NULL WHERE id = ?").run(about.id);
 		audit(db, now, conversation.deviceId, "certify", about.id);
+		// Counts only when the signer counts itself; its statement is kept until then.
+		settleVouched(db, conversation.memberId);
 	});
 	hub.log(`${conversation.address} vouched for ${conversation.member}'s ${about.name}`);
 	hub.pushDevices(conversation.memberId, conn);
+	hub.admit(conversation.memberId);
 }

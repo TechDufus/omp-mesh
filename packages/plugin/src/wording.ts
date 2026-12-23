@@ -102,6 +102,10 @@ const REASONS: Record<Reason, string> = {
 	unsupported: "the other side does not know this kind of message",
 };
 
+/** A machine none of the person's other machines has vouched for, and the way out. */
+export const UNVOUCHED =
+	"none of your other machines has vouched for this one yet, so it gets no messages and cannot send. Run /mesh connect on a machine that is already in and paste that code here, or have the old machines removed (/mesh leave there, or ask whoever runs the relay). If this machine joined with a code from one of yours, opening omp there is enough. It clears by itself";
+
 /** Why nothing was sent; thrown, so omp reports the write as failed. */
 export function refusedText(address: string, code: ErrorCode, retryAfterMs?: number): string {
 	switch (code) {
@@ -123,6 +127,8 @@ export function refusedText(address: string, code: ErrorCode, retryAfterMs?: num
 			return "this machine was removed from the relay. Join again with /mesh connect";
 		case "code_reused":
 			return "this machine was removed from the relay, because its join code was used a second time. Join again with /mesh connect and a new code";
+		case "unvouched":
+			return UNVOUCHED;
 		case "unavailable":
 			return "the relay cannot store it right now; try again later";
 		default:

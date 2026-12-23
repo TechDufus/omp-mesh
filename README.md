@@ -30,7 +30,7 @@ Machines reach it over `wss://`. `serve --tls-cert … --tls-key …` does that 
 On each of your machines:
 
 1. Copy the plugin folder there and run `omp plugin install <folder>`. omp links the folder, so keep it.
-2. Open omp in a project repository and paste `/mesh connect <code>`. The first machine uses the code from `invite`. For every other one, run `/mesh connect` on a machine that is already in: only then do the two trust each other.
+2. Open omp in a project repository and paste `/mesh connect <code>`. It asks "Join as alice?"; say No to a code that is not your own. The first machine uses the code from `invite`. For every other one, run `/mesh connect` on a machine that is already in: only then do the two trust each other.
 
 That is all. omp connects by itself in the repositories the relay lists. `/mesh` shows who is here, what waits for you, and why a folder is not connected.
 
@@ -69,6 +69,8 @@ Run the other commands as that user with the same `--dir`. `GET /healthz` on the
 | A machine is lost or stolen | `omp-mesh-relay revoke alice <device>` closes its connection at once and gives you back the messages it took in the last day. It also removes machines that were added through it; `--keep-added` spares them |
 | You want to know where your messages were read | `/mesh` shows the last ones, the machine that took each, and whether it read, answered or refused it |
 | "This machine was removed: its code was used twice" | Someone pasted the code on a second machine. Neither is in now; join each with a code of its own |
+| "Not vouched for" | The machine joined with a code from the relay although you have others. Run `/mesh connect` on one of those and use that code |
+| Somebody comes back | `omp-mesh-relay member restore <name>`, then projects and a code as for a new person. A name is never given to anybody else |
 | You said No to connecting a folder | `/mesh connect` there asks again |
 | You stop using a machine | `/mesh leave` there, then `omp plugin uninstall` and delete `omp-mesh/` in the omp agent folder |
 

@@ -437,6 +437,9 @@ describe("devices added through a revoked one", () => {
 		const code = await peer.next("code");
 		const key = generateKey();
 		const enrolled = await (await mesh.enroll(code, key, name)).next("enrolled");
+		// The machine that made the code vouches for what joined with it, as the plugin does.
+		peer.write({ t: "certify", about: key.publicKey, sig: signStatement(device.key, ["device", mesh.relay.relayKey, device.member, key.publicKey]) });
+		await peer.sync();
 		await peer.close();
 		return { member: device.member, id: enrolled.device, name: enrolled.name, key };
 	}

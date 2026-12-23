@@ -42,7 +42,7 @@ function serve(tls?: { cert: string; key: string }): Bun.Server<undefined> {
 				nonces.client = frame.nonce;
 				nonces.relay = newNonce();
 				// An impostor can claim the real key; what it cannot do is sign with it.
-				say(socket, { t: "challenge", relay_key: real.publicKey, nonce: nonces.relay, owners: OWNERS, sig: signStatement(proves, ["challenge", real.publicKey, frame.nonce, nonces.relay, OWNERS]) });
+				say(socket, { t: "challenge", relay_key: real.publicKey, nonce: nonces.relay, owners: OWNERS, member: "alice", sig: signStatement(proves, ["challenge", real.publicKey, frame.nonce, nonces.relay, OWNERS, "alice"]) });
 			},
 		},
 	});
@@ -248,7 +248,7 @@ describe("a machine that joined", () => {
 	});
 
 	test("is not renamed by a second welcome, and says so about what it cannot read", async () => {
-		const welcome = (address: string): RelayFrame => ({ t: "welcome", address, member: "alice", joined: [], visiting: [], open: [], epoch: Bun.randomUUIDv7() });
+		const welcome = (address: string): RelayFrame => ({ t: "welcome", address, member: "alice", joined: [], visiting: [], open: [], epoch: Bun.randomUUIDv7(), vouched: true });
 		answer = socket => {
 			say(socket, welcome("alice@laptop.1"));
 			say(socket, welcome("alice@elsewhere.1"));

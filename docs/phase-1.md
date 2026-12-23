@@ -33,9 +33,9 @@ You are asked in four cases: joining, a repository owner you have not accepted, 
 |---|---|---|
 | `bob@web-app` | People who share that project with Bob, from any of their projects | One of Bob's conversations there: on the same issue, else where he typed last, else most recently active, else his next one |
 | `anyone@api` | Everyone on the relay | One member of api: working on the same issue, else fewest such questions today, else typed last |
-| `bob@laptop.1` | Whoever may write to Bob, or was written to by it in the last 24 hours | That conversation. Used for replies |
+| `bob@laptop.1` | Whoever shares a project with Bob; anyone else only to answer his open `anyone@…` question | That conversation. Used for replies |
 
-- The relay is the wall, so people on it see which projects exist and what repositories they cover. They see who is on a project, and what they work on, only for projects they are on. A project can be hidden; asking about it then looks the same as asking about one that does not exist.
+- The relay is the wall, so people on it see which projects exist and what repositories they cover. They see who is on a project, and what they work on, only for projects they are on. A project can be hidden; asking about it then looks the same as asking about one that does not exist, and nobody outside notices when it changes.
 - A repository can belong to several projects, and a conversation serves every one its person is on.
 - Members get automatic answers (phase 2). A question from outside the project costs nobody a model run until a person accepts it (D23).
 - Nothing reaches a whole project at once. One open `anyone` question per project and conversation, three in total.
@@ -83,15 +83,17 @@ sequenceDiagram
   participant P as Plugin
   participant R as Relay
   P->>R: hi {proto, nonce}
-  R-->>P: challenge {nonce, relay_key, owners, signature}
+  R-->>P: challenge {nonce, relay_key, member, owners, signature}
   Note over P: Key matches the code? Otherwise stop
-  P->>H: This relay covers github.com/acme. Join?
+  P->>H: Join as alice? This relay covers github.com/acme
   P->>R: enroll {code, device_key, name, signature}
   R-->>P: welcome
 ```
 
 - The code pins the relay's key, works once, for 10 minutes. It is sent only after the relay has proved itself and you have agreed.
 - The first device is trusted because its code came from the relay's command line. Every later code is made by a device you already have (`/mesh connect` shows one). It carries a second secret the relay never sees, with which the new device proves its key to your others, so adding a device needs no further question and a malicious relay cannot add one.
+- The question names the person. Say No when the code came from somebody else: your machine would count as theirs.
+- A new machine gets and sends nothing until another one of yours has vouched for it, or none other is left. With a code from `/mesh connect` that happens by itself as soon as omp is open on the machine that made it. A second code from the relay's command line cannot be vouched for, so it is only for a first machine, or after losing all others.
 - A used code tried again with another key removes the device that joined with it, since one of the two is not you. Both machines and the relay's log say so; each joins again with a new code.
 - Joining again on a machine that is still a member replaces its old membership.
 - Every connection repeats the challenge and signs all of `hello`. Plain `ws://` works on loopback only.

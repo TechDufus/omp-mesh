@@ -23,9 +23,13 @@ let fetched: number;
 let agentDir: string;
 let mesh: Mesh;
 let asked: string[];
+/** What the dialogs said under their titles. */
+let details: string;
 let said: string[];
 let agree: boolean;
 let count = 0;
+/** Who the relay says an open code joins; undefined as for a code that was used. */
+let joins: string | undefined;
 /** What the relay says to `enroll`: how many other devices the person has, or a refusal. */
 let enrolling: { others: number } | "refused";
 /** Devices that signed off, and whether the relay answers that. */
@@ -37,8 +41,10 @@ beforeEach(() => {
 	listed = {};
 	fetched = 0;
 	asked = [];
+	details = "";
 	said = [];
 	agree = true;
+	joins = "alice";
 	enrolling = { others: 0 };
 	left = [];
 	confirmsLeaving = true;
@@ -57,7 +63,8 @@ beforeEach(() => {
 				const frame = parseClientFrame(String(data));
 				if (frame.t === "hi") {
 					const nonce = newNonce();
-					socket.send(JSON.stringify({ t: "challenge", relay_key: relay.publicKey, nonce, owners: [], sig: signStatement(relay, ["challenge", relay.publicKey, frame.nonce, nonce, []]) } satisfies RelayFrame));
+					const member = frame.code ? joins : undefined;
+					socket.send(JSON.stringify({ t: "challenge", relay_key: relay.publicKey, nonce, owners: [], member, sig: signStatement(relay, ["challenge", relay.publicKey, frame.nonce, nonce, [], member ?? ""]) } satisfies RelayFrame));
 				} else if (frame.t === "catalog_get") {
 					fetched++;
 					socket.send(JSON.stringify(catalog()));
@@ -101,8 +108,9 @@ function joinedThen(owners: string[], then: Record<string, string[]> = {}): Rela
 }
 
 const ui = {
-	confirm: async (title: string) => {
+	confirm: async (title: string, message: string) => {
 		asked.push(title);
+		details += message;
 		return agree;
 	},
 	notify: (text: string) => void said.push(text),
@@ -222,8 +230,32 @@ describe("joining through /mesh connect", () => {
 	test("warns that the person's other machines do not know this one", async () => {
 		enrolling = { others: 1 };
 		const text = await command(`connect ${fromRelay()}`, elsewhere());
-		expect(text).toContain("The relay has 1 other machine(s) of yours, which do not know this one and hold back what it sends them.");
-		expect(text).toContain("/mesh leave here, run /mesh connect on one of them");
+		expect(text).toContain("none of your other machines has vouched for this one yet, so it gets no messages and cannot send.");
+		expect(text).toContain("Run /mesh connect on a machine that is already in and paste that code here, or have the old machines removed");
+		expect(text).toContain("The relay has 1 other machine(s) of yours.");
+	});
+
+	test("asks with the name of the person the code joins, and warns against a code from somebody else", async () => {
+		joins = "mallory";
+		agree = false;
+		await command(`connect ${fromRelay()}`, elsewhere());
+		expect(asked).toEqual([`Join ${host()} as mallory?`]);
+		expect(details).toContain("This machine will then count as mallory's, so say No if the code came from somebody else, or if mallory is not you.");
+		expect(details).not.toContain("It is joined there as");
+	});
+
+	test("says when the machine is joined there as another person", async () => {
+		joinedThen([]);
+		joins = "bob";
+		agree = false;
+		await command(`connect ${fromRelay()}`, elsewhere());
+		expect(details).toContain("It is joined there as alice now; going on replaces that.");
+	});
+
+	test("saves nothing when the relay enrolls another person than it asked about", async () => {
+		joins = "bob";
+		expect(await command(`connect ${fromRelay()}`, elsewhere())).toContain("asked about joining as bob and then answered as alice. Nothing was saved");
+		expect(RelayStore.all(mesh.root, () => {})).toEqual([]);
 	});
 
 	test("again removes the old device once the new one is in, and does not count it as another machine", async () => {

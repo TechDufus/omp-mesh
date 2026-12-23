@@ -48,6 +48,7 @@ import {
 	projectMembers,
 	type Removal,
 	remotesOf,
+	settleVouched,
 	splitProjects,
 } from "./store/directory";
 
@@ -102,6 +103,8 @@ export interface Conversation {
 	waiting: number;
 	/** When a send of it was last logged as over the rate limit. */
 	limitLoggedAt: number;
+	/** Whether its device counts as the person's own yet; until then nothing of theirs or anyone's reaches it. */
+	vouched: boolean;
 }
 
 /** Offers a conversation may have unanswered; more wait, so that a backlog cannot overrun its socket. */
@@ -150,7 +153,8 @@ export class Hub {
 			this.commit(fx => {
 				abandonOpen(db, fx);
 				db.query("UPDATE meta SET epoch = ?, restored = 0").run(crypto.randomUUID());
-				db.run(`UPDATE meta SET catalog_version = catalog_version + 1000`);
+				// The next catalog each member is sent is versioned anew, past what was given out since the backup.
+				db.run("UPDATE members SET catalog_hash = NULL");
 				db.run(`UPDATE devices SET next_handle = next_handle + ${RESTORE_HANDLE_SKIP}`);
 				db.run("UPDATE enroll_codes SET expires_at = 0");
 			});
@@ -195,7 +199,7 @@ export class Hub {
 		}
 		for (const memberId of fx.landed) {
 			const frame: RelayFrame = { t: "landed", items: landed(this.store.db, memberId, this.store.now()) };
-			for (const conversation of this.live.values()) if (conversation.memberId === memberId && conversation.conn) this.send(conversation.conn, frame);
+			for (const conversation of this.live.values()) if (conversation.memberId === memberId && conversation.conn && conversation.vouched) this.send(conversation.conn, frame);
 		}
 		this.syncWaiting();
 	}
@@ -206,7 +210,7 @@ export class Hub {
 		const counts = waitingCounts(this.store.db, this.store.now());
 		for (const conversation of this.live.values()) {
 			const count = counts.get(conversation.memberId) ?? 0;
-			if (!conversation.conn || count === conversation.waiting) continue;
+			if (!conversation.conn || !conversation.vouched || count === conversation.waiting) continue;
 			conversation.waiting = count;
 			this.send(conversation.conn, { t: "waiting", count });
 		}
@@ -267,11 +271,12 @@ export class Hub {
 	welcomeFrame(conversation: Conversation): RelayFrameOf<"welcome"> {
 		const { joined, visiting } = splitProjects(this.store.db, conversation.memberId, conversation.declared);
 		conversation.welcomed = JSON.stringify([joined, visiting]);
-		return { t: "welcome", address: conversation.address, member: conversation.member, joined, visiting, open: unsettled(this.store.db, conversation.deviceId), epoch: this.store.epoch() };
+		const { address, member, vouched } = conversation;
+		return { t: "welcome", address, member, joined, visiting, open: unsettled(this.store.db, conversation.deviceId), epoch: this.store.epoch(), vouched };
 	}
 
 	catalogPayload(memberId: string): string {
-		return JSON.stringify(catalogFor(this.store.db, memberId));
+		return JSON.stringify(catalogFor(this.store.db, memberId, this.store.now()));
 	}
 
 	catalogFrame(payload: string): RelayFrameOf<"catalog"> {
@@ -291,8 +296,36 @@ export class Hub {
 		}
 	}
 
-	/** After the directory changed: whoever is affected, or now sees another catalog, gets welcome, catalog and presence. */
-	refresh(affected: ReadonlySet<string>): void {
+	/**
+	 * Lets in the live conversations of devices that have just come to count as the person's own, without their having
+	 * to reconnect.
+	 */
+	admit(memberId: string): void {
+		const db = this.store.db;
+		const admitted: Conversation[] = [];
+		for (const conversation of this.live.values()) {
+			if (conversation.vouched || conversation.memberId !== memberId || deviceById(db, conversation.deviceId)?.vouched !== 1) continue;
+			conversation.vouched = true;
+			admitted.push(conversation);
+		}
+		if (admitted.length === 0) return;
+		for (const conversation of admitted) {
+			if (!conversation.conn) continue;
+			this.send(conversation.conn, this.welcomeFrame(conversation));
+			this.sendPresenceTo(conversation);
+			this.send(conversation.conn, { t: "landed", items: landed(db, memberId, this.store.now()) });
+		}
+		this.syncWaiting();
+		this.markPresence(admitted.flatMap(conversation => this.joined(conversation)));
+		this.route();
+	}
+
+	/**
+	 * After the directory changed: whoever is affected, or now sees another catalog, gets welcome, catalog and presence.
+	 * `projects` are those whose people or repositories changed; only they are told who is there again, so that a change
+	 * to a hidden project is not noticed outside it.
+	 */
+	refresh(affected: ReadonlySet<string>, projects: readonly string[]): void {
 		for (const conversation of this.live.values()) {
 			const conn = conversation.conn;
 			if (!conn) continue;
@@ -303,10 +336,9 @@ export class Hub {
 			const welcome = this.welcomeFrame(conversation);
 			if (conversation.welcomed !== before) this.send(conn, welcome);
 			this.send(conn, this.catalogFrame(payload));
-			for (const project of this.joined(conversation)) this.#sendPresence(conn, project);
+			this.sendPresenceTo(conversation);
 		}
-		// Who is on a project may have changed for everyone else on it.
-		this.markPresence(this.store.db.query<{ name: string }, []>("SELECT name FROM projects").all().map(row => row.name));
+		this.markPresence(projects);
 		this.route();
 	}
 
@@ -320,7 +352,7 @@ export class Hub {
 			.map(member => {
 				const conversations: RelayFrameOf<"presence">["peers"][number]["conversations"] = [];
 				for (const c of this.live.values()) {
-					if (c.memberId !== member.id || !c.declared.includes(name) || conversations.length === 64) continue;
+					if (c.memberId !== member.id || !c.vouched || !c.declared.includes(name) || conversations.length === 64) continue;
 					conversations.push({
 						address: c.address,
 						state: c.conn ? c.state : "away",
@@ -345,7 +377,7 @@ export class Hub {
 	}
 
 	sendPresenceTo(conversation: Conversation): void {
-		if (conversation.conn) for (const project of this.joined(conversation)) this.#sendPresence(conversation.conn, project);
+		if (conversation.conn && conversation.vouched) for (const project of this.joined(conversation)) this.#sendPresence(conversation.conn, project);
 	}
 
 	markPresence(projects: readonly string[]): void {
@@ -361,7 +393,7 @@ export class Hub {
 			if (now - (this.#presenceSent.get(project) ?? -PRESENCE_INTERVAL_MS) < PRESENCE_INTERVAL_MS) continue;
 			this.#dirty.delete(project);
 			this.#presenceSent.set(project, now);
-			const listeners = [...this.live.values()].filter(c => c.conn && this.joined(c).includes(project));
+			const listeners = [...this.live.values()].filter(c => c.conn && c.vouched && this.joined(c).includes(project));
 			if (listeners.length === 0) continue;
 			const frame = this.#presenceFrame(project);
 			if (!frame) continue;
@@ -389,7 +421,7 @@ export class Hub {
 
 	/** The connected conversations a pending delivery could be offered to now. */
 	#pool(row: Candidate, project: string, offers: ReadonlyMap<string, number>, now: number): Conversation[] {
-		const connected = [...this.live.values()].filter(c => c.conn && !c.conn.closed && c.agentId !== row.from_agent && (offers.get(c.agentId) ?? 0) < MAX_OPEN_OFFERS);
+		const connected = [...this.live.values()].filter(c => c.conn && !c.conn.closed && c.vouched && c.agentId !== row.from_agent && (offers.get(c.agentId) ?? 0) < MAX_OPEN_OFFERS);
 		let pool: Conversation[];
 		if (row.want_agent) {
 			const wanted = this.live.get(row.want_agent);
@@ -514,6 +546,8 @@ export class Hub {
 				revokeDeliveries(db, fx, id, now, why === "left");
 				audit(db, now, actor, why === "removed" ? "revoke" : why, id);
 			}
+			// One that is now the only one has nobody left to wait for.
+			settleVouched(db, device.member_id);
 		});
 		const because = why === "code_reused" ? "its join code was used a second time" : why === "left" ? "it left" : actor === "cli" ? "by command" : actor;
 		this.log(`removed ${memberName(db, device.member_id)}'s ${removed.map(d => d.name).join(", ")}: ${because}`);
@@ -529,6 +563,7 @@ export class Hub {
 		this.flush(fx);
 		this.markPresence(joined);
 		this.pushDevices(device.member_id);
+		this.admit(device.member_id);
 		this.route();
 		// A database that does not behave as this relay made it must not be reported as having done it.
 		const still = removed.filter(each => deviceById(db, each.id)?.revoked_at === null);

@@ -24,8 +24,6 @@ export const MESSAGE_TTL_MS = DAY;
 export const OFFER_MS = 10_000;
 /** How long after its expiry a granted message may still be settled. */
 export const SETTLE_MS = HOUR;
-/** Whoever got a message may write back to that conversation this long. */
-export const REPLY_RIGHT_MS = DAY;
 /** A send without an answer is repeated under the same id this long, then only queried. */
 export const RETRY_MS = 2 * MINUTE;
 export const CODE_TTL_MS = 10 * MINUTE;

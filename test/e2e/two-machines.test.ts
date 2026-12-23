@@ -355,6 +355,39 @@ describe("two relays", () => {
 	}, 60_000);
 });
 
+describe("a machine nobody vouched for", () => {
+	test("receives nothing and cannot send until a trusted machine vouches for it, without a restart", async () => {
+		const other = await world.relay("vouching");
+		const remote = "git@github.com:acme/vouching.git";
+		await other.admin("project", "add", "vouching", remote);
+		await other.admin("member", "add", "alice", "--project", "vouching");
+		const one = await world.omp("desktop", await world.checkout("desktop", "vouching", remote));
+		await command(one, `/mesh connect ${await other.invite("alice")}`);
+		await connected(one);
+		// A second code from the relay's command line: nothing of Alice's vouches for who pasted it.
+		const two = await world.omp("laptop", await world.checkout("laptop", "vouching", remote));
+		const mark = two.frames.length;
+		await command(two, `/mesh connect ${await other.invite("alice")}`);
+		await two.frame("the warning", mark, frame => frame.method === "notify" && String(frame.message).includes("has vouched for this one"), 10_000);
+		await connected(two);
+		expect(await command(two, "/mesh")).toContain("Not vouched for");
+		await until("the status line says so", () => (two.frames.some(frame => JSON.stringify(frame).includes("not vouched for, see /mesh")) ? true : undefined));
+		const from = two.requests.length;
+		await write(one, "alice@vouching", "JUST-NEWS VOUCH-MARKER");
+		expect((await write(two, "alice@vouching", "from the stranger")).text).toContain("none of your other machines has vouched for this one");
+		expect(heard(two, from)).not.toContain("VOUCH-MARKER");
+
+		const code = /ompm1:\S+/.exec(await command(one, "/mesh connect"))?.[0];
+		await command(two, `/mesh connect ${code}`);
+		// What waited at the relay arrives, in the omp that was running all along.
+		await until("the message arrives", () => (heard(two, from).includes("VOUCH-MARKER") ? true : undefined));
+		await until("it is vouched for", async () => ((await command(two, "/mesh")).includes("Not vouched for") ? undefined : true));
+		expect((await write(two, "alice@vouching", "JUST-NEWS now it counts")).text).not.toContain("vouched");
+		await one.close();
+		await two.close();
+	}, 60_000);
+});
+
 describe("revocation", () => {
 	test("a removed machine is disconnected in about a second and stays out", async () => {
 		const device = lap.slice(lap.indexOf("@") + 1, lap.lastIndexOf("."));
