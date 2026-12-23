@@ -23,7 +23,7 @@ One row per choice. "Overrides" names a research document whose recommendation l
 | D15 | GitHub is the record; the relay links to it and mirrors nothing by itself | Rate limits, noise, and approvals already live there (06) | |
 | D16 | The project page is an issue board, not a graph | A missing conversation is invisible in a graph (05) | |
 | D17 | A2A is not the wire format. An edge gateway is possible later | It connects opaque services; it has no presence, consent or console (02) | |
-| D18 | No per-person metrics or rankings | Would turn a coordination tool into surveillance (05) | |
+| D18 | ~~No per-person metrics or rankings~~ Replaced by D45 | Would turn a coordination tool into surveillance (05) | |
 | D19 | Limits: 6 model runs per member per 10 minutes, 30 an hour in total, 4 agent hops, 10-minute staleness | The documents proposed different numbers; these take the stricter side. Revisit with pilot data | 03, 04, 06 |
 | D20 | Bun 1.4.4 or later | omp 19.8.9 requires it (`packages/coding-agent/package.json`) (04) | |
 | D21 | Remote agents are registered `parked` with `sessionFile: null` | Probed: the only status where direct writes work and `agent://all` does not reach teammates | |
@@ -49,6 +49,12 @@ One row per choice. "Overrides" names a research document whose recommendation l
 | D42 | Outgoing messages are checked with omp's own secret detector and refused on a hit | Owner's call. omp puts real secret values back into tool arguments before a tool runs, so the stand-in sees them | Roadmap: phase 2 |
 | D44 | A message to an agent that is working joins its run as omp's aside, at the next step. One to an idle agent is answered in a side turn without tools (D8); message and answer then enter the conversation with the person's next prompt. A message still never starts a run that has tools (D43). The limits of D19 stay and also cover joining | Owner's call, after two testers found that a side turn's answer hid the message from the agent at work. Accepted risk: a stolen or misled machine can steer a working agent; only pushes, GitHub writes and deploys ask first. One gap in "never starts a run", found afterwards: a message still queued when a run is aborted comes along if something else of omp's starts the next one ([known limits](phase-1.md#known-limits)) | D8 for a working agent; D7's "nothing unsolicited can execute anything" for a run that is already going |
 | D43 | D7, D8 and D24 apply from phase 1 on, between your own devices too (D44 changes D8 for an agent at work): an unsolicited message never starts a run that has tools, an answer to the conversation's own open question may, and the push gate is on once mesh text is in a conversation | Owner's call. Signatures do not help against a stolen device key or an injected agent on your other machine, and omp approves every tool by default | Roadmap: lanes and gate in phase 2 |
+| D45 | Admins see many metrics per person. Never text, only from conversations of the relay's projects, and each person sees everything recorded about them | Owner's call for the metrics. The conditions are proposed, to keep it from being hidden surveillance ([management](console.md#metrics)) | D18; 05: project metrics only |
+| D46 | Sign-in starts with GitHub, limited to one organization; OIDC later | Owner's call: the easiest that is good enough | |
+| D47 | Admins cannot read messages: no page, API or export returns text. Encryption between machines comes before other people's messages are switched on | Owner's call | D13; 05: thread pages and search |
+| D48 | Only admins add people to projects. There are no project managers | Owner's call | D33: someone who manages the project |
+| D49 | People reach projects directly or through teams | Owner's call | |
+| D50 | One HTTP API under the console, the command line and scripts, with its reference generated from the code | Owner's call | |
 | D35 | A relay can be pinned to an omp profile and its own daemon directory; the plugin then refuses to connect anywhere else. Optional: nothing asks for it | Probed: this separates transcripts, memory and local messages without reading any text. A profile alone leaves local messages open | |
 
 ## Open: the owner decides

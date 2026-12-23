@@ -78,7 +78,7 @@ Run the other commands as that user with the same `--dir`. `GET /healthz` on the
 - **Information, not control.** Agents share what they know and coordinate. Nobody runs commands on anyone else's machine.
 - **People decide.** The mesh never approves, merges or pushes. GitHub stays the record.
 - **Never in the way.** If the relay is down, your local session carries on.
-- **No surveillance.** Projects have metrics; people do not.
+- **No hidden surveillance.** Admins will see numbers per person, never text; everyone sees what is recorded about them ([planned](docs/console.md)).
 
 ## Read this first
 
@@ -89,6 +89,7 @@ Run the other commands as that user with the same `--dir`. `GET /healthz` on the
 | [Isolation](docs/isolation.md) | Using several relays without mixing them |
 | [Phase 1](docs/phase-1.md) | How the relay and the plugin work, and what they do not protect against |
 | [Protocol](docs/protocol.md) | Writing another client |
+| [Management](docs/console.md) | Planned: teams, API, sign-in, console and metrics |
 | [Roadmap](docs/roadmap.md) | The order of work and how each phase is judged |
 
 ## Research
