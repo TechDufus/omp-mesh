@@ -371,8 +371,10 @@ describe("isPublishedFile", () => {
 			world.git(root, "config", key, key === "credential.helper" ? `!${script}` : script);
 		for (const hook of ["post-index-change", "reference-transaction"]) chmodSync(world.file(path.join(root, ".git/hooks", hook), `#!/bin/sh\n${script}\n`), 0o755);
 		world.file(path.join(root, ".gitattributes"), "* filter=evil\n");
-		// The setup is live: an ordinary git command does run the program.
-		world.git(root, "status");
+		// The setup is live: an ordinary git command does run the program. Git 2.43 then fails, as the filter is none.
+		try {
+			world.git(root, "status");
+		} catch {}
 		expect(existsSync(marker)).toBe(true);
 		unlinkSync(marker);
 
