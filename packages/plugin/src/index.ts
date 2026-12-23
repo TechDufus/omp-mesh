@@ -3,7 +3,7 @@ import { getAgentDir } from "@oh-my-pi/pi-utils";
 import { HEARTBEAT_MS } from "@omp-mesh/protocol";
 import { registerCommands } from "./commands";
 import { gateReason } from "./gate";
-import { mentionReason, readReason } from "./hold";
+import { editTargets, mentionReason, readReason } from "./hold";
 import { localTargets } from "./local";
 import { Mesh } from "./mesh";
 import { BATCH_MS } from "./numbers";
@@ -125,6 +125,8 @@ function guard(pi: ExtensionAPI, mesh: Mesh): void {
 			}
 		}
 		mesh.meter.tool(event.toolName);
+		if (Bun.isMainThread && event.toolName === "edit") mesh.worksOn(editTargets(input), ctx.cwd);
+		else if (Bun.isMainThread && event.toolName === "write" && typeof input.path === "string") mesh.worksOn([input.path], ctx.cwd);
 		if (ctx.agent.kind === "main") mesh.toolStarted(event.toolCallId, event.toolName);
 		return undefined;
 	});
