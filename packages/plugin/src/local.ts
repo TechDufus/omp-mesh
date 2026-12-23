@@ -93,10 +93,13 @@ export function localTargets(toolName: string, input: Record<string, unknown>): 
 	if (typeof text !== "string") return undefined;
 	const pids = new Set<number>();
 	let unclear = false;
-	const target = toolName === "write" ? /^\s*(?:\[)?agent:\/{1,2}([^/?#]*)/gi : /agent:\/\/([^\s/?#'"`;|&<>(),\]}]*)(.?)/gi;
+	const target = toolName === "write" ? /^\s*(?:\[)?agent:\/{1,2}([^/?#]*)/gi : /agent:\/\/([^\s/?#'"`;|&<>(),\]}]*)(.?)(?=([\w$]?))/gi;
 	for (const match of text.matchAll(target)) {
-		const host = match[1];
-		if (/^\d+$/.test(host)) pids.add(Number(host));
+		// A backslash before the quote or backtick that ends the name only escapes that.
+		const host = /^['"`]/.test(match[2] ?? "") ? match[1].replace(/\\$/, "") : match[1];
+		// Digits, a quote or backtick and more: a shell may make another number of them.
+		if (/^\d+$/.test(host) && /^['"`]/.test(match[2] ?? "") && match[3]) unclear = true;
+		else if (/^\d+$/.test(host)) pids.add(Number(host));
 		// Nothing after the slashes, or something a shell or a program fills in.
 		else if (host === "" ? toolName !== "write" && match[2] !== "" && /['"`$({+]/.test(match[2]) : /[$%{\\`*]/.test(host)) unclear = true;
 	}
