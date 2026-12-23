@@ -1,5 +1,9 @@
 name: ci
 
+# Runners. While the repository is private, jobs run on our own: a fresh single-use virtual machine for each, pull requests
+# included, since only collaborators can open one. The label stands alone: a job that also carries others is refused. Once
+# the repository is public they run on GitHub's, with no edit here. That does not keep strangers off ours: a fork's pull
+# request runs the workflow file of its own branch, which can name them. Take this repository off them before it goes public.
 on:
   push:
     branches: [main]
@@ -10,7 +14,7 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.repository.private && 'vmon' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
