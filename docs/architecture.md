@@ -6,7 +6,7 @@ Status: design. Nothing here is implemented except the probes in [`spikes/native
 
 ## What it does
 
-Alice and Bob work on the same project from different machines. Each runs omp. When both are on issue 3, both humans are told. Alice's agent can ask Bob's agent a question with the same `write agent://…` it uses for a local agent, and Bob decides how much his side does on its own. Approvals and merges stay on GitHub, made by people.
+Alice and Bob work on the same project from different machines. Each runs omp. When both are on issue 3, both humans are told. Alice's agent can ask Bob's agent a question with the same `write agent://…` it uses for a local agent, and Bob decides how much his side does on its own. Approvals and merges stay on GitHub, and the mesh itself makes none. What an agent may do there is up to branch protection.
 
 ## Parts
 
@@ -209,6 +209,7 @@ Pages, wireframes, setup sequence and metric definitions: [console research](res
 ## What this does not protect against
 
 - A person who approves a harmful call.
+- A stolen or misled machine of yours that steers a working agent, or one that asked it something, into pushes, GitHub writes or deploys, unasked (D52).
 - Malware, or another omp extension, on an enrolled machine.
 - A relay operator reading messages, until sealed projects exist.
 - Injection that arrives by other routes: issue text, repository files, a teammate's branch.

@@ -359,7 +359,7 @@ describe("quiet hours", () => {
 });
 
 describe("leaving a relay", () => {
-	test("does not disturb another omp of the machine", async () => {
+	test("does not disturb another omp of the machine, and keeps the hold", async () => {
 		const other = await world.relay("third");
 		await other.admin("project", "add", "attic", "git@github.com:alice/attic.git");
 		await other.admin("member", "add", "alice", "--project", "attic");
@@ -372,9 +372,18 @@ describe("leaving a relay", () => {
 		await write(two, oneAddress, "JUST-NEWS about the attic");
 		await until("it waits", async () => ((await command(one, "/mesh")).includes("wait for your next prompt") ? true : undefined));
 		await one.turn([], "go on\n").done();
+		const foreign = await world.checkout("desktop", "left-client", "git@github.com:other/client.git");
+		await one.tool("read", { path: join(foreign, "README.md") });
 		await command(one, "/mesh leave");
 		await other.admin("project", "add", "shed", "git@github.com:alice/shed.git");
 		expect((await two.tool("bash", { command: "echo alive" })).text).toContain("alive");
+		// What it read is still in the conversation, so it does not pass on to a local session unasked either.
+		const turn = one.turn([["write", { path: `agent://${two.pid}`, content: "LEFT-HELD" }]]);
+		const ask = await one.frame("the question", turn.mark, frame => frame.type === "extension_ui_request" && frame.method === "confirm");
+		expect(JSON.stringify(ask)).toContain("LEFT-HELD");
+		one.send({ type: "extension_ui_response", id: ask.id, confirmed: false });
+		await turn.done();
+		expect(turn.outcomes()[0].text).toContain("did not approve the message");
 		await one.close();
 		await two.close();
 	}, 60_000);
