@@ -1,6 +1,9 @@
 import { closeSync, openSync, readSync } from "node:fs";
 import path from "node:path";
-import { PUBLIC_HOSTS, ownerOf, parseRepo } from "@omp-mesh/protocol";
+import { getActiveProfile } from "@oh-my-pi/pi-utils";
+import { MINUTE, PUBLIC_HOSTS, ownerOf, parseRepo } from "@omp-mesh/protocol";
+import type { RelayStore } from "./config";
+import { refreshCatalog } from "./link";
 import type { PublicRepos } from "./public";
 import { type Checkout, checkoutOf } from "./repos";
 import type { SessionRecord, Sessions } from "./sessions";
@@ -16,6 +19,90 @@ export interface RelayScope {
 }
 
 export type Decision = { relay: string; projects: string[]; checkout: Checkout } | { relay: null; ask?: { relays: RelayScope[]; checkout: Checkout; why: string } };
+
+/** The omp profile and daemon directory this process runs in; a relay can be pinned to them. */
+export interface Env {
+	profile?: string;
+	daemonDir?: string;
+}
+
+export function currentEnv(): Env {
+	const profile = getActiveProfile();
+	const daemonDir = process.env.OMP_DAEMON_DIR;
+	return { ...(profile ? { profile } : {}), ...(daemonDir ? { daemonDir } : {}) };
+}
+
+/** Asks the person; undefined when there is nobody to ask. */
+export type Confirm = (title: string, message: string) => Promise<boolean | undefined>;
+
+/** How often one relay is asked again because of a repository it does not list. */
+const RECHECK_MS = 2 * MINUTE;
+/** A new conversation waits this long to hear of projects added since; every tool call and prompt waits with it. */
+const REFRESH_MS = 2_000;
+
+/** Whether a relay exists for this process at all. */
+function reachable({ profile, daemonDir }: { profile?: string; daemonDir?: string }, env: Env): boolean {
+	if (profile !== undefined && profile !== env.profile) return false;
+	return daemonDir === undefined || (env.daemonDir !== undefined && path.resolve(daemonDir) === path.resolve(env.daemonDir));
+}
+
+/** Asks whether repositories of owners new to the person may connect, and remembers the answer. */
+export async function askOwners(store: RelayStore, owners: string[], confirm: Confirm): Promise<void> {
+	if (owners.length === 0) return;
+	const yes = await confirm(`${store.label} now also covers ${owners.join(", ")}`, "Connect when you work in the repositories it lists there? If not, this machine stays silent in them.");
+	if (yes === undefined) return;
+	store.update(now => (yes ? { owners: [...new Set([...now.owners, ...owners])] } : { declined: [...new Set([...(now.declined ?? []), ...owners])] }));
+}
+
+/**
+ * Before it is decided where a checkout belongs: when one of its remotes is on no relay's list, the lists are fetched
+ * again (at most every {@link RECHECK_MS} unless `force`), and the person is asked about owners of its repositories that
+ * a relay named since this machine joined. The request says nothing about the checkout.
+ */
+export async function catchUp(stores: RelayStore[], checkout: Checkout | undefined, env: Env, confirm: Confirm, force = false): Promise<void> {
+	if (!checkout) return;
+	const here = stores.filter(store => reachable(store.settings, env));
+	if (checkout.repos.some(repo => !here.some(store => store.lists(repo)))) {
+		const due = here.filter(store => force || Date.now() - (store.settings.checkedAt ?? 0) >= RECHECK_MS);
+		const asked = due.map(async store => {
+			store.update({ checkedAt: Date.now() });
+			await refreshCatalog(store);
+		});
+		// An unreachable relay keeps the list it had.
+		if (asked.length > 0) await Promise.race([Promise.allSettled(asked), Bun.sleep(REFRESH_MS)]);
+	}
+	for (const store of here) {
+		const owners = store.newOwners().filter(owner => checkout.repos.some(repo => ownerOf(repo) === owner && store.lists(repo)));
+		await askOwners(store, owners, confirm);
+	}
+}
+
+/** Why the conversation shown now is on no relay, in the words `/mesh` says. `bound`: the relay it belongs to, if any. */
+export function whyNot(stores: RelayStore[], checkout: Checkout | undefined, env: Env, bound: string | null): string {
+	if (bound !== null) {
+		const own = stores.find(store => store.settings.key === bound);
+		return own
+			? `This conversation belongs to ${own.label}, which is pinned to another omp profile or daemon directory. Open it there.`
+			: "This conversation belongs to a relay this machine is no longer on. /mesh connect <code> of that relay connects it again.";
+	}
+	if (stores.length === 0) return "This machine has not joined a relay. Ask whoever runs one for a code, then: /mesh connect <code>";
+	if (!checkout) return "This folder is not a git checkout. omp connects by itself in a checkout of a repository a relay lists.";
+	if (checkout.repos.length === 0) return "This checkout has no remote a relay could list.";
+	const here = stores.filter(store => reachable(store.settings, env));
+	if (here.length === 0) return "Every relay this machine joined is pinned to another omp profile or daemon directory.";
+	const listing = here.filter(store => checkout.repos.some(repo => store.lists(repo)));
+	if (listing.length === 0) return `No relay of this machine lists this folder's repositories (${checkout.repos.join(", ")}). Whoever runs the relay can add them to a project.`;
+	const refused = listing.flatMap(store => {
+		const { checkouts, declined = [] } = store.settings;
+		const owners = [...new Set(checkout.repos.filter(repo => store.lists(repo)).map(ownerOf))].filter(owner => declined.includes(owner));
+		return [
+			...(owners.length ? [`You said No to ${owners.join(", ")} on ${store.label}.`] : []),
+			...(checkouts[checkout.root] === false ? [`You said No to connecting this folder to ${store.label}.`] : []),
+		];
+	});
+	if (refused.length > 0) return `${refused.join(" ")} /mesh connect asks again.`;
+	return "This conversation was decided before this folder could connect, and a conversation keeps its relay for life. /new starts one that can.";
+}
 
 /** The id in a session file's header; undefined for a file that is no readable session. */
 export function sessionIdOfFile(file: string): string | undefined {
@@ -59,15 +146,13 @@ export async function decide(input: {
 	relays: RelayScope[];
 	publicRepos: PublicRepos;
 	approved: (relay: string, root: string) => boolean;
-	env: { profile?: string; daemonDir?: string };
+	env: Env;
 }): Promise<Decision> {
 	const checkout = await checkoutOf(input.cwd);
 	if (!checkout) return { relay: null };
-	const { env } = input;
 	const matches: { scope: RelayScope; projects: string[]; repos: Set<string> }[] = [];
 	for (const scope of input.relays) {
-		if (scope.profile !== undefined && scope.profile !== env.profile) continue;
-		if (scope.daemonDir !== undefined && (env.daemonDir === undefined || path.resolve(scope.daemonDir) !== path.resolve(env.daemonDir))) continue;
+		if (!reachable(scope, input.env)) continue;
 		// Written as `ownerOf` writes an owner of the same host.
 		const owners = new Set(scope.owners.map(owner => (PUBLIC_HOSTS[owner.split("/", 1)[0].toLowerCase()] === true ? owner.toLowerCase() : owner)));
 		const projects = new Set<string>();
@@ -83,12 +168,13 @@ export async function decide(input: {
 	if (matches.length === 0) return { relay: null };
 
 	let why: string | undefined;
-	if (checkout.unclear) why = "its git configuration has a remote, include or url rewrite that cannot be judged";
+	if (checkout.unclear === "push") why = "it pushes to an address that names no repository (a local folder or a push rewrite)";
+	else if (checkout.unclear) why = "its git configuration has a remote or url rewrite that cannot be judged";
 	else if (matches.length > 1) why = `its remotes belong to several relays: ${matches.map(match => match.scope.label).join(", ")}`;
 	else {
 		for (const repo of checkout.repos) {
 			if (matches[0].repos.has(repo) || (await input.publicRepos.isPublic(repo))) continue;
-			why = `${repo} is neither a repository of ${matches[0].scope.label} nor verified public`;
+			why = `${checkout.pushRepos.includes(repo) ? `it pushes to ${repo}, which` : repo} is neither a repository of ${matches[0].scope.label} nor verified public`;
 			break;
 		}
 	}

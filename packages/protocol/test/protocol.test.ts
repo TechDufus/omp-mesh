@@ -64,8 +64,8 @@ describe("frames", () => {
 	const envelope = {
 		id: Bun.randomUUIDv7(),
 		kind: "message",
-		from: "me@desktop.1",
-		to: "me@web-app",
+		from: "bob@desktop.1",
+		to: "bob@web-app",
 		project: "web-app",
 		body: "hello",
 		hops: 0,

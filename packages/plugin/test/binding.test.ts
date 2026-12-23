@@ -42,6 +42,17 @@ describe("decide", () => {
 		expect((await run(root, { approved: ["home"] })).decision).toMatchObject({ relay: "home", projects: ["blog"] });
 	});
 
+	test("asks by naming the push address when that is what reaches elsewhere", async () => {
+		const why = async (name: string, push: string) => {
+			const root = world.repo(name, { origin: "https://github.com/acme/web" });
+			world.git(root, "remote", "set-url", "--push", "origin", push);
+			const { decision } = await run(root);
+			return decision.relay === null ? decision.ask?.why : undefined;
+		};
+		expect(await why("push-folder", "/srv/backup")).toContain("it pushes to an address that names no repository");
+		expect(await why("push-foreign", "https://github.com/carol/web")).toBe("it pushes to github.com/carol/web, which is neither a repository of Acme nor verified public");
+	});
+
 	test("asks when the configuration cannot be judged", async () => {
 		const root = world.repo("unclear", { origin: "https://github.com/acme/web", backup: "/srv/backup" });
 		expect((await run(root)).decision).toMatchObject({ relay: null, ask: { relays: [acme] } });

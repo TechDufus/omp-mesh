@@ -130,4 +130,12 @@ CREATE INDEX deliveries_anyone ON deliveries(to_member) WHERE anyone = 1;
 
 CREATE TABLE audit(id INTEGER PRIMARY KEY, at INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, subject TEXT NOT NULL) STRICT;
 `,
+	`
+-- Why a device was removed, which it is told: 'removed', 'code_reused' or 'left'.
+ALTER TABLE devices ADD COLUMN revoked_why TEXT;
+-- A side turn answered it; the text has not necessarily entered a conversation.
+ALTER TABLE deliveries ADD COLUMN side_answered INTEGER NOT NULL DEFAULT 0;
+-- A join secret is too long to guess, so wrong ones are limited by address and never use a code up.
+ALTER TABLE enroll_codes DROP COLUMN failures;
+`,
 ];

@@ -13,12 +13,16 @@ export interface ProjectRow {
 	hidden: number;
 }
 
+/** Why a device was removed, as it is told to it. */
+export type Removal = "removed" | "code_reused" | "left";
+
 export interface DeviceRow {
 	id: string;
 	member_id: string;
 	name: string;
 	key: string;
 	revoked_at: number | null;
+	revoked_why: Removal | null;
 }
 
 export interface CodeRow {
@@ -27,13 +31,11 @@ export interface CodeRow {
 	secret_hash: string;
 	made_by: string | null;
 	expires_at: number;
-	failures: number;
 	device_id: string | null;
 }
 
 /** A member's devices are listed with every certificate, and the list has to fit one frame. */
 export const MAX_DEVICES_PER_MEMBER = 16;
-export const MAX_CODE_FAILURES = 5;
 
 export function audit(db: Database, now: number, actor: string, action: string, subject: string): void {
 	db.query("INSERT INTO audit(at, actor, action, subject) VALUES(?, ?, ?, ?)").run(now, actor, action, subject);
@@ -42,6 +44,11 @@ export function audit(db: Database, now: number, actor: string, action: string, 
 /** A member who has not been removed. */
 export function memberByName(db: Database, name: string): MemberRow | undefined {
 	return db.query<MemberRow, [string]>("SELECT id, name, removed_at FROM members WHERE name = ? AND removed_at IS NULL").get(name) ?? undefined;
+}
+
+/** A member who has not been removed. */
+export function memberById(db: Database, id: string): MemberRow | undefined {
+	return db.query<MemberRow, [string]>("SELECT id, name, removed_at FROM members WHERE id = ? AND removed_at IS NULL").get(id) ?? undefined;
 }
 
 export function memberName(db: Database, id: string): string {
@@ -123,27 +130,36 @@ export function ownersFor(db: Database, memberId: string): string[] {
 	return [...owners].sort().slice(0, 256);
 }
 
+const DEVICE = "SELECT id, member_id, name, key, revoked_at, revoked_why FROM devices";
+
 export function deviceById(db: Database, id: string): DeviceRow | undefined {
-	return db.query<DeviceRow, [string]>("SELECT id, member_id, name, key, revoked_at FROM devices WHERE id = ?").get(id) ?? undefined;
+	return db.query<DeviceRow, [string]>(`${DEVICE} WHERE id = ?`).get(id) ?? undefined;
 }
 
 export function deviceByKey(db: Database, key: string): DeviceRow | undefined {
-	return db.query<DeviceRow, [string]>("SELECT id, member_id, name, key, revoked_at FROM devices WHERE key = ?").get(key) ?? undefined;
+	return db.query<DeviceRow, [string]>(`${DEVICE} WHERE key = ?`).get(key) ?? undefined;
 }
 
 export function activeDevices(db: Database, memberId: string): DeviceRow[] {
-	return db.query<DeviceRow, [string]>("SELECT id, member_id, name, key, revoked_at FROM devices WHERE member_id = ? AND revoked_at IS NULL ORDER BY created_at, name").all(memberId);
+	return db.query<DeviceRow, [string]>(`${DEVICE} WHERE member_id = ? AND revoked_at IS NULL ORDER BY created_at, name`).all(memberId);
 }
 
-/** Adds a device under a free name; its handle counter starts after every earlier device of that name. */
+/**
+ * Adds a device under a name no device of this member has had, so that a name in the status list or in an address
+ * means one machine. A project's name is not given out either: `bob@web-app.1` next to `bob@web-app` reads wrong.
+ */
 export function createDevice(db: Database, memberId: string, wanted: string, key: string, addedBy: string | null, now: number): DeviceRow {
-	const taken = new Set(activeDevices(db, memberId).map(device => device.name));
+	const taken = new Set(
+		db
+			.query<{ name: string }, [string]>("SELECT name FROM devices WHERE member_id = ? UNION SELECT name FROM projects")
+			.all(memberId)
+			.map(row => row.name),
+	);
 	let name = wanted;
 	for (let n = 2; taken.has(name); n++) name = `${wanted.slice(0, 23 - String(n).length).replace(/-+$/, "")}-${n}`;
-	const next = db.query<{ next: number | null }, [string, string]>("SELECT max(next_handle) AS next FROM devices WHERE member_id = ? AND name = ?").get(memberId, name)?.next ?? 1;
 	const id = crypto.randomUUID();
-	db.query("INSERT INTO devices(id, member_id, name, key, next_handle, added_by, created_at) VALUES(?, ?, ?, ?, ?, ?, ?)").run(id, memberId, name, key, next, addedBy, now);
-	return { id, member_id: memberId, name, key, revoked_at: null };
+	db.query("INSERT INTO devices(id, member_id, name, key, next_handle, added_by, created_at) VALUES(?, ?, ?, ?, 1, ?, ?)").run(id, memberId, name, key, addedBy, now);
+	return { id, member_id: memberId, name, key, revoked_at: null, revoked_why: null };
 }
 
 /**
@@ -155,7 +171,7 @@ export function addedDevices(db: Database, deviceId: string): DeviceRow[] {
 		.query<DeviceRow, [string]>(
 			`WITH RECURSIVE added(id) AS (
 				SELECT id FROM devices WHERE added_by = ?1 UNION SELECT d.id FROM devices d JOIN added a ON d.added_by = a.id
-			) SELECT d.id, d.member_id, d.name, d.key, d.revoked_at FROM devices d JOIN added a ON a.id = d.id
+			) SELECT d.id, d.member_id, d.name, d.key, d.revoked_at, d.revoked_why FROM devices d JOIN added a ON a.id = d.id
 			WHERE d.revoked_at IS NULL AND d.id <> ?1 ORDER BY d.created_at, d.rowid`,
 		)
 		.all(deviceId);
@@ -182,15 +198,10 @@ export function meshDevices(db: Database, memberId: string): MeshDevice[] {
 export function createCode(db: Database, memberId: string, madeBy: string | null, now: number): { id: string; secret: string } {
 	const id = crypto.randomUUID();
 	const secret = newSecret();
-	db.query("INSERT INTO enroll_codes(id, member_id, secret_hash, made_by, created_at, expires_at, failures) VALUES(?, ?, ?, ?, ?, ?, 0)").run(id, memberId, sha256(secret), madeBy, now, now + CODE_TTL_MS);
+	db.query("INSERT INTO enroll_codes(id, member_id, secret_hash, made_by, created_at, expires_at) VALUES(?, ?, ?, ?, ?, ?)").run(id, memberId, sha256(secret), madeBy, now, now + CODE_TTL_MS);
 	return { id, secret };
 }
 
 export function codeById(db: Database, id: string): CodeRow | undefined {
-	return db.query<CodeRow, [string]>("SELECT id, member_id, secret_hash, made_by, expires_at, failures, device_id FROM enroll_codes WHERE id = ?").get(id) ?? undefined;
-}
-
-/** Whether the code can still enroll a device. */
-export function codeIsOpen(code: CodeRow, now: number): boolean {
-	return code.device_id === null && code.failures < MAX_CODE_FAILURES && code.expires_at > now;
+	return db.query<CodeRow, [string]>("SELECT id, member_id, secret_hash, made_by, expires_at, device_id FROM enroll_codes WHERE id = ?").get(id) ?? undefined;
 }

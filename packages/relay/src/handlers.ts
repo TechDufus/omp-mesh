@@ -1,18 +1,23 @@
 import {
+	CLOCK_SKEW_MS,
 	CLOSE,
 	type ClientFrame,
 	type ClientFrameOf,
 	type DeliveryState,
 	type ErrorCode,
-	MAX_FRAME_BYTES,
+	fitsFrame,
+	MAX_OPEN_BYTES,
+	MAX_OPEN_CODES,
+	MAX_OPEN_MESSAGES,
+	MEMBER_SENDS_PER_MINUTE,
 	MESSAGE_TTL_MS,
 	MINUTE,
 	OPEN_ANYONE_PER_PROJECT,
 	OPEN_ANYONE_TOTAL,
-	DAY,
 	parseAddress,
 	REPLY_RIGHT_MS,
 	type SendEnvelope,
+	SENDS_PER_MINUTE,
 	sha256,
 	verifyStatement,
 } from "@omp-mesh/protocol";
@@ -20,18 +25,6 @@ import type { Conn, Conversation, Hub } from "./hub";
 import { issueText } from "./hub";
 import { ack, deliveryById, envelopeOf, type Holder, openLoad, receiptOf, take, takeHeld, withdrawOffers } from "./store/deliveries";
 import { audit, createCode, deviceByKey, isOnProject, memberByName, projectByName, remotesOf, shareProject, splitProjects } from "./store/directory";
-
-const SENDS_PER_MINUTE = 120;
-const MEMBER_SENDS_PER_MINUTE = 300;
-/** What one member may have under way, over all conversations. */
-const MAX_OPEN_MESSAGES = 500;
-const MAX_OPEN_BYTES = 8 * 1024 * 1024;
-/**
- * A machine's clock may be this wrong before its messages are refused. A repeated message is caught by its id, which is
- * kept far longer, so this only bounds what a signature found later could be used for.
- */
-const CLOCK_SKEW_MS = DAY;
-const MAX_OPEN_CODES = 10;
 
 export function handle(hub: Hub, conn: Conn, conversation: Conversation, frame: ClientFrame): void {
 	const db = hub.store.db;
@@ -72,9 +65,14 @@ export function handle(hub: Hub, conn: Conn, conversation: Conversation, frame: 
 			}
 			return;
 		}
-		case "ack":
+		case "ack": {
 			hub.commit((fx, now) => ack(db, fx, holder, frame, now));
+			const refused = frame.state === "refused" ? deliveryById(db, frame.delivery) : undefined;
+			if (refused?.state === "refused" && refused.device_id === holder.deviceId) {
+				hub.log(`${conversation.address} refused a message from ${refused.from_address}: ${refused.reason ?? "no reason given"}`);
+			}
 			return hub.route();
+		}
 		case "status":
 			status(hub, conversation, frame);
 			// Tells the plugin that everything its earlier frames caused has been sent.
@@ -99,13 +97,28 @@ type Accepted = { error: ErrorCode } | { state: DeliveryState; stored: boolean }
 
 function send(hub: Hub, conn: Conn, conversation: Conversation, envelope: SendEnvelope): void {
 	const now = hub.store.now();
-	const fail = (code: ErrorCode) => hub.send(conn, { t: "error", id: envelope.id, code });
+	const fail = (code: ErrorCode) => {
+		hub.log(`${conversation.address}: a send to ${envelope.to} was refused (${code})`);
+		hub.send(conn, { t: "error", id: envelope.id, code });
+	};
 
 	while (conversation.sends.length > 0 && conversation.sends[0] <= now - MINUTE) conversation.sends.shift();
 	let member = hub.memberSends.get(conversation.memberId);
 	if (!member) hub.memberSends.set(conversation.memberId, (member = []));
 	while (member.length > 0 && member[0] <= now - MINUTE) member.shift();
-	if (conversation.sends.length >= SENDS_PER_MINUTE || member.length >= MEMBER_SENDS_PER_MINUTE) return fail("rate_limited");
+	// When the oldest send that counts against a full window drops out of it.
+	const free = Math.max(
+		conversation.sends.length >= SENDS_PER_MINUTE ? conversation.sends[0] + MINUTE : 0,
+		member.length >= MEMBER_SENDS_PER_MINUTE ? member[0] + MINUTE : 0,
+	);
+	if (free > 0) {
+		// A flood must not fill the log as well.
+		if (now - conversation.limitLoggedAt >= MINUTE) {
+			conversation.limitLoggedAt = now;
+			hub.log(`${conversation.address} is over the send limit`);
+		}
+		return hub.send(conn, { t: "error", id: envelope.id, code: "rate_limited", retry_after_ms: free - now });
+	}
 	conversation.sends.push(now);
 	member.push(now);
 	conversation.activeAt = now;
@@ -117,7 +130,7 @@ function send(hub: Hub, conn: Conn, conversation: Conversation, envelope: SendEn
 		envelope.sig,
 	);
 	if (!signed) return fail("unauthorized");
-	if (Math.abs(envelope.sent_at - now) > CLOCK_SKEW_MS) return fail("forbidden");
+	if (Math.abs(envelope.sent_at - now) > CLOCK_SKEW_MS) return fail("clock");
 
 	const result = hub.store.tx(at => accept(hub, conversation, envelope, at));
 	if ("error" in result) return fail(result.error);
@@ -166,7 +179,7 @@ function resolve(hub: Hub, conversation: Conversation, envelope: SendEnvelope, n
 				 WHERE e.from_agent = ?2 AND d.anyone = 1 AND e.answered_at IS NULL AND e.expires_at > ?3 AND d.state <> 'refused'`,
 			)
 			.get(project.id, conversation.agentId, now);
-		if (open && (open.here >= OPEN_ANYONE_PER_PROJECT || open.total >= OPEN_ANYONE_TOTAL)) return "rate_limited";
+		if (open && (open.here >= OPEN_ANYONE_PER_PROJECT || open.total >= OPEN_ANYONE_TOTAL)) return "question_open";
 		return { toMember: null, anyone: true, wantAgent: null, projectId: project.id };
 	}
 
@@ -203,28 +216,14 @@ function accept(hub: Hub, conversation: Conversation, envelope: SendEnvelope, no
 
 	const target = resolve(hub, conversation, envelope, now);
 	if (typeof target === "string") return { error: target };
+	// The recipient gets all of it in one grant frame, which has the same limit as the send.
+	if (!fitsFrame(envelope)) return { error: "frame_too_large" };
 	const bytes = Buffer.byteLength(envelope.body);
 	const load = openLoad(db, conversation.memberId);
-	if (load.count >= MAX_OPEN_MESSAGES || load.bytes + bytes > MAX_OPEN_BYTES) return { error: "rate_limited" };
+	if (load.count >= MAX_OPEN_MESSAGES || load.bytes + bytes > MAX_OPEN_BYTES) return { error: "too_many_open" };
 	const fromProject = senderProject(hub, conversation, envelope.project);
 	const onProject = isOnProject(db, conversation.memberId, target.projectId);
 	const expires = now + MESSAGE_TTL_MS;
-
-	// The recipient gets all of it in one grant frame, which has the same limit as the send.
-	const grant = JSON.stringify({
-		t: "grant",
-		delivery: envelope.id,
-		attempt: 1_000_000,
-		envelope: {
-			...envelope,
-			sender: { member: conversation.member, address: conversation.address, device: conversation.deviceId, project: fromProject, on_project: onProject },
-			accepted_at: now,
-			expires_at: expires,
-		},
-		age_s: 1_000_000_000,
-		may_run: false,
-	});
-	if (Buffer.byteLength(grant) > MAX_FRAME_BYTES) return { error: "too_large" };
 
 	db.query(
 		`INSERT INTO envelopes(id, from_member, from_agent, from_device, from_address, from_project, on_project, issue, kind, to_text, project, body,
@@ -311,14 +310,18 @@ function projects(hub: Hub, conn: Conn, conversation: Conversation, names: strin
 
 function invite(hub: Hub, conn: Conn, conversation: Conversation): void {
 	const db = hub.store.db;
-	const code = hub.store.tx(now => {
-		const open = db.query<{ n: number }, [string, number]>("SELECT count(*) AS n FROM enroll_codes WHERE member_id = ? AND device_id IS NULL AND expires_at > ?").get(conversation.memberId, now);
-		if ((open?.n ?? 0) >= MAX_OPEN_CODES) return undefined;
+	const reply = hub.store.tx(now => {
+		const open = db
+			.query<{ n: number; first: number | null }, [string, number]>("SELECT count(*) AS n, min(expires_at) AS first FROM enroll_codes WHERE member_id = ? AND device_id IS NULL AND expires_at > ?")
+			.get(conversation.memberId, now);
+		if (open?.first && open.n >= MAX_OPEN_CODES) return { retry_after_ms: open.first - now };
 		const made = createCode(db, conversation.memberId, conversation.deviceId, now);
 		audit(db, now, conversation.deviceId, "invite", made.id);
 		return made;
 	});
-	hub.send(conn, code ? { t: "code", ...code } : { t: "error", code: "rate_limited" });
+	if ("retry_after_ms" in reply) return hub.send(conn, { t: "error", code: "rate_limited", retry_after_ms: reply.retry_after_ms });
+	hub.log(`${conversation.address} made a join code`);
+	hub.send(conn, { t: "code", ...reply });
 }
 
 function certify(hub: Hub, conn: Conn, conversation: Conversation, frame: ClientFrameOf<"certify">): void {
@@ -336,5 +339,6 @@ function certify(hub: Hub, conn: Conn, conversation: Conversation, frame: Client
 		db.query("UPDATE devices SET vouch_code = NULL, vouch_mac = NULL WHERE id = ?").run(about.id);
 		audit(db, now, conversation.deviceId, "certify", about.id);
 	});
+	hub.log(`${conversation.address} vouched for ${conversation.member}'s ${about.name}`);
 	hub.pushDevices(conversation.memberId, conn);
 }

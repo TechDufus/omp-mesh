@@ -44,3 +44,17 @@ export const MAX_RUN_AGE_MS = 10 * MINUTE;
 /** Unanswered `anyone@…` questions one conversation may have. */
 export const OPEN_ANYONE_PER_PROJECT = 1;
 export const OPEN_ANYONE_TOTAL = 3;
+
+/** Messages one conversation, and all of one person's together, may send in a minute. */
+export const SENDS_PER_MINUTE = 120;
+export const MEMBER_SENDS_PER_MINUTE = 300;
+/** What one member may have under way, over all conversations. */
+export const MAX_OPEN_MESSAGES = 500;
+export const MAX_OPEN_BYTES = 8 * 1024 * 1024;
+/**
+ * A machine's clock may be this wrong before its messages are refused. A repeated message is caught by its id, which is
+ * kept far longer, so this only bounds what a signature found later could be used for.
+ */
+export const CLOCK_SKEW_MS = DAY;
+/** Join codes of one member that may be unused at once. */
+export const MAX_OPEN_CODES = 10;

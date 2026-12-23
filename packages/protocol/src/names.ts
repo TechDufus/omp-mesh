@@ -7,8 +7,8 @@ const BRANCH = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/;
 
 /** Stands for "one member of this project", so no member may be called that. */
 export const ANYONE = "anyone";
-/** Words omp gives a meaning of their own in `agent://`. */
-const RESERVED: Record<string, true> = { [ANYONE]: true, all: true, peers: true, parent: true, main: true };
+/** Words omp gives a meaning of their own in `agent://`, and `me`, which stands for the person writing. */
+const RESERVED: Record<string, true> = { [ANYONE]: true, all: true, peers: true, parent: true, main: true, me: true };
 
 export const isName = (text: string): boolean => NAME.test(text);
 export const isMemberName = (text: string): boolean => NAME.test(text) && RESERVED[text] !== true;
@@ -35,12 +35,12 @@ export function parseAddress(text: string): Address | undefined {
 	return isMemberName(member) ? { kind: "person", member, project: rest } : undefined;
 }
 
-/** `text` as a name: a hostname or a login becomes a device or member name; undefined when nothing usable is left. */
+/** `text` as a device or member name, from a hostname or a login; undefined when nothing usable is left. */
 export function toName(text: string): string | undefined {
 	const name = text
 		.toLowerCase()
 		.replace(/[^a-z0-9]+/g, "-")
 		.slice(0, 24)
 		.replace(/^-+|-+$/g, "");
-	return isName(name) ? name : undefined;
+	return isMemberName(name) ? name : undefined;
 }

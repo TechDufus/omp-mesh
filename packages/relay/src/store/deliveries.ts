@@ -15,6 +15,7 @@ import {
 	type Reason,
 	type RelayFrameOf,
 	RETENTION_MS,
+	type Outcome,
 	RUNS_PER_SENDER,
 	RUNS_PER_SENDER_WINDOW_MS,
 	RUNS_TOTAL,
@@ -35,6 +36,8 @@ export interface DeliveryRow {
 	attempt: number;
 	state: DeliveryState;
 	was_held: number;
+	/** A side turn answered it. */
+	side_answered: number;
 	reason: Reason | null;
 	deadline: number | null;
 	passed_agent: string | null;
@@ -101,7 +104,7 @@ const TOLD: Record<DeliveryState, boolean> = {
 
 /** No body: whoever hands one over loads it by id. */
 const SELECT = `SELECT d.envelope_id, d.to_member, d.anyone, d.project_id, d.want_agent, d.agent_id, d.device_id, d.instance, d.attempt,
-	d.state, d.was_held, d.reason, d.deadline, d.passed_agent, d.expires_at, d.bytes, d.from_member, d.from_agent, e.from_device, e.from_address,
+	d.state, d.was_held, d.side_answered, d.reason, d.deadline, d.passed_agent, d.expires_at, d.bytes, d.from_member, d.from_agent, e.from_device, e.from_address,
 	e.from_project, e.on_project, e.issue, e.kind, e.to_text, e.project, e.reply_to, e.hops, e.accepted_at
 	FROM deliveries d JOIN envelopes e ON e.id = d.envelope_id`;
 const OPEN = "d.state IN ('pending','offered','held','granted','unsure')";
@@ -170,35 +173,52 @@ export function openSends(db: Database, memberId: string, agentId: string): Deli
 	return rows(db, `d.from_member = ? AND ${OPEN} AND d.from_agent = ?`, memberId, agentId);
 }
 
+/** How many messages wait at the relay for each person to type. */
+export function waitingCounts(db: Database, now: number): Map<string, number> {
+	const counts = db.query<{ to_member: string; n: number }, [number]>("SELECT to_member, count(*) AS n FROM deliveries WHERE state = 'held' AND expires_at > ? GROUP BY to_member").all(now);
+	return new Map(counts.map(row => [row.to_member, row.n]));
+}
+
 /** Granted messages this device still has to settle. */
 export function unsettled(db: Database, deviceId: string): { delivery: string; attempt: number }[] {
 	return db.query<{ delivery: string; attempt: number }, [string]>("SELECT envelope_id AS delivery, attempt FROM deliveries WHERE device_id = ? AND state IN ('granted','unsure') ORDER BY expires_at LIMIT 256").all(deviceId);
 }
 
-/** Moves to a state nothing moves out of by itself, or to `unsure`. */
+/**
+ * Moves to a state nothing moves out of by itself, or to `unsure`. What a side turn answered stays answered, whether
+ * or not the text ever entered a conversation.
+ */
 function end(db: Database, fx: Effects, id: string, state: DeliveryState, reason: Reason | null): void {
-	db.query("UPDATE deliveries SET state = ?, reason = ?, deadline = NULL, passed_agent = NULL WHERE envelope_id = ?").run(state, reason, id);
-	if (TOLD[state]) fx.receipts.add(id);
+	const row = db
+		.query<{ state: DeliveryState }, [DeliveryState, Reason | null, string]>(
+			`UPDATE deliveries SET state = CASE WHEN side_answered AND ?1 IN ('expired','unconfirmed') THEN 'answered' ELSE ?1 END,
+			 reason = ?2, deadline = NULL, passed_agent = NULL WHERE envelope_id = ?3 RETURNING state`,
+		)
+		.get(state, reason, id);
+	if (row && TOLD[row.state]) fx.receipts.add(id);
 }
 
 /**
  * Takes a delivery away from whoever had it: back to `pending`, or to `held`, or `expired` when its time is up.
- * `passed` is a conversation that had its chance, so that others go first.
+ * `passed` is a conversation that had its chance, so that others go first. What a side turn answered is never offered
+ * again, which would answer it twice: it waits for the person.
  */
 function back(db: Database, fx: Effects, row: DeliveryRow, now: number, to: { held?: Reason; passed?: string | null }): void {
-	const state: DeliveryState = row.expires_at <= now ? "expired" : to.held ? "held" : "pending";
+	const held = to.held ?? (row.side_answered ? "waiting" : undefined);
+	const state: DeliveryState = row.expires_at <= now ? (row.side_answered ? "answered" : "expired") : held ? "held" : "pending";
 	// A question for anyone that is free again has nobody chosen.
 	db.query(
 		`UPDATE deliveries SET state = ?1, reason = ?2, agent_id = NULL, device_id = NULL, instance = NULL, deadline = ?3, passed_agent = ?4,
 		 to_member = CASE WHEN anyone = 1 AND ?1 = 'pending' THEN NULL ELSE to_member END WHERE envelope_id = ?5`,
 	).run(
 		state,
-		state === "held" ? (to.held ?? null) : null,
+		state === "held" ? (held ?? null) : null,
 		state === "pending" && to.passed ? now + OFFER_MS : null,
 		state === "pending" ? (to.passed ?? null) : null,
 		row.envelope_id,
 	);
-	if (TOLD[state]) fx.receipts.add(row.envelope_id);
+	// Its sender has the answer already; "it waits" would read as if there were none.
+	if (TOLD[state] && !(state === "held" && row.side_answered)) fx.receipts.add(row.envelope_id);
 }
 
 function withdraw(fx: Effects, row: DeliveryRow): void {
@@ -267,14 +287,26 @@ export function takeHeld(db: Database, fx: Effects, holder: Holder, projects: Re
 export function landed(db: Database, memberId: string, now: number): RelayFrameOf<"landed">["items"] {
 	const member = memberName(db, memberId);
 	return db
-		.query<{ delivery: string; from: string; handle: string; accepted_at: number }, [string, number]>(
-			`SELECT d.envelope_id AS delivery, e.from_address AS "from", a.handle, e.accepted_at FROM deliveries d
+		.query<{ delivery: string; from: string; handle: string; accepted_at: number; state: DeliveryState; side_answered: number }, [string, number]>(
+			`SELECT d.envelope_id AS delivery, e.from_address AS "from", a.handle, e.accepted_at, d.state, d.side_answered FROM deliveries d
 			 JOIN envelopes e ON e.id = d.envelope_id JOIN agents a ON a.id = d.agent_id
 			 WHERE d.to_member = ? AND e.accepted_at > ? AND d.state IN ('granted','unsure','recorded','answered','refused','unconfirmed')
 			 ORDER BY e.accepted_at DESC, e.rowid DESC LIMIT 20`,
 		)
 		.all(memberId, now - DAY)
-		.map(row => ({ delivery: row.delivery, from: row.from, by: `${member}@${row.handle}`, sent_ago_s: Math.max(0, Math.floor((now - row.accepted_at) / 1000)) }));
+		.map(row => ({
+			delivery: row.delivery,
+			from: row.from,
+			by: `${member}@${row.handle}`,
+			sent_ago_s: Math.max(0, Math.floor((now - row.accepted_at) / 1000)),
+			outcome: outcomeOf(row.state, row.side_answered === 1),
+		}));
+}
+
+function outcomeOf(state: DeliveryState, sideAnswered: boolean): Outcome {
+	if (state === "refused") return "refused";
+	if (state === "answered" || sideAnswered) return "answered";
+	return state === "recorded" ? "read" : "unknown";
 }
 
 /** What a plugin says happened to a delivery. A stale or foreign acknowledgement changes nothing. */
@@ -285,7 +317,20 @@ export function ack(db: Database, fx: Effects, holder: Holder, frame: ClientFram
 	const taken = row.state === "granted" || row.state === "unsure";
 	switch (frame.state) {
 		case "held":
-			if (offeredHere) back(db, fx, row, now, { held: frame.reason ?? "waiting" });
+			if (!offeredHere && !taken) return;
+			back(db, fx, row, now, { held: frame.reason ?? "waiting" });
+			if (taken) fx.landed.add(holder.memberId);
+			return;
+		case "side_answered":
+			if (!taken) return;
+			// Whichever conversation of that machine says so has it now, after a restart included.
+			db.query("UPDATE deliveries SET side_answered = 1, state = 'granted', agent_id = ?, instance = ?, deadline = ?, reason = NULL WHERE envelope_id = ?").run(
+				holder.agentId,
+				holder.instance,
+				row.expires_at + SETTLE_MS,
+				row.envelope_id,
+			);
+			fx.landed.add(holder.memberId);
 			return;
 		case "refused":
 			if (!offeredHere && !taken) return;
@@ -302,10 +347,14 @@ export function ack(db: Database, fx: Effects, holder: Holder, frame: ClientFram
 			}
 			return;
 		case "recorded":
-			if (taken || row.state === "unconfirmed") end(db, fx, row.envelope_id, "recorded", null);
+			if (!taken && row.state !== "unconfirmed") return;
+			end(db, fx, row.envelope_id, row.side_answered ? "answered" : "recorded", null);
+			fx.landed.add(holder.memberId);
 			return;
 		case "answered":
-			if (taken || row.state === "unconfirmed" || row.state === "recorded") end(db, fx, row.envelope_id, "answered", null);
+			if (!taken && row.state !== "unconfirmed" && row.state !== "recorded") return;
+			end(db, fx, row.envelope_id, "answered", null);
+			fx.landed.add(holder.memberId);
 			return;
 	}
 }
@@ -344,20 +393,40 @@ export function refuseMember(db: Database, fx: Effects, memberId: string, projec
 	}
 }
 
-/**
- * A device was revoked. What it wrote and nobody has read is withdrawn. What it took goes back to its person while there is
- * time, whatever it claimed about it: a thief would have said "read". The person may see something twice, but misses nothing.
- */
-export function revokeDeliveries(db: Database, fx: Effects, deviceId: string, now: number): void {
-	for (const row of rows(db, "d.state IN ('pending','offered','held') AND e.from_device = ?", deviceId)) {
-		withdraw(fx, row);
-		end(db, fx, row.envelope_id, "refused", "revoked");
+/** A project is gone: nothing unread for it is delivered, and what was taken is no longer followed. */
+export function refuseProject(db: Database, fx: Effects, projectId: string): void {
+	for (const row of rows(db, `${OPEN} AND d.project_id = ?`, projectId)) {
+		if (row.state === "granted" || row.state === "unsure") end(db, fx, row.envelope_id, "unconfirmed", null);
+		else {
+			withdraw(fx, row);
+			end(db, fx, row.envelope_id, "refused", "not_member");
+		}
 	}
-	const TAKEN = "d.state IN ('offered','granted','unsure') OR (d.expires_at > ? AND d.state IN ('recorded','answered','refused','unconfirmed'))";
-	for (const row of rows(db, `d.device_id = ? AND (${TAKEN})`, deviceId, now)) {
+}
+
+/**
+ * A device was removed. What it never settled goes back to its person while there is time.
+ *
+ * Unless the device `left` of its own accord, it is no longer trusted: what it wrote and nobody has read is withdrawn,
+ * and everything it took goes back, whatever it claimed about it, because a thief would have said "read". The person may
+ * see something twice, but misses nothing.
+ */
+export function revokeDeliveries(db: Database, fx: Effects, deviceId: string, now: number, left: boolean): void {
+	if (!left) {
+		db.query("UPDATE deliveries SET side_answered = 0 WHERE device_id = ?").run(deviceId);
+		for (const row of rows(db, "d.state IN ('pending','offered','held') AND e.from_device = ?", deviceId)) {
+			withdraw(fx, row);
+			end(db, fx, row.envelope_id, "refused", "revoked");
+		}
+	}
+	const settled = left ? "" : " OR (d.expires_at > ?2 AND d.state IN ('recorded','answered','refused','unconfirmed'))";
+	const params = left ? [deviceId] : [deviceId, now];
+	for (const row of rows(db, `d.device_id = ?1 AND (d.state IN ('offered','granted','unsure')${settled})`, ...params)) {
+		withdraw(fx, row);
 		// Too late to read it anywhere, but whoever sent it should not believe that it was.
 		if (row.state !== "offered" && row.expires_at <= now) end(db, fx, row.envelope_id, "unconfirmed", "revoked");
 		else back(db, fx, row, now, {});
+		if (row.to_member) fx.landed.add(row.to_member);
 	}
 }
 

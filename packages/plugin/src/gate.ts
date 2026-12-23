@@ -41,8 +41,14 @@ const END = "(?![\\w.-])";
 /** Where a shell or an argument list starts a program. */
 const AT_START = "(?:^|[\\n;&|(`{'\"\\[]|\\b(?:sudo|exec|time|nohup|env|xargs|then|do)\\s)\\s*(?:\\S*/)?";
 
+/**
+ * What follows `git push` when it only shows what it would do. A flag another option takes as its value does not count, and
+ * neither does a statement in which `--no-dry-run` or a variable could take it back.
+ */
+const DRY_RUN = `(?![^\\n;&|)]*(?:\\s--no-d|\\$))(?:\\s+(?!(?:-o|--push-option|--repo|--receive-pack|--exec)(?![\\w-]))[^\\s;&|#'"\`$()<>]+)*?\\s+(?:--dry-run|-n)(?=$|[\\s;&|)"'\\]\`])`;
+
 const RULES: [RegExp, string][] = [
-	[command("git", `${GIT}\\s+(?:push|send-pack|send-email|lfs\\s+push|subtree\\s+push|svn\\s+dcommit)${END}`), PUSH],
+	[command("git", `${GIT}\\s+(?:push${END}(?!${DRY_RUN})|(?:send-pack|send-email|lfs\\s+push|subtree\\s+push|svn\\s+dcommit)${END})`), PUSH],
 	[/\bjj\s+git\s+push\b/, PUSH],
 	// An alias that pushes, however it is then called.
 	[/\balias\.[\w-]+(?:\s*=\s*|\s+)["']?!?[^\n"';&|]*\bpush\b/, PUSH],
@@ -95,17 +101,53 @@ function protectedPath(target: string): string | undefined {
 const WRITERS = /(?:^|[\n(`{]|\b(?:sudo|exec|xargs|then|do)\s)\s*(?:\S*\/)?(?:rm|mv|cp|ln|tee|touch|mkdir|rmdir|chmod|chown|truncate|install|patch|dd|rsync|sed\s+(?:-\S+\s+)*(?:-[a-zA-Z]*i|--in-place))(?![\w.-])/;
 const CODE_WRITES = /\b(?:write|write_text|write_bytes|writeFile(?:Sync)?|appendFile(?:Sync)?|unlink(?:Sync)?|remove|rmtree|rmSync|rename(?:Sync)?|replace|copy(?:file)?|chmod|makedirs|mkdir(?:Sync)?)\s*\(|\bopen\s*\([^)]*,\s*(?:mode\s*=\s*)?["'][rbt]*[wax+]/;
 
+/**
+ * The cheap disguises undone, as the shell would read them: `git pu''sh`, `"git" push`, `g\it`, and a variable holding the
+ * program's name. Encodings, and names put together by a script, are not chased.
+ */
+function asShellReads(text: string): string {
+	let out = text;
+	for (const [, name, program] of text.matchAll(/(?:^|[\s;&|(])([A-Za-z_]\w*)=["']?(?:[\w./-]*\/)?(git|gh|glab)["']?(?=$|[\s;&|)])/gm)) {
+		out = out.replace(new RegExp(`\\$(?:\\{${name}\\}|${name}(?!\\w))`, "g"), program);
+	}
+	// Quotes around a bare word, then the backslash before a letter.
+	return out.replace(/(["'])([\w.=-]*)\1/g, "$2").replace(/\\(?=[A-Za-z])/g, "");
+}
+
+/** A program that can write to a forge, and its arguments up to the end of the statement, quoted text included. */
+const API_CALL = /(?<![\w.-])(gh|glab|curl|wget)(?![\w.-])((?:"(?:\\[\s\S]|[^"\\])*"|'[^']*'|\\[\s\S]|[^\n;&|"'\\])*)/g;
+const METHOD = /(?:^|\s)(?:-[a-zA-Z]*X\s*|--(?:method|request)(?:\s+|=))["']?([A-Za-z]+)/;
+
+/** A call to a forge's API that changes something there. */
+function apiWrite(program: string, args: string): string | undefined {
+	let reason: string;
+	let sends: boolean;
+	const method = METHOD.exec(args)?.[1].toUpperCase();
+	if (program === "gh" || program === "glab") {
+		if (!/\sapi\s/.test(args)) return undefined;
+		reason = program === "gh" ? GITHUB : GITLAB;
+		// gh sends fields as a POST unless told otherwise.
+		sends = /(?:^|\s)(?:-[a-zA-Z]*[fF]|--field|--raw-field|--input)(?=[\s="'\w])/.test(args);
+	} else {
+		if (/\b(?:api|uploads)\.github\.com\b/i.test(args)) reason = GITHUB;
+		else if (/\bgitlab\.com\/api\//i.test(args)) reason = GITLAB;
+		else return undefined;
+		if (program === "wget") sends = /(?:^|\s)--(?:post-data|post-file|body-data|body-file)(?![\w-])/.test(args);
+		// With `-G` the data goes into the address of a GET.
+		else sends = /(?:^|\s)(?:-[a-zA-Z#]*[dFT]|--(?:data|form)[\w-]*|--upload-file|--json)(?=$|[\s="'@{\w])/.test(args) && !/(?:^|\s)(?:-[a-zA-Z]*G|--get)(?![\w-])/.test(args);
+	}
+	return (method ? method !== "GET" && method !== "HEAD" : sends) ? reason : undefined;
+}
+
 function textGate(source: string): string | undefined {
 	const raw = source.replace(/\\\n/g, " ");
 	// `["git", "push"]` reads as the command it runs.
 	const loose = raw.replace(/["']\s*,\s*["']/g, " ");
-	for (const [rule, reason] of RULES) if (rule.test(raw) || rule.test(loose)) return reason;
-	if (/\bgh\b[^\n;&|]*\sapi\s/.test(loose) || /\bglab\b[^\n;&|]*\sapi\s/.test(loose)) {
-		for (const [, program, args] of loose.matchAll(/\b(gh|glab)\b[^\n;&|]*?\sapi\s([^\n;&|]*)/g)) {
-			const method = /(?:^|\s)(?:-X\s*|--method(?:\s+|=))["']?([A-Za-z]+)/.exec(args)?.[1].toUpperCase();
-			// gh sends fields as a POST unless told otherwise.
-			if (method ? method !== "GET" : /(?:^|\s)(?:-f|-F|--field|--raw-field|--input)(?:\s|=|\w)/.test(args)) return program === "gh" ? GITHUB : GITLAB;
-		}
+	const spelled = asShellReads(loose);
+	for (const [rule, reason] of RULES) if (rule.test(raw) || rule.test(loose) || rule.test(spelled)) return reason;
+	for (const [, program, args] of spelled.matchAll(API_CALL)) {
+		const reason = apiWrite(program, args);
+		if (reason) return reason;
 	}
 	for (const statement of raw.split(/\n|;|&&|\|\||\|/)) {
 		for (const match of statement.matchAll(/>{1,2}\|?\s*["']?([^\s"'<>;&|()]+)/g)) {

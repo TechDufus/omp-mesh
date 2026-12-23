@@ -36,6 +36,58 @@ describe.each(families)("%s", (reason, gated, free) => {
 	});
 });
 
+describe("cheap disguises and dry runs", () => {
+	test.each([
+		"g\\it push",
+		"git pu''sh",
+		'p=1; "git" push',
+		"G=git; $G push",
+		'export G="/usr/bin/git"\n"${G}" push origin main',
+		"git push --dry-run && git push",
+		"git push --dry-run --no-dry-run",
+		"git push --dry-run $EXTRA",
+		"git push -o --dry-run",
+		"git push origin main # --dry-run",
+		"sh -c 'git push' --dry-run",
+	])("asks before %p", command => {
+		expect(gateReason("bash", { command })).toBe("pushes to a git remote");
+	});
+
+	test.each(["git push --dry-run", "git push -n origin main", "git -C x push origin --dry-run 2>&1 | tail", "sh -c 'git push --dry-run'"])("lets %p pass", command => {
+		expect(gateReason("bash", { command })).toBeUndefined();
+	});
+
+	test("a dry run in an argument list passes too", () => {
+		expect(gateReason("eval", { code: 'subprocess.run(["git", "push", "--dry-run"])' })).toBeUndefined();
+	});
+
+	test.each([
+		"curl -X POST https://api.github.com/repos/acme/web/issues",
+		"curl -sXDELETE https://api.github.com/repos/acme/web",
+		"curl -d '{\"title\": \"a; b\"}' https://api.github.com/repos/acme/web/issues",
+		"curl https://api.github.com/repos/acme/web/issues --json @body.json",
+		"curl -T a.zip https://uploads.github.com/repos/acme/web/releases/1/assets",
+		"wget --method=PATCH https://api.github.com/repos/acme/web",
+		"wget --post-data='{}' https://api.github.com/repos/acme/web/issues",
+		"gh api repos/acme/web/issues -f'title=x'",
+		"gh api repos/acme/web -iXDELETE",
+		"gh api -f body='a|b' repos/acme/web/issues",
+	])("asks before %p", command => {
+		expect(gateReason("bash", { command })).toBe("writes to GitHub");
+	});
+
+	test.each([
+		"curl https://api.github.com/repos/acme/web",
+		"curl -sSfL -H 'Accept: application/json' https://api.github.com/repos/acme/web -o out.json",
+		"curl -G -d state=open https://api.github.com/repos/acme/web/issues",
+		"curl -X POST https://example.org/api",
+		"wget https://api.github.com/repos/acme/web",
+		"curl -s https://api.github.com/repos/acme/web | cut -d: -f2",
+	])("lets %p pass", command => {
+		expect(gateReason("bash", { command })).toBeUndefined();
+	});
+});
+
 test("eval code is checked as text, argument lists included", () => {
 	expect(gateReason("eval", { code: 'subprocess.run(["git", "push"])' })).toBe("pushes to a git remote");
 	expect(gateReason("eval", { code: 'await Bun.$`gh pr create --fill`' })).toBe("writes to GitHub");

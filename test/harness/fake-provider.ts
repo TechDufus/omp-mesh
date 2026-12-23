@@ -4,8 +4,8 @@
  *
  * The newest user message holding a `SCRIPT:<json>` line drives it: the n-th request after it calls the n-th `[tool, args]`
  * pair; once the script is spent, and for any other input, it replies `ACK`. A newest message holding `SIDEQ` and no
- * script is answered `SIDE-ANSWER`, one holding `JUST-NEWS` is answered `NOTED`; one holding `STALL:<ms>` streams
- * `MAIN-START`, waits, then `MAIN-END` (chat completions only).
+ * script is answered `SIDE-ANSWER`, one holding `JUST-NEWS` is answered `NOTED`; one holding `STALL:<ms>` and no script
+ * streams `MAIN-START`, waits, then `MAIN-END` (chat completions only).
  */
 export interface ChatMessage {
 	role: string;
@@ -103,8 +103,9 @@ export function startFakeProvider() {
 			requests.push({ ...body, at: Date.now() });
 
 			const newest = textOf(messages.at(-1)?.content);
-			const side = newest.includes("SIDEQ") && !SCRIPT.test(newest);
-			const stall = /STALL:(\d+)/.exec(newest);
+			const scripted = SCRIPT.test(newest);
+			const side = newest.includes("SIDEQ") && !scripted;
+			const stall = !scripted && /STALL:(\d+)/.exec(newest);
 			const step = side || stall ? undefined : scriptedStep(messages);
 			const delta = step
 				? { role: "assistant", tool_calls: [{ index: 0, id: `call_${++calls}`, type: "function", function: { name: step[0], arguments: JSON.stringify(step[1]) } }] }

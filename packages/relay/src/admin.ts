@@ -2,7 +2,8 @@
 import type { Database } from "bun:sqlite";
 import { formatCode, isMemberName, isName, MAX_FRAME_BYTES, parseRepo, relayUrl, repoOf } from "@omp-mesh/protocol";
 import type { Hub } from "./hub";
-import { refuseMember } from "./store/deliveries";
+import { fileReason } from "./store/backup";
+import { refuseMember, refuseProject } from "./store/deliveries";
 import {
 	activeDevices,
 	audit,
@@ -14,6 +15,7 @@ import {
 	memberByName,
 	type ProjectRow,
 	projectByName,
+	projectMembers,
 	remotesOf,
 } from "./store/directory";
 
@@ -21,21 +23,44 @@ export type AdminCommand =
 	| { cmd: "invite"; member: string; url?: string }
 	| { cmd: "project-add"; name: string; remotes: string[]; hidden: boolean }
 	| { cmd: "project-remove-remote"; name: string; remote: string }
+	| { cmd: "project-remove"; name: string }
+	| { cmd: "project-hide"; name: string; hidden: boolean }
 	| { cmd: "member-add"; name: string; projects: string[] }
 	| { cmd: "member-remove"; name: string; projects: string[] }
 	| { cmd: "status" }
+	| { cmd: "audit" }
 	| { cmd: "revoke"; member: string; device: string; keepAdded?: boolean }
 	| { cmd: "backup"; file: string };
 
 export interface RelayStatus {
-	members: { name: string; projects: string[]; devices: { name: string; id: string; revoked: boolean }[] }[];
+	/** `online` lists the device's conversations that are connected, or `(away)` within their grace period. */
+	members: { name: string; projects: string[]; devices: { name: string; id: string; revoked: boolean; online: string[] }[] }[];
 	projects: { name: string; hidden: boolean; remotes: string[] }[];
 	open: { id: string; from: string; to: string; state: string; age_s: number }[];
 }
 
-export type AdminReply = { ok: true; code?: string; status?: RelayStatus; message?: string } | { ok: false; error: string };
+export type AdminReply = { ok: true; code?: string; status?: RelayStatus; message?: string; warning?: string } | { ok: false; error: string };
 
-export function statusOf(db: Database, now: number): RelayStatus {
+/** How many of the latest audit entries `audit` shows. */
+const AUDIT_ENTRIES = 200;
+
+export function auditOf(db: Database): string {
+	const devices = new Map(
+		db
+			.query<{ id: string; label: string }, []>("SELECT d.id, m.name || '''s ' || d.name AS label FROM devices d JOIN members m ON m.id = d.member_id")
+			.all()
+			.map(row => [row.id, row.label]),
+	);
+	const lines = db
+		.query<{ at: number; actor: string; action: string; subject: string }, [number]>("SELECT at, actor, action, subject FROM audit ORDER BY id DESC LIMIT ?")
+		.all(AUDIT_ENTRIES)
+		.reverse()
+		.map(row => `${new Date(row.at).toISOString()}  ${devices.get(row.actor) ?? row.actor}  ${row.action}  ${devices.get(row.subject) ?? row.subject}`);
+	return lines.join("\n") || "nothing has happened yet";
+}
+
+/** `online` names the connected conversations of a device; a relay that is not running has none. */
+export function statusOf(db: Database, now: number, online: ReadonlyMap<string, string[]> = new Map()): RelayStatus {
 	const members = db.query<{ id: string; name: string }, []>("SELECT id, name FROM members WHERE removed_at IS NULL ORDER BY name").all();
 	return {
 		members: members.map(member => ({
@@ -47,7 +72,7 @@ export function statusOf(db: Database, now: number): RelayStatus {
 			devices: db
 				.query<{ name: string; id: string; revoked_at: number | null }, [string]>("SELECT name, id, revoked_at FROM devices WHERE member_id = ? ORDER BY created_at, name")
 				.all(member.id)
-				.map(d => ({ name: d.name, id: d.id, revoked: d.revoked_at !== null })),
+				.map(d => ({ name: d.name, id: d.id, revoked: d.revoked_at !== null, online: online.get(d.id) ?? [] })),
 		})),
 		projects: db
 			.query<ProjectRow, []>("SELECT id, name, hidden FROM projects ORDER BY name")
@@ -89,12 +114,17 @@ export function parseAdminCommand(value: unknown): AdminCommand | undefined {
 			const remote = text("remote");
 			return name === undefined || remote === undefined ? undefined : { cmd, name, remote };
 		}
+		case "project-remove":
+			return name === undefined ? undefined : { cmd, name };
+		case "project-hide":
+			return name === undefined ? undefined : { cmd, name, hidden: field("hidden") === true };
 		case "member-add":
 		case "member-remove": {
 			const projects = list("projects");
 			return name === undefined || !projects ? undefined : { cmd, name, projects };
 		}
 		case "status":
+		case "audit":
 			return { cmd };
 		case "revoke": {
 			const device = text("device");
@@ -142,13 +172,21 @@ function run(hub: Hub, command: AdminCommand, defaultUrl: string | undefined): A
 			if (!isMemberName(command.member)) throw new Refused(`${command.member} is not a member name; use a-z, 0-9 and -, at most 24`);
 			const url = command.url === undefined ? defaultUrl : relayUrl(command.url);
 			if (!url) throw new Refused("give the address clients use: --url wss://host[:port] (ws:// only on loopback)");
+			// A typing mistake must not make a person up.
+			const member = memberByName(db, command.member);
+			if (!member) throw new Refused(`there is no member ${command.member}; add them first: \`member add ${command.member} --project <project>\``);
 			const code = hub.store.tx(now => {
-				const member = ensureMember(db, command.member, now);
 				const made = createCode(db, member.id, null, now);
 				audit(db, now, "cli", "invite", made.id);
 				return made;
 			});
-			return { ok: true, code: formatCode({ ...code, relayKey: hub.key.publicKey, url }) };
+			hub.log(`made a join code for ${command.member}`);
+			const devices = activeDevices(db, member.id).map(device => device.name);
+			const warning =
+				devices.length === 0
+					? undefined
+					: `${command.member} already has ${devices.join(", ")}. A machine that joins with this code is not known to them; \`/mesh connect\` on one of them makes a code that is.`;
+			return { ok: true, code: formatCode({ ...code, relayKey: hub.key.publicKey, url }), warning };
 		}
 		case "project-add": {
 			if (!isName(command.name)) throw new Refused(`${command.name} is not a project name; use a-z, 0-9 and -, at most 24`);
@@ -168,6 +206,7 @@ function run(hub: Hub, command: AdminCommand, defaultUrl: string | undefined): A
 				audit(db, now, "cli", "project_add", command.name);
 			});
 			hub.refresh(new Set());
+			hub.log(`project ${command.name} covers ${repos.join(", ")}`);
 			return { ok: true, message: `${command.name}: ${repos.join(", ")}` };
 		}
 		case "project-remove-remote": {
@@ -180,7 +219,36 @@ function run(hub: Hub, command: AdminCommand, defaultUrl: string | undefined): A
 				audit(db, now, "cli", "project_remove_remote", command.name);
 			});
 			hub.refresh(new Set());
-			return { ok: true, message: `removed ${repo} from ${command.name}` };
+			hub.log(`removed ${repo} from project ${command.name}`);
+			const left = remotesOf(db, requireProject(db, command.name).id).length;
+			return { ok: true, message: `removed ${repo} from ${command.name}${left ? "" : `; no repository is left, \`project remove ${command.name}\` deletes it`}` };
+		}
+		case "project-remove": {
+			const project = requireProject(db, command.name);
+			const members = new Set(projectMembers(db, project.id).map(member => member.id));
+			// First, so that whoever sent something for it hears before the record goes.
+			hub.commit(fx => refuseProject(db, fx, project.id));
+			hub.store.tx(now => {
+				db.query("DELETE FROM envelopes WHERE id IN (SELECT envelope_id FROM deliveries WHERE project_id = ?)").run(project.id);
+				db.query("DELETE FROM projects WHERE id = ?").run(project.id);
+				bumpCatalog(db);
+				audit(db, now, "cli", "project_remove", command.name);
+			});
+			hub.refresh(members);
+			hub.log(`removed project ${command.name}`);
+			return { ok: true, message: `removed project ${command.name}` };
+		}
+		case "project-hide": {
+			const project = requireProject(db, command.name);
+			hub.store.tx(now => {
+				db.query("UPDATE projects SET hidden = ? WHERE id = ?").run(command.hidden ? 1 : 0, project.id);
+				bumpCatalog(db);
+				audit(db, now, "cli", command.hidden ? "project_hide" : "project_show", command.name);
+			});
+			hub.refresh(new Set(projectMembers(db, project.id).map(member => member.id)));
+			const message = `${command.name} is ${command.hidden ? "hidden from whoever is not on it" : "listed for everyone on the relay"}`;
+			hub.log(`project ${message}`);
+			return { ok: true, message };
 		}
 		case "member-add": {
 			if (!isMemberName(command.name)) throw new Refused(`${command.name} is not a member name; use a-z, 0-9 and -, at most 24`);
@@ -195,25 +263,46 @@ function run(hub: Hub, command: AdminCommand, defaultUrl: string | undefined): A
 				return member.id;
 			});
 			hub.refresh(new Set([id]));
-			return { ok: true, message: `${command.name} is on ${command.projects.join(", ") || "no project yet"}` };
+			const on = db
+				.query<{ name: string }, [string]>("SELECT p.name FROM project_members m JOIN projects p ON p.id = m.project_id WHERE m.member_id = ? ORDER BY p.name")
+				.all(id)
+				.map(row => row.name);
+			const message = `${command.name} is on ${on.join(", ") || "no project yet"}`;
+			hub.log(message);
+			return { ok: true, message };
 		}
 		case "member-remove":
 			return removeMember(hub, command.name, command.projects);
-		case "status":
-			return { ok: true, status: statusOf(db, hub.store.now()) };
+		case "status": {
+			const online = new Map<string, string[]>();
+			for (const c of hub.live.values()) {
+				const list = online.get(c.deviceId);
+				const entry = c.conn ? c.address : `${c.address} (away)`;
+				if (list) list.push(entry);
+				else online.set(c.deviceId, [entry]);
+			}
+			return { ok: true, status: statusOf(db, hub.store.now(), online) };
+		}
+		case "audit":
+			return { ok: true, message: auditOf(db) };
 		case "revoke": {
 			const member = memberByName(db, command.member);
 			if (!member) throw new Refused(`there is no member ${command.member}`);
 			const device = activeDevices(db, member.id).find(d => d.name === command.device);
 			if (!device) throw new Refused(`${command.member} has no active device ${command.device}; see status`);
-			const { removed, kept } = hub.revoke(device.id, "cli", command.keepAdded);
+			const { removed, kept } = hub.revoke(device.id, "cli", "removed", command.keepAdded);
 			const lines = [`revoked ${command.member}'s ${removed.map(d => d.name).join(", ")}`];
 			if (kept.length > 0) lines.push(`kept, though added through ${command.device}: ${kept.map(d => d.name).join(", ")}`);
 			return { ok: true, message: lines.join("\n") };
 		}
 		case "backup":
-			hub.store.backup(command.file);
-			return { ok: true, message: `backup written to ${command.file}` };
+			try {
+				hub.store.backup(command.file, hub.backupFiles());
+			} catch (error) {
+				throw new Refused(`cannot write ${command.file}: ${fileReason(error)}`);
+			}
+			hub.log(`wrote a backup to ${command.file}`);
+			return { ok: true, message: `backup written to ${command.file}\nIt holds the relay's private key: keep it as safe as the data directory. \`restore <file>\` puts it back.` };
 	}
 }
 
@@ -230,7 +319,7 @@ function removeMember(hub: Hub, name: string, names: string[]): AdminReply {
 		if (!isOnProject(db, member.id, project.id)) throw new Refused(`${name} is not on ${project.name}`);
 	}
 	// First: it gives back what those devices had taken, which then is refused with the rest.
-	if (all) for (const device of activeDevices(db, member.id)) hub.revoke(device.id, "cli", true);
+	if (all) for (const device of activeDevices(db, member.id)) hub.revoke(device.id, "cli", "removed", true);
 	hub.commit((fx, now) => {
 		for (const project of projects) {
 			db.query("DELETE FROM project_members WHERE project_id = ? AND member_id = ?").run(project.id, member.id);
@@ -246,5 +335,7 @@ function removeMember(hub: Hub, name: string, names: string[]): AdminReply {
 		});
 	}
 	hub.refresh(new Set([member.id]));
-	return { ok: true, message: all ? `removed ${name} and revoked their devices` : `${name} is off ${names.join(", ")}` };
+	const message = all ? `removed ${name} and revoked their devices` : `${name} is off ${names.join(", ")}`;
+	hub.log(message);
+	return { ok: true, message };
 }

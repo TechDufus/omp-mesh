@@ -11,8 +11,10 @@ export class SourceLimiter {
 		return (this.#failures.get(source) ?? []).filter(at => at > now - WINDOW_MS);
 	}
 
-	blocked(source: string, now: number): boolean {
-		return this.#live(source, now).length >= MAX_FAILURES;
+	/** How long this source has to wait before it may fail again; zero when it need not. */
+	blockedFor(source: string, now: number): number {
+		const live = this.#live(source, now);
+		return live.length >= MAX_FAILURES ? live[live.length - MAX_FAILURES] + WINDOW_MS - now : 0;
 	}
 
 	fail(source: string, now: number): void {

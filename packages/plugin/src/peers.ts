@@ -2,7 +2,9 @@
  * Teammates as agents of omp's own registry. Every way a model can write to `agent://bob@web-app` ends in
  * {@link StandIn.deliverIrcMessage}, so what must not leave is stopped there and nowhere else.
  */
+import type { IrcBusApi } from "@oh-my-pi/pi-coding-agent/irc/bus";
 import type { IrcMessage } from "@oh-my-pi/pi-coding-agent/irc/irc-types";
+import { createAgentHubRuntime } from "@oh-my-pi/pi-coding-agent/modes/agent-hub-runtime";
 import { AgentRegistry, MAIN_AGENT_ID } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
 import type { AgentSessionHandle } from "@oh-my-pi/pi-coding-agent/session/agent-session-handle";
 
@@ -11,6 +13,17 @@ const PERSON = "@user";
 
 /** Sends one message; rejects with the words the model should read. */
 export type Deliver = (address: string, message: IrcMessage) => Promise<void>;
+
+/**
+ * Counts the question asked of `address` as answered in omp's `wait`, which would otherwise say that the teammate
+ * finished its turn without replying. An installed omp serves extensions no `irc/*` module (importing one stops the
+ * whole plugin from loading); the services of its agent hub carry the same bus.
+ */
+function settle(address: string): void {
+	// Typed as the little the hub reads of it.
+	const bus = createAgentHubRuntime().irc as IrcBusApi;
+	bus.recordReply(address, MAIN_AGENT_ID);
+}
 
 /** What a person who tries to run a teammate's conversation from omp's screens reads. */
 class NotHere extends Error {
@@ -82,10 +95,24 @@ class StandIn implements AgentSessionHandle {
 
 	/** `soon`: someone is there to answer. `later`: it needs the person, which omp's `wait` tells the model. */
 	set(answer: "soon" | "later" | "none"): void {
-		this.#release?.();
-		this.#release = answer === "later" ? AgentRegistry.global().awaits.hold(this.#address, [PERSON], { interruptible: false }) : undefined;
-		this.#asked = answer === "soon" ? Date.now() : 0;
+		this.#forget();
+		if (answer === "later") this.#release = AgentRegistry.global().awaits.hold(this.#address, [PERSON], { interruptible: false });
+		if (answer === "soon") this.#asked = Date.now();
 		for (const listener of this.#listeners) listener(answer === "soon" ? "running" : "idle");
+	}
+
+	/**
+	 * No listener is told: an open `wait` looks again the moment one is, before it has seen the reply, and ends saying
+	 * that none came. It ends on the reply itself instead.
+	 */
+	answered(): void {
+		this.#forget();
+	}
+
+	#forget(): void {
+		this.#release?.();
+		this.#release = undefined;
+		this.#asked = 0;
 	}
 
 	async deliverIrcMessage(message: IrcMessage): Promise<"woken"> {
@@ -158,13 +185,18 @@ export class StandIns {
 	}
 
 	add(address: string): void {
-		if (this.#peers.has(address)) return;
-		const peer = new StandIn(address, this.#deliver);
+		const registry = AgentRegistry.global();
+		let peer = this.#peers.get(address);
+		// omp's hub can kill any agent it lists, which would leave the address dead until the teammate came back.
+		if (peer && registry.get(address)?.session === peer) return;
+		peer ??= new StandIn(address, this.#deliver);
 		this.#peers.set(address, peer);
-		AgentRegistry.global().register({
+		registry.register({
 			id: address,
 			displayName: address,
-			kind: "sub",
+			// What omp calls a session that no other spawned. A `sub` gets a card in Tern's tray, finished and counting up
+			// for ever, which fails to open and whose Kill takes the address away.
+			kind: "main",
 			session: peer,
 			// With a file, other omp processes here could write to the teammate around this plugin.
 			sessionFile: null,
@@ -179,8 +211,19 @@ export class StandIns {
 		for (const address of addresses) this.add(address);
 	}
 
+	/** What to tell omp of an answer to a question asked of `address`. `none`: none is coming any more. */
 	expect(address: string, answer: "soon" | "later" | "none"): void {
+		if (answer === "none") settle(address);
 		this.#peers.get(address)?.set(answer);
+	}
+
+	/**
+	 * The reply has been handed to the conversation. It may come from another address than the one asked (a
+	 * conversation's for a person's), which omp would not count as the answer.
+	 */
+	answered(address: string): void {
+		settle(address);
+		this.#peers.get(address)?.answered();
 	}
 
 	clear(): void {

@@ -16,7 +16,7 @@ const LAPTOP_OMP = process.env.MESH_LAPTOP_OMP ?? "omp";
 const LAPTOP_PATH = "/usr/local/bin:/usr/bin:/bin";
 
 const REPO = join(import.meta.dir, "../..");
-const PLUGIN = join(REPO, "packages/plugin/dist/index.js");
+export const PLUGIN = join(REPO, "packages/plugin/dist/index.js");
 /** `bun test` puts `node_modules/.bin` first, which would hide the installed omp. */
 export const PATH = (process.env.PATH ?? "").split(":").filter(dir => !dir.includes("node_modules")).join(":");
 export const OMP = process.env.OMP_BIN ?? Bun.which("omp", { PATH }) ?? "omp";
@@ -143,6 +143,24 @@ export class World {
 		for (const { pid } of await leftovers(this.root)) process.kill(pid, "SIGKILL");
 		await rm(this.root, { recursive: true, force: true });
 	}
+}
+
+/** Two machines of one person on a relay of their own: fresh limits, and nothing left over from another test. */
+export async function pair(world: World, project: string) {
+	const relay = await world.relay(project);
+	const remote = `git@github.com:acme/${project}.git`;
+	await relay.admin("project", "add", project, remote);
+	await relay.admin("member", "add", "alice", "--project", project);
+	const desktop = await world.omp("desktop", await world.checkout("desktop", project, remote));
+	await command(desktop, `/mesh connect ${await relay.invite("alice")}`);
+	const desk = await connected(desktop);
+	// The second machine joins with a code made by the first, which is what makes the two trust each other.
+	const code = /ompm1:\S+/.exec(await command(desktop, "/mesh connect"))?.[0];
+	const laptop = await world.omp("laptop", await world.checkout("laptop", project, remote));
+	await command(laptop, `/mesh connect ${code}`);
+	const lap = await connected(laptop);
+	await until("both see each other", async () => ((await command(desktop, "/mesh")).includes(lap) && (await command(laptop, "/mesh")).includes(desk) ? true : undefined));
+	return { relay, desktop, laptop, desk, lap };
 }
 
 /** Runs a slash command, answers its dialogs with `yes`, and returns what it told the person. */

@@ -40,6 +40,7 @@ export type Statement =
 	| ["challenge", relayKey: string, clientNonce: string, relayNonce: string, owners: string[]]
 	| ["enroll", relayKey: string, clientNonce: string, relayNonce: string, code: string, secret: string, deviceKey: string, name: string]
 	| ["catalog-get", relayKey: string, clientNonce: string, relayNonce: string, device: string]
+	| ["leave", relayKey: string, clientNonce: string, relayNonce: string, device: string]
 	| ["hello", relayKey: string, clientNonce: string, relayNonce: string, device: string, instance: string, agentKey: string, projects: string[], opened: boolean]
 	| ["catalog", relayKey: string, payload: string]
 	/** "This key is another device of the same person." */

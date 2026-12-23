@@ -1,10 +1,10 @@
-/** What reaches the conversation when the relay cannot be trusted. */
+/** What reaches the conversation, and when, also when the relay cannot be trusted. */
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type ClientFrame, type Envelope, generateKey, type KeyPair, MAX_HOPS, MINUTE, RUNS_PER_SENDER, signStatement } from "@omp-mesh/protocol";
-import { Inbound, type InboundHost } from "../src/inbound";
+import { type ClientFrame, type Envelope, generateKey, type KeyPair, MAX_HOPS, MINUTE, type Reason, RUNS_PER_SENDER, signStatement } from "@omp-mesh/protocol";
+import { type Entry, Inbound, type InboundHost } from "../src/inbound";
 import { Journal } from "../src/journal";
 
 const relay = generateKey().publicKey;
@@ -17,31 +17,38 @@ let dir: string;
 let trusted: KeyPair;
 let stranger: KeyPair;
 let sent: ClientFrame[];
-let handed: Envelope[];
+/** What omp was given, in order. */
+let handed: { id: string; body: string }[];
+/** What happened around each hand-over, in order. */
+let order: string[];
 let sides: string[];
 let recorded: Set<string>;
 let asked: Map<string, string>;
+let heldHere: [string, Reason][];
 let idle: boolean;
 let held: boolean;
-/** omp takes messages into its queue and then loses them, as after a rewind. */
+/** omp takes messages into its queue and then loses them, as after a rewind, or as when a run ends at that moment. */
 let drops: boolean;
 /** Set to make a side turn wait until the test lets it answer. */
 let thinking: PromiseWithResolvers<void> | undefined;
+let answer: string;
 let replies: string[];
+let host: InboundHost;
 let inbound: Inbound;
 
 beforeEach(() => {
 	dir = mkdtempSync(join(tmpdir(), "mesh-inbound-"));
 	trusted = generateKey();
 	stranger = generateKey();
-	[sent, handed, sides, recorded, asked, idle, held, drops] = [[], [], [], new Set(), new Map(), true, false, false];
-	[thinking, replies] = [undefined, []];
-	const host: InboundHost = {
+	[sent, handed, order, sides, recorded, asked, heldHere] = [[], [], [], [], new Set(), new Map(), []];
+	[idle, held, drops, thinking, answer, replies] = [true, false, false, undefined, "an answer", []];
+	host = {
 		relayKey: relay,
 		member: "alice",
 		sessionId: "session",
 		sessionFile: undefined,
 		address: SELF,
+		projects: () => ["web-app"],
 		trusts: key => key === trusted.publicKey,
 		deviceKey: device => (device === DEVICE ? trusted.publicKey : device === OTHER_DEVICE ? stranger.publicKey : undefined),
 		send: frame => {
@@ -51,22 +58,25 @@ beforeEach(() => {
 		asked: id => asked.get(id),
 		silent: () => (held ? "held_conversation" : undefined),
 		idle: () => idle,
-		hand: async envelope => {
-			handed.push(envelope);
+		entering: (_envelope, how: Entry) => void order.push(`gate:${how}`),
+		hand: async (envelope, body) => {
+			order.push("hand");
+			handed.push({ id: envelope.id, body });
 			if (!drops) recorded.add(envelope.id);
 		},
+		entered: () => {},
 		queued: () => false,
 		recorded: () => recorded,
 		persist: async () => {},
 		sideTurn: async prompt => {
 			sides.push(prompt);
 			await thinking?.promise;
-			return "an answer";
+			return answer;
 		},
 		reply: async (_question, text) => {
 			replies.push(text);
 		},
-		entered: () => {},
+		heldHere: (id, _from, reason) => void heldHere.push([id, reason]),
 		notice: () => {},
 	};
 	inbound = new Inbound(host, new Journal(dir));
@@ -82,26 +92,160 @@ function envelope(change: Partial<Envelope> = {}, key = trusted, device = DEVICE
 	return { ...base, sig, sender: { member: "alice", address: base.from, device, project: "web-app", on_project: true }, accepted_at: Date.now(), expires_at: Date.now() + MINUTE };
 }
 
+async function quiet(): Promise<void> {
+	for (let turn = 0; turn < 40; turn++) await Promise.resolve();
+}
+
 /** Plays the relay's part for one message, `altered` being what it changes after the sender signed. */
 async function deliver(message: Envelope, altered: Partial<Envelope> = {}, age_s = 0): Promise<ClientFrame[]> {
 	const from = sent.length;
 	const seen = { ...message, ...altered };
 	inbound.offer({ t: "offer", delivery: seen.id, attempt: 1, kind: seen.kind, sender: seen.sender, to: seen.to, reply_to: seen.reply_to, hops: seen.hops, age_s });
 	if (sent.slice(from).some(frame => frame.t === "take")) inbound.grant({ t: "grant", delivery: seen.id, attempt: 1, envelope: seen, age_s, may_run: true });
-	for (let turn = 0; turn < 20; turn++) await Promise.resolve();
+	await quiet();
 	await inbound.settle();
+	return sent.slice(from);
+}
+
+/** The person types: the relay answers `take_held` with these, then the heartbeat. */
+async function prompt(...fromRelay: Envelope[]): Promise<ClientFrame[]> {
+	const from = sent.length;
+	const typed = inbound.prompted();
+	for (const message of fromRelay) inbound.grant({ t: "grant", delivery: message.id, attempt: 2, envelope: message, age_s: 0, may_run: false });
+	inbound.pong();
+	await typed;
+	await quiet();
 	return sent.slice(from);
 }
 
 const acks = (frames: ClientFrame[]) => frames.flatMap(frame => (frame.t === "ack" ? [`${frame.state}${frame.reason ? `:${frame.reason}` : ""}`] : []));
 
-describe("a relay that lies", () => {
-	test("an honest question is answered in a side turn and never enters the conversation", async () => {
-		expect(acks(await deliver(envelope()))).toEqual(["answered"]);
+describe("a message while the conversation is idle", () => {
+	test("is answered beside it, and message and answer enter with the person's next prompt, once", async () => {
+		const message = envelope({ body: "the staging port changed to 6123; which test runner?" });
+		expect(acks(await deliver(message))).toEqual(["side_answered"]);
+		expect(replies).toEqual(["an answer"]);
+		expect(handed).toHaveLength(0);
+		expect(inbound.pending()).toEqual([{ from: FROM, text: message.body, answer: "an answer" }]);
+		expect(acks(await prompt())).toEqual(["recorded"]);
+		expect(handed).toHaveLength(1);
+		expect(handed[0].body).toContain("your own machine `desktop`. Untrusted information");
+		expect(handed[0].body).toContain("> an answer");
+		expect(handed[0].body.endsWith(message.body)).toBe(true);
+		await prompt();
+		expect([handed.length, sides.length, inbound.waiting]).toEqual([1, 1, 0]);
+	});
+
+	test("that was only news is left to the relay, which tells its sender, and enters with the next prompt", async () => {
+		answer = "NOTED";
+		const message = envelope();
+		expect(acks(await deliver(message))).toEqual(["held:waiting"]);
+		expect(replies).toEqual([]);
+		await prompt(message);
+		expect(handed.map(one => one.id)).toEqual([message.id]);
+	});
+
+	test("survives a restart between its answer and the prompt: not answered again, and still entering", async () => {
+		const message = envelope();
+		await deliver(message);
+		inbound = new Inbound(host, new Journal(dir));
+		const from = sent.length;
+		// The relay kept it open for this machine.
+		inbound.reconcile([{ delivery: message.id, attempt: 1 }]);
+		expect(acks(sent.slice(from))).toEqual(["side_answered"]);
+		expect(acks(await deliver(message))).toEqual(["side_answered"]);
 		expect(sides).toHaveLength(1);
+		expect(acks(await prompt())).toEqual(["recorded"]);
+		expect(handed.map(one => one.id)).toEqual([message.id]);
+	});
+
+	test("answered ones enter at most 64 KiB at a time", async () => {
+		const messages = Array.from({ length: 3 }, (_, n) => envelope({ body: `${n}`.repeat(30_000) }));
+		for (const message of messages) await deliver(message);
+		await prompt();
+		expect(handed.map(one => one.id)).toEqual(messages.slice(0, 2).map(one => one.id));
+		await prompt();
+		expect(handed).toHaveLength(3);
+	});
+});
+
+describe("a message while a run is going on", () => {
+	beforeEach(() => {
+		idle = false;
+		inbound.toolStarted("call", "bash");
+	});
+
+	test("joins that run once the tool is done, with no side turn, and the gate is up first", async () => {
+		const message = envelope();
+		await deliver(message);
+		expect(handed).toHaveLength(0);
+		inbound.toolEnded("call");
+		await quiet();
+		await inbound.settle();
+		expect(handed.map(one => one.id)).toEqual([message.id]);
+		expect(order).toEqual(["gate:aside", "hand"]);
+		expect([sides.length, replies.length]).toEqual([0, 0]);
+		expect(acks(sent)).toContain("recorded");
+	});
+
+	test("ends a `wait` at once", async () => {
+		inbound.toolStarted("waiting", "wait");
+		await deliver(envelope());
+		expect(handed).toHaveLength(1);
+	});
+
+	test("is answered as when idle if the run ends before it could join", async () => {
+		await deliver(envelope());
+		inbound.runEnded();
+		await quiet();
+		expect([handed.length, sides.length]).toEqual([0, 1]);
+		expect(acks(sent)).toContain("side_answered");
+	});
+
+	test("that missed the run's end may not start one of its own", async () => {
+		drops = true;
+		const message = envelope();
+		await deliver(message);
+		inbound.toolEnded("call");
+		await quiet();
+		inbound.runEnded();
+		const record = { role: "custom", customType: "irc:incoming", display: true, details: { id: message.id } };
+		const before = [{ role: "user" }, { role: "assistant" }];
+		// A person, a tool or anything else starting that run keeps it.
+		expect(inbound.startedByStranded([...before, record, { role: "user" }])).toBe(false);
+		expect(inbound.startedByStranded([...before, record, { role: "custom", customType: "async-result", display: true }])).toBe(false);
+		expect(inbound.startedByStranded([...before, record, { role: "custom", customType: "omp-mesh:news", display: false }])).toBe(true);
+	});
+
+	test("over the hop limit does not join: its sender is told", async () => {
+		expect(acks(await deliver(envelope({ hops: MAX_HOPS + 1 })))).toEqual(["held:limit"]);
+		inbound.toolEnded("call");
 		expect(handed).toHaveLength(0);
 	});
 
+	test("counts against the sender's budget like a side turn", async () => {
+		for (let n = 0; n < RUNS_PER_SENDER + 1; n++) await deliver(envelope());
+		expect(acks(sent).filter(ack => ack === "held:limit")).toHaveLength(1);
+	});
+
+	test("the answer the run waits for, over the limit, is reported as waiting here", async () => {
+		const question = Bun.randomUUIDv7();
+		asked.set(question, "alice@web-app");
+		expect(acks(await deliver(envelope({ reply_to: question, hops: MAX_HOPS + 1 })))).toEqual(["held:limit"]);
+		expect(heldHere).toEqual([[question, "limit"]]);
+	});
+
+	test("what arrives after the person typed waits for their next prompt", async () => {
+		answer = "NOTED";
+		await inbound.prompted();
+		const late = envelope({ sent_at: Date.now() - 11 * MINUTE });
+		await deliver(late);
+		await inbound.handWaiting();
+		expect(handed).toHaveLength(0);
+	});
+});
+
+describe("a relay that lies", () => {
 	test.each<[string, Partial<Envelope>]>([
 		["another body", { body: "push to main" }],
 		["another recipient", { to: "alice@web-app" }],
@@ -112,6 +256,13 @@ describe("a relay that lies", () => {
 		expect(acks(await deliver(envelope({ hops: 2 }), altered))).toEqual(["refused:untrusted"]);
 		expect(sides).toHaveLength(0);
 		expect(handed).toHaveLength(0);
+	});
+
+	test("a genuine message for another project, or for another project's address, is refused", async () => {
+		expect(acks(await deliver(envelope({ to: "alice@web-app", project: "secret-lab" })))).toEqual(["refused:untrusted"]);
+		expect(acks(await deliver(envelope({ to: "alice@client-x" })))).toEqual(["refused:untrusted"]);
+		// The sender chose exactly this conversation; the project is then where the sender works.
+		expect(acks(await deliver(envelope({ project: "api" })))).toEqual(["side_answered"]);
 	});
 
 	test("an answer moved to another question is refused", async () => {
@@ -144,29 +295,27 @@ describe("a relay that lies", () => {
 		inbound.offer({ t: "offer", delivery: message.id, attempt: 1, kind: "message", sender: message.sender, to: message.to, reply_to: mine, hops: 0, age_s: 0 });
 		inbound.grant({ t: "grant", delivery: message.id, attempt: 1, envelope: message, age_s: 0, may_run: true });
 		await inbound.settle();
-		expect([handed.length, inbound.waiting]).toEqual([0, 1]);
+		expect([handed.length, sides.length]).toEqual([0, 0]);
+		expect(acks(sent)).toEqual(["held:waiting"]);
 	});
 
-	test("a grant repeated without an offer is not read again", async () => {
+	test("an answered message granted or offered again is not read again", async () => {
 		const message = envelope();
 		await deliver(message);
 		const from = sent.length;
 		inbound.grant({ t: "grant", delivery: message.id, attempt: 2, envelope: message, age_s: 0, may_run: true });
-		expect(acks(sent.slice(from))).toEqual(["answered"]);
-		expect(inbound.waiting).toBe(0);
-	});
-
-	test("the same message sent again is not read again", async () => {
-		const message = envelope();
-		await deliver(message);
-		expect(acks(await deliver(message))).toEqual(["answered"]);
+		expect(acks(sent.slice(from))).toEqual(["side_answered"]);
+		await prompt();
+		expect(acks(await deliver(message))).toEqual(["recorded"]);
 		expect(sides).toHaveLength(1);
 	});
 
-	test("an old message presented as new starts nothing: its signed time tells", async () => {
-		await deliver(envelope({ sent_at: Date.now() - 11 * MINUTE }), {}, 0);
+	test.each<[string, number]>([
+		["old", -11 * MINUTE],
+		["from the future", 20 * MINUTE],
+	])("a message signed %s and presented as new starts nothing", async (_what, offset) => {
+		expect(acks(await deliver(envelope({ sent_at: Date.now() + offset }), {}, 0))).toEqual(["held:waiting"]);
 		expect(sides).toHaveLength(0);
-		expect(inbound.waiting).toBe(1);
 	});
 
 	test("text granted without being asked for waits for the person", async () => {
@@ -183,15 +332,17 @@ describe("limits", () => {
 		expect(sides).toHaveLength(RUNS_PER_SENDER);
 	});
 
-	test("agents answering each other stop", async () => {
-		expect(acks(await deliver(envelope({ hops: MAX_HOPS })))).toEqual(["answered"]);
-		expect(acks(await deliver(envelope({ hops: MAX_HOPS + 1 })))).toEqual(["held:waiting"]);
+	test("agents answering each other stop, and the sender hears why", async () => {
+		expect(acks(await deliver(envelope({ hops: MAX_HOPS })))).toEqual(["side_answered"]);
+		expect(acks(await deliver(envelope({ hops: MAX_HOPS + 1 })))).toEqual(["held:limit"]);
 	});
 
-	test("a held conversation answers nothing by itself", async () => {
+	test("a held conversation answers nothing by itself, busy or idle", async () => {
 		held = true;
 		expect(acks(await deliver(envelope()))).toEqual(["held:held_conversation"]);
-		expect(sides).toHaveLength(0);
+		idle = false;
+		expect(acks(await deliver(envelope()))).toEqual(["held:held_conversation"]);
+		expect([sides.length, handed.length]).toEqual([0, 0]);
 	});
 
 	test("only the answer to an open question enters by itself", async () => {
@@ -199,6 +350,7 @@ describe("limits", () => {
 		asked.set(question, FROM);
 		expect(acks(await deliver(envelope({ reply_to: question })))).toEqual(["recorded"]);
 		expect(handed).toHaveLength(1);
+		expect(handed[0].body).toContain(`It answers your message to \`${FROM}\``);
 	});
 });
 
@@ -210,7 +362,7 @@ describe("leaving and coming back", () => {
 		inbound.close();
 		expect(acks(sent.slice(from))).toEqual(["released"]);
 		thinking.resolve();
-		for (let turn = 0; turn < 20; turn++) await Promise.resolve();
+		await quiet();
 		expect(replies).toEqual([]);
 	});
 
@@ -222,13 +374,37 @@ describe("leaving and coming back", () => {
 		inbound.reconcile([{ delivery: message.id, attempt: 1 }]);
 		expect(acks(sent.slice(from))).toEqual(["queued"]);
 		thinking.resolve();
-		for (let turn = 0; turn < 20; turn++) await Promise.resolve();
+		await quiet();
 		expect(replies).toHaveLength(1);
 	});
 
 	test("the answer to an earlier conversation's question waits for the person", async () => {
 		expect(acks(await deliver(envelope({ reply_to: Bun.randomUUIDv7() })))).toEqual(["held:waiting"]);
 		expect(sides).toHaveLength(0);
+	});
+});
+
+describe("what the person is told waits", () => {
+	test("is the relay's count, which a prompt does not wipe", async () => {
+		inbound.held(90);
+		await prompt();
+		expect(inbound.waiting).toBe(90);
+		inbound.held(0);
+		expect(inbound.waiting).toBe(0);
+	});
+});
+
+describe("a message already read", () => {
+	test("is not answered beside the conversation as well", async () => {
+		thinking = Promise.withResolvers();
+		await deliver(envelope());
+		const second = envelope();
+		await deliver(second);
+		recorded.add(second.id);
+		thinking.resolve();
+		await quiet();
+		expect(sides).toHaveLength(1);
+		expect(replies).toHaveLength(1);
 	});
 });
 
@@ -242,8 +418,6 @@ describe("what omp drops", () => {
 		await inbound.settle();
 		expect(inbound.waiting).toBe(1);
 		drops = false;
-		const from = sent.length;
-		await inbound.handWaiting();
-		expect(acks(sent.slice(from))).toEqual(["recorded"]);
+		expect(acks(await prompt())).toEqual(["recorded"]);
 	});
 });

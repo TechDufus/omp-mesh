@@ -1,4 +1,4 @@
-import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
+import type { ExtensionAPI, ExtensionContext, ToolResultEvent } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
 import { getAgentDir } from "@oh-my-pi/pi-utils";
 import { HEARTBEAT_MS } from "@omp-mesh/protocol";
 import { registerCommands } from "./commands";
@@ -35,9 +35,26 @@ export default function ompMesh(pi: ExtensionAPI): void {
 	pi.on("session_shutdown", main(() => mesh.close("bye")));
 	pi.on("session_tree", main(() => mesh.changed()));
 	pi.on("session_clear", main(() => mesh.changed()));
-	pi.on("agent_start", main(() => mesh.changed()));
-	pi.on("agent_end", main(() => mesh.changed()));
+	pi.on(
+		"agent_start",
+		main(() => {
+			mesh.runStarted();
+			return mesh.changed();
+		}),
+	);
+	pi.on(
+		"agent_end",
+		main(() => {
+			mesh.runEnded();
+			return mesh.changed();
+		}),
+	);
+	pi.on("turn_start", main(() => mesh.stepStarted()));
 	pi.on("message_end", main(() => mesh.changed()));
+	// Awaited before every model call: the last moment to stop a run that no person asked for.
+	pi.on("context", (event, ctx) => {
+		if (ctx.agent.kind === "main" && mesh.startedByStranded(event.messages)) ctx.abort();
+	});
 
 	pi.on("input", async (event, ctx) => {
 		if (ctx.agent.kind !== "main" || event.source === "extension") return;
@@ -63,8 +80,9 @@ function guard(pi: ExtensionAPI, mesh: Mesh): void {
 		if (!Bun.isMainThread) mesh.follow();
 		await mesh.ready;
 		const input: Record<string, unknown> = { ...event.input };
-		const refused = await localRefusal(mesh, event.toolName, input, ctx);
+		const refused = (await localRefusal(mesh, event.toolName, input, ctx)) ?? switchedOff(mesh, event.toolName, input);
 		if (refused) return { block: true, reason: refused };
+		mesh.alias(input);
 		const scope = mesh.holdScope(ctx.cwd);
 		if (scope) {
 			const reason = await readReason(event.toolName, input, { ...scope, memoryIsLocal: await mesh.memoryIsLocal() });
@@ -76,26 +94,46 @@ function guard(pi: ExtensionAPI, mesh: Mesh): void {
 				return { block: true, reason: `This ${what}. A message from the mesh is part of this conversation, so its person has to allow it, and did not.` };
 			}
 		}
+		if (ctx.agent.kind === "main") mesh.toolStarted(event.toolCallId, event.toolName);
 		return undefined;
 	});
 
-	pi.on("tool_result", event => {
-		if (event.isError) return undefined;
-		const path = typeof event.input.path === "string" ? event.input.path : "";
-		const last = event.content.findLastIndex(part => part.type === "text");
-		const part = event.content[last];
-		if (part?.type !== "text" || !path.startsWith("agent://")) return undefined;
-		let text: string | undefined;
-		if (event.toolName === "write") {
-			const address = path.slice("agent://".length).split("?", 1)[0];
-			// omp can only say "Delivered"; whether it is stored, waits or was sent is what the agent needs to go on.
-			if (part.text.includes(`Delivered to ${address}.`)) text = mesh.takeSentText(address);
-		} else if (event.toolName === "read" && /^agent:\/\/peers(?=$|[?:])/.test(path)) {
-			const roster = mesh.roster();
-			if (roster) text = path.includes("json") ? withJson(part.text, rosterJson(roster)) : `${part.text}\n\n${rosterText(roster)}`;
+	pi.on("tool_result", (event, ctx) => {
+		let facts: string | undefined;
+		if (ctx.agent.kind === "main") {
+			mesh.toolEnded(event.toolCallId);
+			// What became of a message reaches the run that waits for it at its next step.
+			facts = mesh.takeFacts();
 		}
-		return text === undefined ? undefined : { content: event.content.map((one, at) => (at === last ? { ...part, text } : one)) };
+		const content = replaced(mesh, event);
+		return content || facts ? { ...(content ? { content } : {}), ...(facts ? { additionalContext: facts } : {}) } : undefined;
 	});
+}
+
+/** A result that omp words for its own agents, saying of a teammate what it cannot know. */
+function replaced(mesh: Mesh, event: ToolResultEvent): ToolResultEvent["content"] | undefined {
+	const path = typeof event.input.path === "string" ? event.input.path : "";
+	const last = event.content.findLastIndex(part => part.type === "text");
+	const part = event.content[last];
+	if (part?.type !== "text") return undefined;
+	const remote = event.toolName === "read" ? mesh.remoteRead(path) : undefined;
+	if (remote) return [{ type: "text", text: remote }];
+	if (event.isError || !path.startsWith("agent://")) return undefined;
+	let text: string | undefined;
+	if (event.toolName === "write") {
+		const address = path.slice("agent://".length).split("?", 1)[0];
+		// omp can only say "Delivered"; whether it is stored, waits or was sent is what the agent needs to go on.
+		if (part.text.includes(`Delivered to ${address}.`)) text = mesh.takeSentText(address);
+	} else if (event.toolName === "read" && /^agent:\/\/peers(?=$|[?:])/.test(path)) {
+		const roster = mesh.roster();
+		if (roster) text = path.includes("json") ? withJson(part.text, rosterJson(roster)) : `${part.text}\n\n${rosterText(roster)}`;
+	}
+	return text === undefined ? undefined : event.content.map((one, at) => (at === last ? { ...part, text } : one));
+}
+
+function switchedOff(mesh: Mesh, toolName: string, input: Record<string, unknown>): string | undefined {
+	const path = toolName === "write" && typeof input.path === "string" ? input.path : "";
+	return path.startsWith("agent://") ? mesh.switchedOff(path.slice("agent://".length).split("?", 1)[0]) : undefined;
 }
 
 function withJson(text: string, more: object[]): string | undefined {

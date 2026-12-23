@@ -1,0 +1,257 @@
+/** What a person does with `/mesh`, and what a machine that joined early finds out later. */
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import path from "node:path";
+import type { ExtensionAPI, ExtensionCommandContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
+import { generateKey, type KeyPair, newNonce, newSecret, parseClientFrame, type RelayFrame, signStatement } from "@omp-mesh/protocol";
+import { joinArguments, registerCommands } from "../src/commands";
+import { RelayStore } from "../src/config";
+import { Mesh } from "../src/mesh";
+import { createWorld, type World } from "./git-fixture";
+
+let world: World;
+beforeAll(() => {
+	world = createWorld();
+});
+afterAll(() => world.dispose());
+
+let relay: KeyPair;
+let server: Bun.Server<undefined>;
+/** What the relay lists now: project name to repositories. */
+let listed: Record<string, string[]>;
+let fetched: number;
+let agentDir: string;
+let mesh: Mesh;
+let asked: string[];
+let said: string[];
+let agree: boolean;
+let count = 0;
+/** What the relay says to `enroll`: how many other devices the person has, or a refusal. */
+let enrolling: { others: number } | "refused";
+/** Devices that signed off, and whether the relay answers that. */
+let left: string[];
+let confirmsLeaving: boolean;
+
+beforeEach(() => {
+	relay = generateKey();
+	listed = {};
+	fetched = 0;
+	asked = [];
+	said = [];
+	agree = true;
+	enrolling = { others: 0 };
+	left = [];
+	confirmsLeaving = true;
+	agentDir = path.join(world.dir, `agent-${count++}`);
+	mesh = new Mesh(agentDir);
+	const catalog = (): RelayFrame => {
+		const payload = JSON.stringify({ version: 1, projects: Object.entries(listed).map(([name, remotes]) => ({ name, remotes })) });
+		return { t: "catalog", payload, sig: signStatement(relay, ["catalog", relay.publicKey, payload]) };
+	};
+	server = Bun.serve({
+		hostname: "127.0.0.1",
+		port: 0,
+		fetch: (request, self) => (self.upgrade(request) ? undefined : new Response(null, { status: 400 })),
+		websocket: {
+			message(socket, data) {
+				const frame = parseClientFrame(String(data));
+				if (frame.t === "hi") {
+					const nonce = newNonce();
+					socket.send(JSON.stringify({ t: "challenge", relay_key: relay.publicKey, nonce, owners: [], sig: signStatement(relay, ["challenge", relay.publicKey, frame.nonce, nonce, []]) } satisfies RelayFrame));
+				} else if (frame.t === "catalog_get") {
+					fetched++;
+					socket.send(JSON.stringify(catalog()));
+					socket.close();
+				} else if (frame.t === "enroll") {
+					if (enrolling === "refused") socket.send(JSON.stringify({ t: "error", code: "unauthorized" } satisfies RelayFrame));
+					else {
+						socket.send(JSON.stringify({ t: "enrolled", device: Bun.randomUUIDv7(), member: "alice", name: "desk", others: enrolling.others } satisfies RelayFrame));
+						socket.send(JSON.stringify(catalog()));
+					}
+					socket.close();
+				} else if (frame.t === "leave") {
+					if (confirmsLeaving) {
+						left.push(frame.device);
+						socket.send(JSON.stringify({ t: "left" } satisfies RelayFrame));
+					}
+					socket.close();
+				}
+			},
+		},
+	});
+});
+afterEach(async () => {
+	mesh.close("bye");
+	await server.stop(true);
+});
+
+const host = () => `127.0.0.1:${server.port}`;
+
+/** A machine that joined when the relay listed `then`, under `owners`. */
+function joinedThen(owners: string[], then: Record<string, string[]> = {}): RelayStore {
+	const key = generateKey();
+	const store = RelayStore.create(
+		mesh.root,
+		{ key: relay.publicKey, url: `ws://${host()}`, member: "alice", device: Bun.randomUUIDv7(), deviceName: "laptop", owners, checkouts: {}, trusted: [key.publicKey], minted: {} },
+		key,
+	);
+	const payload = JSON.stringify({ version: 0, projects: Object.entries(then).map(([name, remotes]) => ({ name, remotes })) });
+	store.setCatalog(payload, signStatement(relay, ["catalog", relay.publicKey, payload]));
+	return store;
+}
+
+const ui = {
+	confirm: async (title: string) => {
+		asked.push(title);
+		return agree;
+	},
+	notify: (text: string) => void said.push(text),
+	setStatus: () => {},
+	select: async () => undefined,
+};
+const pi = { appendEntry: () => {} } as unknown as ExtensionAPI;
+
+/** A conversation just opened in `cwd`. */
+function conversation(cwd: string): ExtensionCommandContext {
+	const id = Bun.randomUUIDv7();
+	const sessionManager = { getSessionId: () => id, getEntries: () => [], getHeader: () => undefined, getCwd: () => cwd, getSessionFile: () => undefined };
+	return { sessionManager, hasUI: true, ui } as unknown as ExtensionCommandContext;
+}
+
+async function open(cwd: string): Promise<ExtensionCommandContext> {
+	const ctx = conversation(cwd);
+	mesh.bind(pi, ctx);
+	await mesh.ready;
+	return ctx;
+}
+
+async function command(args: string, ctx: ExtensionCommandContext): Promise<string> {
+	let handler: ((args: string, ctx: ExtensionCommandContext) => Promise<void>) | undefined;
+	registerCommands({ ...pi, registerCommand: (_name: string, options: { handler: typeof handler }) => (handler = options.handler) } as unknown as ExtensionAPI, mesh);
+	said = [];
+	await handler?.(args, ctx);
+	return said.join("\n");
+}
+
+const repo = (name: string, origin: string) => world.repo(`${name}-${count}`, { origin });
+
+describe("a machine that joined before the relay listed a repository", () => {
+	test("connects once a project was added, after asking about its owner", async () => {
+		const store = joinedThen([]);
+		listed = { "web-app": ["github.com/acme/web"] };
+		await open(repo("web", "https://github.com/acme/web"));
+		expect(asked).toEqual([`${host()} now also covers github.com/acme`]);
+		expect(mesh.record.relay).toBe(store.settings.key);
+	});
+
+	test("connects in a repository of an owner that came later", async () => {
+		const then = { "web-app": ["github.com/acme/web"] };
+		const store = joinedThen(["github.com/acme"], then);
+		listed = { ...then, tool: ["github.com/acme-labs/tool"] };
+		await open(repo("tool", "https://github.com/acme-labs/tool"));
+		expect(asked).toEqual([`${host()} now also covers github.com/acme-labs`]);
+		expect(mesh.record.relay).toBe(store.settings.key);
+	});
+
+	test("asks the relay once in a while, not for every conversation", async () => {
+		joinedThen([]);
+		const elsewhere = repo("own", "https://github.com/alice/blog");
+		await open(elsewhere);
+		await open(elsewhere);
+		expect(fetched).toBe(1);
+		expect(asked).toEqual([]);
+		expect(mesh.record.relay).toBeNull();
+	});
+
+	test("/mesh says why it is not connected, and /mesh connect takes a No back", async () => {
+		const store = joinedThen([]);
+		listed = { "web-app": ["github.com/acme/web"] };
+		agree = false;
+		const ctx = await open(repo("refused", "https://github.com/acme/web"));
+		expect(await command("", ctx)).toContain(`You said No to github.com/acme on ${host()}. /mesh connect asks again.`);
+		agree = true;
+		expect(await command("connect", ctx)).toContain(`This conversation is connected to ${host()}.`);
+		expect(mesh.record.relay).toBe(store.settings.key);
+	});
+});
+
+describe("/mesh", () => {
+	test("on a machine that joined nothing says how to join", async () => {
+		const ctx = await open(repo("none", "https://github.com/acme/web"));
+		for (const args of ["", "connect"]) expect(await command(args, ctx)).toContain("has not joined a relay. Ask whoever runs one for a code, then: /mesh connect <code>");
+		expect(await command("leave", ctx)).toContain("there is nothing to leave");
+	});
+
+	test("says that a repository no relay lists is why", async () => {
+		joinedThen([]);
+		const ctx = await open(repo("unlisted", "https://github.com/alice/blog"));
+		expect(await command("", ctx)).toContain("lists this folder's repositories (github.com/alice/blog)");
+	});
+
+	test("leave tells the relay, forgets the key and says what stays behind", async () => {
+		const then = { "web-app": ["github.com/acme/web"] };
+		const store = joinedThen(["github.com/acme"], then);
+		listed = then;
+		const ctx = await open(repo("leave", "https://github.com/acme/web"));
+		const text = await command("leave", ctx);
+		expect(text).toContain(`Left ${host()}.`);
+		expect(text).toContain(`does not delete ${mesh.root}`);
+		expect(existsSync(store.dir)).toBe(false);
+		expect(await command("", ctx)).toContain("belongs to a relay this machine is no longer on");
+	});
+});
+
+describe("joining through /mesh connect", () => {
+	/** A code as the relay's command line makes one: no device of the person vouches for it. */
+	const fromRelay = () => `ompm1:${Bun.randomUUIDv7()}:${newSecret()}:${relay.publicKey}@ws://${host()}`;
+	const elsewhere = () => conversation(repo("join", "https://github.com/alice/blog"));
+
+	test("warns that the person's other machines do not know this one", async () => {
+		enrolling = { others: 1 };
+		const text = await command(`connect ${fromRelay()}`, elsewhere());
+		expect(text).toContain("The relay has 1 other machine(s) of yours, which do not know this one and hold back what it sends them.");
+		expect(text).toContain("/mesh leave here, run /mesh connect on one of them");
+	});
+
+	test("again removes the old device once the new one is in, and does not count it as another machine", async () => {
+		const old = joinedThen([]).settings.device;
+		enrolling = { others: 1 };
+		const text = await command(`connect ${fromRelay()}`, elsewhere());
+		expect(left).toEqual([old]);
+		expect(text).toContain("had joined before as alice on laptop; the relay has removed that one");
+		expect(text).not.toContain("do not know this one");
+	});
+
+	test("again that fails keeps the old membership", async () => {
+		const before = joinedThen([]).settings;
+		enrolling = "refused";
+		expect(await command(`connect ${fromRelay()}`, elsewhere())).toContain("does not take this code");
+		expect(left).toEqual([]);
+		expect(RelayStore.all(mesh.root, () => {}).map(store => store.settings.device)).toEqual([before.device]);
+	});
+
+	test("again names the old device when the relay cannot be told to remove it", async () => {
+		joinedThen([]);
+		confirmsLeaving = false;
+		expect(await command(`connect ${fromRelay()}`, elsewhere())).toContain("Have whoever runs the relay remove alice's device laptop.");
+	});
+});
+
+describe("what follows /mesh connect", () => {
+	const made = { id: Bun.randomUUIDv7(), secret: newSecret(), relayKey: newSecret(), url: "wss://relay.example.org" };
+	const code = `ompm1:${made.id}:${made.secret}:${made.relayKey}@${made.url}`;
+
+	test("takes a code however copying wrapped it, the command copied along or not, and a name for the machine", () => {
+		const wrapped = `${code.slice(0, 40)}\n  ${code.slice(40, 90)} \r\n${code.slice(90)}`;
+		expect(joinArguments(wrapped)).toEqual({ code: made });
+		expect(joinArguments(`/mesh connect ${wrapped}`)).toEqual({ code: made });
+		expect(joinArguments(`${wrapped} as Desk-2`)).toEqual({ code: made, name: "desk-2" });
+	});
+
+	test("says what is wrong with what is no code", () => {
+		expect(() => joinArguments("abc123")).toThrow("one starts with ompm1:");
+		expect(() => joinArguments(code.slice(0, 60))).toThrow("not a complete code. Copy it whole");
+		expect(() => joinArguments(code.replace("wss://relay.example.org", "ws://relay.example.org"))).toThrow("has to be reached over wss://");
+		expect(() => joinArguments(`${code} as main`)).toThrow("a machine cannot be called main");
+	});
+});

@@ -7,10 +7,10 @@ import { handle } from "./handlers";
 import { handshake } from "./handshake";
 import { type Conn, Hub, type SocketData } from "./hub";
 import { SourceLimiter } from "./limiter";
+import { KEY_FILE } from "./store/backup";
 import { prepareDir, Store } from "./store/db";
 
 export const ADMIN_SOCKET = "admin.sock";
-const KEY_FILE = "relay.key";
 const HI_MS = 5000;
 const TICK_MS = 500;
 const IDLE_TIMEOUT_S = 60;
@@ -53,7 +53,7 @@ function relayKey(dir: string): KeyPair {
 }
 
 /** Refuses to share a data directory with a running relay, and clears the socket a killed one left. */
-async function claimSocket(path: string): Promise<void> {
+export async function claimSocket(path: string): Promise<void> {
 	if (Buffer.byteLength(path) > MAX_SOCKET_PATH) throw new Error(`${path} is too long for a Unix socket; choose a shorter --dir`);
 	if (!existsSync(path)) return;
 	const alive = await fetch("http://relay/ping", { unix: path }).then(
@@ -90,12 +90,14 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
 			else handshake(hub, limiter, conn, frame);
 		} catch (error) {
 			if (error instanceof BadFrame) {
+				// The reason names a field or a rule, never what was in it.
+				log(`a bad frame from ${conn.conversation?.address ?? conn.source}: ${error.message}`);
 				const id = conn.stage === "live" ? unsupportedSend(data) : undefined;
 				if (id) return hub.send(conn, { t: "error", id, code: "unsupported" });
 				hub.send(conn, { t: "error", code: "bad_frame" });
 				return hub.close(conn, CLOSE.bad);
 			}
-			log(`a frame failed: ${error instanceof Error ? error.message : String(error)}`);
+			log(`a frame from ${conn.conversation?.address ?? conn.source} failed: ${error instanceof Error ? error.message : String(error)}`);
 			hub.send(conn, { t: "error", code: "unavailable" });
 			hub.close(conn, 1011);
 		}
@@ -131,7 +133,8 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
 				if (typeof data === "string") receive(conn, data);
 				else hub.close(conn, CLOSE.bad);
 			},
-			close(ws: ServerWebSocket<SocketData>) {
+			close(ws: ServerWebSocket<SocketData>, code) {
+				if (code === 1009) log(`${ws.data.conn?.conversation?.address ?? ws.data.source} sent a frame over ${MAX_FRAME_BYTES} bytes and was cut off`);
 				if (ws.data.conn) hub.socketClosed(ws.data.conn);
 			},
 		},

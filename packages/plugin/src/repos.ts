@@ -1,7 +1,8 @@
 import { createReadStream, type Stats } from "node:fs";
-import { readdir, readFile, readlink, realpath, stat } from "node:fs/promises";
+import { lstat, readdir, readFile, readlink, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { isBranch, repoOf } from "@omp-mesh/protocol";
 
 export interface Checkout {
@@ -9,10 +10,17 @@ export interface Checkout {
 	gitDir: string;
 	commonDir: string;
 	repos: string[];
-	/** A remote that names no repository, an include or a url rewrite: cannot be judged. */
-	unclear: boolean;
+	/** Those of `repos` that only a push goes to. */
+	pushRepos: string[];
+	/**
+	 * Something cannot be judged: a url rewrite, an unreadable include, or an address that names no repository. "push" when only
+	 * where it pushes to is affected.
+	 */
+	unclear: Doubt;
 	branch?: string;
 }
+
+type Doubt = false | "push" | "config";
 
 interface ConfigEntry {
 	section: string;
@@ -21,13 +29,27 @@ interface ConfigEntry {
 	value: string;
 }
 
+interface Repository {
+	root: string;
+	gitDir: string;
+	commonDir: string;
+}
+
 interface Remotes {
-	names: string[];
-	repos: string[];
-	unclear: boolean;
+	/** Remotes fetched from a named repository, whose tracking refs hold what that one has; and all the others. */
+	published: string[];
+	other: string[];
+	/** Each repository named, and whether only pushes go there. */
+	repos: Map<string, boolean>;
+	/** How many addresses the configuration names, judged or not, and whether any is a repository's own. */
+	addresses: number;
+	named: boolean;
+	unclear: Doubt;
 }
 
 const CONFIG_LIMIT = 1 << 20;
+/** git's own limit on includes within includes. */
+const INCLUDE_DEPTH = 10;
 const GIT_TIMEOUT_MS = 10_000;
 
 export const homeDir = (): string => process.env.HOME || homedir();
@@ -152,58 +174,168 @@ function parseConfig(text: string): { entries: ConfigEntry[]; ok: boolean } {
 	return { entries, ok: true };
 }
 
-async function remotesOf(gitDir: string, commonDir: string): Promise<Remotes> {
-	const names = new Set<string>();
-	const repos = new Set<string>();
-	const elsewhere: string[] = [];
-	let unclear = false;
-	const add = (url: string) => {
-		const repo = repoOf(url);
-		if (repo === undefined) unclear = true;
-		else repos.add(repo);
-	};
-	for (const file of [path.join(commonDir, "config"), path.join(gitDir, "config.worktree")]) {
-		const text = await textOf(file);
-		if (text === undefined) continue;
-		if (text === null) {
-			unclear = true;
+/** The file an `include.path` names, relative to the file that names it; undefined when that cannot be told. */
+function includePath(from: string, value: string): string | undefined {
+	// git's own installation, or another user's home.
+	if (value.startsWith("%(") || /^~[^/]/.test(value)) return undefined;
+	const target = expandHome(value);
+	// Not normalized: `..` after a symlink is the filesystem's business, as it is git's.
+	return path.isAbsolute(target) ? target : `${path.dirname(from)}/${target}`;
+}
+
+/**
+ * Collects the entries of a configuration file and of what it includes; false when some of it cannot be read. An `includeIf` is
+ * followed whatever its condition says: what it adds can only make a checkout more foreign.
+ */
+async function readConfig(file: string, into: ConfigEntry[], seen = new Set<string>(), depth = 0): Promise<boolean> {
+	const text = await textOf(file);
+	// git passes over a file that is not there.
+	if (text === undefined) return true;
+	if (text === null) return false;
+	const { entries, ok } = parseConfig(text);
+	let complete = ok;
+	for (const entry of entries) {
+		into.push(entry);
+		const { section, sub, key, value } = entry;
+		if (key !== "path" || !(section === "includeif" || (section === "include" && sub === ""))) continue;
+		const target = includePath(file, value);
+		if (target === undefined || depth === INCLUDE_DEPTH) {
+			complete = false;
 			continue;
 		}
-		const { entries, ok } = parseConfig(text);
-		if (!ok) unclear = true;
-		for (const { section, sub, key, value } of entries) {
-			if (section === "include" || section === "includeif") unclear = true;
-			else if (section === "url" && (key === "insteadof" || key === "pushinsteadof")) unclear = true;
-			else if (section === "remote") {
-				if (sub === "") {
-					if (key === "pushdefault") elsewhere.push(value);
-					continue;
-				}
-				names.add(sub);
-				if (key === "url" || key === "pushurl") add(value);
-				else if (key === "vcs") unclear = true;
-			} else if (section === "branch" && (key === "remote" || key === "pushremote")) elsewhere.push(value);
+		const identity = path.join(await realish(path.dirname(target)), path.basename(target));
+		if (seen.has(identity)) continue;
+		seen.add(identity);
+		if (!(await readConfig(target, into, seen, depth + 1))) complete = false;
+	}
+	return complete;
+}
+
+/** The path a remote's address names on this machine; undefined for a host, a transport helper or nothing. */
+function localPath(address: string, root: string): string | undefined {
+	if (address.startsWith("file://")) {
+		try {
+			return fileURLToPath(address);
+		} catch {
+			return undefined;
 		}
 	}
+	// As git reads an address: a colon before the first slash makes it a host or a helper.
+	if (address === "" || /^[^/]*:/.test(address)) return undefined;
+	const target = expandHome(address);
+	return path.isAbsolute(target) ? target : `${root}/${target}`;
+}
+
+async function commonDirOf(gitDir: string): Promise<string> {
+	const common = await textOf(path.join(gitDir, "commondir"));
+	return typeof common === "string" ? realish(path.resolve(gitDir, common.trim())) : gitDir;
+}
+
+/** Where a `.git` file points; undefined when it does not say. */
+async function gitLink(file: string): Promise<string | undefined> {
+	const text = await textOf(file);
+	const link = typeof text === "string" ? /^gitdir:[ \t]*(.+?)\s*$/m.exec(text)?.[1] : undefined;
+	return link === undefined ? undefined : realish(path.resolve(path.dirname(file), link));
+}
+
+/** The repository a local address leads to, looked for where git looks. */
+async function repositoryAt(address: string): Promise<Repository | undefined> {
+	const base = address.replace(/(?<=.)\/+$/, "");
+	for (const suffix of ["/.git", "", ".git/.git", ".git"]) {
+		const at = base + suffix;
+		const info = await statOf(at);
+		if (!info) continue;
+		const gitDir = info.isFile() ? await gitLink(at) : await realish(at);
+		if (gitDir === undefined || !(await statOf(path.join(gitDir, "HEAD")))) continue;
+		const commonDir = await commonDirOf(gitDir);
+		if (!looksBare(await readdir(commonDir).catch(() => []))) continue;
+		return { root: suffix.endsWith("/.git") ? path.dirname(at) : gitDir, gitDir, commonDir };
+	}
+	return undefined;
+}
+
+/**
+ * What a repository's configuration says it belongs to. A remote that is another repository on this machine, as ovnfs adds for
+ * each of its checkouts, is judged by that one's remotes; `visited` ends the cycles.
+ */
+async function remotesOf({ root, gitDir, commonDir }: Repository, visited = new Set([commonDir])): Promise<Remotes> {
+	const entries: ConfigEntry[] = [];
+	const names = new Set<string>();
+	const published = new Set<string>();
+	const unpublished = new Set<string>();
+	const addresses: { address: string; push: boolean }[] = [];
+	const elsewhere: { address: string; push: boolean }[] = [];
+	const repos = new Map<string, boolean>();
+	let unclear: Doubt = false;
+	const doubt = (push: boolean) => {
+		if (!push) unclear = "config";
+		else unclear ||= "push";
+	};
+	const found = (repo: string, push: boolean) => repos.set(repo, push && (repos.get(repo) ?? true));
+	for (const file of [path.join(commonDir, "config"), path.join(gitDir, "config.worktree")]) {
+		if (!(await readConfig(file, entries))) doubt(false);
+	}
+	for (const { section, sub, key, value } of entries) {
+		if (section === "url" && key === "insteadof") doubt(false);
+		else if (section === "url" && key === "pushinsteadof") doubt(true);
+		else if (section === "remote") {
+			if (sub === "") {
+				if (key === "pushdefault") elsewhere.push({ address: value, push: true });
+				continue;
+			}
+			names.add(sub);
+			if (key === "url" || key === "pushurl") addresses.push({ address: value, push: key === "pushurl" });
+			if (key === "url") (repoOf(value) === undefined ? unpublished : published).add(sub);
+			else if (key === "vcs") doubt(false);
+		} else if (section === "branch" && (key === "remote" || key === "pushremote")) elsewhere.push({ address: value, push: key === "pushremote" });
+	}
 	// A branch may push to or pull from an address written where a remote's name belongs.
-	for (const value of elsewhere) if (!names.has(value) && value !== "." && /[:/]/.test(value)) add(value);
+	for (const other of elsewhere) if (!names.has(other.address) && other.address !== "." && /[:/]/.test(other.address)) addresses.push(other);
 	// The pre-config way to define a remote.
 	for (const legacy of ["remotes", "branches"]) {
 		try {
-			if ((await readdir(path.join(commonDir, legacy))).length > 0) unclear = true;
+			if ((await readdir(path.join(commonDir, legacy))).length > 0) doubt(false);
 		} catch {}
 	}
-	return { names: [...names], repos: [...repos], unclear };
+	// What is fetched from first, so that a repository met twice is not taken for a mere push address.
+	addresses.sort((a, b) => Number(a.push) - Number(b.push));
+	let named = false;
+	for (const { address, push } of addresses) {
+		const repo = repoOf(address);
+		if (repo !== undefined) {
+			named = true;
+			found(repo, push);
+			continue;
+		}
+		const local = localPath(address, root);
+		const target = local === undefined ? undefined : await repositoryAt(local);
+		if (!target) {
+			doubt(push);
+			continue;
+		}
+		if (visited.has(target.commonDir)) continue;
+		visited.add(target.commonDir);
+		const theirs = await remotesOf(target, visited);
+		// A repository that names nobody could be anyone's.
+		if (theirs.unclear || theirs.addresses === 0) doubt(push);
+		for (const [name, pushOnly] of theirs.repos) found(name, push || pushOnly);
+	}
+	const fetched = [...published].filter(name => !unpublished.has(name));
+	return { published: fetched, other: [...names].filter(name => !fetched.includes(name)), repos, addresses: addresses.length, named, unclear };
 }
 
 async function checkoutAt(root: string, gitDir: string): Promise<Checkout> {
-	const common = await textOf(path.join(gitDir, "commondir"));
-	const commonDir = typeof common === "string" ? await realish(path.resolve(gitDir, common.trim())) : gitDir;
+	const commonDir = await commonDirOf(gitDir);
 	const head = await textOf(path.join(gitDir, "HEAD"));
-	if (typeof head !== "string") return { root, gitDir, commonDir, repos: [], unclear: true };
-	const { repos, unclear } = await remotesOf(gitDir, commonDir);
+	if (typeof head !== "string") return { root, gitDir, commonDir, repos: [], pushRepos: [], unclear: "config" };
+	const remotes = await remotesOf({ root, gitDir, commonDir });
+	const { repos } = remotes;
+	// A directory on this machine adds to what a checkout is, but is never all of it: a private repository that pulls from a
+	// project's clone would otherwise pass for the project.
+	const unclear = !remotes.named && repos.size > 0 ? "config" : remotes.unclear;
+	const pushRepos = [...repos].filter(([, pushOnly]) => pushOnly).map(([repo]) => repo);
 	const branch = /^ref: refs\/heads\/(.+)$/.exec(head.trim())?.[1];
-	return { root, gitDir, commonDir, repos, unclear, ...(branch !== undefined && isBranch(branch) ? { branch } : {}) };
+	return { root, gitDir, commonDir, repos: [...repos.keys()], pushRepos, unclear, ...(branch !== undefined && isBranch(branch) ? { branch } : {}) };
 }
 
 /** Whether a directory with these entries is itself a repository, as a bare one is. */
@@ -222,10 +354,9 @@ export async function checkoutOf(target: string): Promise<Checkout | undefined> 
 			if (entry?.isDirectory()) {
 				if (await statOf(path.join(dotGit, "HEAD"))) return checkoutAt(dir, await realish(dotGit));
 			} else if (entry?.isFile()) {
-				const text = await textOf(dotGit);
-				const link = typeof text === "string" ? /^gitdir:[ \t]*(.+?)\s*$/m.exec(text)?.[1] : undefined;
-				if (link === undefined) return { root: dir, gitDir: dotGit, commonDir: dotGit, repos: [], unclear: true };
-				return checkoutAt(dir, await realish(path.resolve(dir, link)));
+				const link = await gitLink(dotGit);
+				if (link === undefined) return { root: dir, gitDir: dotGit, commonDir: dotGit, repos: [], pushRepos: [], unclear: "config" };
+				return checkoutAt(dir, link);
 			} else if (path.basename(dir) !== ".git" && (await statOf(path.join(dir, "HEAD")))) {
 				const names = await readdir(dir).catch(() => []);
 				if (looksBare(names)) return checkoutAt(dir, dir);
@@ -273,14 +404,16 @@ async function git(checkout: Checkout, args: string[], input?: string): Promise<
 	}
 }
 
-/** Commits that configured remotes' tracking refs point at. */
+/** Commits that tracking refs of remotes on a named repository point at. A local remote's refs hold what may never have left. */
 async function trackingTips(checkout: Checkout): Promise<string[]> {
-	const { names } = await remotesOf(checkout.gitDir, checkout.commonDir);
+	const { published, other } = await remotesOf(checkout);
 	const output = await git(checkout, ["for-each-ref", "--format=%(objectname) %(refname)", "refs/remotes"]);
 	const tips = new Set<string>();
+	const under = (ref: string, names: string[]) => names.some(name => ref.startsWith(`refs/remotes/${name}/`));
 	for (const line of output?.split("\n") ?? []) {
 		const [oid, ref] = line.split(" ");
-		if (ref !== undefined && names.some(name => ref.startsWith(`refs/remotes/${name}/`))) tips.add(oid);
+		// `ovnfs/x` lies inside the refs of a remote called `ovnfs`.
+		if (ref !== undefined && under(ref, published) && !under(ref, other)) tips.add(oid);
 	}
 	return [...tips];
 }
@@ -322,6 +455,31 @@ async function firstUnpublished(checkout: Checkout, files: readonly string[]): P
 		for (const [index, file] of asked.entries()) if (answers[index] === pending.get(file)) pending.delete(file);
 	}
 	return pending.keys().next().value;
+}
+
+/**
+ * Whether git could print something of this checkout that no published tracking ref reaches: a commit, also one only a stash or a
+ * reflog still has, or a change not committed. A checkout that is merely behind its remote holds nothing of its own.
+ */
+export async function hasUnpublished(checkout: Checkout): Promise<boolean> {
+	const tips = await trackingTips(checkout);
+	if (tips.length === 0) return true;
+	// Each answer is empty when there is nothing to report; a git that fails answers undefined, which is not.
+	if ((await git(checkout, ["rev-list", "--max-count=1", "--all", "--reflog", "--stdin"], tips.map(tip => `^${tip}\n`).join(""))) !== "") return true;
+	if ((await git(checkout, ["diff-index", "--cached", "--name-only", "HEAD", "--"])) !== "") return true;
+	if ((await git(checkout, ["ls-files", "-z", "--others", "--exclude-standard"])) !== "") return true;
+	const tracked = await git(checkout, ["ls-files", "-z", "--stage"]);
+	if (tracked === undefined) return true;
+	const algorithm = tips[0].length === 64 ? "sha256" : "sha1";
+	// Compared by content here: `git status` would run whatever filters the repository configures.
+	for (const line of tracked.split("\0")) {
+		if (!line.startsWith("100")) continue;
+		const full = path.join(checkout.root, line.slice(line.indexOf("\t") + 1));
+		const info = await lstat(full).catch(() => undefined);
+		if (!info) continue;
+		if (!info.isFile() || (await blobId(full, info.size, algorithm)) !== line.split(" ", 2)[1]) return true;
+	}
+	return false;
 }
 
 /** Unmodified content that a remote-tracking ref contains. */

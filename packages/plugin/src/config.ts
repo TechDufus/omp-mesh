@@ -14,6 +14,8 @@ export interface RelaySettings {
 	owners: string[];
 	/** Owners the relay named later that the person did not want. */
 	declined?: string[];
+	/** When the relay was last asked for its projects because of a repository it did not list. */
+	checkedAt?: number;
 	/** Checkouts that belong only partly to this relay, and what the person said about them. */
 	checkouts: Record<string, boolean>;
 	/** Repositories the person said may be read by conversations of this relay. */
@@ -97,6 +99,28 @@ export class RelayStore {
 	get catalog(): Catalog {
 		return this.#catalog;
 	}
+	/** What the relay is called in front of a person; with the port, which may be all that tells two relays apart. */
+	get label(): string {
+		return new URL(this.#settings.url).host;
+	}
+
+	/** Whether the relay's list names this repository, whatever the person said about its owner. */
+	lists(repo: string): boolean {
+		return this.#catalog.projects.some(project => project.remotes.includes(repo));
+	}
+
+	/** Forgets every No about this folder and these repositories, so that the person is asked again. False when there was none. */
+	reconsider(root: string, repos: string[]): boolean {
+		const owners = new Set(repos.filter(repo => this.lists(repo)).map(ownerOf));
+		let changed = false;
+		this.update(now => {
+			const declined = (now.declined ?? []).filter(owner => !owners.has(owner));
+			const { [root]: said, ...checkouts } = now.checkouts;
+			changed = said === false || declined.length < (now.declined ?? []).length;
+			return { declined, ...(said === false ? { checkouts } : {}) };
+		});
+		return changed;
+	}
 
 	/** Changes settings on top of what another omp may have written since. */
 	update(change: Partial<RelaySettings> | ((now: RelaySettings) => Partial<RelaySettings>)): void {
@@ -135,8 +159,8 @@ export class RelayStore {
 				repos[repo] = [...(Object.hasOwn(repos, repo) ? repos[repo] : []), project.name];
 			}
 		}
-		const { key, url, owners, profile, daemonDir } = this.#settings;
-		return { key, label: new URL(url).hostname, owners, repos, ...(profile ? { profile } : {}), ...(daemonDir ? { daemonDir } : {}) };
+		const { key, owners, profile, daemonDir } = this.#settings;
+		return { key, label: this.label, owners, repos, ...(profile ? { profile } : {}), ...(daemonDir ? { daemonDir } : {}) };
 	}
 
 	/**

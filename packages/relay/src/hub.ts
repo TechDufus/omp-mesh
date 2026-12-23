@@ -1,7 +1,8 @@
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
 	CLOSE,
+	exportKey,
 	GRACE_MS,
 	type Issue,
 	type KeyPair,
@@ -12,6 +13,7 @@ import {
 	signStatement,
 } from "@omp-mesh/protocol";
 import type { ServerWebSocket } from "bun";
+import { KEY_FILE, parseRevoked, REVOKED_FILE, revokedText, writeRevoked } from "./store/backup";
 import type { Store } from "./store/db";
 import {
 	abandonOpen,
@@ -29,6 +31,7 @@ import {
 	revokeDeliveries,
 	sweep,
 	unsettled,
+	waitingCounts,
 } from "./store/deliveries";
 import {
 	addedDevices,
@@ -42,12 +45,12 @@ import {
 	meshDevices,
 	projectByName,
 	projectMembers,
+	type Removal,
 	remotesOf,
 	splitProjects,
 } from "./store/directory";
 
 const PRESENCE_INTERVAL_MS = 1000;
-const REVOKED_FILE = "revoked.json";
 /** A device that comes back from a backup would reuse handles given out after it; skip far past them. */
 const RESTORE_HANDLE_SKIP = 10_000;
 const ANYONE_WINDOW_MS = 24 * 60 * 60 * 1000;
@@ -94,6 +97,10 @@ export interface Conversation {
 	catalog: string;
 	/** The projects its last `welcome` listed. */
 	welcomed: string;
+	/** The number of the last `waiting` it was sent; -1 before the first. */
+	waiting: number;
+	/** When a send of it was last logged as over the rate limit. */
+	limitLoggedAt: number;
 }
 
 /** Offers a conversation may have unanswered; more wait, so that a backlog cannot overrun its socket. */
@@ -145,11 +152,11 @@ export class Hub {
 			});
 			this.log("serving a restored backup: new epoch, open messages are unconfirmed, unused codes are void");
 		}
-		if (existsSync(this.#revokedPath)) this.#revoked = new Set(readRevoked(this.#revokedPath));
+		if (existsSync(this.#revokedPath)) this.#revoked = new Set(parseRevoked(readFileSync(this.#revokedPath, "utf8"), this.#revokedPath));
 		for (const key of this.#revoked) {
 			const device = deviceByKey(db, key);
 			// The file names every key that was removed, so what it leaves out was meant to stay.
-			if (device && device.revoked_at === null) this.revoke(device.id, "revoked.json", true);
+			if (device && device.revoked_at === null) this.revoke(device.id, "revoked.json", "removed", true);
 		}
 		this.#startedAt = this.store.now();
 		this.commit((fx, now) => {
@@ -161,6 +168,11 @@ export class Hub {
 
 	isRevokedKey(key: string): boolean {
 		return this.#revoked.has(key);
+	}
+
+	/** What a backup carries beside the database. */
+	backupFiles(): Record<string, string> {
+		return { [KEY_FILE]: exportKey(this.key), [REVOKED_FILE]: revokedText(this.#revoked) };
 	}
 
 	/** Runs a state change and sends what it caused, after the commit. */
@@ -180,6 +192,19 @@ export class Hub {
 		for (const memberId of fx.landed) {
 			const frame: RelayFrame = { t: "landed", items: landed(this.store.db, memberId, this.store.now()) };
 			for (const conversation of this.live.values()) if (conversation.memberId === memberId && conversation.conn) this.send(conversation.conn, frame);
+		}
+		this.syncWaiting();
+	}
+
+	/** Tells every conversation whose person has another number of held messages than it was last told. */
+	syncWaiting(): void {
+		if (this.live.size === 0) return;
+		const counts = waitingCounts(this.store.db, this.store.now());
+		for (const conversation of this.live.values()) {
+			const count = counts.get(conversation.memberId) ?? 0;
+			if (!conversation.conn || count === conversation.waiting) continue;
+			conversation.waiting = count;
+			this.send(conversation.conn, { t: "waiting", count });
 		}
 	}
 
@@ -224,10 +249,10 @@ export class Hub {
 			conversation.lostAt = now;
 		});
 		conversation.conn = undefined;
-		if (how !== "lost") {
-			this.live.delete(conversation.agentId);
-			this.markPresence(joined);
-		}
+		if (how !== "lost") this.live.delete(conversation.agentId);
+		this.log(`${conversation.address} ${how === "lost" ? "lost its connection" : how === "bye" ? "disconnected" : "ended its conversation"}`);
+		// A lost connection is shown as `away` until its grace period is over.
+		this.markPresence(joined);
 		this.route();
 	}
 
@@ -292,7 +317,13 @@ export class Hub {
 				const conversations: RelayFrameOf<"presence">["peers"][number]["conversations"] = [];
 				for (const c of this.live.values()) {
 					if (c.memberId !== member.id || !c.declared.includes(name) || conversations.length === 64) continue;
-					conversations.push({ address: c.address, state: c.state, branch: c.branch, issue: c.issue && remotes.includes(c.issue.repo) ? c.issue : undefined });
+					conversations.push({
+						address: c.address,
+						state: c.conn ? c.state : "away",
+						branch: c.branch,
+						issue: c.issue && remotes.includes(c.issue.repo) ? c.issue : undefined,
+						typed_ago_s: c.typedAt === undefined ? undefined : Math.max(0, Math.floor((this.store.now() - c.typedAt) / 1000)),
+					});
 				}
 				return { member: member.name, conversations };
 			});
@@ -457,36 +488,38 @@ export class Hub {
 	/**
 	 * Revokes a device and, unless `keepAdded`, every device that got in through it: a thief could have made a code
 	 * and enrolled a second key before anyone noticed. Written beside the database first, so restoring an older copy
-	 * of it cannot undo it.
+	 * of it cannot undo it. A device that `left` keeps what it added: nobody distrusts it.
 	 */
-	revoke(deviceId: string, actor: string, keepAdded = false): { removed: DeviceRow[]; kept: DeviceRow[] } {
+	revoke(deviceId: string, actor: string, why: Removal = "removed", keepAdded = why === "left"): { removed: DeviceRow[]; kept: DeviceRow[] } {
 		const db = this.store.db;
 		const device = deviceById(db, deviceId);
 		if (!device || device.revoked_at !== null) return { removed: [], kept: [] };
 		const added = addedDevices(db, deviceId);
 		const removed = keepAdded ? [device] : [device, ...added];
 		for (const each of removed) this.#revoked.add(each.key);
-		writeFileSync(`${this.#revokedPath}.tmp`, JSON.stringify({ keys: [...this.#revoked] }), { mode: 0o600 });
-		renameSync(`${this.#revokedPath}.tmp`, this.#revokedPath);
+		writeRevoked(this.#revokedPath, this.#revoked);
 		const ids = new Set(removed.map(d => d.id));
 		const gone = [...this.live.values()].filter(c => ids.has(c.deviceId));
 		const joined = gone.flatMap(c => this.joined(c));
 		const fx = new Effects();
 		this.store.tx(now => {
 			for (const id of ids) {
-				db.query("UPDATE devices SET revoked_at = ?, vouch_code = NULL, vouch_mac = NULL WHERE id = ?").run(now, id);
+				db.query("UPDATE devices SET revoked_at = ?, revoked_why = ?, vouch_code = NULL, vouch_mac = NULL WHERE id = ?").run(now, why, id);
 				db.query("UPDATE agents SET online = 0, offline_at = ?, retired_at = ?, last_seen_at = ? WHERE device_id = ?").run(now, now, now, id);
 				db.query("UPDATE enroll_codes SET expires_at = ? WHERE made_by = ? AND device_id IS NULL").run(now, id);
-				revokeDeliveries(db, fx, id, now);
-				audit(db, now, actor, "revoke", id);
+				revokeDeliveries(db, fx, id, now, why === "left");
+				audit(db, now, actor, why === "removed" ? "revoke" : why, id);
 			}
 		});
+		const because = why === "code_reused" ? "its join code was used a second time" : why === "left" ? "it left" : actor === "cli" ? "by command" : actor;
+		this.log(`removed ${memberName(db, device.member_id)}'s ${removed.map(d => d.name).join(", ")}: ${because}`);
 		for (const conversation of gone) {
 			this.live.delete(conversation.agentId);
 			const conn = conversation.conn;
 			if (!conn) continue;
 			// Already retired; the socket closing must not count as a connection lost.
 			conn.conversation = undefined;
+			this.send(conn, { t: "error", code: why === "code_reused" ? "code_reused" : "removed" });
 			this.close(conn, CLOSE.revoked);
 		}
 		this.flush(fx);
@@ -509,11 +542,4 @@ export class Hub {
 		this.route();
 		this.flushPresence();
 	}
-}
-
-function readRevoked(path: string): string[] {
-	const value: unknown = JSON.parse(readFileSync(path, "utf8"));
-	const keys = typeof value === "object" && value !== null ? Reflect.get(value, "keys") : undefined;
-	if (!Array.isArray(keys) || !keys.every(key => typeof key === "string")) throw new Error(`${path} is damaged; repair it before serving, or revoked devices could return`);
-	return keys;
 }

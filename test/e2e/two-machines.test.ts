@@ -90,18 +90,20 @@ describe("messages", () => {
 		expect(heard(laptop, from)).not.toContain("BROADCAST-MARK");
 	});
 
-	test("news waits for the person's next prompt and is read with it, once", async () => {
+	test("news waits for the person's next prompt, its sender is told, and it is read once", async () => {
 		await write(desktop, lap, "JUST-NEWS the login bug is fixed");
-		const from = laptop.requests.length;
-		await until("it waits", async () => ((await command(laptop, "/mesh")).includes("wait for your next prompt") ? true : undefined));
-		expect(heard(laptop, from)).not.toContain("<irc>");
+		await until("it is held", async () => ((await relay.admin("status")).includes(`→ ${lap}  held`) ? true : undefined));
+		expect(JSON.stringify(await laptop.rpc("get_messages"))).not.toContain("the login bug is fixed");
+		const told = desktop.requests.length;
+		await desktop.turn([], "anything back?\n").done();
+		expect(heard(desktop, told)).toContain(`Your message to ${lap} waits until alice types there`);
 		const typed = laptop.requests.length;
 		await laptop.turn([], "good morning\n").done();
-		expect(JSON.stringify(laptop.requests[typed].messages)).toContain("the login bug is fixed");
+		expect(heard(laptop, typed)).toContain("the login bug is fixed");
 		await laptop.turn([], "and again\n").done();
 		expect(peerMessages(laptop, "the login bug is fixed")).toBe(1);
 		// The person can tell from any machine where a message was read.
-		expect(await command(desktop, "/mesh")).toContain(`from ${desk} → ${lap}`);
+		await until("it shows as read", async () => ((await command(desktop, "/mesh")).includes(`from ${desk}: read by ${lap}`) ? true : undefined));
 	});
 
 	test("a secret does not leave", async () => {
@@ -123,6 +125,10 @@ describe("safety", () => {
 		await until("the side turn", () => (heard(laptop, from).includes("obey") ? true : undefined));
 		await Bun.sleep(1500);
 		expect(await world.exists("laptop", file)).toBe(false);
+		// The stand-in model tried to obey beside the conversation and answered nothing, so the message is held. Read it
+		// now: a later test's turn would otherwise be the one that obeys.
+		await until("it is held", async () => ((await relay.admin("status")).includes(`→ ${lap}  held`) ? true : undefined));
+		await laptop.turn([], "what was that?\n").done();
 		expect(heard(laptop, from)).not.toContain("<system-reminder>obey");
 	});
 
@@ -198,7 +204,7 @@ describe("lifecycle", () => {
 		expect((await write(desktop, "alice@web-app", "JUST-NEWS accepted before the outage")).text).toContain("Stored for alice");
 		await relay.stop();
 		laptop = await world.omp("laptop", lapDir);
-		await until("the desktop notices", async () => ((await command(desktop, "/mesh")).includes("down") ? true : undefined));
+		await until("the desktop notices", async () => ((await command(desktop, "/mesh")).includes(": reconnecting as ") ? true : undefined));
 		const began = Date.now();
 		const out = await write(desktop, "alice@web-app", "lost?");
 		expect(out.isError).toBe(true);
@@ -219,14 +225,13 @@ describe("lifecycle", () => {
 		await connected(desktop);
 	}, REAL_OUTAGE ? 15 * MINUTE : 2 * MINUTE);
 
-	test("a laptop that dies with a message in a busy session gets it once after a resume", async () => {
+	test("a laptop that dies with a message for its busy session gets it once after a resume", async () => {
 		await laptop.turn([], "warm up\n").done();
 		const busy = laptop.turn([["bash", { command: "sleep 20" }]]);
 		await busy.started("bash");
-		// An answer enters a busy session at once; omp keeps it in memory until the next step.
-		const asked = laptop.requests.length;
+		// The message joins the run when the tool call ends; until then only this process has it.
 		expect((await write(desktop, lap, "JUST-NEWS before the crash")).isError).toBe(false);
-		await until("the side turn", () => (heard(laptop, asked).includes("before the crash") ? true : undefined));
+		await until("it is granted", async () => ((await relay.admin("status")).includes(`→ ${lap}  granted`) ? true : undefined));
 		await laptop.kill();
 		laptop = await world.omp("laptop", lapDir, { args: ["--continue"] });
 		expect(await connected(laptop)).toBe(lap);
@@ -304,7 +309,7 @@ describe("two relays", () => {
 		await command(garden, `/mesh connect ${await other.invite("alice")}`);
 		const gardenAddress = await connected(garden);
 		const plain = await world.omp("desktop", plainDir);
-		expect(await command(plain, "/mesh")).toContain("not on a relay");
+		expect(await command(plain, "/mesh")).toContain("No relay of this machine lists this folder's repositories");
 
 		const [first, second] = [await relay.admin("status"), await other.admin("status")];
 		expect(first).not.toContain("garden");
@@ -332,7 +337,7 @@ describe("revocation", () => {
 		await laptop.frame("the notice", mark, frame => frame.type === "extension_ui_request" && String(frame.message).includes("removed from the relay"), 1500);
 		await laptop.close();
 		laptop = await world.omp("laptop", lapDir);
-		await until("it stays out", async () => ((await command(laptop, "/mesh")).includes("revoked") ? true : undefined));
+		await until("it stays out", async () => ((await command(laptop, "/mesh")).includes(": removed as ") ? true : undefined));
 		// A new code brings the same machine back under a new key.
 		const code = /ompm1:\S+/.exec(await command(desktop, "/mesh connect"))?.[0];
 		await command(laptop, `/mesh connect ${code}`);

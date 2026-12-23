@@ -1,11 +1,12 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { copyFileSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	CLOSE,
 	CODE_TTL_MS,
+	fitsFrame,
 	generateKey,
 	HOUR,
 	MAX_RUN_AGE_MS,
@@ -20,6 +21,7 @@ import {
 	vouchMac,
 } from "@omp-mesh/protocol";
 import { startRelay } from "../src/server";
+import { restoreBackup } from "../src/store/backup";
 import { Client, type Device, Mesh, Peer } from "./harness";
 
 let mesh: Mesh;
@@ -37,12 +39,32 @@ async function errorThenClose(client: Client): Promise<[string, number]> {
 }
 
 describe("enrollment", () => {
+	const hiWith = async (code: string) => {
+		const client = await mesh.connect();
+		client.write({ t: "hi", proto: PROTO, nonce: newNonce(), code });
+		return errorThenClose(client);
+	};
+
 	test("the owners are named only for a code that can still be used", async () => {
 		const code = await mesh.code("bob");
 		expect((await mesh.challenge(code.id)).challenge.owners).toEqual(["github.com/acme"]);
 		expect((await mesh.challenge()).challenge.owners).toEqual([]);
 		await (await mesh.enroll(code, generateKey(), "laptop")).closed;
 		expect((await mesh.challenge(code.id)).challenge.owners).toEqual([]);
+	});
+
+	test("a dead code gets no challenge: unknown, expired or of a removed member", async () => {
+		const dead: [string, number] = ["unauthorized", CLOSE.unauthorized];
+		expect(await hiWith(crypto.randomUUID())).toEqual(dead);
+		const used = await mesh.code("carol");
+		await (await mesh.enroll(used, generateKey(), "laptop")).closed;
+		await mesh.admin({ cmd: "member-remove", name: "carol", projects: [] });
+		expect(await hiWith(used.id)).toEqual(dead);
+		const late = await mesh.code("bob");
+		mesh.advance(CODE_TTL_MS - 1);
+		expect((await mesh.challenge(late.id)).challenge.owners).toEqual(["github.com/acme"]);
+		mesh.advance(1);
+		expect(await hiWith(late.id)).toEqual(dead);
 	});
 
 	test("the same key may retry; another key on a used code revokes what it made", async () => {
@@ -54,27 +76,42 @@ describe("enrollment", () => {
 		expect(await retry.closed).toBe(1000);
 		const bob = await mesh.open({ member: "bob", id: first.device, name: first.name, key });
 
-		expect(await errorThenClose(await mesh.enroll(code, generateKey(), "laptop"))).toEqual(["unauthorized", CLOSE.unauthorized]);
+		// Both machines are told why, the first one at once and again whenever it comes back.
+		expect(await errorThenClose(await mesh.enroll(code, generateKey(), "laptop"))).toEqual(["code_reused", CLOSE.revoked]);
+		expect((await bob.next("error")).code).toBe("code_reused");
 		expect(await bob.closed).toBe(CLOSE.revoked);
-		await expect(mesh.open(bob.device)).rejects.toThrow("closed");
+		await expect(mesh.open(bob.device)).rejects.toThrow("code_reused");
+		expect(await errorThenClose(await mesh.enroll(code, key, "laptop"))).toEqual(["code_reused", CLOSE.revoked]);
 	});
 
-	test("a code lasts ten minutes and survives only four wrong secrets", async () => {
+	test("a code lasts ten minutes, and wrong secrets do not use it up", async () => {
+		// Run out while the person was still being asked.
 		const late = await mesh.code("bob");
+		const { client, nonce, challenge } = await mesh.challenge(late.id);
 		mesh.advance(CODE_TTL_MS);
-		expect((await errorThenClose(await mesh.enroll(late, generateKey(), "laptop")))[0]).toBe("unauthorized");
+		const key = generateKey();
+		const sig = signStatement(key, ["enroll", mesh.relay.relayKey, nonce, challenge.nonce, late.id, late.secret, key.publicKey, "laptop"]);
+		client.write({ t: "enroll", code: late.id, secret: late.secret, key: key.publicKey, name: "laptop", sig });
+		expect((await errorThenClose(client))[0]).toBe("unauthorized");
 
 		const guessed = await mesh.code("bob");
-		for (let i = 0; i < 5; i++) await (await mesh.enroll({ id: guessed.id, secret: newNonce() }, generateKey(), "laptop")).closed;
-		expect((await errorThenClose(await mesh.enroll(guessed, generateKey(), "laptop")))[0]).toBe("unauthorized");
+		for (let i = 0; i < 9; i++) await (await mesh.enroll({ id: guessed.id, secret: newNonce() }, generateKey(), "laptop")).closed;
+		await (await mesh.enroll(guessed, generateKey(), "laptop")).next("enrolled");
 	});
 
-	test("one source is stopped after ten failures a minute", async () => {
-		for (let i = 0; i < 10; i++) await (await mesh.enroll({ id: crypto.randomUUID(), secret: newNonce() }, generateKey(), "laptop")).closed;
-		const good = await mesh.code("bob");
-		expect((await errorThenClose(await mesh.enroll(good, generateKey(), "laptop")))[0]).toBe("rate_limited");
+	test("one source is stopped after ten failures a minute, but not from joining with a right secret", async () => {
+		// Made-up codes and wrong secrets count alike.
+		const known = await mesh.code("carol");
+		for (let i = 0; i < 5; i++) {
+			await hiWith(crypto.randomUUID());
+			await (await mesh.enroll({ id: known.id, secret: newNonce() }, generateKey(), "laptop")).closed;
+		}
+		const refused = await mesh.connect();
+		refused.write({ t: "hi", proto: PROTO, nonce: newNonce(), code: crypto.randomUUID() });
+		expect(await refused.next("error")).toMatchObject({ code: "rate_limited", retry_after_ms: MINUTE });
+		await (await mesh.enroll(await mesh.code("bob"), generateKey(), "laptop")).next("enrolled");
 		mesh.advance(MINUTE);
-		await (await mesh.enroll(good, generateKey(), "laptop")).next("enrolled");
+		expect((await hiWith(crypto.randomUUID()))[0]).toBe("unauthorized");
 	});
 
 	test("a taken device name is numbered, and a name used before never repeats an address", async () => {
@@ -84,8 +121,10 @@ describe("enrollment", () => {
 		const before = (await mesh.open(one)).address;
 		await mesh.admin({ cmd: "revoke", member: "bob", device: "laptop" });
 		const again = await mesh.device("bob");
-		expect(again.name).toBe("laptop");
+		expect(again.name).toBe("laptop-3");
 		expect((await mesh.open(again)).address).not.toBe(before);
+		// A project's name would read like the project in an address.
+		expect((await mesh.device("bob", "web-app")).name).toBe("web-app-2");
 	});
 
 	test("a device invites the next one and certifies it, which clears the vouch", async () => {
@@ -199,9 +238,9 @@ describe("what a send must prove", () => {
 	test("an old or future signature is refused at its edge", async () => {
 		const oldest = mesh.time - SKEW;
 		expect((await alice.say({ ...toBob, sent_at: oldest })).error).toBeUndefined();
-		expect((await alice.say({ ...toBob, sent_at: oldest - 1 })).error).toBe("forbidden");
+		expect((await alice.say({ ...toBob, sent_at: oldest - 1 })).error).toBe("clock");
 		expect((await alice.say({ ...toBob, sent_at: mesh.time + SKEW })).error).toBeUndefined();
-		expect((await alice.say({ ...toBob, sent_at: mesh.time + SKEW + 1 })).error).toBe("forbidden");
+		expect((await alice.say({ ...toBob, sent_at: mesh.time + SKEW + 1 })).error).toBe("clock");
 	});
 
 	test("a retry gets the current state; the id cannot carry other content or another sender", async () => {
@@ -217,7 +256,17 @@ describe("what a send must prove", () => {
 	});
 
 	test("a body that would not fit the grant frame is refused", async () => {
-		expect((await alice.say({ ...toBob, body: "\u0001".repeat(10_830) })).error).toBe("too_large");
+		// Within 32 KiB, but six times that as JSON.
+		const body = "\u0001".repeat(10_830);
+		expect(fitsFrame(alice.envelope({ ...toBob, body }))).toBe(false);
+		expect((await alice.say({ ...toBob, body })).error).toBe("frame_too_large");
+		const most = "\u0001".repeat(10_700);
+		expect(fitsFrame(alice.envelope({ ...toBob, body: most }))).toBe(true);
+		expect((await alice.say({ ...toBob, body: most })).error).toBeUndefined();
+		const bob = await mesh.open(await mesh.device("bob"));
+		const offer = await bob.next("offer");
+		bob.write({ t: "take", delivery: offer.delivery, attempt: offer.attempt, run: true });
+		expect((await bob.next("grant")).envelope.body).toBe(most);
 	});
 
 	test("120 sends a minute", async () => {
@@ -421,13 +470,13 @@ describe("what one member may have under way", () => {
 			if (i % 100 === 99) mesh.advance(MINUTE);
 			expect((await carol.say({ ...toCarol, body: big })).error).toBeUndefined();
 		}
-		expect((await carol.say({ ...toCarol, body: "x" })).error).toBe("rate_limited");
+		expect((await carol.say({ ...toCarol, body: "x" })).error).toBe("too_many_open");
 
 		for (let i = 0; i < 500; i++) {
 			if (i % 100 === 0) mesh.advance(MINUTE);
 			expect((await alice.say(toBob)).error).toBeUndefined();
 		}
-		expect((await alice.say(toBob)).error).toBe("rate_limited");
+		expect((await alice.say(toBob)).error).toBe("too_many_open");
 
 		const bob = await mesh.open(await mesh.device("bob"), { projects: ["web-app"] });
 		const offers = await bob.drain("offer");
@@ -564,8 +613,8 @@ describe("restarts", () => {
 		const oldEpoch = alice.welcome.epoch;
 
 		await mesh.relay.stop();
-		for (const suffix of ["-wal", "-shm"]) rmSync(join(mesh.dir, `relay.db${suffix}`), { force: true });
-		copyFileSync(file, join(mesh.dir, "relay.db"));
+		for (const suffix of ["", "-wal", "-shm"]) rmSync(join(mesh.dir, `relay.db${suffix}`), { force: true });
+		restoreBackup(mesh.dir, file);
 		await mesh.boot();
 
 		const sender = await mesh.reopen(alice);

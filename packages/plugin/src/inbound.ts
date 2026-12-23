@@ -1,19 +1,29 @@
 /**
  * Incoming messages of one conversation. A message is offered, taken, granted; only then is its text here. What may happen
- * to it is first decided from the offer, and again from what the sender signed, since an offer is only the relay's word:
+ * to it is first decided from the offer, and again from what the sender signed, since an offer is only the relay's word
+ * ({@link Inbound} `#lane`):
  *
  * - the answer to an open question of this conversation enters it, and may wake it;
- * - any other question is answered in a side turn that has no tools;
- * - everything else waits, and enters with the person's next prompt.
+ * - another message, while a run is going on, joins that run at its next step, as omp does for its local agents;
+ * - another message, while idle, is answered in a side turn that has no tools; message and answer enter with the person's
+ *   next prompt;
+ * - what is over a limit, old, or meant for another conversation waits at the relay for the person, and its sender is told.
+ *
+ * A message never starts a run that has tools, except the answer to an open question.
  */
 import { type ClientFrame, type ClientFrameOf, type Envelope, MAX_HELD_BYTES, MAX_HOPS, MAX_RUN_AGE_MS, parseAddress, type Reason, type RelayFrameOf, RUNS_PER_SENDER, RUNS_PER_SENDER_WINDOW_MS, RUNS_TOTAL, RUNS_TOTAL_WINDOW_MS, verifyStatement } from "@omp-mesh/protocol";
 import type { Journal, JournalEntry } from "./journal";
-import { NOTED, questionPrompt } from "./wording";
+import { framed, NOTED, questionPrompt } from "./wording";
 
 type Offer = RelayFrameOf<"offer">;
 type Grant = RelayFrameOf<"grant">;
 type AckState = ClientFrameOf<"ack">["state"];
-type Lane = "answer" | "side" | "wait";
+/** How a message that may act by itself does so. Otherwise it waits, for the {@link Reason} decided. */
+type Lane = "answer" | "aside" | "side";
+/** How it entered the conversation: by itself, into a run already going on, or along with a prompt. */
+export type Entry = "answer" | "aside" | "prompt";
+
+const isLane = (decision: Lane | Reason): decision is Lane => decision === "answer" || decision === "aside" || decision === "side";
 
 /** A grant that took longer than this was held up by a sleeping laptop: its age is no longer known. */
 const GRANT_MS = 10_000;
@@ -29,24 +39,30 @@ export interface InboundHost {
 	readonly sessionFile: string | undefined;
 	/** This conversation's address once the relay gave one. */
 	readonly address: string | undefined;
+	/** The projects this conversation is in. */
+	projects(): readonly string[];
 	trusts(key: string): boolean;
 	deviceKey(device: string): string | undefined;
 	send(frame: ClientFrame): boolean;
 	/** The address a question of this conversation went to, while it is unanswered. */
 	asked(id: string): string | undefined;
 	/** Why this conversation must not answer by itself. */
-	silent(): Reason | undefined;
+	silent(): "held_conversation" | "waiting" | undefined;
 	idle(): boolean;
+	/** The message is about to be given to omp: whatever must be true before the model can read it is made so here. */
+	entering(envelope: Envelope, how: Entry, answered: boolean): void;
 	/** Gives the text to omp as a message from a teammate. */
-	hand(envelope: Envelope, note: string | undefined): Promise<void>;
+	hand(envelope: Envelope, body: string): Promise<void>;
+	/** omp has the message. */
+	entered(envelope: Envelope): void;
 	queued(from: string): boolean;
 	recorded(): ReadonlySet<string>;
 	persist(): Promise<void>;
 	sideTurn(prompt: string, signal: AbortSignal): Promise<string>;
-	/** Sends a side turn's answer; rejects when it must not or cannot leave. */
+	/** Sends a side turn's answer, marked as automatic; rejects when it must not or cannot leave. */
 	reply(to: Envelope, text: string): Promise<void>;
-	/** A message became part of the conversation; `prompted` when it came along with something the person typed. */
-	entered(envelope: Envelope, prompted: boolean): void;
+	/** The answer to an open question is here and waits for the person. */
+	heldHere(askedId: string, from: string, reason: Reason): void;
 	/** Tells the person. */
 	notice(text: string): void;
 }
@@ -54,6 +70,9 @@ export interface InboundHost {
 interface Item {
 	envelope: Envelope;
 	attempt: number;
+	/** What a side turn answered; the text is still to enter the conversation. */
+	answer?: string;
+	how?: Entry;
 	handedAt?: number;
 }
 
@@ -61,6 +80,7 @@ interface Item {
 interface Traits {
 	member: string;
 	kind: Envelope["kind"];
+	to: string;
 	reply_to?: string;
 	hops: number;
 	ageMs: number;
@@ -69,59 +89,94 @@ interface Traits {
 export class Inbound {
 	readonly #host: InboundHost;
 	readonly #journal: Journal;
-	readonly #taking = new Map<string, { lane: Lane; at: number }>();
-	/** Granted, not yet given to omp. */
-	readonly #waiting = new Map<string, Item>();
+	readonly #taking = new Map<string, { lane: Lane; at: number; from: string; reply_to?: string }>();
+	/** Granted, to join the run going on at its next step. */
+	readonly #ready = new Map<string, Item>();
 	/** Being answered in a side turn, or next in line for one. */
 	readonly #answering = new Map<string, Item>();
+	/** Answered, to enter with the person's next prompt. */
+	readonly #kept = new Map<string, Item>();
+	/** Granted, to enter with the person's next prompt. */
+	readonly #waiting = new Map<string, Item>();
 	/** Given to omp, not yet seen in the session. */
 	readonly #handed = new Map<string, Item>();
+	/** Those of {@link #kept} and {@link #waiting} that came along with the prompt whose run is starting or going on. */
+	readonly #prompted = new Set<string>();
+	/** Given to omp unasked and not in the session when their run ended: omp would start a run for them by itself. */
+	readonly #stranded = new Set<string>();
+	/** Tool calls of the conversation itself now running, and which of them are `wait`. */
+	readonly #tools = new Set<string>();
+	readonly #waits = new Set<string>();
 	/** Ends every side turn when the conversation is left: its answer belongs to no other one. */
 	readonly #left = new AbortController();
 	readonly #runs: { at: number; member: string }[] = [];
+	/** Messages that wait for this person at the relay, as it last said. */
 	#held = 0;
+	/** `take_held` was sent for the prompt: what is granted now comes with it. */
+	#fetching = false;
 	#sides: Promise<void> = Promise.resolve();
 	#pong: (() => void) | undefined;
 
 	constructor(host: InboundHost, journal: Journal) {
 		this.#host = host;
 		this.#journal = journal;
+		const kept = journal.kept(host.sessionId);
+		const recorded = kept.length > 0 ? host.recorded() : undefined;
+		for (const [id, entry] of kept) {
+			const { attempt, handed, kept: message } = entry;
+			if (!message) continue;
+			if (handed && recorded?.has(id)) journal.set(id, this.#entry(attempt, true, "recorded"));
+			else this.#kept.set(id, { envelope: message.envelope, attempt, answer: message.answer });
+		}
 	}
 
 	/** Messages that wait for the person, here or at the relay. */
 	get waiting(): number {
-		return this.#waiting.size + this.#held;
+		return this.#kept.size + this.#waiting.size + this.#held;
+	}
+
+	/** What waits here, oldest first, for the person to see. */
+	pending(): { from: string; text: string; answer?: string }[] {
+		return this.#due().map(({ envelope, answer }) => ({ from: envelope.sender.address, text: firstLine(envelope.body), ...(answer === undefined ? {} : { answer: firstLine(answer) }) }));
+	}
+
+	/** The relay's count of messages held for this person. */
+	held(count: number): void {
+		this.#held = count;
 	}
 
 	offer(offer: Offer): void {
-		const { delivery, attempt } = offer;
-		if (offer.sender.member !== this.#host.member) return this.#ack(delivery, attempt, "refused", "own_devices_only");
-		const done = this.#journal.get(delivery)?.done;
-		if (done) return this.#ack(delivery, attempt, done);
+		const { delivery, attempt, sender } = offer;
+		if (sender.member !== this.#host.member) return this.#ack(delivery, attempt, "refused", "own_devices_only");
+		const entry = this.#journal.get(delivery);
+		if (entry?.done) return this.#ack(delivery, attempt, entry.done);
+		if (entry?.kept) return this.#ack(delivery, attempt, "side_answered");
 		if (this.#tracked(delivery)) return this.#ack(delivery, attempt, "queued");
-		const lane = this.#lane({ member: offer.sender.member, kind: offer.kind, reply_to: offer.reply_to, hops: offer.hops, ageMs: offer.age_s * 1000 });
-		if (lane === "wait") {
-			this.#held++;
-			this.#host.notice(`A message from ${offer.sender.address} waits. It comes with your next prompt.`);
-			return this.#ack(delivery, attempt, "held", this.#host.silent() ?? "waiting");
+		const lane = this.#lane({ member: sender.member, kind: offer.kind, to: offer.to, reply_to: offer.reply_to, hops: offer.hops, ageMs: offer.age_s * 1000 });
+		if (!isLane(lane)) {
+			this.#host.notice(`A message from ${sender.address} waits${BECAUSE[lane] ?? ""}. It comes with your next prompt.`);
+			this.#heldAnswer(offer.reply_to, sender.address, lane);
+			return this.#ack(delivery, attempt, "held", lane);
 		}
-		this.#taking.set(delivery, { lane, at: Date.now() });
+		this.#taking.set(delivery, { lane, at: Date.now(), from: sender.address, reply_to: offer.reply_to });
 		this.#host.send({ t: "take", delivery, attempt, run: offer.kind === "message" });
 	}
 
 	#tracked(id: string): boolean {
-		return this.#waiting.has(id) || this.#answering.has(id) || this.#handed.has(id);
+		return this.#ready.has(id) || this.#answering.has(id) || this.#kept.has(id) || this.#waiting.has(id) || this.#handed.has(id);
 	}
 
-	#lane({ member, kind, reply_to, hops, ageMs }: Traits): Lane {
+	/** The one place that decides what a message may do by itself. */
+	#lane({ member, kind, to, reply_to, hops, ageMs }: Traits): Lane | Reason {
 		const answers = reply_to !== undefined && this.#host.asked(reply_to) !== undefined;
 		// Progress is for whoever is at work on it; an idle conversation is not woken for it.
-		if (kind === "progress") return answers && !this.#host.idle() ? "answer" : "wait";
-		if (hops > MAX_HOPS || ageMs > MAX_RUN_AGE_MS || !this.#withinBudget(member)) return "wait";
+		if (kind === "progress") return answers && !this.#host.idle() ? "answer" : "waiting";
+		if (hops > MAX_HOPS || !this.#withinBudget(member)) return "limit";
+		if (ageMs > MAX_RUN_AGE_MS) return "waiting";
 		if (answers) return "answer";
-		// The answer to a question some earlier conversation asked is news for the person, not a question.
-		if (reply_to !== undefined) return "wait";
-		return this.#host.silent() ? "wait" : "side";
+		// The answer to a question some earlier conversation asked, or a message for an earlier one, is news for the person.
+		if (reply_to !== undefined || (parseAddress(to)?.kind === "conversation" && to !== this.#host.address)) return "waiting";
+		return this.#host.silent() ?? (this.#host.idle() ? "side" : "aside");
 	}
 
 	/** The relay counts for all of the person's machines; this count holds even if the relay does not. */
@@ -134,39 +189,36 @@ export class Inbound {
 	grant({ delivery, attempt, envelope, age_s, may_run }: Grant): void {
 		const taking = this.#taking.get(delivery);
 		this.#taking.delete(delivery);
-		const done = this.#journal.get(delivery)?.done;
-		if (done) return this.#ack(delivery, attempt, done);
+		const entry = this.#journal.get(delivery);
+		if (entry?.done) return this.#ack(delivery, attempt, entry.done);
+		if (entry?.kept) return this.#ack(delivery, attempt, "side_answered");
 		if (this.#tracked(delivery)) return this.#ack(delivery, attempt, "queued");
-		if (envelope.id !== delivery || !this.#genuine(envelope)) {
-			this.#journal.set(delivery, this.#entry(attempt, false, "refused"));
-			this.#host.notice(`A message that claims to be from ${envelope.sender.address} was refused: it is not signed by a machine you added.`);
-			return this.#ack(delivery, attempt, "refused", "untrusted");
-		}
+		if (envelope.id !== delivery || !this.#genuine(envelope)) return this.#refuse(envelope, attempt, delivery, "it is not signed by a machine you added");
+		if (!this.#here(envelope)) return this.#refuse(envelope, attempt, delivery, "it was written for another project");
 		if (taking && Date.now() - taking.at > GRANT_MS) return this.#ack(delivery, attempt, "released");
 		this.#journal.set(delivery, this.#entry(attempt, false));
 		const item: Item = { envelope, attempt };
-		const { kind, reply_to, hops, sent_at, sender } = envelope;
-		// The relay says how old a message is; the signed time is what it cannot change.
-		const lane = this.#lane({ member: sender.member, kind, reply_to, hops, ageMs: Math.max(age_s * 1000, Date.now() - sent_at) });
-		if (!taking || lane === "wait" || lane !== taking.lane || !this.#mayRun(envelope, may_run)) {
+		if (!taking) {
+			// What a prompt asked for, or text nobody asked for: either way it is read only with a prompt.
 			this.#waiting.set(delivery, item);
+			if (this.#fetching) this.#prompted.add(delivery);
 			return;
 		}
+		const { kind, to, reply_to, hops, sent_at, sender } = envelope;
+		// The relay says how old a message is; the signed time is what it cannot change. One from the future is no fresher.
+		const ageMs = Math.max(age_s * 1000, Math.abs(Date.now() - sent_at));
+		const lane = this.#lane({ member: sender.member, kind, to, reply_to, hops, ageMs });
+		if (!isLane(lane)) return this.#park(item, lane);
+		// What was offered as the answer to an open question has to be that, and the other way round.
+		if ((lane === "answer") !== (taking.lane === "answer") || !this.#mayRun(envelope, may_run)) return this.#park(item, "waiting");
 		if (kind === "message") this.#runs.push({ at: Date.now(), member: sender.member });
 		if (lane === "answer") {
-			this.#hand(item, false).catch(() => this.#putBack(item));
-			return;
-		}
-		this.#answering.set(delivery, item);
-		this.#sides = this.#sides.then(() => this.#side(item)).catch(() => this.#putBack(item));
-	}
-
-	/** Something of omp's or of the disk failed: the message stays, for the person's next prompt. */
-	#putBack(item: Item): void {
-		if (this.#left.signal.aborted) return;
-		this.#answering.delete(item.envelope.id);
-		this.#handed.delete(item.envelope.id);
-		this.#waiting.set(item.envelope.id, item);
+			this.#hand(item, "answer").catch(() => this.#putBack(item));
+		} else if (lane === "aside") {
+			this.#ready.set(delivery, item);
+			// A `wait` in progress ends for it, as for a local agent's message; any other tool finishes first.
+			if (this.#waits.size > 0) this.#join();
+		} else this.#answer(item);
 	}
 
 	#mayRun(envelope: Envelope, granted: boolean): boolean {
@@ -174,7 +226,10 @@ export class Inbound {
 	}
 
 	gone(delivery: string): void {
-		if (this.#taking.delete(delivery)) this.#held++;
+		const taking = this.#taking.get(delivery);
+		this.#taking.delete(delivery);
+		// The relay holds an answer it will not let run: whoever waits for it must hear of that.
+		if (taking?.lane === "answer") this.#heldAnswer(taking.reply_to, taking.from, "limit");
 	}
 
 	#genuine(envelope: Envelope): boolean {
@@ -193,54 +248,203 @@ export class Inbound {
 		);
 	}
 
+	/** Whether a genuine message was written for this conversation: a relay must not move it to another project. */
+	#here({ to, project }: Envelope): boolean {
+		const target = parseAddress(to);
+		// The sender chose exactly this conversation; the project is then where the sender works.
+		if (to === this.#host.address) return true;
+		return this.#host.projects().includes(project) && (target?.kind === "conversation" || target?.project === project);
+	}
+
+	#refuse(envelope: Envelope, attempt: number, delivery: string, why: string): void {
+		this.#journal.set(delivery, this.#entry(attempt, false, "refused"));
+		this.#host.notice(`A message that claims to be from ${envelope.sender.address} was refused: ${why}.`);
+		this.#ack(delivery, attempt, "refused", "untrusted");
+	}
+
+	/** Leaves a granted message to the relay, which tells its sender and gives it again with a prompt. */
+	#park(item: Item, reason: Reason): void {
+		const { envelope, attempt } = item;
+		this.#answering.delete(envelope.id);
+		this.#ready.delete(envelope.id);
+		this.#host.notice(`A message from ${envelope.sender.address} waits${BECAUSE[reason] ?? ""}. It comes with your next prompt: ${firstLine(envelope.body)}`);
+		this.#heldAnswer(envelope.reply_to, envelope.sender.address, reason);
+		// Without a connection to say so, it stays here.
+		if (this.#host.send({ t: "ack", delivery: envelope.id, attempt, state: "held", reason })) this.#journal.delete(envelope.id);
+		else this.#waiting.set(envelope.id, item);
+	}
+
+	#heldAnswer(replyTo: string | undefined, from: string, reason: Reason): void {
+		if (replyTo !== undefined && this.#host.asked(replyTo) !== undefined) this.#host.heldHere(replyTo, from, reason);
+	}
+
+	/** Something of omp's or of the disk failed: the message stays, for the person's next prompt. */
+	#putBack(item: Item): void {
+		if (this.#left.signal.aborted) return;
+		const { id } = item.envelope;
+		this.#ready.delete(id);
+		this.#answering.delete(id);
+		this.#handed.delete(id);
+		(item.answer === undefined ? this.#waiting : this.#kept).set(id, item);
+	}
+
+	#answer(item: Item): void {
+		this.#answering.set(item.envelope.id, item);
+		this.#sides = this.#sides.then(() => this.#side(item)).catch(() => this.#putBack(item));
+	}
+
 	async #side(item: Item): Promise<void> {
 		const { envelope, attempt } = item;
+		const { id, sender, body } = envelope;
 		const { signal } = this.#left;
-		if (signal.aborted) return;
-		if (this.#host.silent()) return this.#putBack(item);
+		if (signal.aborted || !this.#answering.has(id)) return;
+		// Read in the meantime: it needs no answer beside the conversation.
+		if (this.#host.recorded().has(id)) {
+			this.#answering.delete(id);
+			this.#journal.set(id, this.#entry(attempt, true, "recorded"));
+			return this.#ack(id, attempt, "recorded");
+		}
+		const silent = this.#host.silent();
+		if (silent) return this.#park(item, silent);
 		try {
-			const answer = (await this.#host.sideTurn(questionPrompt(envelope.sender.address, envelope.body), signal)).trim();
+			const answer = (await this.#host.sideTurn(questionPrompt(sender.address, this.#host.member, body), signal)).trim();
 			if (signal.aborted) return;
 			// Held since: such a conversation answers nothing, whatever it has already written.
 			if (answer !== "" && answer !== NOTED && !this.#host.silent()) {
-				await this.#host.reply(envelope, answer);
-				this.#answering.delete(envelope.id);
-				this.#journal.set(envelope.id, this.#entry(attempt, true, "answered"));
-				this.#ack(envelope.id, attempt, "answered");
-				this.#host.notice(`Answered ${envelope.sender.address}: ${firstLine(envelope.body)}`);
+				await this.#replyWith(item, answer);
 				return;
 			}
 		} catch {
 			// No model, no connection, or an answer that must not leave: the person sees the question instead.
 		}
 		if (signal.aborted) return;
-		this.#putBack(item);
-		this.#host.notice(`A message from ${envelope.sender.address} waits. It comes with your next prompt.`);
+		this.#park(item, this.#host.silent() ?? "waiting");
 	}
 
-	async #hand(item: Item, prompted: boolean): Promise<void> {
+	/** Sends the answer, and keeps message and answer until they are in the conversation. */
+	async #replyWith(item: Item, answer: string): Promise<void> {
 		const { envelope, attempt } = item;
-		this.#waiting.delete(envelope.id);
-		this.#journal.set(envelope.id, this.#entry(attempt, true));
-		this.#handed.set(envelope.id, { ...item, handedAt: Date.now() });
-		const target = parseAddress(envelope.to);
-		const moved = target?.kind === "conversation" && envelope.to !== this.#host.address;
-		this.#host.entered(envelope, prompted);
-		await this.#host.hand(envelope, moved ? `(Sent to an earlier conversation, ${envelope.to}.)` : undefined);
+		const { id, sender, body } = envelope;
+		const kept: Item = { envelope, attempt, answer };
+		// Written down before it leaves: after a crash it must not be answered a second time.
+		this.#journal.set(id, this.#entry(attempt, false, undefined, kept));
+		this.#answering.delete(id);
+		this.#kept.set(id, kept);
+		try {
+			await this.#host.reply(envelope, answer);
+		} catch (error) {
+			if (this.#kept.delete(id)) {
+				this.#answering.set(id, item);
+				this.#journal.set(id, this.#entry(attempt, false));
+			}
+			throw error;
+		}
+		if (this.#left.signal.aborted) return;
+		this.#ack(id, attempt, "side_answered");
+		this.#host.notice(`Answered ${sender.address} automatically. It asked: ${firstLine(body)}\nThe answer: ${firstLine(answer)}\nBoth enter this conversation with your next prompt.`);
+	}
+
+	async #hand(item: Item, how: Entry): Promise<void> {
+		const { envelope, attempt, answer } = item;
+		const { id, sender, to, reply_to, body } = envelope;
+		this.#ready.delete(id);
+		this.#kept.delete(id);
+		this.#waiting.delete(id);
+		this.#journal.set(id, this.#entry(attempt, true, undefined, answer === undefined ? undefined : item));
+		this.#handed.set(id, { ...item, how, handedAt: Date.now() });
+		const answers = reply_to === undefined ? undefined : this.#host.asked(reply_to);
+		const sentTo = parseAddress(to)?.kind === "conversation" && to !== this.#host.address ? to : undefined;
+		const text = framed(body, { from: sender.address, member: this.#host.member, answers, sentTo, answered: answer });
+		this.#host.entering(envelope, how, answer !== undefined);
+		await this.#host.hand(envelope, text);
+		this.#host.entered(envelope);
 		await this.settle();
+	}
+
+	/** Gives the run going on what waits to join it. */
+	#join(): void {
+		for (const item of [...this.#ready.values()]) this.#hand(item, "aside").catch(() => this.#putBack(item));
+	}
+
+	/** A tool call of the conversation starts. */
+	toolStarted(callId: string, tool: string): void {
+		this.#tools.add(callId);
+		if (tool !== "wait") return;
+		this.#waits.add(callId);
+		this.#join();
+	}
+
+	/**
+	 * A tool call of the conversation has ended. With none left the run takes another step, so what is given to omp now is
+	 * read in it, and interrupts nothing.
+	 */
+	toolEnded(callId: string): void {
+		this.#waits.delete(callId);
+		if (this.#tools.delete(callId) && this.#tools.size === 0) this.#join();
+	}
+
+	/** A new step of the run: a call that ended without saying so is over too. */
+	stepStarted(): void {
+		this.#tools.clear();
+		this.#waits.clear();
+	}
+
+	/** The run is over. What could not join it is answered as when idle. */
+	runEnded(): void {
+		this.stepStarted();
+		this.#prompted.clear();
+		this.#fetching = false;
+		const recorded = this.#handed.size > 0 ? this.#host.recorded() : undefined;
+		for (const [id, { how }] of this.#handed) if (how !== "answer" && !recorded?.has(id)) this.#stranded.add(id);
+		for (const item of this.#ready.values()) this.#answer(item);
+		this.#ready.clear();
+	}
+
+	/**
+	 * Whether the model call about to be made is of a run that omp started by itself for a message that missed the end of
+	 * the run it was to join. Such a run must not happen: a message never starts one.
+	 */
+	startedByStranded(messages: readonly { role: string; customType?: string; display?: boolean; details?: unknown }[]): boolean {
+		if (this.#stranded.size === 0) return false;
+		let found = false;
+		for (let at = messages.length - 1; at >= 0; at--) {
+			const { role, customType, display, details } = messages[at];
+			if (role === "assistant") break;
+			// Something else started this run: a prompt, a tool's result, a job's news, another agent.
+			if (role === "user" || role === "toolResult") return false;
+			if (role !== "custom" || (!display && customType !== "irc:incoming")) continue;
+			const id = typeof details === "object" && details !== null && "id" in details ? details.id : undefined;
+			if (customType !== "irc:incoming" || typeof id !== "string" || !this.#stranded.has(id)) return false;
+			found = true;
+		}
+		if (found) this.#stranded.clear();
+		return found;
+	}
+
+	/** Kept and waiting messages, oldest first. */
+	#due(): Item[] {
+		return [...this.#kept.values(), ...this.#waiting.values()].sort((a, b) => a.envelope.sent_at - b.envelope.sent_at);
 	}
 
 	/**
 	 * The person typed. Waiting messages go to omp before this returns, as far as they are here within a moment, so that
-	 * they join this prompt; those that arrive later join the run it started.
+	 * they join this prompt; those that arrive later join the run it started. At most {@link MAX_HELD_BYTES} of them.
 	 */
 	async prompted(): Promise<void> {
+		this.#stranded.clear();
 		const idle = this.#host.idle();
-		if (this.#held > 0 || idle) {
+		let bytes = 0;
+		for (const { envelope, answer } of this.#due()) {
+			const size = Buffer.byteLength(envelope.body) + Buffer.byteLength(answer ?? "");
+			if (bytes > 0 && bytes + size > MAX_HELD_BYTES) break;
+			bytes += size;
+			this.#prompted.add(envelope.id);
+		}
+		if (bytes < MAX_HELD_BYTES && (this.#held > 0 || idle)) {
 			const answered = Promise.withResolvers<void>();
 			this.#pong = answered.resolve;
-			if (this.#host.send({ t: "take_held", max_bytes: MAX_HELD_BYTES })) {
-				this.#held = 0;
+			if (this.#host.send({ t: "take_held", max_bytes: MAX_HELD_BYTES - bytes })) {
+				this.#fetching = true;
 				await Promise.race([answered.promise, Bun.sleep(PROMPT_WAIT_MS)]);
 			}
 		}
@@ -249,7 +453,7 @@ export class Inbound {
 
 	/** Call only while a run of the person's own is about to start or going on. */
 	async handWaiting(): Promise<void> {
-		for (const item of [...this.#waiting.values()]) await this.#hand(item, true);
+		for (const item of this.#due()) if (this.#prompted.delete(item.envelope.id)) await this.#hand(item, "prompt");
 	}
 
 	/** The relay answered everything asked before the last heartbeat. */
@@ -272,33 +476,39 @@ export class Inbound {
 		for (const item of [...this.#handed.values()]) {
 			// A rewind or a cleared context empties omp's queue without a word.
 			const lost = this.#host.idle() && Date.now() - (item.handedAt ?? 0) > SHOW_MS && !this.#host.queued(item.envelope.sender.address);
-			if (!lost) continue;
-			this.#handed.delete(item.envelope.id);
-			this.#waiting.set(item.envelope.id, item);
+			if (lost) this.#putBack(item);
 		}
+	}
+
+	/** The connection is gone: what was asked for over it will not come. */
+	disconnected(): void {
+		this.#taking.clear();
+		this.#fetching = false;
 	}
 
 	/** After a new connection: what became of everything this machine had taken. */
 	reconcile(open: { delivery: string; attempt: number }[]): void {
-		this.#taking.clear();
-		this.#held = 0;
 		for (const { delivery, attempt } of open) {
+			if (this.#taking.has(delivery)) continue;
 			const verdict = this.#journal.verdict(delivery);
 			if (verdict === "busy") continue;
-			if (this.#tracked(delivery)) this.#ack(delivery, attempt, "queued");
+			if (this.#tracked(delivery)) this.#ack(delivery, attempt, verdict === "side_answered" ? verdict : "queued");
 			else this.#ack(delivery, attempt, verdict);
 		}
 	}
 
 	/**
-	 * The conversation is left. What omp never got goes back at once, while there is still a connection; for the rest the
-	 * session file tells later, whichever omp of this machine asks.
+	 * The conversation is left. What omp never got and nobody answered goes back at once, while there is still a
+	 * connection; what was answered stays in the journal for this conversation; for the rest the session file tells later,
+	 * whichever omp of this machine asks.
 	 */
 	close(): void {
 		this.#left.abort();
-		for (const { envelope, attempt } of [...this.#waiting.values(), ...this.#answering.values()]) this.#ack(envelope.id, attempt, "released");
+		for (const { envelope, attempt } of [...this.#waiting.values(), ...this.#answering.values(), ...this.#ready.values()]) this.#ack(envelope.id, attempt, "released");
 		this.#waiting.clear();
 		this.#answering.clear();
+		this.#ready.clear();
+		this.#kept.clear();
 		this.#handed.clear();
 	}
 
@@ -306,15 +516,28 @@ export class Inbound {
 		this.#host.send({ t: "ack", delivery, attempt, state, reason });
 	}
 
-	#entry(attempt: number, handed: boolean, done?: JournalEntry["done"]): Omit<JournalEntry, "pid" | "started"> {
+	#entry(attempt: number, handed: boolean, done?: JournalEntry["done"], kept?: Item): Omit<JournalEntry, "pid" | "started"> {
 		const { sessionId, sessionFile } = this.#host;
-		return { attempt, sessionId, handed, ...(sessionFile ? { sessionFile } : {}), ...(done ? { done } : {}) };
+		return {
+			attempt,
+			sessionId,
+			handed,
+			...(sessionFile ? { sessionFile } : {}),
+			...(done ? { done } : {}),
+			...(kept?.answer === undefined ? {} : { kept: { envelope: kept.envelope, answer: kept.answer } }),
+		};
 	}
 }
 
+/** What the person reads after "waits"; news and old mail need no reason. */
+const BECAUSE: Partial<Record<Reason, string>> = {
+	limit: " because of the limit on messages between agents",
+	held_conversation: " because this conversation does not answer by itself",
+};
+
+/** Shown on the person's terminal, so nothing that could move the cursor or change colours. */
 function firstLine(text: string): string {
 	const line = text.split("\n", 1)[0];
-	// Shown on the person's terminal, so nothing that could move the cursor or change colours.
 	const plain = line.replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "");
-	return plain.length > 80 ? `${plain.slice(0, 79)}…` : plain;
+	return plain.length > 200 ? `${plain.slice(0, 199)}…` : plain;
 }

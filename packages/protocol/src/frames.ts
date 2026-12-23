@@ -75,6 +75,8 @@ const attempt = int(1, 1_000_000);
 
 const kind = oneOf("message", "progress");
 const agentState = oneOf("idle", "busy");
+/** `away`: the connection is lost and may still come back within its grace period. */
+const peerState = oneOf("idle", "busy", "away");
 const issue = object({ repo, number: int(1, 1_000_000_000) });
 
 const sendEnvelope = {
@@ -93,14 +95,50 @@ const sendEnvelope = {
 const sender = object({ member, address: conversation, device: uuid, project: name, on_project: bool });
 const envelope = object({ ...sendEnvelope, sender, accepted_at: time, expires_at: time });
 
+/** `held` always means that nothing happens until the recipient types. */
 const deliveryState = oneOf("pending", "offered", "held", "granted", "unsure", "recorded", "answered", "refused", "expired", "unconfirmed", "unknown");
 const reason = oneOf("not_member", "untrusted", "own_devices_only", "held_conversation", "limit", "waiting", "restored", "revoked", "unsupported");
-const errorCode = oneOf("bad_frame", "unauthorized", "forbidden", "not_found", "too_large", "id_conflict", "rate_limited", "unavailable", "unsupported");
+const errorCode = oneOf(
+	"bad_frame",
+	"unauthorized",
+	"forbidden",
+	"not_found",
+	/** The body itself is over {@link MAX_BODY_BYTES}. */
+	"too_large",
+	/** The body is within its limit but, as JSON, does not fit a frame ({@link fitsFrame}). */
+	"frame_too_large",
+	"id_conflict",
+	/** Too many in a short time; `retry_after_ms` says when to try again. */
+	"rate_limited",
+	/** Too much of this person's mail is still under way; it clears as it is read or expires. */
+	"too_many_open",
+	/** An `anyone@` question of this conversation is still unanswered. */
+	"question_open",
+	/** The sender's clock is more than `CLOCK_SKEW_MS` off. */
+	"clock",
+	"unavailable",
+	/** The relay speaks another version (`proto` says which), or does not know this kind of message. */
+	"unsupported",
+	/** This device was removed. */
+	"removed",
+	/** A join code was used a second time, so the device that first joined with it was removed. */
+	"code_reused",
+);
 
 const peer = object({
 	member,
 	/** Empty for someone on the project who is not there now. */
-	conversations: list(object({ address: conversation, state: agentState, branch: optional(text("branch", isBranch)), issue: optional(issue) }), 64),
+	conversations: list(
+		object({
+			address: conversation,
+			state: peerState,
+			branch: optional(text("branch", isBranch)),
+			issue: optional(issue),
+			/** Seconds since its person last typed there; absent when they have not. */
+			typed_ago_s: optional(int(0, 1_000_000_000)),
+		}),
+		64,
+	),
 });
 const device = object({
 	id: uuid,
@@ -112,6 +150,7 @@ const device = object({
 	vouch: optional(object({ code: uuid, mac: key })),
 });
 const catalog = object({ version: int(0, Number.MAX_SAFE_INTEGER), projects: list(object({ name, remotes: list(repo, 256) }), 512) });
+const outcome = oneOf("read", "answered", "refused", "unknown");
 
 const clientFrames = {
 	hi: object({ proto: int(1, 1000), nonce: key, code: optional(uuid) }),
@@ -119,17 +158,25 @@ const clientFrames = {
 		code: uuid,
 		secret: key,
 		key,
-		name,
+		/** Not one of the words omp gives a meaning of its own. */
+		name: member,
 		vouch: optional(key),
 		sig: signature,
 	}),
 	catalog_get: object({ device: uuid, sig: signature }),
+	/** A device removes itself. Needs no conversation: a short connection, like `catalog_get`. */
+	leave: object({ device: uuid, sig: signature }),
 	hello: object({ device: uuid, instance: uuid, agent_key: key, projects: list(name, 64), opened: bool, sig: signature }),
 	send: object({ envelope: object(sendEnvelope) }),
 	query: object({ ids: list(uuid, 100) }),
 	take: object({ delivery: uuid, attempt, run: bool }),
 	take_held: object({ max_bytes: int(1, 1024 * 1024) }),
-	ack: object({ delivery: uuid, attempt, state: oneOf("held", "recorded", "answered", "released", "queued", "refused"), reason: optional(reason) }),
+	/**
+	 * `held`: it waits for the person, at the relay; after a grant the plugin forgets its copy and gets it again with
+	 * `take_held`. `side_answered`: a side turn answered it but the text has not entered a conversation yet; the grant
+	 * stays open, and `recorded` once it has entered ends it as `answered`.
+	 */
+	ack: object({ delivery: uuid, attempt, state: oneOf("held", "recorded", "answered", "side_answered", "released", "queued", "refused"), reason: optional(reason) }),
 	status: object({ state: agentState, branch: optional(text("branch", isBranch)), issue: optional(issue), typed_ago_s: optional(int(0, 1_000_000_000)) }),
 	projects: object({ names: list(name, 64) }),
 	invite: object({}),
@@ -140,19 +187,23 @@ const clientFrames = {
 
 const relayFrames = {
 	challenge: object({ relay_key: key, nonce: key, owners: list(owner, 256), sig: signature }),
-	enrolled: object({ device: uuid, member, name }),
+	/** `others` counts the member's other active devices. */
+	enrolled: object({ device: uuid, member, name, others: int(0, 1000) }),
+	left: object({}),
 	catalog: object({ payload: text("catalog", value => value.length <= MAX_FRAME_BYTES), sig: signature }),
 	welcome: object({ address: conversation, member, joined: list(name, 64), visiting: list(name, 64), open: list(object({ delivery: uuid, attempt }), 256), epoch: uuid }),
 	devices: object({ devices: list(device, 64) }),
 	presence: object({ project: name, peers: list(peer, 256) }),
 	accepted: object({ id: uuid, state: deliveryState }),
-	error: object({ id: optional(uuid), code: errorCode }),
+	error: object({ id: optional(uuid), code: errorCode, retry_after_ms: optional(int(0, 1_000_000_000)), proto: optional(int(1, 1000)) }),
+	/** How many messages wait at the relay for this person to type: sent on connecting and when it changes. */
+	waiting: object({ count: int(0, 1_000_000) }),
 	receipt: object({ id: uuid, state: deliveryState, reason: optional(reason) }),
 	offer: object({ delivery: uuid, attempt, kind, sender, to: address, reply_to: optional(uuid), hops: int(0, 1000), age_s: int(0, 1_000_000_000) }),
 	grant: object({ delivery: uuid, attempt, envelope, age_s: int(0, 1_000_000_000), may_run: bool }),
 	gone: object({ delivery: uuid }),
 	/** What was sent to this person in the last day, and which of their conversations took it: how a stolen key shows. */
-	landed: object({ items: list(object({ delivery: uuid, from: conversation, by: conversation, sent_ago_s: int(0, 1_000_000_000) }), 20) }),
+	landed: object({ items: list(object({ delivery: uuid, from: conversation, by: conversation, sent_ago_s: int(0, 1_000_000_000), outcome }), 20) }),
 	code: object({ id: uuid, secret: key }),
 	drain: object({ retry_after_ms: int(0, 600_000) }),
 	pong: object({}),
@@ -172,6 +223,7 @@ export type DeliveryState = RelayFrameOf<"receipt">["state"];
 export type Reason = NonNullable<RelayFrameOf<"receipt">["reason"]>;
 export type ErrorCode = RelayFrameOf<"error">["code"];
 export type Peer = RelayFrameOf<"presence">["peers"][number];
+export type Outcome = RelayFrameOf<"landed">["items"][number]["outcome"];
 export type MeshDevice = RelayFrameOf<"devices">["devices"][number];
 export type Issue = NonNullable<ClientFrameOf<"status">["issue"]>;
 export type Catalog = Result<typeof catalog>;
@@ -190,6 +242,34 @@ function parse(frames: Record<string, Check<object>>, data: string): { t: string
 	const t = typeof value === "object" && value !== null ? Reflect.get(value, "t") : undefined;
 	if (typeof t !== "string" || !Object.hasOwn(frames, t)) throw new BadFrame("unknown frame");
 	return { t, ...frames[t](value) };
+}
+
+/** The longest sender stamp the relay can add: `member@device.n` with the longest names and number. */
+const WIDEST_NAME = "x".repeat(24);
+const WIDEST_SENDER: Sender = {
+	member: WIDEST_NAME,
+	address: `${WIDEST_NAME}@${WIDEST_NAME}.999999999`,
+	device: "00000000-0000-0000-0000-000000000000",
+	project: WIDEST_NAME,
+	on_project: false,
+};
+const NO_SIGNATURE = "x".repeat(86);
+
+/**
+ * Whether a message fits one frame both ways. The recipient gets it in a `grant`, which is larger than the `send`
+ * that carried it, and JSON can double a body or worse. The plugin asks before sending and the relay before storing,
+ * with the same answer, because the relay's stamp is counted at its longest.
+ */
+export function fitsFrame(envelope: Omit<SendEnvelope, "sig">): boolean {
+	const grant: RelayFrameOf<"grant"> = {
+		t: "grant",
+		delivery: envelope.id,
+		attempt: 1_000_000,
+		envelope: { ...envelope, sig: NO_SIGNATURE, sender: WIDEST_SENDER, accepted_at: Number.MAX_SAFE_INTEGER, expires_at: Number.MAX_SAFE_INTEGER },
+		age_s: 1_000_000_000,
+		may_run: false,
+	};
+	return Buffer.byteLength(JSON.stringify(grant)) <= MAX_FRAME_BYTES;
 }
 
 // `parse` returns the shape its table entry built for `t`, which is what the union says.

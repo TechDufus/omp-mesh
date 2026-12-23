@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, symlinkSync } from "node:fs";
 import path from "node:path";
+import { decide } from "../src/binding";
 import { type HoldScope, mentionReason, readReason } from "../src/hold";
 import { createWorld, type World } from "./git-fixture";
 
@@ -90,6 +91,142 @@ describe("file paths", () => {
 		];
 		for (const [tool, input] of inputs) expect(await readReason(tool, input, scope())).toBeDefined();
 		expect(await readReason("write", { path: "src/new.ts", content: `see ${key}` }, scope())).toBeUndefined();
+	});
+});
+
+describe("a public clone's own files", () => {
+	let clone: string;
+	let env: string;
+	beforeAll(() => {
+		clone = world.repo("open/kit", { origin: "https://github.com/bob/lib" }, { "src/a.txt": "a\n", ".gitignore": ".env\n" });
+		env = world.file(path.join(clone, ".env"), "TOKEN=1\n");
+	});
+	const inside = () => world.scope(clone, { public: ["github.com/bob/lib"] });
+	const bash = (command: string) => readReason("bash", { command }, inside());
+
+	test("an ignored file holds however a command comes to read it", async () => {
+		for (const command of ["cat .env", "grep -r TOKEN .", "grep -rn TOKEN", "rg -uu TOKEN", "rg --no-ignore TOKEN .", "fd -I env -x cat", "find . -name '*env' -exec cat {} +", "find . -type f | xargs cat"])
+			expect([command, await bash(command)]).toEqual([command, { kind: "file", what: env }]);
+		expect(await readReason("eval", { code: 'Bun.$`cat .env`' }, inside())).toEqual({ kind: "file", what: env });
+	});
+
+	test("a search that keeps to the ignore files, or to published files, does not hold", async () => {
+		for (const command of ["rg TOKEN", "rg -trust TOKEN", "grep -r TOKEN src", "cat src/a.txt"]) expect([command, await bash(command)]).toEqual([command, undefined]);
+	});
+
+	test("an untracked file holds what searches it", async () => {
+		const draft = world.file(path.join(clone, "src/draft.txt"), "d\n");
+		for (const command of ["rg d src", "grep -r d src", "cat src/draft.txt"]) expect([command, await bash(command)]).toEqual([command, { kind: "file", what: draft }]);
+	});
+});
+
+describe("git in a public clone", () => {
+	const PRINTS = [
+		"git diff",
+		"git -C . show HEAD",
+		"git log --oneline",
+		"git --no-pager log -p",
+		"git stash show -p",
+		"git stash list",
+		"git grep p",
+		"git blame a.txt",
+		"git cat-file -p HEAD",
+		"git reflog",
+		"git branch -vv",
+		"git status -v",
+	];
+	let origin: string;
+	beforeAll(() => {
+		origin = world.repo("history/source", {}, { "a.txt": "p\n", ".gitignore": ".env\n" });
+		// Another file, so that the one the commands name reads the same in a clone that is behind.
+		world.file(path.join(origin, "b.txt"), "q\n");
+		world.git(origin, "add", "-A");
+		world.git(origin, "commit", "-q", "-m", "second");
+	});
+	const clone = (name: string) => {
+		const root = path.join(world.dir, "history", name);
+		world.git(world.dir, "clone", "-q", origin, root);
+		world.git(root, "remote", "set-url", "origin", "https://github.com/bob/lib");
+		return root;
+	};
+	const run = (root: string, command: string) => readReason("bash", { command }, world.scope(root, { public: ["github.com/bob/lib"] }));
+
+	test("nothing of its own, also behind its remote, does not hold", async () => {
+		const clean = clone("clean");
+		const behind = clone("behind");
+		world.git(behind, "reset", "-q", "--hard", "HEAD~1");
+		// The reflog of that reset only has published commits.
+		for (const root of [clean, behind]) for (const command of PRINTS) expect([command, await run(root, command)]).toEqual([command, undefined]);
+	});
+
+	const commit = (root: string) => {
+		world.file(path.join(root, "a.txt"), "private\n");
+		world.git(root, "commit", "-q", "-am", "fix the hole nobody knows of");
+	};
+
+	test.each<[string, (root: string) => void]>([
+		["an unpushed commit", commit],
+		["a commit only the reflog has", root => (commit(root), world.git(root, "reset", "-q", "--hard", "origin/main"))],
+		["a stash", root => (world.file(path.join(root, "a.txt"), "private\n"), world.git(root, "stash", "-q"))],
+		["a staged change", root => (world.file(path.join(root, "a.txt"), "private\n"), world.git(root, "add", "-A"), world.file(path.join(root, "a.txt"), "p\n"))],
+		["an unstaged change", root => world.file(path.join(root, "a.txt"), "private\n")],
+		["an untracked file", root => world.file(path.join(root, "new.txt"), "private\n")],
+	])("%s holds what prints contents or messages", async (name, change) => {
+		const root = clone(name.replaceAll(" ", "-"));
+		change(root);
+		for (const command of PRINTS) expect([command, await run(root, command)]).toMatchObject([command, { kind: "file" }]);
+		for (const command of ["git status", "git branch -a", "git fetch"]) expect([command, await run(root, command)]).toEqual([command, undefined]);
+	});
+
+	test("argument lists, omp's git URLs and the person's approval are judged alike", async () => {
+		const root = clone("other-ways");
+		commit(root);
+		const scope = world.scope(root, { public: ["github.com/bob/lib"] });
+		expect(await readReason("eval", { code: 'subprocess.run(["git", "log"])' }, scope)).toEqual({ kind: "file", what: root });
+		expect(await readReason("read", { path: "git://log" }, scope)).toEqual({ kind: "file", what: root });
+		expect(await readReason("bash", { command: "git log" }, { ...scope, allowed: [root] })).toBeUndefined();
+	});
+
+	test("a grep told to read ignored files holds for them", async () => {
+		const root = clone("ignored");
+		const env = world.file(path.join(root, ".env"), "TOKEN=1\n");
+		expect(await run(root, "git grep TOKEN")).toBeUndefined();
+		for (const command of ["git grep --no-index TOKEN", "git grep --untracked --no-exclude-standard TOKEN"]) expect(await run(root, command)).toEqual({ kind: "file", what: env });
+	});
+});
+
+describe("a checkout that pushes elsewhere", () => {
+	test("says that the push address is what holds", async () => {
+		const local = world.repo("push/local", { origin: "https://github.com/acme/web" });
+		world.git(local, "config", "remote.origin.pushurl", path.join(world.dir, "nowhere.git"));
+		expect(await read(path.join(local, "README.md"))).toEqual({ kind: "push", what: local });
+		expect(await read(path.join(local, "README.md"), { allowed: [local] })).toBeUndefined();
+
+		const foreign = world.repo("push/foreign", { origin: "https://github.com/acme/web" });
+		world.git(foreign, "config", "remote.origin.pushurl", "git@github.com:carol/web.git");
+		expect(await read(path.join(foreign, "README.md"))).toEqual({ kind: "push", what: "github.com/carol/web" });
+
+		// A foreign repository that is fetched from is the bigger reason.
+		world.git(foreign, "remote", "add", "upstream", "https://github.com/carol/secret");
+		expect(await read(path.join(foreign, "README.md"))).toEqual({ kind: "repository", what: "github.com/carol/secret" });
+	});
+});
+
+describe("a submodule of another repository", () => {
+	test("holds what reads inside it, and nothing beside it", async () => {
+		const root = world.repo("sub/app", { origin: "https://github.com/acme/web" }, { "a.txt": "a\n" });
+		world.git(root, "submodule", "add", "-q", world.repo("sub/source", {}, { "key.ts": "k\n" }), "vendor/client");
+		world.git(path.join(root, "vendor/client"), "remote", "set-url", "origin", "git@git.example.org:client/secret.git");
+		const within = () => world.scope(root);
+		const held = { kind: "repository" as const, what: "git.example.org/client/secret" };
+		expect(await readReason("read", { path: "vendor/client/key.ts" }, within())).toEqual(held);
+		expect(await readReason("grep", { pattern: "k" }, within())).toEqual(held);
+		expect(await readReason("bash", { command: "cat vendor/client/key.ts" }, within())).toEqual(held);
+		expect(await readReason("bash", { command: "rg k" }, within())).toEqual(held);
+		expect(await readReason("read", { path: "a.txt" }, within())).toBeUndefined();
+		// The submodule is no remote of the checkout: it connects, and only reading there holds.
+		const decision = await decide({ cwd: root, relays: [{ key: "r", label: "acme", owners: ["github.com/acme"], repos: within().repos }], publicRepos: within().publicRepos, approved: () => false, env: {} });
+		expect(decision.relay).toBe("r");
 	});
 });
 

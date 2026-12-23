@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync } from "node:fs";
 import { join } from "node:path";
+import { BACKUP_TABLE } from "./backup";
 import { MIGRATIONS } from "./schema";
 
 export const DB_FILE = "relay.db";
@@ -29,6 +30,10 @@ export class Store {
 		const db = new Database(path);
 		try {
 			db.run(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
+			// Served as it is, a backup would make a new key and cut every machine off.
+			if (db.query("SELECT 1 FROM sqlite_master WHERE name = ?").get(BACKUP_TABLE)) {
+				throw new Error(`${path} is a backup; move it elsewhere and run \`omp-mesh-relay restore <file>\``);
+			}
 			db.run("PRAGMA journal_mode = WAL");
 			db.run("PRAGMA synchronous = FULL");
 			db.run("PRAGMA foreign_keys = ON");
@@ -67,8 +72,11 @@ export class Store {
 		return row.epoch;
 	}
 
-	/** Writes a consistent copy that knows it is one: serving it starts a new epoch. */
-	backup(file: string): void {
+	/**
+	 * Writes a consistent copy that knows it is one: serving it, once restored, starts a new epoch. `files` are the
+	 * relay's other files by name, carried inside so that one file restores everything.
+	 */
+	backup(file: string, files: Readonly<Record<string, string>>): void {
 		if (existsSync(file)) throw new Error(`${file} exists already; choose another name`);
 		closeSync(openSync(file, "wx", 0o600));
 		this.db.run("VACUUM INTO ?", [file]);
@@ -76,6 +84,8 @@ export class Store {
 		const copy = new Database(file);
 		try {
 			copy.run("UPDATE meta SET restored = 1");
+			copy.run(`CREATE TABLE ${BACKUP_TABLE}(name TEXT PRIMARY KEY, content TEXT NOT NULL) STRICT`);
+			for (const [name, content] of Object.entries(files)) copy.query(`INSERT INTO ${BACKUP_TABLE}(name, content) VALUES(?, ?)`).run(name, content);
 		} finally {
 			copy.close();
 		}

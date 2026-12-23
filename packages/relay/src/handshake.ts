@@ -1,4 +1,4 @@
-import { CLOSE, CODE_TTL_MS, type ClientFrame, type ClientFrameOf, type ErrorCode, newNonce, PROTO, sameText, sha256, signStatement, verifyStatement } from "@omp-mesh/protocol";
+import { CLOSE, CODE_TTL_MS, type ClientFrame, type ClientFrameOf, type ErrorCode, newNonce, PROTO, type RelayFrameOf, sameText, sha256, signStatement, verifyStatement } from "@omp-mesh/protocol";
 import type { Conn, Conversation, Hub } from "./hub";
 import type { SourceLimiter } from "./limiter";
 import { dropAgent, landed, openSends, receiptOf } from "./store/deliveries";
@@ -6,12 +6,12 @@ import {
 	activeDevices,
 	audit,
 	codeById,
-	codeIsOpen,
 	createDevice,
 	deviceById,
 	deviceByKey,
-	MAX_CODE_FAILURES,
+	type DeviceRow,
 	MAX_DEVICES_PER_MEMBER,
+	memberById,
 	memberName,
 	ownersFor,
 } from "./store/directory";
@@ -21,19 +21,39 @@ const NO_HASH = sha256("");
 /** How long after the challenge a connection that carries no open code has to answer. */
 const ANSWER_MS = 30_000;
 
-function refuse(hub: Hub, conn: Conn, code: ErrorCode, close: number): void {
-	hub.send(conn, { t: "error", code });
+function refuse(hub: Hub, conn: Conn, code: ErrorCode, close: number, extra?: Pick<RelayFrameOf<"error">, "proto" | "retry_after_ms">): void {
+	hub.log(`refused a connection from ${conn.source}: ${code}`);
+	hub.send(conn, { t: "error", code, ...extra });
 	hub.close(conn, close);
 }
 
+/** Tells a removed device why. */
+function refuseRemoved(hub: Hub, conn: Conn, device: DeviceRow | undefined): void {
+	refuse(hub, conn, device?.revoked_why === "code_reused" ? "code_reused" : "removed", CLOSE.revoked);
+}
+
+/**
+ * Turns away a try at joining. Only failures are limited, so whoever holds a live code is not locked out by what others
+ * at the same address tried.
+ */
+function turnAway(hub: Hub, limiter: SourceLimiter, conn: Conn): void {
+	const now = hub.store.now();
+	const wait = limiter.blockedFor(conn.source, now);
+	if (wait > 0) return refuse(hub, conn, "rate_limited", CLOSE.unauthorized, { retry_after_ms: wait });
+	limiter.fail(conn.source, now);
+	refuse(hub, conn, "unauthorized", CLOSE.unauthorized);
+}
+
 export function handshake(hub: Hub, limiter: SourceLimiter, conn: Conn, frame: ClientFrame): void {
-	if (conn.stage === "new" && frame.t === "hi") return hi(hub, conn, frame);
+	if (conn.stage === "new" && frame.t === "hi") return hi(hub, limiter, conn, frame);
 	if (conn.stage === "challenged") {
 		switch (frame.t) {
 			case "enroll":
 				return enroll(hub, limiter, conn, frame);
 			case "catalog_get":
 				return catalogGet(hub, conn, frame);
+			case "leave":
+				return leave(hub, conn, frame);
 			case "hello":
 				return hello(hub, conn, frame);
 		}
@@ -41,11 +61,14 @@ export function handshake(hub: Hub, limiter: SourceLimiter, conn: Conn, frame: C
 	refuse(hub, conn, "bad_frame", CLOSE.bad);
 }
 
-function hi(hub: Hub, conn: Conn, frame: ClientFrameOf<"hi">): void {
-	if (frame.proto !== PROTO) return refuse(hub, conn, "unsupported", CLOSE.version);
+function hi(hub: Hub, limiter: SourceLimiter, conn: Conn, frame: ClientFrameOf<"hi">): void {
+	if (frame.proto !== PROTO) return refuse(hub, conn, "unsupported", CLOSE.version, { proto: PROTO });
 	const db = hub.store.db;
 	const code = frame.code ? codeById(db, frame.code) : undefined;
-	const open = code && codeIsOpen(code, hub.store.now()) ? code : undefined;
+	// Nobody is asked to join with a dead code. A used one within its life is let through, so that `enroll` can tell a
+	// second use from the first machine's retry.
+	if (frame.code && (!code || code.expires_at <= hub.store.now() || !memberById(db, code.member_id))) return turnAway(hub, limiter, conn);
+	const open = code?.device_id === null ? code : undefined;
 	const owners = open ? ownersFor(db, open.member_id) : [];
 	conn.stage = "challenged";
 	conn.clientNonce = frame.nonce;
@@ -65,21 +88,14 @@ function hi(hub: Hub, conn: Conn, frame: ClientFrameOf<"hi">): void {
 function enroll(hub: Hub, limiter: SourceLimiter, conn: Conn, frame: ClientFrameOf<"enroll">): void {
 	const db = hub.store.db;
 	const now = hub.store.now();
-	if (limiter.blocked(conn.source, now)) return refuse(hub, conn, "rate_limited", CLOSE.unauthorized);
 	const code = codeById(db, frame.code);
 	const secretMatches = sameText(sha256(frame.secret), code?.secret_hash ?? NO_HASH);
-	const fail = () => {
-		limiter.fail(conn.source, now);
-		refuse(hub, conn, "unauthorized", CLOSE.unauthorized);
-	};
-	if (!code || !secretMatches || code.failures >= MAX_CODE_FAILURES) {
-		if (code) hub.store.tx(() => db.query("UPDATE enroll_codes SET failures = failures + 1 WHERE id = ?").run(code.id));
-		return fail();
-	}
+	const fail = () => turnAway(hub, limiter, conn);
+	if (!code || !secretMatches) return fail();
 	const signed = verifyStatement(frame.key, ["enroll", hub.key.publicKey, conn.clientNonce, conn.relayNonce, frame.code, frame.secret, frame.key, frame.name], frame.sig);
 	if (!signed) return fail();
-	if (hub.isRevokedKey(frame.key)) return refuse(hub, conn, "unauthorized", CLOSE.revoked);
-	const member = db.query<{ name: string }, [string]>("SELECT name FROM members WHERE id = ? AND removed_at IS NULL").get(code.member_id);
+	if (hub.isRevokedKey(frame.key)) return refuseRemoved(hub, conn, deviceByKey(db, frame.key));
+	const member = memberById(db, code.member_id);
 	if (!member) return fail();
 
 	let device = code.device_id ? deviceById(db, code.device_id) : undefined;
@@ -87,12 +103,13 @@ function enroll(hub: Hub, limiter: SourceLimiter, conn: Conn, frame: ClientFrame
 		if (device.key !== frame.key) {
 			// Somebody else has the code: within its life, trust neither what it made nor this attempt.
 			if (code.expires_at > now && device.revoked_at === null) {
-				hub.store.tx(at => audit(db, at, "enroll", "code_reused", device?.id ?? code.id));
-				hub.revoke(device.id, "code_reused");
+				hub.log(`a used join code of ${member.name}'s was tried again from ${conn.source}; get a new code to join again`);
+				hub.revoke(device.id, "enroll", "code_reused");
+				return refuse(hub, conn, "code_reused", CLOSE.revoked);
 			}
-			return fail();
+			return device.revoked_why === "code_reused" ? refuse(hub, conn, "code_reused", CLOSE.revoked) : fail();
 		}
-		if (device.revoked_at !== null) return refuse(hub, conn, "unauthorized", CLOSE.revoked);
+		if (device.revoked_at !== null) return refuseRemoved(hub, conn, device);
 	} else {
 		if (code.expires_at <= now) return fail();
 		if (deviceByKey(db, frame.key)) return refuse(hub, conn, "id_conflict", CLOSE.unauthorized);
@@ -104,9 +121,11 @@ function enroll(hub: Hub, limiter: SourceLimiter, conn: Conn, frame: ClientFrame
 			audit(db, at, created.id, "enroll", code.id);
 			return created;
 		});
+		hub.log(`${member.name}'s ${device.name} joined`);
 		hub.pushDevices(code.member_id);
 	}
-	hub.send(conn, { t: "enrolled", device: device.id, member: member.name, name: device.name });
+	const others = activeDevices(db, code.member_id).filter(other => other.id !== device.id).length;
+	hub.send(conn, { t: "enrolled", device: device.id, member: member.name, name: device.name, others });
 	hub.send(conn, hub.catalogFrame(hub.catalogPayload(code.member_id)));
 	hub.close(conn, 1000);
 }
@@ -116,8 +135,20 @@ function catalogGet(hub: Hub, conn: Conn, frame: ClientFrameOf<"catalog_get">): 
 	if (!device || !verifyStatement(device.key, ["catalog-get", hub.key.publicKey, conn.clientNonce, conn.relayNonce, frame.device], frame.sig)) {
 		return refuse(hub, conn, "unauthorized", CLOSE.unauthorized);
 	}
-	if (device.revoked_at !== null) return refuse(hub, conn, "unauthorized", CLOSE.revoked);
+	if (device.revoked_at !== null) return refuseRemoved(hub, conn, device);
 	hub.send(conn, hub.catalogFrame(hub.catalogPayload(device.member_id)));
+	hub.close(conn, 1000);
+}
+
+/** A device removes itself. What it added stays, and what it had taken but never settled goes to the person's others. */
+function leave(hub: Hub, conn: Conn, frame: ClientFrameOf<"leave">): void {
+	const device = deviceById(hub.store.db, frame.device);
+	if (!device || !verifyStatement(device.key, ["leave", hub.key.publicKey, conn.clientNonce, conn.relayNonce, frame.device], frame.sig)) {
+		return refuse(hub, conn, "unauthorized", CLOSE.unauthorized);
+	}
+	if (device.revoked_at !== null) return refuseRemoved(hub, conn, device);
+	hub.revoke(device.id, device.id, "left");
+	hub.send(conn, { t: "left" });
 	hub.close(conn, 1000);
 }
 
@@ -132,7 +163,7 @@ function hello(hub: Hub, conn: Conn, frame: ClientFrameOf<"hello">): void {
 			frame.sig,
 		);
 	if (!device || !signed) return refuse(hub, conn, "unauthorized", CLOSE.unauthorized);
-	if (device.revoked_at !== null) return refuse(hub, conn, "unauthorized", CLOSE.revoked);
+	if (device.revoked_at !== null) return refuseRemoved(hub, conn, device);
 
 	const agent = hub.commit((fx, now) => {
 		let found = db.query<{ id: string; handle: string; opened_at: number }, [string, string]>("SELECT id, handle, opened_at FROM agents WHERE device_id = ? AND agent_key = ?").get(device.id, frame.agent_key);
@@ -183,6 +214,8 @@ function hello(hub: Hub, conn: Conn, frame: ClientFrameOf<"hello">): void {
 		lostAt: 0,
 		catalog: hub.catalogPayload(device.member_id),
 		welcomed: "",
+		waiting: -1,
+		limitLoggedAt: previous?.limitLoggedAt ?? 0,
 	};
 	const before = previous ? hub.joined(previous) : [];
 	hub.live.set(agent.id, conversation);
@@ -202,6 +235,8 @@ function hello(hub: Hub, conn: Conn, frame: ClientFrameOf<"hello">): void {
 	hub.sendPresenceTo(conversation);
 	for (const row of openSends(db, device.member_id, agent.id)) hub.send(conn, receiptOf(row));
 	hub.send(conn, { t: "landed", items: landed(db, device.member_id, hub.store.now()) });
+	hub.syncWaiting();
+	hub.log(`${conversation.address} connected`);
 	hub.markPresence([...before, ...hub.joined(conversation)]);
 	hub.route();
 }

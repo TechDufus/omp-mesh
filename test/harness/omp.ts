@@ -76,6 +76,24 @@ export interface StartOptions {
 	host?: SshHost;
 }
 
+/** Makes the fake provider at `url` the only model of the agent directory. */
+export async function configureOmp(
+	agentDir: string,
+	url: string,
+	config = "",
+	api = "openai-completions",
+	compat = "supportsDeveloperRole: true",
+	write: (file: string, text: string) => Promise<unknown> = (file, text) => Bun.write(file, text),
+): Promise<void> {
+	// The default compat keeps omp's `developer` messages apart from `user` ones where the adapter does. The Anthropic
+	// client appends `/v1/messages` itself.
+	await write(
+		join(agentDir, "models.yml"),
+		`providers:\n  fake:\n    baseUrl: ${url}${api === "anthropic-messages" ? "" : "/v1"}\n    auth: none\n    api: ${api}\n    models:\n      - id: fake-model\n        contextWindow: 128000\n        maxTokens: 4096\n        compat:\n          ${compat}\n`,
+	);
+	await write(join(agentDir, "config.yml"), `modelRoles:\n  default: fake/fake-model\n${config}`);
+}
+
 export async function startOmp(
 	command: string[],
 	root: string,
@@ -95,17 +113,11 @@ export async function startOmp(
 	const dirs = [env.HOME, env.XDG_RUNTIME_DIR, env.TMPDIR, agentDir, env.OMP_DAEMON_DIR, project];
 	if (host) await host.mkdir(dirs);
 	else for (const dir of dirs) await mkdir(dir, { recursive: true, mode: 0o700 });
-	const write = (file: string, text: string) => (host ? host.write(file, text) : Bun.write(file, text));
+	const write = async (file: string, text: string) => void (await (host ? host.write(file, text) : Bun.write(file, text)));
 	const provider = startFakeProvider();
 	await host?.forward(Number(new URL(provider.url).port));
 	// Each instance gets its own provider, so its own models.yml is read at boot before the next instance rewrites it.
-	await write(
-		join(agentDir, "models.yml"),
-		// The default compat keeps omp's `developer` messages apart from `user` ones where the adapter does. The Anthropic
-		// client appends `/v1/messages` itself.
-		`providers:\n  fake:\n    baseUrl: ${provider.url}${api === "anthropic-messages" ? "" : "/v1"}\n    auth: none\n    api: ${api}\n    models:\n      - id: fake-model\n        contextWindow: 128000\n        maxTokens: 4096\n        compat:\n          ${compat}\n`,
-	);
-	await write(join(agentDir, "config.yml"), `modelRoles:\n  default: fake/fake-model\n${config}`);
+	await configureOmp(agentDir, provider.url, config, api, compat, write);
 
 	const logFile = join(root, `${name}.log.jsonl`);
 	const portFile = join(root, `${name}.port`);

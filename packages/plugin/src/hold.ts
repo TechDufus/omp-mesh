@@ -3,7 +3,7 @@ import path from "node:path";
 import { PUBLIC_HOSTS, parseRepo, repoOf } from "@omp-mesh/protocol";
 import { sessionIdOfFile } from "./binding";
 import type { PublicRepos } from "./public";
-import { type Checkout, checkoutOf, expandHome, homeDir, isInside, isPublishedFile, looksBare, realish, statOf, unpublishedUnder } from "./repos";
+import { type Checkout, checkoutOf, expandHome, hasUnpublished, homeDir, isInside, isPublishedFile, looksBare, realish, statOf, unpublishedUnder } from "./repos";
 import type { HoldReason } from "./sessions";
 
 export interface HoldScope {
@@ -25,11 +25,21 @@ interface Search {
 	/** Whether file contents are read, so that a public clone must hold nothing unpublished. */
 	contents: boolean;
 	ignored: boolean;
+	/** Whether the walk for nested repositories enters `node_modules` too. */
+	modules?: boolean;
+	/** Whether commits, stashes and changes are read, so that a public clone must have none of its own. */
+	history?: boolean;
 }
 
 const LISTING: Search = { depth: 2, contents: false, ignored: false };
 const DEEP: Search = { depth: Number.POSITIVE_INFINITY, contents: true, ignored: false };
 const SHALLOW: Search = { depth: 0, contents: false, ignored: false };
+
+/** git commands that print file contents or commit messages. */
+const GIT_PRINTS =
+	/\bgit\b(?:\s+-\S+(?:\s+[^-\s]\S*)?)*?\s+(?:(?:show|diff|log|blame|annotate|grep|cat-file|archive|shortlog|whatchanged|format-patch|range-diff|reflog|rev-list|for-each-ref|notes)\b|stash\s+(?:show|list)\b|(?:branch|tag|status|cherry)\b[^\n;&|]*\s(?:-[a-zA-Z]*[vn]|--verbose))/;
+/** `git grep` told to read what git does not track. */
+const GIT_GREPS_IGNORED = /\bgit\b[^\n;&|]*\sgrep\b[^\n;&|]*\s--no-(?:index|exclude-standard)\b/;
 
 const WALK_LIMIT = 20_000;
 const SCAN_LIMIT = 1000;
@@ -60,12 +70,19 @@ function listed(repo: string, scope: HoldScope): boolean {
 /** Judges a checkout by its remotes; `published` asks whether what is read of a merely public clone is published. */
 async function checkoutReason(checkout: Checkout, scope: HoldScope, published: () => Promise<string | undefined>): Promise<HoldReason | undefined> {
 	if (scope.allowed.includes(checkout.root)) return undefined;
-	if (checkout.unclear || checkout.repos.length === 0) return { kind: "repository", what: checkout.root };
+	if (checkout.unclear === "config" || checkout.repos.length === 0) return { kind: "repository", what: checkout.root };
 	let relayHasIt = false;
+	let pushedTo: string | undefined;
 	for (const repo of checkout.repos) {
 		if (listed(repo, scope)) relayHasIt = true;
-		else if (!(await scope.publicRepos.isPublic(repo))) return { kind: "repository", what: repo };
+		else if (!(await scope.publicRepos.isPublic(repo))) {
+			if (!checkout.pushRepos.includes(repo)) return { kind: "repository", what: repo };
+			pushedTo ??= repo;
+		}
 	}
+	// What is fetched passes; only where it pushes to does not.
+	if (pushedTo !== undefined) return { kind: "push", what: pushedTo };
+	if (checkout.unclear) return { kind: "push", what: checkout.root };
 	if (relayHasIt) return undefined;
 	const file = await published();
 	return file === undefined ? undefined : { kind: "file", what: file };
@@ -107,6 +124,7 @@ async function pathReason(absolute: string, scope: HoldScope, search: Search): P
 	if (checkout) {
 		const reason = await checkoutReason(checkout, scope, async () => {
 			if (info?.isFile()) return (await isPublishedFile(checkout, file)) ? undefined : file;
+			if (search.history && (await hasUnpublished(checkout))) return checkout.root;
 			return info?.isDirectory() && search.contents ? unpublishedUnder(checkout, file, search.ignored) : undefined;
 		});
 		if (reason) return reason;
@@ -135,7 +153,7 @@ async function below(base: string, scope: HoldScope, search: Search): Promise<Ho
 		}
 		if (depth >= search.depth) continue;
 		for (const entry of entries) {
-			if (!entry.isDirectory() || entry.name === ".git" || (!search.ignored && entry.name === "node_modules")) continue;
+			if (!entry.isDirectory() || entry.name === ".git" || (!search.modules && entry.name === "node_modules")) continue;
 			queue.push({ dir: path.join(dir, entry.name), depth: depth + 1 });
 		}
 	}
@@ -300,7 +318,7 @@ async function urlReason(url: string, scope: HoldScope, writing = false): Promis
 	}
 	if (scheme === "session") return host === "" || host === "current" || scope.transcriptAllowed(host) ? undefined : { kind: "transcript", what: url };
 	// These show the history and uncommitted changes of the working directory's repository.
-	if (scheme === "git" || scheme === "conflict") return pathReason(scope.cwd, scope, { ...DEEP, depth: 0 });
+	if (scheme === "git" || scheme === "conflict") return pathReason(scope.cwd, scope, { ...SHALLOW, history: true });
 	return { kind: scheme === "memory" ? "memory" : "url", what: url };
 }
 
@@ -352,6 +370,11 @@ async function textReason(source: string, scope: HoldScope): Promise<HoldReason 
 	}
 
 	const searches = /(?:^|[;&|(\n`]|\$\()\s*(?:sudo\s+)?(?:rg|ag|find|fd|tree)\b|\bgrep\s+(?:-\S+\s+)*(?:-[a-zA-Z]*[rR]|--recursive)/.test(text);
+	// Ignore files mean nothing to grep, or to find handing files on; these switches make the others forget theirs. Only flags
+	// that take no value may share a cluster, so that `-trust` is not read as `-u`.
+	const everything =
+		searches &&
+		/\bgrep\s+(?:-\S+\s+)*(?:-[a-zA-Z]*[rR]|--recursive)|\bfind\b[^\n]*(?:-exec|\|\s*xargs)|\b(?:rg|ag|fd)\b[^\n;&|]*\s(?:-[inwsSlcHFoxvL.]*u[inwsSlcHFoxvLu.]*|--unrestricted|--no-ignore[\w-]*)(?![\w-])|\bfd\b[^\n;&|]*\s-[HgisLau0]*I/.test(text);
 	const bases = [scope.cwd];
 	for (const match of text.matchAll(/(?:\bcd|\bpushd|\s-C|--git-dir(?:=|\s)|--work-tree(?:=|\s)|\bchdir\()\s*["']?([^\s'"`;|&)]+)/g)) {
 		const target = resolveFrom(scope.cwd, match[1]);
@@ -360,10 +383,13 @@ async function textReason(source: string, scope: HoldScope): Promise<HoldReason 
 		const reason = await pathReason(target, scope, searches ? DEEP : SHALLOW);
 		if (reason) return reason;
 	}
-	// History and other revisions of the repository the command runs in.
-	if (/\bgit\b(?:\s+-\S+(?:\s+[^-\s]\S*)?)*?\s+(?:show|diff|log|blame|grep|cat-file|archive)\b/.test(text) || (searches && bases.length === 1)) {
+	// History and other revisions of the repository the command runs in. `["git", "log"]` reads as the command it runs.
+	const loose = text.replace(/["']\s*,\s*["']/g, " ");
+	const history = GIT_PRINTS.test(loose);
+	if (history || (searches && bases.length === 1)) {
+		const search = GIT_GREPS_IGNORED.test(loose) ? { ...DEEP, ignored: true, history } : { ...(searches ? DEEP : SHALLOW), history };
 		for (const base of bases) {
-			const reason = await pathReason(base, scope, searches ? DEEP : SHALLOW);
+			const reason = await pathReason(base, scope, search);
 			if (reason) return reason;
 		}
 	}
@@ -387,9 +413,16 @@ async function textReason(source: string, scope: HoldScope): Promise<HoldReason 
 				if (!(outside || (await statOf(target)))) continue;
 			}
 			if (++checked > SCAN_LIMIT) return { kind: "unknown", what: "too many paths in one command to check" };
-			const reason = await pathReason(target, scope, searches ? DEEP : SHALLOW);
+			const reason = await pathReason(target, scope, searches ? { ...DEEP, ignored: everything } : SHALLOW);
 			if (reason) return reason;
 			if (outside) break;
+		}
+	}
+	// A search that names no path reads the directory it runs in, ignored files and all.
+	if (everything && checked === 0) {
+		for (const base of bases) {
+			const reason = await pathReason(base, scope, { ...DEEP, ignored: true });
+			if (reason) return reason;
 		}
 	}
 	return undefined;
@@ -433,7 +466,7 @@ export async function readReason(toolName: string, input: Record<string, unknown
 		case "find":
 		case "ast_grep":
 		case "ast_edit":
-			return firstReason(paths.length > 0 ? paths : ["."], scope, { depth: DEEP.depth, contents: toolName !== "glob", ignored: input.gitignore === false });
+			return firstReason(paths.length > 0 ? paths : ["."], scope, { depth: DEEP.depth, contents: toolName !== "glob", ignored: input.gitignore === false, modules: input.gitignore === false });
 		case "write":
 			return firstReason(paths, scope, LISTING, true);
 		case "edit":

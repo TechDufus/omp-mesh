@@ -101,18 +101,18 @@ describe("anyone", () => {
 		const ask = (project: string) => sender.say({ to: `anyone@${project}`, project });
 		const first = await ask("api");
 		expect(first.error).toBeUndefined();
-		expect((await ask("api")).error).toBe("rate_limited");
+		expect((await ask("api")).error).toBe("question_open");
 		expect((await ask("docs")).error).toBeUndefined();
 		expect((await ask("ops")).error).toBeUndefined();
-		expect((await ask("lib")).error).toBe("rate_limited");
+		expect((await ask("lib")).error).toBe("question_open");
 
 		const grant = await bob.accept(first.id);
 		const reply = { to: sender.address, project: grant.envelope.sender.project, reply_to: first.id };
 		await bob.say({ ...reply, kind: "progress" });
-		expect((await ask("api")).error).toBe("rate_limited");
+		expect((await ask("api")).error).toBe("question_open");
 		expect((await bob.say(reply)).error).toBeUndefined();
 		expect((await ask("api")).error).toBeUndefined();
-		expect((await ask("lib")).error).toBe("rate_limited");
+		expect((await ask("lib")).error).toBe("question_open");
 		mesh.advance(24 * HOUR);
 		expect((await ask("lib")).error).toBeUndefined();
 	});
@@ -217,7 +217,7 @@ describe("mail for one conversation", () => {
 describe("presence", () => {
 	const bobs = (frame: RelayFrameOf<"presence">) => frame.peers.find(p => p.member === "bob")?.conversations ?? [];
 
-	test("lists away members empty, keeps a lost connection for the grace period and drops a goodbye at once", async () => {
+	test("lists absent members empty, shows a lost connection as away for its grace period and drops a goodbye at once", async () => {
 		const watcher = await alice();
 		const first = await watcher.next("presence");
 		expect(first.peers.map(p => [p.member, p.conversations.length])).toEqual([["alice", 1], ["bob", 0]]);
@@ -228,8 +228,12 @@ describe("presence", () => {
 		await watcher.drain("presence");
 
 		await bob.close();
-		mesh.advance(GRACE_MS - 1);
-		// Nothing has changed for anyone yet.
+		mesh.advance(1000);
+		expect(bobs((await watcher.drain("presence")).at(-1)!).map(c => [c.address, c.state])).toEqual([
+			[bob.address, "away"],
+			[other.address, "idle"],
+		]);
+		mesh.advance(GRACE_MS - 1001);
 		expect(await watcher.drain("presence")).toEqual([]);
 		mesh.advance(1);
 		expect(bobs((await watcher.drain("presence")).at(-1)!).map(c => c.address)).toEqual([other.address]);

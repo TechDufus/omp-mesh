@@ -1,7 +1,7 @@
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-export type HoldReason = { kind: "repository" | "url" | "transcript" | "memory" | "file" | "unknown"; what: string };
+export type HoldReason = { kind: "repository" | "push" | "url" | "transcript" | "memory" | "file" | "unknown"; what: string };
 
 export interface SessionRecord {
 	relay: string | null;
@@ -10,7 +10,7 @@ export interface SessionRecord {
 	allowed?: string[];
 }
 
-const KINDS: Record<HoldReason["kind"], true> = { repository: true, url: true, transcript: true, memory: true, file: true, unknown: true };
+const KINDS: Record<HoldReason["kind"], true> = { repository: true, push: true, url: true, transcript: true, memory: true, file: true, unknown: true };
 
 /** Atomic and readable by the owner only, so a concurrent reader sees the old file or the new one. */
 export function writePrivate(file: string, text: string): void {
