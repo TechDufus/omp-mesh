@@ -47,7 +47,7 @@ test.skipIf(!TERN)("omp stays up in Tern with a teammate there, draws no card fo
 
 		// What waits for the person is drawn above the composer: the status line is gone on a narrow window.
 		const screen = await until("the screen's address", async () => new RegExp(`^\\s+(?!${desk}\\b)(alice@\\S+\\.\\d+)\\s+idle\\b`, "m").exec(await command(desktop, "/mesh"))?.[1]);
-		await desktop.tool("write", { path: `agent://${screen}`, content: "JUST-NEWS for the screen" });
+		await desktop.tool("write", { path: `agent://${screen}?progress`, content: "JUST-NEWS for the screen" });
 		await native.shows("wait for your next prompt");
 		await native.alive();
 	} finally {

@@ -6,7 +6,6 @@ export type HoldReason = { kind: "repository" | "push" | "url" | "transcript" | 
 export interface SessionRecord {
 	relay: string | null;
 	held?: HoldReason;
-	allowed?: string[];
 }
 
 const KINDS: Record<HoldReason["kind"], true> = { repository: true, push: true, url: true, transcript: true, memory: true, file: true, unknown: true };
@@ -43,11 +42,6 @@ function parseRecord(value: unknown): SessionRecord | undefined {
 	if ("held" in value) {
 		record.held = parseHold(value.held);
 		if (!record.held) return undefined;
-	}
-	if ("allowed" in value) {
-		const { allowed } = value;
-		if (!Array.isArray(allowed) || !allowed.every(entry => typeof entry === "string")) return undefined;
-		record.allowed = allowed;
 	}
 	return record;
 }

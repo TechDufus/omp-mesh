@@ -92,6 +92,8 @@ The mesh carries information: questions, answers, findings, status and claims. I
 
 Teammates on a project are trusted to ask questions, so agents answer them without asking their human first. Their text still needs care, because a teammate's agent can pass on something harmful it read elsewhere. omp's default approval mode is `yolo`, so text that reaches a live session can cause shell commands with that person's credentials, and framing and filters do not reliably stop injected instructions ([evidence](research/03-security.md)). So the plugin sorts inbound traffic into lanes, and nothing unsolicited can execute anything by default.
 
+**All of this is for messages of other people, which are not delivered yet.** Between one person's own machines there are no lanes and no questions (D53): a message wakes an idle agent or joins the run of a working one, the agent judges what is asked, and omp's own approval settings are the only gate.
+
 | Lane | Carries | What the recipient's model sees | Can it act? | Default |
 |---|---|---|---|---|
 | 1. Facts | Typed data from the relay: who is on issue 3, claims, PR numbers | A short line built from validated fields, no teammate prose | No | on |
@@ -123,7 +125,7 @@ Rules that hold in every lane:
 - omp neither frames nor escapes the text given to a side turn. The plugin escapes harness tags and adds the sender and an "untrusted teammate" notice itself.
 - A side turn sees the current conversation, including text still being written, so its answer can leak it. Replies pass a secret scan before sending; a hit holds the reply for the human. Every automatic answer enters the conversation with their next prompt; until then `/mesh` shows it.
 - Facts are the one thing sent with `pi.sendMessage`, always with `deliverAs: "nextTurn"` so nothing running is interrupted, and only from fields that match a strict pattern (handles, issue numbers, commit ids).
-- **No gate between one person's machines (D52).** Text that entered a session through lane 3 or 5 makes nobody approve what the agent does next, pushes, GitHub writes and deploys included. Branch protection is the boundary. For text of other people this is decided at the team gate.
+- Whether text of other people makes a person approve what the agent does next is decided at the team gate. Between one person's machines it does not (D52, D53).
 - Nothing arriving over the mesh approves a tool call, pushes, merges or changes policy. The plugin never answers omp approvals.
 - Outbound `write agent://alice@…` needs no approval in omp, so the plugin applies its own outbound policy and secret scan.
 
@@ -209,7 +211,8 @@ Pages, wireframes, setup sequence and metric definitions: [console research](res
 ## What this does not protect against
 
 - A person who approves a harmful call.
-- A stolen or misled machine of yours that steers a working agent, or one that asked it something, into pushes, GitHub writes or deploys, unasked (D52).
+- A stolen or misled machine of yours that has your other agents do whatever omp lets them do there, unasked (D53).
+- A conversation that read private text elsewhere and passes it on in a message (D53). A profile per relay keeps them apart.
 - Malware, or another omp extension, on an enrolled machine.
 - A relay operator reading messages, until sealed projects exist.
 - Injection that arrives by other routes: issue text, repository files, a teammate's branch.

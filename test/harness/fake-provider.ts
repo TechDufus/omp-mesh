@@ -5,8 +5,9 @@
  * The newest user message holding a `SCRIPT:<json>` line drives it: the n-th request after it calls the n-th `[tool, args]`
  * pair; once the script is spent, and for any other input, it replies `ACK`. A newest message holding `SIDEQ` and no
  * script is answered `SIDE-ANSWER`, one holding `JUST-NEWS` is answered `NOTED`; one holding `STALL:<ms>` and no script
- * streams `MAIN-START`, waits, then `MAIN-END` (chat completions only). Of a prompt that sets a message apart between two
- * `----------` lines, as omp-mesh's side turns do, only that message counts, not what is quoted ahead of it.
+ * streams `MAIN-START`, waits, then `MAIN-END` (chat completions only). What another agent asks with `SIDEQ` or `STALL` is
+ * answered as an agent does, with a `write` to it. Of a prompt that sets a message apart between two `----------` lines,
+ * as the probes' side turns do, only that message counts, not what is quoted ahead of it.
  *
  * Every chat completion reports usage of its own, recorded on the request as `served`, so that a call counted twice or
  * not at all shows in the sums. A newest message holding `FAULT:<kind>:<tag>` fails the first request with that tag:
@@ -41,6 +42,8 @@ export function textOf(content: unknown): string {
 }
 
 const SCRIPT = /^SCRIPT:(\[.*\])$/m;
+/** Who sent a peer message, in omp's words around it. */
+const SENDER = /Incoming IRC message from agent `([^`]+)`/;
 
 /** A chat `tool` message, or an Anthropic `user` message carrying a `tool_result` block. */
 const isToolResult = (m: ChatMessage) => m.role === "tool" || (Array.isArray(m.content) && m.content.some(p => p?.type === "tool_result"));
@@ -123,7 +126,9 @@ export function startFakeProvider() {
 			const scripted = SCRIPT.test(newest);
 			const side = newest.includes("SIDEQ") && !scripted;
 			const stall = !scripted && /STALL:(\d+)/.exec(newest);
-			const step = side || stall ? undefined : scriptedStep(messages);
+			const asker = (side || stall) && body.tools?.length ? SENDER.exec(newest)?.[1] : undefined;
+			const reply: [string, object] | undefined = asker ? ["write", { path: `agent://${asker}`, content: side ? "SIDE-ANSWER" : "MAIN-END" }] : undefined;
+			const step = reply ?? (side || stall ? undefined : scriptedStep(messages));
 			let fault = FAULT.exec(newest) ?? undefined;
 			if (fault && faulted.has(fault[2])) fault = undefined;
 			if (fault) faulted.add(fault[2]);
@@ -146,7 +151,7 @@ export function startFakeProvider() {
 				async start(controller) {
 					controller.enqueue(chunk({ delta: { role: "assistant", content: "MAIN-START " } }));
 					await Bun.sleep(Number(stall[1]));
-					controller.enqueue(chunk({ delta: { content: "MAIN-END" } }) + end);
+					controller.enqueue(chunk({ delta: reply ? delta : { content: "MAIN-END" } }) + end);
 					controller.close();
 				},
 			});

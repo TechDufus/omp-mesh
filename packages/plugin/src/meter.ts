@@ -1,7 +1,7 @@
 /**
  * Turns what omp reports into numbers, never text. A model call is counted from exactly one of two places: the assistant
  * reply as it ends (`message_end`, in every agent and on every thread), or the `model_usage` entry omp journals for a
- * call that is no reply: side turns, compaction, titles and other background calls. `spikes/native-refs/usage.ts` shows
+ * call that is no reply: compaction, titles and other background calls. `spikes/native-refs/usage.ts` shows
  * which call appears where.
  */
 import { getBundledModels, getModelPricingStatus, isGeneratedProvider } from "@oh-my-pi/pi-catalog/models";
@@ -19,8 +19,6 @@ export interface Target {
 	caused: boolean;
 }
 
-/** The purpose omp journals the plugin's own side turns under, which answer a teammate's message. */
-export const SIDE_PURPOSE = "omp-mesh:side";
 /**
  * omp journals the usage of a reply it removes from the conversation a second time under this purpose
  * (`session/session-manager.ts:187`); `message_end` had it already.
@@ -84,7 +82,7 @@ export class Meter {
 		const { usage, stopReason } = message;
 		// A request the provider turned away was billed nothing and said nothing.
 		if ((stopReason === "error" || stopReason === "aborted") && usage.input + usage.output + usage.cacheRead + usage.cacheWrite === 0) return;
-		this.#safely(() => this.#call(ctx, message.provider, message.model, usage, false));
+		this.#safely(() => this.#call(ctx, message.provider, message.model, usage));
 	}
 
 	/** Counts the calls omp journaled in this agent's session since it was last looked at. */
@@ -95,7 +93,7 @@ export class Meter {
 				const key = `${entry.id} ${entry.timestamp}`;
 				if (this.#entries.has(key)) continue;
 				this.#entries.add(key);
-				if (entry.purpose !== DISCARDED_PURPOSE) this.#call(ctx, entry.provider, entry.model, entry.usage, entry.purpose === SIDE_PURPOSE);
+				if (entry.purpose !== DISCARDED_PURPOSE) this.#call(ctx, entry.provider, entry.model, entry.usage);
 			}
 		});
 	}
@@ -105,7 +103,7 @@ export class Meter {
 		for (const entry of ctx.sessionManager.getEntries()) if (entry.type === "model_usage") this.#entries.add(`${entry.id} ${entry.timestamp}`);
 	}
 
-	#call(ctx: ExtensionContext, provider: string, id: string, usage: Usage, side: boolean): void {
+	#call(ctx: ExtensionContext, provider: string, id: string, usage: Usage): void {
 		const to = this.#where();
 		if (!to) return;
 		const cost = usage.cost.total;
@@ -118,7 +116,7 @@ export class Meter {
 		this.tally.add(to.dir, to.projects, {
 			call: {
 				model: publicModel(provider, id),
-				caused: side || to.caused,
+				caused: to.caused,
 				input: count(usage.input),
 				output: count(usage.output),
 				cache_read: count(usage.cacheRead),

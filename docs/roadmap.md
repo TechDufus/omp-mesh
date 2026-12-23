@@ -46,11 +46,11 @@ Done when, between two machines:
 - `agent://all` reaches nobody remote.
 - After one pasted code per machine, opening omp in a project repository is enough: it connects, joins the project and knows who else is there. No other command or file.
 - `write agent://me@web-app` reaches the right conversation without naming it, and never two.
-- A message sent while the laptop is closed arrives once in the next conversation opened there on that project, resumed or new. If it is older than 10 minutes it starts no model run by itself.
+- A message sent while the laptop is closed arrives once in the next conversation opened there on that project, resumed or new. A recent one wakes the agent there; if it is older than 10 minutes it starts no model run by itself.
 - Killing the relay for ten minutes leaves both omp sessions usable, and nothing accepted is lost.
 - Restarting omp with resume keeps the address; `/new` gives a different one.
 - A revoked device is disconnected in about a second.
-- An unsolicited message from the other machine, signed with a valid key, cannot cause a tool call in an idle conversation; and one that is in a conversation makes nobody approve what its agent does (D52).
+- A request from the other machine, signed with a valid key, is judged and carried out by an idle agent with nobody typing or approving anything (D53). One that is not signed by a machine of the person is refused.
 - A relay that forges a sender, changes a body or adds a device is refused by the plugin, and each attack in the [security review](research/07-review-security.md) has a test.
 - With several members on several projects, `bob@web-app` and `anyone@api` each reach exactly one allowed conversation, also when two open at once.
 - With two relays configured, a session bound to one sends nothing to the other, and a session in an unbound repository connects to neither.
@@ -61,7 +61,7 @@ Done when, between two machines:
 
 Done when:
 
-- A scripted hostile peer cannot cause a tool call, an unapproved file change or an unscanned reply with anything unsolicited. What a hostile answer of another person may lead to unasked is decided at the team gate. This test suite stays in CI for good.
+- A scripted hostile peer, on a machine of another person, cannot cause a tool call, an unapproved file change or an unscanned reply with anything unsolicited. What a hostile answer of another person may lead to unasked is decided at the team gate. This test suite stays in CI for good.
 - Two agents told to keep replying to each other stop at the limit.
 - Overlap on one issue notifies both people and starts no model. Built, from the issue each conversation shows.
 
@@ -72,10 +72,11 @@ Nobody else is enrolled until all of these hold:
 - Recipients verify signatures against other people's devices, not only their own, and learn those devices without trusting the relay.
 - Joining a project needs an explicit invitation by someone who manages it, and the relay enforces membership on every frame.
 - The audit log has a page and an export.
-- Whether pushes, GitHub writes and deploys ask first once text of another person is in a conversation is decided again. Between one person's own machines nothing asks (D52).
-- Provider-hosted tools and background memory are confirmed to respect the hold (D29), and a gate if one is decided on, or are switched off while it is on. This is unverified today.
+- What a message of another person may start is decided: whether it may wake an idle agent, act with tools, or make a person approve pushes, GitHub writes and deploys. Between one person's own machines it may do all of that unasked (D52, D53), and that must not carry over by itself.
+- Whether a conversation that read something outside the relay may write to other people, and who is asked. Between one person's own machines nobody is (D53).
+- Provider-hosted tools and background memory are confirmed to respect whatever is decided on those two, or are switched off. This is unverified today.
 - Backup and restore have been exercised.
-- An automatic answer quotes earlier waiting messages only to the person who wrote them. Today it quotes all, which is right only between one person's own machines.
+- Automatic answers to other people are built (D8, D23). The side turns that gave them were removed with D53, and are in the history before it. An answer must quote earlier messages only to the person who wrote them.
 - Joining a run that is going (D44) is decided again for messages of other people.
 - Somebody from another project who answers an `anyone@` question can ask back before answering. Today the first reply ends their right to write.
 - Whoever owns the work content has approved where the relay runs.

@@ -1,11 +1,10 @@
 /**
  * What happened to each message this machine took, one small file per message. After a crash any omp here can tell from it
- * whether the text was read; for 30 days it also tells a message that a relay sends a second time. A message answered
- * automatically is kept here with its answer until it is in its conversation, so that no restart loses it.
+ * whether the text was read; for 30 days it also tells a message that a relay sends a second time.
  */
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { type Envelope, isUuid, RETENTION_MS } from "@omp-mesh/protocol";
+import { isUuid, RETENTION_MS } from "@omp-mesh/protocol";
 import { writePrivate } from "./config";
 import { processStart } from "./local";
 
@@ -20,8 +19,6 @@ export interface JournalEntry {
 	handed: boolean;
 	/** Settled for good. */
 	done?: "recorded" | "answered" | "refused";
-	/** Answered in a side turn and not yet in the conversation: what is still to enter it. */
-	kept?: { envelope: Envelope; answer: string };
 }
 
 export class Journal {
@@ -49,27 +46,18 @@ export class Journal {
 		if (isUuid(id)) rmSync(join(this.#dir, id), { force: true });
 	}
 
-	/** What this conversation was to be given still, answered automatically before. */
-	kept(sessionId: string): [string, JournalEntry][] {
-		return readdirSync(this.#dir).flatMap(id => {
-			const entry = this.get(id);
-			return entry?.kept && !entry.done && entry.sessionId === sessionId ? [[id, entry]] : [];
-		});
-	}
-
 	/**
 	 * What can be said about a message whose connection was lost: `busy` when another running omp has it, otherwise
 	 * whether the session it was given to holds it. This omp itself knows what it still has; what it does not know of
-	 * belonged to a conversation it has left. One answered and still to enter its conversation is `side_answered`: the
-	 * relay keeps it open and offers it to nobody else, so it is never answered twice.
+	 * belonged to a conversation it has left.
 	 */
-	verdict(id: string): "busy" | "recorded" | "answered" | "refused" | "released" | "side_answered" {
+	verdict(id: string): "busy" | "recorded" | "answered" | "refused" | "released" {
 		const entry = this.get(id);
 		if (!entry) return "released";
 		if (entry.done) return entry.done;
 		if (entry.pid !== process.pid && processStart(entry.pid) === entry.started) return "busy";
 		if (entry.handed && entry.sessionFile && fileHolds(entry.sessionFile, id)) return "recorded";
-		return entry.kept ? "side_answered" : "released";
+		return "released";
 	}
 
 	sweep(now = Date.now()): void {

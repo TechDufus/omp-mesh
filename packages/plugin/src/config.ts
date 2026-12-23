@@ -16,8 +16,6 @@ export interface RelaySettings {
 	declined?: string[];
 	/** Checkouts that belong only partly to this relay, and what the person said about them. */
 	checkouts: Record<string, boolean>;
-	/** Repositories the person said may be read by conversations of this relay. */
-	allowed?: string[];
 	/** Keys of the person's own devices: vouched for by one already in this list, or by the code this device joined with. */
 	trusted: string[];
 	/** Codes made here that were not used yet, with the secret the relay never saw. */

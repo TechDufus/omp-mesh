@@ -86,7 +86,6 @@ export function createWorld(): World {
 			return {
 				cwd,
 				repos: { "github.com/acme/web": ["web"] },
-				allowed: [],
 				publicRepos: world.publics(...open).publicRepos,
 				ownRoots: [],
 				transcriptAllowed: () => false,

@@ -88,7 +88,7 @@ const subagents = (count: number): [string, object] => [
 ];
 
 describe("numbers", () => {
-	test("a session with twelve subagents, a side turn, a compaction, a fork and a resume counts each call once", async () => {
+	test("a session with twelve subagents, a question from a teammate, a compaction, a fork and a resume counts each call once", async () => {
 		const config = "compaction:\n  keepRecentTokens: 1\n";
 		const { relay, desktop, laptop, lap } = await pair(world, "counted", { config });
 		expect(notices(desktop)).toHaveLength(1);
@@ -119,11 +119,11 @@ describe("numbers", () => {
 
 		await arrived(relay, () => served(desktop, laptop, resumed));
 		const counted = activity(relay);
-		expect(counted).toMatchObject({ prompts: 9, secrets: 1, gated: 0, tool_shell: 13, tool_read: 1, tool_task: 1, tool_edit: 2, agent_task: 12 });
-		// The answer woke the desktop's conversation or joined the run that was still going.
-		expect(counted.started_by_message + counted.joined_by_message).toBe(1);
+		expect(counted).toMatchObject({ prompts: 9, secrets: 1, gated: 0, tool_shell: 13, tool_read: 1, tool_task: 1, tool_edit: 3, agent_task: 12 });
+		// The question woke the laptop's agent. The answer woke the desktop's or joined the run that was still going.
+		expect(counted.started_by_message + counted.joined_by_message).toBe(2);
 		expect(counted.runs).toBe(9 + counted.started_by_message);
-		// The laptop's side turn, and on the desktop what the answer started.
+		// The laptop's agent wrote the answer and ended its run; on the desktop, what the answer started.
 		expect(query<{ calls: number }>(relay, "SELECT coalesce(sum(calls), 0) AS calls FROM usage_days WHERE prim = 1 AND caused = 1").calls).toBe(1 + counted.started_by_message);
 		expect(query<{ names: string }>(relay, "SELECT group_concat(DISTINCT m.name) AS names FROM usage_days u JOIN metric_ids m ON m.id = u.model").names).toBe("other");
 		expect(query<{ unpriced: number }>(relay, "SELECT sum(unpriced) AS unpriced FROM usage_days WHERE prim = 1").unpriced).toBe(usage(relay).calls);

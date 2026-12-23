@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
 import type { ClientFrame, ClientFrameOf } from "@omp-mesh/protocol";
-import { Meter, publicModel, SIDE_PURPOSE, type Target } from "../src/meter";
+import { Meter, publicModel, type Target } from "../src/meter";
 import { Courier, Tally, today } from "../src/numbers";
 
 const root = await mkdtemp(join(tmpdir(), "mesh-numbers-"));
@@ -143,13 +143,12 @@ describe("what is counted", () => {
 		const { meter: one, sent } = meter(await relayDir());
 		const old = { id: "a", purpose: "title", input: 10 };
 		one.baseline(context([old]));
-		const entries = [old, { id: "b", purpose: "compaction:soft", input: 20 }, { id: "c", purpose: "discarded-turn", input: 40 }, { id: "d", purpose: SIDE_PURPOSE, input: 80 }];
+		const entries = [old, { id: "b", purpose: "compaction:soft", input: 20 }, { id: "c", purpose: "discarded-turn", input: 40 }];
 		one.scan(context(entries));
 		one.scan(context(entries, "fork"));
 		const batch = sent();
 		expect(batch.models.map(model => [model.caused, model.calls, model.input])).toEqual([
 			[false, 1, 20],
-			[true, 1, 80],
 		]);
 		expect(batch.models.every(model => model.model === "other" && model.unpriced === 1)).toBe(true);
 	});

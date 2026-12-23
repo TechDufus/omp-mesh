@@ -9,7 +9,6 @@ import type { HoldReason } from "./sessions";
 export interface HoldScope {
 	cwd: string;
 	repos: Record<string, string[]>;
-	allowed: string[];
 	publicRepos: PublicRepos;
 	ownRoots: string[];
 	transcriptAllowed: (id: string) => boolean;
@@ -64,12 +63,11 @@ async function repoReason(repo: string, scope: HoldScope, kind: "repository" | "
 }
 
 function listed(repo: string, scope: HoldScope): boolean {
-	return scope.allowed.includes(repo) || Object.keys(scope.repos).some(name => (parseRepo(name) ?? name) === repo);
+	return Object.keys(scope.repos).some(name => (parseRepo(name) ?? name) === repo);
 }
 
 /** Judges a checkout by its remotes; `published` asks whether what is read of a merely public clone is published. */
 async function checkoutReason(checkout: Checkout, scope: HoldScope, published: () => Promise<string | undefined>): Promise<HoldReason | undefined> {
-	if (scope.allowed.includes(checkout.root)) return undefined;
 	if (checkout.unclear === "config" || checkout.repos.length === 0) return { kind: "repository", what: checkout.root };
 	let relayHasIt = false;
 	let pushedTo: string | undefined;
@@ -299,20 +297,12 @@ async function forgeReason(scheme: string, rest: string, url: string, scope: Hol
 	return repo === undefined ? { kind: "url", what: url } : repoReason(repo, scope, "url");
 }
 
-/** `ssh://host` of an address that names a host: what a person can stop being asked about, for one conversation. */
-export function sshOrigin(url: string): string | undefined {
-	const host = /^ssh:\/\/([^/?#]*)/i.exec(url)?.[1].replace(SELECTOR, "");
-	return host ? `ssh://${host}` : undefined;
-}
-
 async function urlReason(url: string, scope: HoldScope, writing = false): Promise<HoldReason | undefined> {
 	const match = /^([a-z][a-z0-9+.-]*):\/\/(.*)$/is.exec(url);
 	if (!match) return { kind: "url", what: url };
 	const scheme = match[1].toLowerCase();
 	const host = match[2].split(/[/?#]/, 1)[0].replace(SELECTOR, "");
 	if (HARMLESS[scheme] === true) return undefined;
-	const origin = sshOrigin(url);
-	if (origin !== undefined && scope.allowed.includes(origin)) return undefined;
 	if (scheme === "http" || scheme === "https") {
 		const repo = webRepo(url, scope);
 		return repo === undefined ? undefined : repoReason(repo, scope, "url");
