@@ -1,0 +1,28 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          # The version the Dockerfile builds the relay with.
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - name: Typecheck
+        run: bun run check
+      # Not the end-to-end tests: they need an installed omp.
+      - name: Test
+        run: bun test packages
+        env:
+          # Named, so that a runner without Chrome fails instead of skipping the console's browser tests.
+          BUN_CHROME_PATH: /usr/bin/google-chrome
