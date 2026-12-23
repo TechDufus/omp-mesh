@@ -142,9 +142,10 @@ export function parseAdminCommand(value: unknown): AdminCommand | undefined {
 /** A problem with the request, worded for the person who made it. */
 class Refused extends Error {}
 
-function requireProject(db: Database, name: string): ProjectRow {
+/** `hint` is what to do about an unknown name; only a command that adds something should suggest creating it. */
+function requireProject(db: Database, name: string, hint = "`project list` shows them"): ProjectRow {
 	const project = projectByName(db, name);
-	if (!project) throw new Refused(`there is no project ${name}; create it with \`project add ${name} <remote>\``);
+	if (!project) throw new Refused(`there is no project ${name}; ${hint}`);
 	return project;
 }
 
@@ -253,7 +254,7 @@ function run(hub: Hub, command: AdminCommand, defaultUrl: string | undefined): A
 		case "member-add": {
 			if (!isMemberName(command.name)) throw new Refused(`${command.name} is not a member name; use a-z, 0-9 and -, at most 24`);
 			const id = hub.store.tx(now => {
-				const projects = command.projects.map(name => requireProject(db, name));
+				const projects = command.projects.map(name => requireProject(db, name, `\`project list\` shows them, \`project add ${name} <remote>\` creates one`));
 				const member = ensureMember(db, command.name, now);
 				for (const project of projects) {
 					db.query("INSERT OR IGNORE INTO project_members(project_id, member_id) VALUES(?, ?)").run(project.id, member.id);
@@ -287,7 +288,7 @@ function run(hub: Hub, command: AdminCommand, defaultUrl: string | undefined): A
 			return { ok: true, message: auditOf(db) };
 		case "revoke": {
 			const member = memberByName(db, command.member);
-			if (!member) throw new Refused(`there is no member ${command.member}`);
+			if (!member) throw new Refused(`there is no member ${command.member}; \`member list\` shows them`);
 			const device = activeDevices(db, member.id).find(d => d.name === command.device);
 			if (!device) throw new Refused(`${command.member} has no active device ${command.device}; see status`);
 			const { removed, kept } = hub.revoke(device.id, "cli", "removed", command.keepAdded);
@@ -310,7 +311,7 @@ function run(hub: Hub, command: AdminCommand, defaultUrl: string | undefined): A
 function removeMember(hub: Hub, name: string, names: string[]): AdminReply {
 	const db = hub.store.db;
 	const member = memberByName(db, name);
-	if (!member) throw new Refused(`there is no member ${name}`);
+	if (!member) throw new Refused(`there is no member ${name}; \`member list\` shows them`);
 	const all = names.length === 0;
 	const projects = all
 		? db.query<ProjectRow, [string]>("SELECT p.id, p.name, p.hidden FROM project_members m JOIN projects p ON p.id = m.project_id WHERE m.member_id = ?").all(member.id)

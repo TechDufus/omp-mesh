@@ -163,6 +163,19 @@ describe("a machine that joined before the relay listed a repository", () => {
 		expect(mesh.record.relay).toBeNull();
 	});
 
+	test("asks and connects when omp is opened again, however recently the last one looked", async () => {
+		const store = joinedThen([]);
+		const cwd = repo("late", "https://github.com/acme/web");
+		await open(cwd);
+		listed = { "web-app": ["github.com/acme/web"] };
+		mesh.close("bye");
+		// Another process: nothing of the one before it is in memory.
+		mesh = new Mesh(agentDir);
+		await open(cwd);
+		expect(asked).toEqual([`${host()} now also covers github.com/acme`]);
+		expect(mesh.record.relay).toBe(store.settings.key);
+	});
+
 	test("/mesh says why it is not connected, and /mesh connect takes a No back", async () => {
 		const store = joinedThen([]);
 		listed = { "web-app": ["github.com/acme/web"] };

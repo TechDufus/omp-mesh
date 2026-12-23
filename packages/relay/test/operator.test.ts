@@ -1,9 +1,10 @@
 /** What the operator and a person's own machines rely on: backups, invites, leaving, honest receipts, the command line. */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { copyFileSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CLOSE, generateKey, HOUR, MESSAGE_TTL_MS, MINUTE, newNonce, PROTO, SENDS_PER_MINUTE, SETTLE_MS, signStatement, toName } from "@omp-mesh/protocol";
+import type { AdminCommand } from "../src/admin";
 import { startRelay } from "../src/server";
 import { restoreBackup } from "../src/store/backup";
 import { type Device, Mesh, type Peer } from "./harness";
@@ -272,6 +273,55 @@ describe("the operator's view", () => {
 	});
 });
 
+describe("an unknown name", () => {
+	test("is not offered for creation by a command that removes or changes", async () => {
+		const commands: AdminCommand[] = [
+			{ cmd: "project-remove", name: "web-ap" },
+			{ cmd: "project-remove-remote", name: "web-ap", remote: "https://github.com/acme/web-app" },
+			{ cmd: "project-hide", name: "web-ap", hidden: true },
+			{ cmd: "member-remove", name: "alice", projects: ["web-ap"] },
+			{ cmd: "member-remove", name: "allice", projects: [] },
+			{ cmd: "revoke", member: "allice", device: "laptop" },
+		];
+		for (const command of commands) {
+			const reply = await mesh.request(command);
+			expect(reply).toMatchObject({ ok: false, error: expect.stringContaining("there is no ") });
+			expect(JSON.stringify(reply)).not.toContain("add");
+		}
+	});
+});
+
+describe("serving", () => {
+	test("once it says so, a command works; a port that is taken leaves nothing behind", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "mesh-serve-"));
+		const main = join(import.meta.dir, "../src/main.ts");
+		const env = { PATH: process.env.PATH ?? "", HOME: dir };
+		const taken = new URL(mesh.relay.url).port;
+		try {
+			await expect(startRelay({ dir, host: "127.0.0.1", port: Number(taken) })).rejects.toThrow();
+			expect(existsSync(join(dir, "admin.sock"))).toBe(false);
+			const child = Bun.spawn([process.execPath, main, "serve", "--host", "127.0.0.1", "--port", "0", "--dir", dir], { stdout: "pipe", stderr: "inherit", env });
+			try {
+				const reader = child.stdout.getReader();
+				let text = "";
+				while (!/serving ws:\S+\n/.test(text)) {
+					const { value, done } = await reader.read();
+					if (done) throw new Error("relay exited");
+					text += new TextDecoder().decode(value);
+				}
+				const command = Bun.spawn([process.execPath, main, "project", "add", "web-app", "https://github.com/acme/web-app", "--dir", dir], { stdout: "ignore", stderr: "inherit", env });
+				expect(await command.exited).toBe(0);
+				child.kill("SIGTERM");
+				expect(await child.exited).toBe(0);
+			} finally {
+				child.kill("SIGKILL");
+			}
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	}, 30_000);
+});
+
 describe("command line", () => {
 	const run = async (...args: string[]) => {
 		const main = join(import.meta.dir, "../src/main.ts");
@@ -286,6 +336,8 @@ describe("command line", () => {
 		expect(help.out).toContain(join(mesh.dir, ".local", "share", "omp-mesh-relay"));
 		expect((await run("--version")).out.trim()).toMatch(/^\d+\.\d+\.\d+$/);
 		expect((await run("revoke", "--help")).out).toContain("revoke <member> <device>");
+		expect((await run("help")).out).toBe(help.out);
+		expect((await run("help", "project", "remove")).out).toBe((await run("project", "remove", "--help")).out);
 		for (const [args, said] of [
 			[["serve", "--host", "127.0.0.1", "--port", "abc"], "--port must be a number"],
 			[["member", "add", "alice"], "needs --project"],

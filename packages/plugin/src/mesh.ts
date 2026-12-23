@@ -39,6 +39,7 @@ import {
 	automaticBody,
 	CUT,
 	issueOf,
+	NOT_CONNECTED,
 	neverAnsweredText,
 	notSentText,
 	reachable,
@@ -95,6 +96,8 @@ export class Mesh {
 	readonly #standIns = new StandIns((address, message) => this.#send(address, message));
 	/** For the life of the process: a guard against runs must not end with a connection or a `/mesh leave`. */
 	readonly #unasked = new Unasked();
+	/** When each relay was last asked for projects added since; this omp's own looks, not an earlier one's. */
+	readonly #askedRelays = new Map<string, number>();
 
 	/** Changes with every conversation; work started for an earlier one stops when it notices. */
 	#turn = 0;
@@ -303,7 +306,7 @@ export class Mesh {
 
 	async #decide(cwd: string, checkout: Checkout | undefined, stores: RelayStore[], turn: number): Promise<SessionRecord> {
 		const env = currentEnv();
-		await catchUp(stores, checkout, env, (title, message) => this.#confirm(title, message));
+		await catchUp(stores, checkout, env, (title, message) => this.#confirm(title, message), this.#askedRelays);
 		const relays = stores.map(store => store.scope());
 		const input = { cwd, relays, publicRepos: this.publicRepos, env };
 		const approved = (relay: string, root: string) => stores.some(store => store.settings.key === relay && store.settings.checkouts[root] === true);
@@ -698,11 +701,15 @@ export class Mesh {
 		}
 	}
 
-	/** Why a write to this address must fail at once: it names someone who cannot be written to yet. */
-	switchedOff(written: string): string | undefined {
+	/**
+	 * Why a write to a teammate's address must fail at once, in words that say it: of an address it has no agent for, omp
+	 * would only say that none runs.
+	 */
+	writeRefusal(written: string): string | undefined {
 		const member = this.#store?.settings.member;
+		if (!member) return written.startsWith(OWN) || parseAddress(written) ? `omp-mesh: not sent: ${NOT_CONNECTED}.` : undefined;
 		const real = this.#real(written);
-		if (!member || !parseAddress(real) || reachable(real, member)) return undefined;
+		if (!parseAddress(real) || reachable(real, member)) return undefined;
 		return `omp-mesh: not sent: ${SWITCHED_OFF}. Read agent://peers for the addresses you can write to.`;
 	}
 

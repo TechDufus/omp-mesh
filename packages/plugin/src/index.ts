@@ -80,7 +80,7 @@ function guard(pi: ExtensionAPI, mesh: Mesh): void {
 		if (!Bun.isMainThread) mesh.follow();
 		await mesh.ready;
 		const input: Record<string, unknown> = { ...event.input };
-		const refused = (await localRefusal(mesh, event.toolName, input, ctx)) ?? switchedOff(mesh, event.toolName, input);
+		const refused = (await localRefusal(mesh, event.toolName, input, ctx)) ?? writeRefusal(mesh, event.toolName, input);
 		if (refused) return { block: true, reason: refused };
 		mesh.alias(input);
 		const scope = mesh.holdScope(ctx.cwd);
@@ -105,19 +105,20 @@ function guard(pi: ExtensionAPI, mesh: Mesh): void {
 			// What became of a message reaches the run that waits for it at its next step.
 			facts = mesh.takeFacts();
 		}
-		const content = replaced(mesh, event);
-		return content || facts ? { ...(content ? { content } : {}), ...(facts ? { additionalContext: facts } : {}) } : undefined;
+		const result = replaced(mesh, event);
+		return result || facts ? { ...result, ...(facts ? { additionalContext: facts } : {}) } : undefined;
 	});
 }
 
 /** A result that omp words for its own agents, saying of a teammate what it cannot know. */
-function replaced(mesh: Mesh, event: ToolResultEvent): ToolResultEvent["content"] | undefined {
+function replaced(mesh: Mesh, event: ToolResultEvent): Pick<ToolResultEvent, "content"> & { details?: object } | undefined {
 	const path = typeof event.input.path === "string" ? event.input.path : "";
 	const last = event.content.findLastIndex(part => part.type === "text");
 	const part = event.content[last];
 	if (part?.type !== "text") return undefined;
 	const remote = event.toolName === "read" ? mesh.remoteRead(path) : undefined;
-	if (remote) return [{ type: "text", text: remote }];
+	// The person's card draws `details.displayContent` where there is one, so omp's details go too.
+	if (remote) return { content: [{ type: "text", text: remote }], details: {} };
 	if (event.isError || !path.startsWith("agent://")) return undefined;
 	let text: string | undefined;
 	if (event.toolName === "write") {
@@ -128,12 +129,12 @@ function replaced(mesh: Mesh, event: ToolResultEvent): ToolResultEvent["content"
 		const roster = mesh.roster();
 		if (roster) text = path.includes("json") ? withJson(part.text, rosterJson(roster)) : `${part.text}\n\n${rosterText(roster)}`;
 	}
-	return text === undefined ? undefined : event.content.map((one, at) => (at === last ? { ...part, text } : one));
+	return text === undefined ? undefined : { content: event.content.map((one, at) => (at === last ? { ...part, text } : one)) };
 }
 
-function switchedOff(mesh: Mesh, toolName: string, input: Record<string, unknown>): string | undefined {
+function writeRefusal(mesh: Mesh, toolName: string, input: Record<string, unknown>): string | undefined {
 	const path = toolName === "write" && typeof input.path === "string" ? input.path : "";
-	return path.startsWith("agent://") ? mesh.switchedOff(path.slice("agent://".length).split("?", 1)[0]) : undefined;
+	return path.startsWith("agent://") ? mesh.writeRefusal(path.slice("agent://".length).split("?", 1)[0]) : undefined;
 }
 
 function withJson(text: string, more: object[]): string | undefined {

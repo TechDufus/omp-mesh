@@ -44,6 +44,26 @@ A machine is called after its host name, and the people you work with see it. `/
 
 > A machine you removed after the backup was made stays removed only if `revoked.json` is still there. When you restore onto an empty disk, remove it again.
 
+**As a service**, with its own user that owns the folder:
+
+```ini
+[Unit]
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=omp-mesh
+ExecStart=/usr/local/bin/omp-mesh-relay serve --host 127.0.0.1 --port 7440 --behind-proxy --dir /var/lib/omp-mesh
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Run the other commands as that user with the same `--dir`. `GET /healthz` on the port says whether it is up. It reads TLS files only when it starts.
+
+**Upgrade:** back up, stop, replace the file, start. The database is brought up to date by itself, and an older relay then refuses it: to go back, restore that backup with the old file.
+
 | When something is wrong | |
 |---|---|
 | A machine is lost or stolen | `omp-mesh-relay revoke alice <device>` closes its connection at once and gives you back the messages it took in the last day. It also removes machines that were added through it; `--keep-added` spares them |

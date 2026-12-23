@@ -87,7 +87,7 @@ function help(topic?: string): string {
 		"",
 		"Every command takes --dir <data directory>. It holds the database, the relay's key and the revocations, and is",
 		`--dir, else OMP_MESH_RELAY_DIR, else ${DEFAULT_DIR}.`,
-		...(topic ? [] : ["`<command> --help` shows one command; --version prints the version."]),
+		...(topic ? [] : ["`help <command>` shows one command; --version prints the version."]),
 	].join("\n");
 }
 
@@ -257,9 +257,11 @@ async function serve(dir: string, values: Values): Promise<void> {
 async function main(argv: string[]): Promise<void> {
 	const { values, positionals } = parse(argv);
 	if (values.version) return console.log(pkg.version);
-	if (values.help) {
-		const two = positionals.slice(0, 2).join(" ");
-		const topic = Object.hasOwn(COMMANDS, two) ? two : positionals[0];
+	const asked = positionals[0] === "help";
+	if (asked || values.help) {
+		const words = asked ? positionals.slice(1) : positionals;
+		const two = words.slice(0, 2).join(" ");
+		const topic = Object.hasOwn(COMMANDS, two) ? two : words[0];
 		return console.log(help(topic && Object.keys(COMMANDS).some(name => name === topic || name.startsWith(`${topic} `)) ? topic : undefined));
 	}
 	if (positionals.length === 0) throw new Usage("no command given");

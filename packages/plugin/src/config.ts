@@ -14,8 +14,6 @@ export interface RelaySettings {
 	owners: string[];
 	/** Owners the relay named later that the person did not want. */
 	declined?: string[];
-	/** When the relay was last asked for its projects because of a repository it did not list. */
-	checkedAt?: number;
 	/** Checkouts that belong only partly to this relay, and what the person said about them. */
 	checkouts: Record<string, boolean>;
 	/** Repositories the person said may be read by conversations of this relay. */

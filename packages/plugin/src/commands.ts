@@ -127,7 +127,7 @@ async function askAgain(pi: ExtensionAPI, mesh: Mesh, ctx: ExtensionCommandConte
 	const stores = RelayStore.all(mesh.root, () => {});
 	const checkout = await checkoutOf(ctx.sessionManager.getCwd());
 	const taken = checkout ? stores.map(store => store.reconsider(checkout.root, checkout.repos)).includes(true) : false;
-	await catchUp(stores, checkout, currentEnv(), asker(ctx), true);
+	await catchUp(stores, checkout, currentEnv(), asker(ctx));
 	if (isUnused(ctx) && stores.length > 0) await rebind(pi, mesh, ctx);
 	if (mesh.store) ctx.ui.notify(`This conversation is connected to ${mesh.store.label}.`);
 	else if (taken && !isUnused(ctx)) ctx.ui.notify("What you said No to is asked again in the next conversation you start here (/new).");
@@ -167,7 +167,7 @@ async function status(pi: ExtensionAPI, mesh: Mesh, ctx: ExtensionCommandContext
 	const stores = RelayStore.all(mesh.root, () => {});
 	const checkout = await checkoutOf(ctx.sessionManager.getCwd());
 	if (mesh.record.relay === null) {
-		await catchUp(stores, checkout, currentEnv(), asker(ctx), true);
+		await catchUp(stores, checkout, currentEnv(), asker(ctx));
 		if (isUnused(ctx) && stores.length > 0) {
 			await rebind(pi, mesh, ctx);
 			if (mesh.store) return describe(mesh, mesh.store);

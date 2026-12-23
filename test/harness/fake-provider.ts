@@ -5,7 +5,8 @@
  * The newest user message holding a `SCRIPT:<json>` line drives it: the n-th request after it calls the n-th `[tool, args]`
  * pair; once the script is spent, and for any other input, it replies `ACK`. A newest message holding `SIDEQ` and no
  * script is answered `SIDE-ANSWER`, one holding `JUST-NEWS` is answered `NOTED`; one holding `STALL:<ms>` and no script
- * streams `MAIN-START`, waits, then `MAIN-END` (chat completions only).
+ * streams `MAIN-START`, waits, then `MAIN-END` (chat completions only). Of a prompt that sets a message apart between two
+ * `----------` lines, as omp-mesh's side turns do, only that message counts, not what is quoted ahead of it.
  */
 export interface ChatMessage {
 	role: string;
@@ -102,7 +103,9 @@ export function startFakeProvider() {
 			const { messages } = body;
 			requests.push({ ...body, at: Date.now() });
 
-			const newest = textOf(messages.at(-1)?.content);
+			const whole = textOf(messages.at(-1)?.content);
+			const parts = whole.split(/^----------$/m);
+			const newest = parts.length > 2 ? parts.slice(1, -1).join("\n").trim() : whole;
 			const scripted = SCRIPT.test(newest);
 			const side = newest.includes("SIDEQ") && !scripted;
 			const stall = !scripted && /STALL:(\d+)/.exec(newest);

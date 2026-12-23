@@ -176,6 +176,42 @@ describe("a message while the conversation is idle", () => {
 	});
 });
 
+describe("what a side turn knows of the earlier rounds", () => {
+	test("the second question's side turn has the first question and the answer it got", async () => {
+		answer = "Port 6123.";
+		await deliver(envelope({ body: "which port?" }));
+		answer = "The same.";
+		await deliver(envelope({ body: "is that still the port you named?" }));
+		const [first, second] = sides;
+		expect(first).not.toContain("Earlier messages");
+		expect(second).toContain("> which port?\nAnswered automatically, in your name:\n> Port 6123.");
+		expect(second.indexOf("> Port 6123.")).toBeLessThan(second.indexOf("is that still the port"));
+		// Quoted once: the question at hand is not listed as an earlier one.
+		expect(second.split("is that still the port")).toHaveLength(2);
+	});
+
+	test("news left to the relay is known too, and no longer once it is in the conversation", async () => {
+		answer = "NOTED";
+		const news = envelope({ body: "the port is 6123 now" });
+		await deliver(news);
+		answer = "an answer";
+		await deliver(envelope());
+		expect(sides[1]).toContain("> the port is 6123 now");
+		await prompt(news);
+		await deliver(envelope());
+		expect(sides[2]).not.toContain("the port is 6123 now");
+	});
+
+	test("holds the newest that fit, and says that older ones are left out", async () => {
+		for (const n of [1, 2, 3, 4]) await deliver(envelope({ body: `<${n}> ${"x".repeat(30_000)}`, sent_at: Date.now() + n }));
+		const last = sides[3];
+		expect(last).toContain("Older ones are left out.");
+		expect(last).not.toContain("> <1>");
+		expect(last).toContain("> <2>");
+		expect(last).toContain("> <3>");
+	});
+});
+
 describe("a message while a run is going on", () => {
 	beforeEach(() => {
 		idle = false;

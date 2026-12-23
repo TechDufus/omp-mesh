@@ -13,7 +13,7 @@
  */
 import { type ClientFrame, type ClientFrameOf, type Envelope, MAX_HELD_BYTES, MAX_HOPS, MAX_RUN_AGE_MS, parseAddress, type Reason, type RelayFrameOf, RUNS_PER_SENDER, RUNS_PER_SENDER_WINDOW_MS, RUNS_TOTAL, RUNS_TOTAL_WINDOW_MS, verifyStatement } from "@omp-mesh/protocol";
 import type { Journal, JournalEntry } from "./journal";
-import { framed, NOTED, questionPrompt } from "./wording";
+import { type Earlier, framed, NOTED, questionPrompt } from "./wording";
 
 type Offer = RelayFrameOf<"offer">;
 type Grant = RelayFrameOf<"grant">;
@@ -149,6 +149,8 @@ export class Inbound {
 	readonly #waiting = new Map<string, Item>();
 	/** Given to omp, not yet seen in the session. */
 	readonly #handed = new Map<string, Item>();
+	/** Left to the relay for the person; its text is remembered so that side turns know of it. */
+	readonly #parked = new Map<string, Item>();
 	/** Those of {@link #kept} and {@link #waiting} that came along with the prompt whose run is starting or going on. */
 	readonly #prompted = new Set<string>();
 	/** Tool calls of the conversation itself now running, and which of them are `wait`. */
@@ -236,6 +238,7 @@ export class Inbound {
 	grant({ delivery, attempt, envelope, age_s, may_run }: Grant): void {
 		const taking = this.#taking.get(delivery);
 		this.#taking.delete(delivery);
+		this.#parked.delete(delivery);
 		const entry = this.#journal.get(delivery);
 		if (entry?.done) return this.#ack(delivery, attempt, entry.done);
 		if (entry?.kept) return this.#ack(delivery, attempt, "side_answered");
@@ -317,8 +320,27 @@ export class Inbound {
 		this.#host.notice(`A message from ${envelope.sender.address} waits${BECAUSE[reason] ?? ""}. It comes with your next prompt: ${firstLine(envelope.body)}`);
 		this.#heldAnswer(envelope.reply_to, envelope.sender.address, reason);
 		// Without a connection to say so, it stays here.
-		if (this.#host.send({ t: "ack", delivery: envelope.id, attempt, state: "held", reason })) this.#journal.delete(envelope.id);
-		else this.#waiting.set(envelope.id, item);
+		if (this.#host.send({ t: "ack", delivery: envelope.id, attempt, state: "held", reason })) {
+			this.#journal.delete(envelope.id);
+			this.#parked.set(envelope.id, item);
+		} else this.#waiting.set(envelope.id, item);
+	}
+
+	/**
+	 * What reached the conversation and is not in it yet, so that a side turn does not answer as if for the first time:
+	 * the newest that fit in {@link MAX_HELD_BYTES}, at least one.
+	 */
+	#earlier(except: string): { earlier: Earlier[]; omitted: boolean } {
+		const all = [...this.#kept.values(), ...this.#waiting.values(), ...this.#parked.values()]
+			.filter(({ envelope }) => envelope.id !== except)
+			.sort((a, b) => a.envelope.sent_at - b.envelope.sent_at);
+		let start = all.length;
+		for (let bytes = 0; start > 0; start--) {
+			const { envelope, answer } = all[start - 1];
+			bytes += Buffer.byteLength(envelope.body) + Buffer.byteLength(answer ?? "");
+			if (bytes > MAX_HELD_BYTES && start < all.length) break;
+		}
+		return { earlier: all.slice(start).map(({ envelope, answer }) => ({ from: envelope.sender.address, body: envelope.body, answer })), omitted: start > 0 };
 	}
 
 	#heldAnswer(replyTo: string | undefined, from: string, reason: Reason): void {
@@ -354,7 +376,8 @@ export class Inbound {
 		const silent = this.#host.silent();
 		if (silent) return this.#park(item, silent);
 		try {
-			const answer = (await this.#host.sideTurn(questionPrompt(sender.address, this.#host.member, body), signal)).trim();
+			const { earlier, omitted } = this.#earlier(id);
+			const answer = (await this.#host.sideTurn(questionPrompt(sender.address, this.#host.member, body, earlier, omitted), signal)).trim();
 			if (signal.aborted) return;
 			// Held since: such a conversation answers nothing, whatever it has already written.
 			if (answer !== "" && answer !== NOTED && !this.#host.silent()) {
@@ -535,6 +558,7 @@ export class Inbound {
 		this.#ready.clear();
 		this.#kept.clear();
 		this.#handed.clear();
+		this.#parked.clear();
 	}
 
 	#ack(delivery: string, attempt: number, state: AckState, reason?: Reason): void {

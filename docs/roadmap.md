@@ -74,6 +74,8 @@ Nobody else is enrolled until all of these hold:
 - The audit log has a page and an export.
 - Provider-hosted tools and background memory are confirmed to respect the gate, or are switched off while it is on. This is unverified today.
 - Backup and restore have been exercised.
+- An automatic answer quotes earlier waiting messages only to the person who wrote them. Today it quotes all, which is right only between one person's own machines.
+- Joining a run that is going (D44) is decided again for messages of other people.
 - Whoever owns the work content has approved where the relay runs.
 
 ## 3. Second person

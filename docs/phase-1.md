@@ -68,7 +68,7 @@ Decided once per conversation and kept for its life ([isolation](isolation.md)).
 4. The list of projects and repositories comes from the relay, signed and cached. Matching is local, and a remote that does not match is never sent.
 5. A conversation with history but no record from the plugin counts as "no relay".
 
-When no remote is on the list, the plugin asks the relay for a newer one, at most every two minutes and without saying what it looks for. A new owner is asked about when you open one of its repositories. `/mesh` says why a folder is not connected, and `/mesh connect` there takes back an earlier No.
+When no remote is on the list, the plugin asks the relay for a newer one, without saying what it looks for: whenever omp is opened there, and at most every two minutes while it runs. A new owner is asked about when you open one of its repositories, and a Yes connects that conversation. `/mesh` says why a folder is not connected, and `/mesh connect` there takes back an earlier No.
 
 A submodule does not decide whether its checkout connects. When only the push address points elsewhere, the checkout counts as foreign, and the notice says that this is the reason.
 

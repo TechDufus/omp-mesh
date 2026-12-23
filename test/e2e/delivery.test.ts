@@ -161,6 +161,33 @@ describe("delivery", () => {
 		expect(heard(desktop, typed)).toContain("SIDE-ANSWER");
 	}, 90_000);
 
+	test("a write to another person fails saying that this is switched off, in omp's own words nowhere", async () => {
+		const { relay, desktop } = await pair(world, "people");
+		await relay.admin("member", "add", "bob", "--project", "people");
+		for (const to of ["bob@people", "anyone@people", "bob@laptop.1"]) {
+			const out = await write(desktop, to, "hello");
+			expect(out.isError).toBe(true);
+			expect(out.text).toContain("messages between different people are switched off");
+			expect(out.text).not.toContain("Unknown agent");
+		}
+		// A conversation with no relay says that, not that nobody of this name runs.
+		const outside = await world.omp("desktop", await world.checkout("desktop", "elsewhere"));
+		const out = await write(outside, "alice@people", "hello");
+		expect(out.text).toContain("not connected to a relay");
+	}, 60_000);
+
+	test("a teammate's history is said to be remote, to the model and on the person's screen", async () => {
+		const { desktop, lap } = await pair(world, "screen");
+		for (const path of [`history://${lap}`, `agent://${lap}`]) {
+			const turn = desktop.turn([["read", { path }]]);
+			await turn.done();
+			const [shown] = turn.outcomes();
+			expect(shown.text).toContain("is a conversation on another machine");
+			// omp's card draws what `details` hold in place of the text where they can.
+			expect(JSON.stringify(shown.details ?? {})).not.toContain("parked");
+		}
+	}, 60_000);
+
 	test("a message too large once encoded is refused at once, and the connection stays", async () => {
 		const { desktop, lap } = await pair(world, "large");
 		// 12 KiB of body, six times that as JSON.

@@ -56,18 +56,22 @@ export async function askOwners(store: RelayStore, owners: string[], confirm: Co
 
 /**
  * Before it is decided where a checkout belongs: when one of its remotes is on no relay's list, the lists are fetched
- * again (at most every {@link RECHECK_MS} unless `force`), and the person is asked about owners of its repositories that
- * a relay named since this machine joined. The request says nothing about the checkout.
+ * again, and the person is asked about owners of its repositories that a relay named since this machine joined. The
+ * request says nothing about the checkout.
+ *
+ * `recent`: when this process last asked each relay, to ask again only after {@link RECHECK_MS}; a person who asks passes
+ * none. It is not written down: opening omp always finds what was added a moment ago.
  */
-export async function catchUp(stores: RelayStore[], checkout: Checkout | undefined, env: Env, confirm: Confirm, force = false): Promise<void> {
+export async function catchUp(stores: RelayStore[], checkout: Checkout | undefined, env: Env, confirm: Confirm, recent?: Map<string, number>): Promise<void> {
 	if (!checkout) return;
 	const here = stores.filter(store => reachable(store.settings, env));
 	if (checkout.repos.some(repo => !here.some(store => store.lists(repo)))) {
-		const due = here.filter(store => force || Date.now() - (store.settings.checkedAt ?? 0) >= RECHECK_MS);
-		const asked = due.map(async store => {
-			store.update({ checkedAt: Date.now() });
-			await refreshCatalog(store);
-		});
+		const asked = here
+			.filter(store => Date.now() - (recent?.get(store.dir) ?? 0) >= RECHECK_MS)
+			.map(store => {
+				recent?.set(store.dir, Date.now());
+				return refreshCatalog(store);
+			});
 		// An unreachable relay keeps the list it had.
 		if (asked.length > 0) await Promise.race([Promise.allSettled(asked), Bun.sleep(REFRESH_MS)]);
 	}

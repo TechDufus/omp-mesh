@@ -1,7 +1,7 @@
 import { chmodSync, existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { BadFrame, CLOSE, exportKey, generateKey, importKey, type KeyPair, MAX_FRAME_BYTES, parseClientFrame } from "@omp-mesh/protocol";
-import type { ServerWebSocket } from "bun";
+import type { Server, ServerWebSocket } from "bun";
 import { parseAdminCommand, runAdmin } from "./admin";
 import { handle } from "./handlers";
 import { handshake } from "./handshake";
@@ -103,47 +103,9 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
 		}
 	};
 
-	const server = Bun.serve<SocketData>({
-		hostname: host.replace(/^\[|\]$/g, ""),
-		port: options.port,
-		tls,
-		fetch(request, server) {
-			const { pathname } = new URL(request.url);
-			if (pathname === "/healthz") return new Response("ok\n");
-			if (pathname !== "/v1/connect") return new Response("not found\n", { status: 404 });
-			// The proxy appends the address it saw, so only the last entry is its own word.
-			const forwarded = behindProxy ? request.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim() : undefined;
-			const source = forwarded || server.requestIP(request)?.address || "unknown";
-			if (server.upgrade(request, { data: { source } })) return undefined;
-			return new Response("a WebSocket upgrade is required\n", { status: 426 });
-		},
-		websocket: {
-			idleTimeout: IDLE_TIMEOUT_S,
-			maxPayloadLength: MAX_FRAME_BYTES,
-			backpressureLimit: BACKPRESSURE_BYTES,
-			open(ws: ServerWebSocket<SocketData>) {
-				const conn: Conn = { ws, source: ws.data.source, stage: "new", closed: false, clientNonce: "", relayNonce: "" };
-				conn.timer = setTimeout(() => hub.close(conn, CLOSE.bad), HI_MS);
-				ws.data.conn = conn;
-				hub.conns.add(conn);
-			},
-			message(ws: ServerWebSocket<SocketData>, data) {
-				const conn = ws.data.conn;
-				if (!conn || conn.closed) return;
-				if (typeof data === "string") receive(conn, data);
-				else hub.close(conn, CLOSE.bad);
-			},
-			close(ws: ServerWebSocket<SocketData>, code) {
-				if (code === 1009) log(`${ws.data.conn?.conversation?.address ?? ws.data.source} sent a frame over ${MAX_FRAME_BYTES} bytes and was cut off`);
-				if (ws.data.conn) hub.socketClosed(ws.data.conn);
-			},
-		},
-	});
-
-	const address = `${host.includes(":") && !host.startsWith("[") ? `[${host}]` : host}:${server.port}`;
-	const url = `${tls ? "wss" : "ws"}://${address}`;
-	const defaultUrl = isLoopback(host) && !behindProxy ? url : undefined;
-
+	// Bound before the public port, so that whoever finds the port open finds the operator's socket too. Nothing is
+	// asked of it before this function first yields, by which time `defaultUrl` is set.
+	let defaultUrl: string | undefined;
 	const admin = Bun.serve({
 		unix: socketPath,
 		async fetch(request) {
@@ -153,7 +115,56 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
 			return Response.json(runAdmin(hub, command, defaultUrl));
 		},
 	});
-	chmodSync(socketPath, 0o600);
+
+	let server: Server<SocketData>;
+	try {
+		chmodSync(socketPath, 0o600);
+		server = Bun.serve<SocketData>({
+			hostname: host.replace(/^\[|\]$/g, ""),
+			port: options.port,
+			tls,
+			fetch(request, server) {
+				const { pathname } = new URL(request.url);
+				if (pathname === "/healthz") return new Response("ok\n");
+				if (pathname !== "/v1/connect") return new Response("not found\n", { status: 404 });
+				// The proxy appends the address it saw, so only the last entry is its own word.
+				const forwarded = behindProxy ? request.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim() : undefined;
+				const source = forwarded || server.requestIP(request)?.address || "unknown";
+				if (server.upgrade(request, { data: { source } })) return undefined;
+				return new Response("a WebSocket upgrade is required\n", { status: 426 });
+			},
+			websocket: {
+				idleTimeout: IDLE_TIMEOUT_S,
+				maxPayloadLength: MAX_FRAME_BYTES,
+				backpressureLimit: BACKPRESSURE_BYTES,
+				open(ws: ServerWebSocket<SocketData>) {
+					const conn: Conn = { ws, source: ws.data.source, stage: "new", closed: false, clientNonce: "", relayNonce: "" };
+					conn.timer = setTimeout(() => hub.close(conn, CLOSE.bad), HI_MS);
+					ws.data.conn = conn;
+					hub.conns.add(conn);
+				},
+				message(ws: ServerWebSocket<SocketData>, data) {
+					const conn = ws.data.conn;
+					if (!conn || conn.closed) return;
+					if (typeof data === "string") receive(conn, data);
+					else hub.close(conn, CLOSE.bad);
+				},
+				close(ws: ServerWebSocket<SocketData>, code) {
+					if (code === 1009) log(`${ws.data.conn?.conversation?.address ?? ws.data.source} sent a frame over ${MAX_FRAME_BYTES} bytes and was cut off`);
+					if (ws.data.conn) hub.socketClosed(ws.data.conn);
+				},
+			},
+		});
+	} catch (error) {
+		await admin.stop(true);
+		if (existsSync(socketPath)) unlinkSync(socketPath);
+		store.close();
+		throw error;
+	}
+
+	const address = `${host.includes(":") && !host.startsWith("[") ? `[${host}]` : host}:${server.port}`;
+	const url = `${tls ? "wss" : "ws"}://${address}`;
+	if (isLoopback(host) && !behindProxy) defaultUrl = url;
 
 	const tick = () => hub.tick();
 	const timer = setInterval(() => {
@@ -163,6 +174,8 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
 			log(`sweep failed: ${error instanceof Error ? error.message : String(error)}`);
 		}
 	}, TICK_MS);
+	// Whoever waits for this line may give a command the moment it appears.
+	await fetch("http://relay/ping", { unix: socketPath });
 	log(`serving ${url}`);
 
 	let stopping: Promise<void> | undefined;
