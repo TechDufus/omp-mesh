@@ -139,6 +139,14 @@ export function refusedText(address: string, code: ErrorCode, retryAfterMs?: num
 	}
 }
 
+/** Told to the person and the agent when a conversation elsewhere, `address`, is on the issue this one is on. */
+export function sameIssueText(address: string, member: string, { repo, number }: Issue): string {
+	const parsed = parseAddress(address);
+	// Someone else's address cannot be written to yet, so only their name is said.
+	const other = parsed?.kind === "conversation" && parsed.member !== member ? parsed.member : address;
+	return `${other} works on issue ${number} of ${repo} too, as this conversation does.`;
+}
+
 /** What is read in place of a teammate's `agent://` or `history://`, which omp would show as an idle agent that said nothing. */
 export const remoteReadText = (address: string, main: boolean): string =>
 	`\`${address}\` is a conversation on another machine. Its text and history are not available here, so this says nothing about what it has done or knows. ${

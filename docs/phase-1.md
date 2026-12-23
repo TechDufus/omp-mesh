@@ -15,6 +15,7 @@ Status: **built**, and run between two real machines ([what three testers found]
 |---|---|
 | omp starts in a project repository | It connects and joins. Anywhere else it stays silent |
 | Someone joins, leaves, starts or changes issue | Everyone on the project sees it; their agents are told in one line |
+| Conversations on two machines work on the same issue | Each person sees a notice and each agent reads one sentence with its next step or prompt, once until one of them turns to something else. No model starts |
 | An agent needs a teammate | It writes to `agent://bob@web-app`, as it writes to its own subagents |
 | It needs someone on another project | It asks `agent://anyone@api`. The relay picks one person |
 | The person is offline or busy | The message is stored or waits, the asking agent is told so and carries on |
@@ -212,6 +213,7 @@ Open by design: an unpacked archive whose only planted remote is a project repos
 
 - A machine whose clock is more than ten minutes off gets no automatic answers: its messages look old and wait for the person. More than a day off, the relay refuses them.
 - When nine or more subagents run at once, omp moves some to worker threads. The guards follow them there: a repository they read holds the conversation from its next send, what would ask you is refused, and only the main agent writes to teammates. Tested with twelve; in Tern only that they start and finish. Not tested there: holds from omp URLs, messages of local sessions, revived subagents.
+- Somebody who leaves a shared issue for a checkout whose branch names none, and then comes back to it, is not announced a second time: for others that looks like omp being closed and resumed on the issue.
 - Process start times, which tell a reused process id apart, are tested on Linux only.
 - A message that enters a conversation while a tool runs counts as read only at the end of that run.
 - If a message is queued when a run is aborted, and something else of omp's starts the next run, the message comes along in it, with the gate on.

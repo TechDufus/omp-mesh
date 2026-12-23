@@ -63,7 +63,7 @@ Done when:
 
 - A scripted hostile peer cannot cause a tool call, an unapproved file change or an unscanned reply with anything unsolicited, and a hostile answer cannot cause an unconfirmed push or GitHub write. This test suite stays in CI for good.
 - Two agents told to keep replying to each other stop at the limit.
-- Overlap on one issue notifies both people and starts no model.
+- Overlap on one issue notifies both people and starts no model. Built, from the issue each conversation shows.
 
 ## Team gate
 

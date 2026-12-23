@@ -1,7 +1,7 @@
 /** What a relay or a teammate can make the plugin say to a model: which sentence, never what it says. */
 import { describe, expect, test } from "bun:test";
 import { BadFrame, parseRelayFrame, type Peer } from "@omp-mesh/protocol";
-import { AUTOMATIC, automaticBody, CUT, escapeTags, framed, issueOf, questionPrompt, receiptText, refusedText, remoteReadText, rosterJson, rosterLine, rosterText, sentText } from "../src/wording";
+import { AUTOMATIC, automaticBody, CUT, escapeTags, framed, issueOf, questionPrompt, receiptText, refusedText, remoteReadText, rosterJson, rosterLine, rosterText, sameIssueText, sentText } from "../src/wording";
 
 const person = (member: string, branch?: string): Peer => ({ member, conversations: [{ address: `${member}@laptop.1`, state: "idle", typed_ago_s: 240, branch, issue: branch ? issueOf(branch, "github.com/acme/web-app") : undefined }] });
 const roster = (peers: Peer[]) => ({ self: "alice@desktop.1", member: "alice", joined: [{ project: "web-app", peers }] });
@@ -99,6 +99,12 @@ describe("what omp cannot say of a teammate", () => {
 		expect(text).toContain("waits there until alice types");
 		expect(text).not.toMatch(/Delivered|An answer arrives/);
 		expect(sentText("alice@laptop.1", "held", true, true)).toContain("waits until alice types there");
+	});
+
+	test("someone else on the same issue is named, without an address that cannot be written to", () => {
+		const issue = { repo: "github.com/acme/web-app", number: 3 };
+		expect(sameIssueText("alice@laptop.1", "alice", issue)).toBe("alice@laptop.1 works on issue 3 of github.com/acme/web-app too, as this conversation does.");
+		expect(sameIssueText("bob@laptop.1", "alice", issue)).toStartWith("bob works on issue 3");
 	});
 
 	test("only the main agent is told to write to a teammate it asked about", () => {

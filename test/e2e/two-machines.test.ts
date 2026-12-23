@@ -49,6 +49,10 @@ const laptopGone = () => {
 	return until("the laptop is gone", async () => ((await command(desktop, "/mesh")).split("\n").some(line => line.startsWith(`    ${device}`)) ? undefined : true));
 };
 
+/** How often this omp's person was told that the conversation at `address` is on issue 3 too. */
+const told = (omp: Omp, address: string) =>
+	omp.frames.filter(frame => frame.type === "extension_ui_request" && frame.method === "notify" && String(frame.message).includes(`${address} works on issue 3 of github.com/acme/web-app too`)).length;
+
 describe("automatic", () => {
 	test("the agent is told who is here, with an address it can use", async () => {
 		const from = laptop.requests.length;
@@ -172,6 +176,44 @@ describe("safety", () => {
 		await edits(lapDir);
 		await until("its own branch is back", async () => ((await shown()).includes("main") ? true : undefined));
 		expect(await shown()).not.toContain("#");
+	}, 60_000);
+
+	test("two machines on one issue are both told, once until one of them leaves it, and no model starts", async () => {
+		const again = await world.checkout("laptop", "again", WEB_APP, "issue-3-again");
+		const edits = (dir: string) => laptop.tool("write", { path: join(dir, "note.md"), content: "note\n" });
+		const both = (times: number) => until(`both are told ${times} time(s)`, () => (told(desktop, lap) === times && told(laptop, desk) === times ? true : undefined));
+		const before = desktop.requests.length;
+		await edits(again);
+		await both(1);
+		expect(desktop.requests).toHaveLength(before);
+		await desktop.turn([], "anything new?\n").done();
+		expect(heard(desktop, before)).toContain(`${lap} works on issue 3 of github.com/acme/web-app too`);
+		// Both turned busy and idle meanwhile, which is no news.
+		await laptop.turn([], "and here?\n").done();
+		await Bun.sleep(1000);
+		await both(1);
+		await edits(lapDir);
+		await until("the laptop left it", async () => ((await command(desktop, "/mesh")).split("\n").find(line => line.includes(lap))?.includes("#3") ? undefined : true));
+		await edits(again);
+		await both(2);
+		await edits(lapDir);
+	}, 60_000);
+
+	test("another machine that closes and resumes on the issue is no news", async () => {
+		const again = await world.checkout("laptop", "resumed", WEB_APP, "issue-3-resumed");
+		const line = async () => (await command(desktop, "/mesh")).split("\n").find(one => one.includes(address));
+		let omp = await world.omp("laptop", again);
+		const address = await connected(omp);
+		await omp.turn([], "hello\n").done();
+		await until("the desktop is told", () => (told(desktop, address) === 1 ? true : undefined));
+		await omp.close();
+		await until("it is gone", async () => ((await line()) ? undefined : true));
+		omp = await world.omp("laptop", again, { args: ["--continue"] });
+		expect(await connected(omp)).toBe(address);
+		await until("it is on the issue again", async () => ((await line())?.includes("#3") ? true : undefined));
+		await Bun.sleep(500);
+		expect(told(desktop, address)).toBe(1);
+		await omp.close();
 	}, 60_000);
 
 	test("work in a checkout whose branch names no issue is not shown as the folder's issue", async () => {
