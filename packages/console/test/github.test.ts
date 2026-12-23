@@ -248,6 +248,8 @@ describe.skipIf(!chrome)("sign-in with GitHub in a browser", () => {
 		await elsewhere.call("me.endOtherSessions", {});
 		await browser.send();
 		await arrive("What you typed as alice is still here.");
+		// It comes once the dialog knows how one signs in here, and moves the button beside it.
+		await arrive("Sign in with GitHub");
 		await browser.click("I have signed in");
 		await arrive("You are not signed in yet.");
 		// Signing in in another tab of this browser.
