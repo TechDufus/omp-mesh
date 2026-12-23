@@ -1783,6 +1783,41 @@ dialog.drawer .dialog-box {
 	font-weight: 600;
 }
 
+.door-mark img {
+	width: 22px;
+	height: 22px;
+}
+
+.door-facts {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	gap: 8px 18px;
+	padding: 12px 14px;
+	border-radius: var(--r-control);
+	border: 1px solid var(--line-1);
+	background: var(--raised);
+}
+
+.door-facts dt {
+	color: var(--ink-3);
+}
+
+.door-facts dd {
+	overflow-wrap: anywhere;
+}
+
+.door-foot {
+	display: flex;
+	justify-content: flex-end;
+	align-items: center;
+	gap: 8px;
+	margin-top: 4px;
+}
+
+.door-foot a {
+	text-decoration: none;
+}
+
 /* Covers what was on screen for a session that has ended. */
 dialog.blocking::backdrop {
 	background: var(--page);

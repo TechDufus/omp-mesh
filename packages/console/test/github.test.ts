@@ -91,6 +91,9 @@ describe.skipIf(!chrome)("sign-in with GitHub in a browser", () => {
 		await browser.view.evaluate(`[...document.querySelectorAll("label.check")].find(label => label.textContent.startsWith("Both")).querySelector("input").click()`);
 		await browser.fill("Organization on GitHub", "acme");
 		await browser.click("Set up on GitHub");
+		await arrive("Create your GitHub app");
+		// In the console's own look: its style sheet is let through by this page's stricter policy.
+		expect(await browser.view.evaluate<string>(`getComputedStyle(document.querySelector("main")).display + " " + (getComputedStyle(document.querySelector("main")).borderRadius !== "0px")`)).toBe("flex true");
 		await press("Continue to GitHub", "Continue to GitHub");
 		await press("Create GitHub App", "Invented GitHub: create GitHub App");
 		// The relay asks GitHub about an installation at most every ten seconds; a person takes longer to install.

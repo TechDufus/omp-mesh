@@ -60,7 +60,16 @@ interface Flow {
 	who?: WayIn;
 	organization?: string;
 	/** What the relay's own page hands to GitHub. */
-	registration?: { action: string; manifest: string };
+	registration?: Registration;
+}
+
+/** What the relay's own page posts to GitHub, and what it says about it first. */
+export interface Registration {
+	action: string;
+	manifest: string;
+	name: string;
+	who: WayIn;
+	organization?: string;
 }
 
 /** Where to send the browser, and what its page is to be told. */
@@ -261,12 +270,12 @@ export class GithubSignIn {
 			...(organization !== undefined && { default_permissions: { members: "read" }, setup_url: `${base}/github/installed` }),
 		};
 		const where = organization === undefined ? "/settings/apps/new" : `/organizations/${organization}/settings/apps/new`;
-		flow.registration = { action: `${this.server}${where}?${new URLSearchParams({ state })}`, manifest: JSON.stringify(manifest) };
+		flow.registration = { action: `${this.server}${where}?${new URLSearchParams({ state })}`, manifest: JSON.stringify(manifest), name: manifest.name, who, organization };
 		return { url: `${base}/github/register?${new URLSearchParams({ state })}`, cookie };
 	}
 
 	/** What the registering page shows, to the browser that asked for it; else where to send whoever asks. */
-	registration(state: string | null, cookie: string | undefined): { action: string; manifest: string } | Finished {
+	registration(state: string | null, cookie: string | undefined): Registration | Finished {
 		const flow = this.#begun(state, cookie, ["setup"]);
 		if (!flow?.registration) return location("#/settings");
 		return flow.expires > this.#env.hub.store.now() ? flow.registration : location("#/settings", "expired");

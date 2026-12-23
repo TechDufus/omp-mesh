@@ -32,6 +32,15 @@ function files(): ReadonlyMap<string, ConsoleFile> {
 	return served;
 }
 
+/** A page the relay writes itself, in the console's look and theme but without its program. `body` is markup. */
+export function consolePage(title: string, body: string): string {
+	const page = consoleFiles().get("/")?.body ?? "";
+	return page
+		.replace(/\s*<script type="module"[^>]*><\/script>/, "")
+		.replace(/<title>[^<]*<\/title>/, () => `<title>${title} · omp-mesh</title>`)
+		.replace(/<body>[\s\S]*<\/body>/, () => `<body><div class="ambient" aria-hidden="true"></div>${body}</body>`);
+}
+
 let cached: ReadonlyMap<string, ConsoleFile> | undefined;
 
 /** By URL path; `/` is the page itself. */

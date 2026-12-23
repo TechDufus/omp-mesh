@@ -7,9 +7,9 @@
  * end of a sign-in and the command line's one-time link, and nothing that tells whether a person or a project exists.
  */
 import { API_BASE, ApiError, type MetricsReport, type MetricsTable, OPERATION_IDS, type Operation, type OperationId, operations, pathFields, PERSON_HEADER, type Problem, PROBLEMS, type Shape } from "@omp-mesh/api";
-import { consoleFiles } from "@omp-mesh/console";
+import { consoleFiles, consolePage } from "@omp-mesh/console";
 import { MINUTE, sha256 } from "@omp-mesh/protocol";
-import { FLOW_COOKIE, FLOW_COOKIE_SECONDS, type Finished } from "../github/service";
+import { FLOW_COOKIE, FLOW_COOKIE_SECONDS, type Finished, type Registration } from "../github/service";
 import { SourceLimiter, Throttle } from "../limiter";
 import { MEMBER, memberById } from "../store/directory";
 import type { Browser, Caller, Env } from "./context";
@@ -158,6 +158,24 @@ function problem(error: ApiError, headers: Headers): Response {
 
 /** Text as the content of an HTML attribute. */
 const escaped = (text: string): string => text.replace(/[&<>"']/g, char => `&#${char.charCodeAt(0)};`);
+
+/** The last step before GitHub. Only this page may send a form there, so the console cannot show it itself. */
+function registrationCard({ action, manifest, name, who, organization }: Registration): string {
+	const organizationName = organization === undefined ? "" : escaped(organization);
+	const letIn = who === "invited" ? "Only people you invite" : who === "organization" ? `Members of ${organizationName}` : `Members of ${organizationName}, and people you invite`;
+	return `<main class="door">
+<div class="door-mark"><img src="/assets/favicon.svg" alt=""><span>omp / mesh</span></div>
+<h1>Create your GitHub app</h1>
+<p class="muted">It lets people sign in here with GitHub. The next page is filled in already: check the name, press the button there, and you come back here.</p>
+<dl class="door-facts">
+<dt>Name</dt><dd>${escaped(name)}</dd>
+<dt>Gets in</dt><dd>${letIn}</dd>
+<dt>Can read</dt><dd>${organizationName ? `Who is a member of ${organizationName}` : "Only who signs in"}</dd>
+<dt>Your code</dt><dd>No access</dd>
+</dl>
+<form method="post" action="${escaped(action)}" class="door-foot"><input type="hidden" name="manifest" value="${escaped(manifest)}"><a class="btn" href="/#/settings">Cancel</a><button type="submit" class="btn btn-primary" autofocus>Continue to GitHub</button></form>
+</main>`;
+}
 
 export function createWeb({ env, tls, log }: WebOptions): (request: Request, source: string) => Promise<Response> {
 	const files = consoleFiles();
@@ -332,21 +350,12 @@ export function createWeb({ env, tls, log }: WebOptions): (request: Request, sou
 			if (url.pathname === "/github/register") {
 				const registration = github.registration(state, flow);
 				if ("location" in registration) return go(registration);
-				headers.set("content-security-policy", `default-src 'none'; base-uri 'none'; form-action ${github.server}; frame-ancestors 'none'`);
-				headers.set("content-type", "text/html; charset=utf-8");
-				return new Response(
-					`<!doctype html>
-<html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>Register the app on GitHub</title></head>
-<body><main>
-<h1>Register the app on GitHub</h1>
-<p>GitHub shows what the app may do and lets you choose its name. Afterwards you come back to this relay.</p>
-<form method="post" action="${escaped(registration.action)}"><input type="hidden" name="manifest" value="${escaped(registration.manifest)}"><button type="submit" autofocus>Continue to GitHub</button></form>
-</main></body>
-</html>
-`,
-					{ headers },
+				headers.set(
+					"content-security-policy",
+					`default-src 'none'; style-src 'self'; img-src 'self'; script-src 'self'; base-uri 'none'; form-action ${github.server}; frame-ancestors 'none'; require-trusted-types-for 'script'; trusted-types 'none'`,
 				);
+				headers.set("content-type", "text/html; charset=utf-8");
+				return new Response(consolePage("Create your GitHub app", registrationCard(registration)), { headers });
 			}
 			if (url.pathname === "/github/installed") {
 				const session = sessionIn(request);
