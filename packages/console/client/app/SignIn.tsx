@@ -20,7 +20,8 @@ export function ConsoleCommand({ first }: { first?: boolean }) {
 						(the very first time, add your name, which makes you the owner: <code>omp-mesh-relay console alice</code>)
 					</>
 				)}
-				.
+				. In a container, which has no shell to open, run it from outside: <code>{`docker exec <container> omp-mesh-relay console${first ? " alice" : ""}`}</code>, or{" "}
+				<code>{`kubectl exec deploy/<name> -- omp-mesh-relay console${first ? " alice" : ""}`}</code>.
 			</li>
 			<li>Open the link it prints and press Sign in. The link works once, for one minute.</li>
 			{first && <li>Under Settings, set up sign-in with GitHub, so that nobody needs a command again.</li>}
