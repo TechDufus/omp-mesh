@@ -8,6 +8,7 @@ import { BarList, type Ranked, Shares } from "../kit/Share";
 import { Sparkline } from "../kit/Sparkline";
 import { Banner, Empty, Status } from "../kit/states";
 import { type Column, Metered, Table } from "../kit/Table";
+import { calendar } from "../app/format";
 import { useLoad } from "../app/query";
 import { amount, axisAmount, change, cost, GROUPS, type Measure, MEASURE_KEYS, MEASURES, nothing, STUCK, tokensOf, type Unit, value } from "../app/measures";
 import { api, type Days, useStore } from "../app/store";
@@ -78,12 +79,6 @@ export function Csv({ href, what }: { href: string; what: string }) {
 		</a>
 	);
 }
-
-const CALENDAR = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
-const CALENDAR_LONG = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
-
-/** A day of the relay's calendar, `YYYY-MM-DD`, in words. */
-const calendar = (date: string, long = false) => (long ? CALENDAR_LONG : CALENDAR).format(Date.parse(`${date}T00:00:00Z`));
 
 /** Every day from `from` to `to`. */
 function datesBetween(from: string, to: string): string[] {

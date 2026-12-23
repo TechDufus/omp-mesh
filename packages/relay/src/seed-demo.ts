@@ -5,7 +5,8 @@
  * The directory is made by the relay's own operations, and ninety days of numbers by its own meter (`seed-usage.ts`).
  *
  * `bun packages/relay/src/seed-demo.ts <dir> --live ws://127.0.0.1:8765` then keeps some of those people connected to the
- * relay serving <dir>, their numbers moving, until it is stopped.
+ * relay serving <dir>, their numbers moving, until it is stopped, and serves the invented GitHub the directory signs in
+ * with. Serve the relay with `--github-url http://127.0.0.1:8766` to sign in through it.
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -14,9 +15,13 @@ import type { Input, OperationId, Output, Role } from "@omp-mesh/api";
 import { DAY, exportKey, generateKey, HEARTBEAT_MS, HOUR, importKey, MINUTE, newNonce, parseRelayFrame, PROTO, sha256, signStatement, type UsageBatch } from "@omp-mesh/protocol";
 import type { Caller, Env } from "./api/context";
 import { dispatch } from "./api/dispatch";
+import { readConfig } from "./github/config";
+import { GithubSignIn } from "./github/service";
 import { Hub } from "./hub";
+import { type InventedGithub, startGithub } from "./seed-github";
 import { DEMO_DAYS, inventedWork, type SeedMachine, seedUsage } from "./seed-usage";
 import { KEY_FILE } from "./store/backup";
+import { dateOf } from "./store/days";
 import { DB_FILE, prepareDir, Store } from "./store/db";
 import { audit, createDevice } from "./store/directory";
 
@@ -51,6 +56,14 @@ const TEAMS: [name: string, people: string[], projects: string[]][] = [
 	["apps", ["carol", "heidi", "ivan"], ["mobile", "web-app"]],
 	["data", ["grace", "judy"], ["data-pipeline", "billing"]],
 ];
+
+/** Where `--live` serves the invented GitHub, and where the seeded relay is reached. */
+const GITHUB_PORT = 8766;
+const GITHUB_URL = `http://127.0.0.1:${GITHUB_PORT}`;
+const RELAY_ORIGINS = ["http://127.0.0.1:8765", "http://localhost:8765"];
+
+/** Who has linked their account of the invented GitHub. frank has since left acme, so the first comparison suspends him. */
+const LINKED = ["alice", "bob", "carol", "dave", "erin", "frank", "grace"];
 
 /** The private keys of the invented machines, so that `--live` can speak as them. Of no value outside the demo. */
 const DEMO_KEYS = "demo-machines.json";
@@ -120,6 +133,27 @@ function stayConnected(url: string, relayKey: string, device: DemoMachine, [, , 
 	connect();
 }
 
+/** The invented GitHub as the directory was set up with: its app, installed on acme and, first, on a stranger's. */
+function serveGithub(dir: string, url: string): InventedGithub | undefined {
+	const config = readConfig(dir);
+	if (config?.server !== GITHUB_URL) return undefined;
+	const github = startGithub({ port: GITHUB_PORT });
+	const relay = new URL(url.replace(/^ws/, "http"));
+	const { owner, public: _, ...app } = config.app;
+	const made = github.createApp({
+		...app,
+		client_secret: config.client_secret,
+		private_key: config.private_key,
+		owner: { login: owner.login, id: 9001, type: "Organization" },
+		public: true,
+		members: true,
+		callbacks: [`${relay.origin}/github/callback`, `http://localhost:${relay.port}/github/callback`],
+	});
+	github.install(made, "example-labs");
+	github.install(made, "acme");
+	return github;
+}
+
 function live(dir: string, url: string): void {
 	const file = join(dir, DEMO_KEYS);
 	if (!existsSync(file)) throw new Error(`${dir} has no demo machines; seed a new directory with this script first`);
@@ -131,6 +165,8 @@ function live(dir: string, url: string): void {
 		if (!device) throw new Error(`the demo has no machine ${machine} of ${person}`);
 		stayConnected(url, relayKey, device, each);
 	}
+	const github = serveGithub(dir, url);
+	if (github) console.log(`invented GitHub at ${github.url}`);
 }
 
 async function seed(dir: string): Promise<void> {
@@ -145,7 +181,8 @@ async function seed(dir: string): Promise<void> {
 	// Chooses this machine's time zone, which the days of the numbers are in.
 	hub.start();
 	const db = store.db;
-	const env: Env = { hub, dir, startedAt: time, codeUrl: "ws://127.0.0.1:8765" };
+	const signIn = new GithubSignIn({ hub, dir, server: GITHUB_URL, origins: RELAY_ORIGINS, log: line => console.log(line) });
+	const env: Env = { hub, dir, startedAt: time, codeUrl: "ws://127.0.0.1:8765", github: signIn };
 	const later = (ms: number) => {
 		time += ms;
 	};
@@ -263,6 +300,24 @@ async function seed(dir: string): Promise<void> {
 	later(30 * MINUTE);
 	await run(cli, "people.unsuspend", { person: judy.id, version: suspended.version });
 	audit(db, store.now(), known(ids, "bob"), "people.suspend", known(ids, "alice"), { person: known(ids, "alice"), address: "192.0.2.17", refused: true });
+
+	// Sign-in through the invented GitHub: some accounts linked, one of somebody outside acme, one invitation open.
+	time = Date.now();
+	const github = startGithub({ port: GITHUB_PORT, now: () => time });
+	try {
+		const app = github.createApp({ owner: { login: "acme", id: 9001, type: "Organization" }, public: true, members: true, callbacks: signIn.callbacks });
+		github.install(app, "example-labs");
+		github.install(app, "acme");
+		await run(cli, "github.configure", { who: "both", organization: "acme", client_id: app.client_id, client_secret: app.client_secret, private_key: app.private_key });
+		for (const name of LINKED) hub.change(now => signIn.attach(known(ids, name), github.user(name), true, now));
+		const trent = await run(cli, "people.create", { id: crypto.randomUUID(), name: "trent" });
+		const ends = dateOf(hub.meter.day() + 10);
+		await run(cli, "invitations.create", { id: crypto.randomUUID(), login: "trent", person: trent.id, projects: [known(projectIds, "web-app")], ends });
+		await run(cli, "invitations.create", { id: crypto.randomUUID(), login: "sam", projects: [known(projectIds, "mobile")] });
+	} finally {
+		github.stop();
+		signIn.close();
+	}
 	store.close();
 	writeFileSync(join(dir, DEMO_KEYS), JSON.stringify(demo), { mode: 0o600 });
 }
@@ -288,7 +343,7 @@ if (import.meta.main) {
 		seed(dir).then(
 			() =>
 				console.log(
-					`seeded ${join(dir, DB_FILE)}\nnow: bun packages/relay/src/main.ts serve --dir ${dir} --host 127.0.0.1 --port 8765\nand: bun packages/relay/src/main.ts console --dir ${dir}\nto see people connected: bun packages/relay/src/seed-demo.ts ${dir} --live ws://127.0.0.1:8765`,
+					`seeded ${join(dir, DB_FILE)}\nnow: bun packages/relay/src/main.ts serve --dir ${dir} --host 127.0.0.1 --port 8765 --github-url ${GITHUB_URL}\nand: bun packages/relay/src/main.ts console --dir ${dir}\nto see people connected: bun packages/relay/src/seed-demo.ts ${dir} --live ws://127.0.0.1:8765`,
 				),
 			fail,
 		);

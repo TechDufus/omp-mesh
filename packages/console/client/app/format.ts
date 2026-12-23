@@ -6,6 +6,14 @@ export function day(at: number): string {
 	return DAY.format(at);
 }
 
+const CALENDAR = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+const CALENDAR_LONG = new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+
+/** A day of the relay's calendar, `YYYY-MM-DD`, in words; `long` with its weekday and year. */
+export function calendar(date: string, long = false): string {
+	return (long ? CALENDAR_LONG : CALENDAR).format(Date.parse(`${date}T00:00:00Z`));
+}
+
 export function moment(at: number): string {
 	return MOMENT.format(at);
 }

@@ -102,6 +102,8 @@ const NAMED = new Map<Schema, string>(
 		[
 			["Ref", types.ref],
 			["Reason", types.reason],
+			["GithubAccount", types.githubAccount],
+			["Invitation", types.invitation],
 			["Person", types.person],
 			["PersonRef", types.personRef],
 			["PersonDetail", types.personDetail],

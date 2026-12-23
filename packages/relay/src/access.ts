@@ -9,7 +9,8 @@ export interface Snapshot {
 	access: Set<string>;
 	/** Projects in use. `shape` is everything a catalog says of one. */
 	projects: Map<string, { name: string; listed: boolean; shape: string }>;
-	people: Map<string, PersonMark>;
+	/** `lapsed`: no reason to be here holds. */
+	people: Map<string, PersonMark & { lapsed: boolean }>;
 }
 
 export interface Change {
@@ -31,11 +32,13 @@ export interface Change {
 
 export function snapshot(db: Database): Snapshot {
 	const access = db.query<{ project_id: string; member_id: string }, []>("SELECT project_id, member_id FROM access").all();
-	const people = db.query<{ id: string; role: Role; suspended_at: number | null; removed_at: number | null }, []>("SELECT id, role, suspended_at, removed_at FROM members").all();
+	const people = db
+		.query<{ id: string; role: Role; suspended_at: number | null; removed_at: number | null; lapsed_at: number | null }, []>("SELECT id, role, suspended_at, removed_at, lapsed_at FROM members")
+		.all();
 	return {
 		access: new Set(access.map(row => `${row.project_id} ${row.member_id}`)),
 		projects: new Map(listProjects(db).map(p => [p.id, { name: p.name, listed: p.listed, shape: JSON.stringify([p.name, p.listed, p.remotes]) }])),
-		people: new Map(people.map(row => [row.id, { role: row.role, suspended: row.suspended_at !== null, removed: row.removed_at !== null }])),
+		people: new Map(people.map(row => [row.id, { role: row.role, suspended: row.suspended_at !== null, removed: row.removed_at !== null, lapsed: row.lapsed_at !== null }])),
 	};
 }
 
@@ -82,14 +85,15 @@ export function compare(before: Snapshot, after: Snapshot): Change {
 	const out: string[] = [];
 	const demoted: string[] = [];
 	const changed: Change["changed"] = new Map();
-	const inUse = (mark: PersonMark) => !mark.suspended && !mark.removed;
+	const inUse = (mark: PersonMark & { lapsed: boolean }) => !mark.suspended && !mark.removed && !mark.lapsed;
 	for (const [id, is] of after.people) {
 		const was = before.people.get(id);
-		if (!was || (is.role === was.role && is.suspended === was.suspended && is.removed === was.removed)) continue;
+		if (!was || (is.role === was.role && is.suspended === was.suspended && is.removed === was.removed && is.lapsed === was.lapsed)) continue;
 		if (inUse(was) && !inUse(is)) out.push(id);
 		if (inUse(was) && was.role !== "member" && !(inUse(is) && is.role !== "member")) demoted.push(id);
-		// Roles are listed from the least.
-		changed.set(id, { mark: is, less: ROLES.indexOf(is.role) < ROLES.indexOf(was.role) || is.suspended !== was.suspended || is.removed !== was.removed });
+		// Roles are listed from the least. Why somebody lapsed is kept with their account, not in the mark.
+		const { lapsed: _, ...mark } = is;
+		changed.set(id, { mark, less: ROLES.indexOf(is.role) < ROLES.indexOf(was.role) || is.suspended !== was.suspended || is.removed !== was.removed });
 	}
 	return { lost, members, projects: [...projects], everybody, out, demoted, changed };
 }

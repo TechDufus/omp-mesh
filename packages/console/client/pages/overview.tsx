@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { Empty, Status } from "../kit/states";
 import { type Column, Table } from "../kit/Table";
 import { counted, listed } from "../app/effects";
-import { day } from "../app/format";
+import { calendar, day } from "../app/format";
 import { useLoad } from "../app/query";
 import { api } from "../app/store";
 import { Figures, PageHead, Read, Section } from "../app/ui";
@@ -33,6 +33,30 @@ const DAY_MS = 86_400_000;
 function attention(health: Health, people: readonly Person[], machines: readonly Machine[], keys: readonly ServiceKey[], me: Me): Attention[] {
 	const found: Attention[] = [];
 	const { failed_24h, held } = health.deliveries;
+	if (health.github?.problem !== undefined) {
+		found.push({
+			id: "github",
+			tone: health.github.waiting ? "bad" : "warn",
+			text: (
+				<>
+					The comparison with the organization is not working: {health.github.problem}
+					{health.github.waiting && " New connections of people who sign in with GitHub wait until it works again."}{" "}
+					{me.role === "owner" && <a href="#/settings">Sign-in with GitHub</a>}
+				</>
+			),
+		});
+	}
+	for (const { person, ends } of health.ending) {
+		found.push({
+			id: `ending-${person.id}`,
+			tone: "warn",
+			text: (
+				<>
+					<PersonLink person={person} />’s invitation ends on {calendar(ends, true)}, and they are suspended then. Set a later date on their page if they stay.
+				</>
+			),
+		});
+	}
 	if (failed_24h > 0) {
 		found.push({
 			id: "failed",
@@ -141,6 +165,13 @@ export function OverviewPage({ me }: { me: Me }) {
 									{ label: "Teams", value: health.teams },
 								]}
 							/>
+							{!health.github && me.role === "owner" && (
+								<Section title="Sign-in with GitHub is not set up">
+									<p>
+										Until it is, the only way in is a one-time link printed on the relay’s machine. <a href="#/settings">Set it up</a>
+									</p>
+								</Section>
+							)}
 							{health.projects === 0 && (
 								<Section title="Set up the mesh in three steps">
 									<p>

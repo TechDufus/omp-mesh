@@ -6,6 +6,7 @@ Enough to write a client. The checks in [`packages/protocol/src`](../packages/pr
 
 - WebSocket at `<relay url>/v1/connect`. `wss://`, or `ws://` on loopback.
 - One JSON object per text message, with its type in `t`, at most 64 KiB of JSON. Unknown fields are dropped.
+- The upgrade is answered with 429 while too many connections have not yet said who they are: 512 from one address, 4096 in all. Try again after a pause.
 - Send `hi` within 5 seconds and the next frame within 30, or within ten minutes when `hi` named an open join code, since a person is being asked.
 - In a conversation, send `status` every 15 seconds and when something in it changes. The answer is `pong`, after everything the relay had to say about what you sent before.
 - The relay drops a connection it has heard nothing from for 60 seconds, WebSocket pongs included. Treat 45 seconds without anything from the relay as a lost connection.
@@ -204,12 +205,12 @@ A refused `hi`, `enroll`, `catalog_get`, `leave` or `hello` closes after the `er
 | `too_many_open` | Too much of your mail is still under way |
 | `question_open` | An `anyone@` question of yours is still unanswered |
 | `clock` | Your clock is more than a day off |
-| `unavailable` | The relay failed; the connection closes with 1011 |
+| `unavailable` | The relay failed, or you are here as a member of a GitHub organization that could not be asked for 7 days; the connection closes with 1011 |
 | `unsupported` | Another protocol version (`proto` is the relay's), or an unknown `kind` |
 | `removed` | This device was removed |
 | `code_reused` | It was removed because its join code was used twice |
 | `unvouched` | No device of yours has vouched for this one yet |
-| `suspended` | An admin suspended you; the connection closes with 4011 and your devices stay known |
+| `suspended` | You are suspended: by an admin, because you left the organization, or because your invitation ended. The connection closes with 4011 and your devices stay known |
 
 ## Closing
 

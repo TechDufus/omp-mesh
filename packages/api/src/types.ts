@@ -44,6 +44,44 @@ export const reason = object({
 	at: optional(time),
 });
 
+/** The console's pages, as in `#/<page>`: the only addresses the relay sends a browser back to. */
+export const CONSOLE_PAGES = ["overview", "metrics", "people", "teams", "projects", "machines", "deliveries", "audit", "keys", "health", "settings", "me"] as const;
+
+/** A signed-in browser of yours. */
+export const browserSession = object({
+	id,
+	created_at: time,
+	seen_at: time,
+	/** The family, as the browser names itself: Chrome, Edge, Firefox, Safari or Other. */
+	browser: text(),
+	/** With the command line's one-time link, or through GitHub. */
+	via: choice("link", "github"),
+	/** The one asking. */
+	current: bool,
+});
+
+/**
+ * Why a person is suspended, each lifted on its own: an admin's by an admin; `not_in_org` when GitHub says they are
+ * back; `invite_ended` by extending the invitation. Whoever has another reason to be here that still holds is not
+ * suspended for the last two.
+ */
+export const SUSPENSIONS = ["admin", "not_in_org", "invite_ended"] as const;
+
+/** Who may sign in: single accounts an admin invites, the members of one organization, or both. */
+export const WAYS_IN = ["invited", "organization", "both"] as const;
+/** A date of the relay's time zone. */
+const day = text({ pattern: /^\d{4}-\d{2}-\d{2}$/ });
+
+/** The GitHub account a person signs in with, and why it lets them in. */
+export const githubAccount = object({
+	login: text(),
+	linked_at: time,
+	/** Present when the organization is or was a reason: false once they have left it. */
+	organization: optional(bool),
+	/** Present when somebody invited them. `ends`: the day their access by it ends. */
+	invitation: optional(object({ ends: optional(day), by: optional(text()), at: optional(time) })),
+});
+
 export const person = object({
 	id,
 	name: personName,
@@ -55,6 +93,9 @@ export const person = object({
 	machine_count: int(),
 	/** Some conversation of theirs is connected. */
 	online: bool,
+	/** Empty unless `state` is `suspended`, or for a removed person who also was. */
+	suspended_for: list(choice(...SUSPENSIONS)),
+	github: optional(githubAccount),
 });
 
 export const personRef = object({ id, name: personName, role, state: choice("active", "suspended", "removed") });
@@ -164,6 +205,10 @@ export const health = object({
 	deliveries: object({ open: int(), held: int(), failed_24h: int(), oldest_open_s: optional(int()) }),
 	database_bytes: int(),
 	backup: optional(object({ name: text(), at: time })),
+	/** Present when sign-in with GitHub is on; `problem` says why the hourly comparison stopped or held back. */
+	github: optional(object({ who: choice(...WAYS_IN), organization: optional(text()), ok_at: optional(time), problem: optional(text()), waiting: bool })),
+	/** People whose invitation ends within two weeks, soonest first. */
+	ending: list(object({ person: ref, ends: day })),
 });
 
 export const USAGE_MODES = ["people", "groups"] as const;
@@ -355,6 +400,104 @@ export const metricsTable = object({
 
 export const backup = object({ name: text(), at: time, bytes: int() });
 
+/** What the signed-out page may know; nothing else about the relay. */
+export const signInOptions = object({
+	/** Present when sign-in with GitHub is on. */
+	github: optional(object({ who: choice(...WAYS_IN), organization: optional(text()) })),
+});
+
+/** A GitHub account somebody invited that has not signed in yet. */
+export const invitation = object({
+	id,
+	login: text(),
+	/** GitHub's numeric id: whoever takes the login over later is not invited. */
+	account: int(1),
+	projects: list(ref),
+	teams: list(ref),
+	ends: optional(day),
+	by: text(),
+	at: time,
+});
+
+export const githubState = object({
+	/** The GitHub server this relay talks to, set with `serve --github-url`. */
+	server: text(),
+	/** Where GitHub may send people back to; an app registered by hand needs these as its callback URLs. */
+	callbacks: list(text()),
+	/** Absent while sign-in with GitHub is off. */
+	app: optional(
+		object({
+			who: choice(...WAYS_IN),
+			/** Absent when only invited accounts may sign in: such an app needs no permission and no installation. */
+			organization: optional(text()),
+			slug: text(),
+			/** The app's own page at GitHub. */
+			url: text(),
+			/** Where its owner edits it; making it public is under "Advanced" there. */
+			settings_url: text(),
+			install_url: optional(text()),
+			/** With an organization: it was last seen installed there, allowed to read members. */
+			installed: optional(bool),
+			/** As it was registered; absent for an app entered by hand. Invited accounts need a public one. */
+			public: optional(bool),
+		}),
+	),
+	/** When the members were last compared, whatever came of it. */
+	checked_at: optional(time),
+	/** When GitHub last answered all of it. */
+	ok_at: optional(time),
+	/** Why the last comparison did not do all it should, and what to do. */
+	problem: optional(text()),
+	/** New connections of linked people wait, because GitHub has not answered for 7 days, or since a restore. */
+	waiting: bool,
+	/** No longer in the organization, but too many at once, or an owner, to suspend without a word: `github.check` with `allow`. */
+	held_back: list(object({ person: ref, role })),
+	/** People with a linked GitHub account. */
+	linked: int(),
+});
+
+/**
+ * How a visit to GitHub ended, in the address the browser comes back to: `#/<page>?github=<outcome>`. A successful
+ * sign-in carries none.
+ */
+export const GITHUB_OUTCOMES = [
+	"linked",
+	/** The app is registered; it still has to be installed on the organization. */
+	"created",
+	"installed",
+	"cancelled",
+	/** Too late, already used, or started in another browser. */
+	"expired",
+	/** Only the organization's members may sign in; `login` in the address names the account. */
+	"not_member",
+	/** Neither invited nor a member; `login` in the address names the account. */
+	"not_invited",
+	/** The invitation is over. */
+	"invite_ended",
+	/** Invited to the organization, not yet accepted. */
+	"pending",
+	/** By an admin. */
+	"suspended",
+	"removed",
+	/** That GitHub account is linked to somebody else here. */
+	"taken",
+	/** This person is linked to another GitHub account. */
+	"already_linked",
+	"not_set_up",
+	"not_installed",
+	/** A restored relay lets nobody in through GitHub before one comparison has succeeded. */
+	"waiting",
+	"unreachable",
+	/** GitHub refuses the relay's app. */
+	"app_refused",
+	/** The app was registered under another account than the organization named. */
+	"wrong_organization",
+	/** The session that started this has ended. */
+	"session_ended",
+	"rate_limited",
+] as const;
+export type GithubOutcome = (typeof GITHUB_OUTCOMES)[number];
+
 export const me = object({
 	id,
 	name: personName,
@@ -365,6 +508,7 @@ export const me = object({
 	expires_at: time,
 	/** Until then the session may give rights, make keys and join codes. */
 	fresh_until: time,
+	github: optional(githubAccount),
 });
 
 export type Role = Infer<typeof role>;
@@ -391,3 +535,9 @@ export type MetricsRow = Infer<typeof metricsRow>;
 export type MetricsTable = Infer<typeof metricsTable>;
 export type Backup = Infer<typeof backup>;
 export type Me = Infer<typeof me>;
+export type GithubAccount = Infer<typeof githubAccount>;
+export type SignInOptions = Infer<typeof signInOptions>;
+export type GithubState = Infer<typeof githubState>;
+export type Invitation = Infer<typeof invitation>;
+export type BrowserSession = Infer<typeof browserSession>;
+export type WayIn = (typeof WAYS_IN)[number];

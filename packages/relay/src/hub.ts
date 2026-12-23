@@ -4,6 +4,7 @@ import {
 	CLOSE,
 	exportKey,
 	GRACE_MS,
+	HOUR,
 	type Issue,
 	type KeyPair,
 	MAX_FRAME_BYTES,
@@ -22,6 +23,7 @@ import { KEY_FILE, parseRevoked, type Revoked, REVOKED_FILE, revokedText, writeR
 import { zoneName } from "./store/days";
 import { Meter } from "./store/meter";
 import { DB_FILE, type Store } from "./store/db";
+import { waitsForGithub } from "./store/identities";
 import {
 	abandonOpen,
 	type Candidate,
@@ -69,6 +71,8 @@ const PRESENCE_INTERVAL_MS = 1000;
 /** A device that comes back from a backup would reuse handles given out after it; skip far past them. */
 const RESTORE_HANDLE_SKIP = 10_000;
 const ANYONE_WINDOW_MS = 24 * 60 * 60 * 1000;
+/** Refused sign-ins written to the audit log in an hour. */
+const REFUSALS_PER_HOUR = 30;
 /** A compiled relay finds the worker among its own files, by the path it was built from. */
 const BACKUP_WORKER = Bun.main.startsWith("/$bunfs/") ? "./backup-worker.ts" : new URL("./backup-worker.ts", import.meta.url).href;
 
@@ -160,6 +164,9 @@ export class Hub {
 	#revoked = new Set<string>();
 	/** What was taken from people; see {@link Revoked}. */
 	#people: Revoked["people"] = {};
+	#invitations = new Set<string>();
+	#unlinked = new Set<string>();
+	#refusals = { since: Number.NEGATIVE_INFINITY, n: 0 };
 	#dirty = new Set<string>();
 	#presenceSent = new Map<string, number>();
 	/** Text was erased that the write-ahead log still holds. */
@@ -188,6 +195,8 @@ export class Hub {
 			const revoked = parseRevoked(readFileSync(this.#revokedPath, "utf8"), this.#revokedPath);
 			this.#revoked = new Set(revoked.keys);
 			this.#people = revoked.people;
+			this.#invitations = new Set(revoked.invitations);
+			this.#unlinked = new Set(revoked.unlinked);
 		}
 		const restored = db.query<{ restored: number }, []>("SELECT restored FROM meta").get()?.restored === 1;
 		if (restored) {
@@ -260,8 +269,8 @@ export class Hub {
 		this.meter.flush();
 		const member = anyMember(this.store.db, memberId);
 		if (!member) return;
-		this.#people[memberId] = { role: member.role, suspended: member.suspended_at !== null, removed: member.removed_at !== null, erased: this.meter.day() };
-		writeRevoked(this.#revokedPath, this.#revoked, this.#people);
+		this.#people[memberId] = { ...this.#people[memberId], role: member.role, suspended: member.suspended_at !== null, removed: member.removed_at !== null, erased: this.meter.day() };
+		this.#writeTaken();
 		this.store.tx(() => {
 			this.meter.fold([memberId]);
 			record();
@@ -270,7 +279,7 @@ export class Hub {
 
 	/** Writes a backup of the database, the relay's key and what was taken away into `file`, beside the relay. */
 	backup(file: string): Promise<void> {
-		const job: BackupJob = { database: this.#database, file, files: { [KEY_FILE]: exportKey(this.key), [REVOKED_FILE]: revokedText(this.#revoked, this.#people) } };
+		const job: BackupJob = { database: this.#database, file, files: { [KEY_FILE]: exportKey(this.key), [REVOKED_FILE]: revokedText(this.#taken()) } };
 		const worker = new Worker(BACKUP_WORKER);
 		const done = Promise.withResolvers<void>();
 		worker.onmessage = (event: MessageEvent<BackupResult>) => {
@@ -292,7 +301,68 @@ export class Hub {
 				 suspended_at = CASE WHEN ?2 THEN coalesce(suspended_at, ?4) ELSE suspended_at END,
 				 removed_at = CASE WHEN ?3 THEN coalesce(removed_at, ?4) ELSE removed_at END WHERE id = ?5`,
 			).run(mark.role, mark.suspended, mark.removed, now, id);
+			// An invitation ends no later than it was last set to.
+			if (mark.ends !== undefined) db.query("UPDATE identities SET ends_day = min(coalesce(ends_day, ?1), ?1) WHERE member_id = ?2 AND invited_at IS NOT NULL").run(mark.ends, id);
 		}
+		for (const id of this.#invitations) db.query("DELETE FROM invitations WHERE id = ?").run(id);
+		for (const unlinked of this.#unlinked) db.query("DELETE FROM identities WHERE server || ' ' || subject || ' ' || member_id = ?").run(unlinked);
+		// Nobody comes in through GitHub before it has been asked about them again.
+		db.run("UPDATE github_check SET restored = 1");
+	}
+
+	#taken(): Revoked {
+		return { keys: [...this.#revoked], people: this.#people, invitations: [...this.#invitations], unlinked: [...this.#unlinked] };
+	}
+
+	/** Beside the database, so that restoring an older copy of it cannot undo what was taken. */
+	#writeTaken(): void {
+		writeRevoked(this.#revokedPath, this.#taken());
+	}
+
+	/** An invitation was used or withdrawn. */
+	forgetInvitation(id: string): void {
+		this.#invitations.add(id);
+		this.#writeTaken();
+	}
+
+	forgetIdentity(server: string, subject: number, memberId: string): void {
+		this.#unlinked.add(`${server} ${subject} ${memberId}`);
+		this.#writeTaken();
+	}
+
+	/** The account was linked again, which undoes an earlier unlinking. */
+	linked(server: string, subject: number, memberId: string): void {
+		if (this.#unlinked.delete(`${server} ${subject} ${memberId}`)) this.#writeTaken();
+	}
+
+	/** The day a person's invitation now ends, or that it does not. */
+	markEnds(memberId: string, day: number | null): void {
+		const member = anyMember(this.store.db, memberId);
+		if (!member) return;
+		const mark = this.#people[memberId] ?? { role: member.role, suspended: member.suspended_at !== null, removed: member.removed_at !== null };
+		this.#people[memberId] = { ...mark, ends: day ?? undefined };
+		this.#writeTaken();
+	}
+
+	/**
+	 * Notes a refused sign-in, which anybody can cause: an hour records its share and counts the rest, so that a flood
+	 * neither fills the disk nor buries what else happened.
+	 */
+	refusedSignIn(actor: string, action: "session.open" | "session.github", subject: string, about: { person?: string; address?: string }): void {
+		const db = this.store.db;
+		this.store.tx(now => {
+			if (now - this.#refusals.since >= HOUR) {
+				const dropped = this.#refusals.n - REFUSALS_PER_HOUR;
+				if (dropped > 0) audit(db, now, "relay", action, `${dropped} more refused sign-ins were not recorded`, { refused: true });
+				this.#refusals = { since: now, n: 0 };
+			}
+			if (++this.#refusals.n <= REFUSALS_PER_HOUR) audit(db, now, actor, action, subject, { ...about, refused: true });
+		});
+	}
+
+	/** Linked people's new connections wait while GitHub has not answered for too long. */
+	waits(memberId: string): boolean {
+		return waitsForGithub(this.store.db, memberId, this.store.now(), this.meter.day());
 	}
 
 	/**
@@ -333,11 +403,11 @@ export class Hub {
 		let marked = false;
 		for (const [member, { mark, less }] of change.changed) {
 			if (!less && !Object.hasOwn(this.#people, member)) continue;
-			this.#people[member] = { ...mark, erased: this.#people[member]?.erased };
+			this.#people[member] = { ...mark, erased: this.#people[member]?.erased, ends: this.#people[member]?.ends };
 			marked = true;
 		}
 		// Before the commit, so that the database never holds less than the file says it should.
-		if (marked) writeRevoked(this.#revokedPath, this.#revoked, this.#people);
+		if (marked) this.#writeTaken();
 	}
 
 	/** A person who is out is out at once; their machines retry and are let back in when the reason goes. */
@@ -731,7 +801,7 @@ export class Hub {
 		const added = addedDevices(db, deviceId);
 		const removed = keepAdded ? [device] : [device, ...added];
 		for (const each of removed) this.#revoked.add(each.key);
-		writeRevoked(this.#revokedPath, this.#revoked, this.#people);
+		this.#writeTaken();
 		const ids = new Set(removed.map(d => d.id));
 		const gone = [...this.live.values()].filter(c => ids.has(c.deviceId));
 		const joined = gone.flatMap(c => this.joined(c));

@@ -1,6 +1,8 @@
 import { LINK_FRAGMENT } from "@omp-mesh/api";
 import { createRoot } from "react-dom/client";
 import { App, loadSession } from "./app/App";
+import { DONE, takeVisit } from "./app/github";
+import { cameBack, notify } from "./app/store";
 import "./kit/styles.css";
 
 /**
@@ -15,6 +17,12 @@ function takeLink(): string | undefined {
 }
 
 loadSession(takeLink());
+const visit = takeVisit();
+if (visit !== undefined) {
+	const done = DONE[visit.outcome];
+	if (done) notify(done);
+	else cameBack(visit);
+}
 // A second link opened in the same tab changes only the fragment.
 window.addEventListener("hashchange", () => {
 	const token = takeLink();

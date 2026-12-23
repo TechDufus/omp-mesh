@@ -1,6 +1,7 @@
 import { ApiError, type Me } from "@omp-mesh/api";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { Banner, Failed, Loading } from "../kit/states";
+import { Boundary } from "../kit/Boundary";
+import { Failed, Loading } from "../kit/states";
 import { AuditPage } from "../pages/audit";
 import { DeliveriesPage } from "../pages/deliveries";
 import { HealthPage } from "../pages/health";
@@ -19,7 +20,8 @@ import { TeamsPage } from "../pages/teams";
 import { Mark } from "./Mark";
 import { parseRoute, type Route, useHash } from "./route";
 import { Shell } from "./Shell";
-import { api, explain, notify, offerLink, signedIn, signedOut, unreachable, useStore } from "./store";
+import { SessionEnded, SignedOut, SignInAgain } from "./SignIn";
+import { api, cameBack, explain, notify, offerLink, signedIn, signedOut, unreachable, useStore } from "./store";
 
 /**
  * Asks the relay who is here. Opening a one-time link does not use it up, since a browser may open an address in more
@@ -63,7 +65,11 @@ function LinkDoor({ token, me }: { token: string; me?: Me }) {
 		sent.current = true;
 		setBusy(true);
 		setProblem(undefined);
-		api("session.open", { token }).then(signedIn, (cause: unknown) => {
+		api("session.open", { token }).then(me => {
+			// What an earlier visit to GitHub said no longer matters.
+			cameBack(undefined);
+			signedIn(me);
+		}, (cause: unknown) => {
 			if (cause instanceof ApiError && cause.code === "unauthorized") {
 				// The link is no good any more. A browser that already is in stays in.
 				const why = explain(cause);
@@ -102,7 +108,8 @@ function LinkDoor({ token, me }: { token: string; me?: Me }) {
 
 export function App() {
 	const session = useStore("session");
-	if (session.status === "in") return <Console me={session.me} />;
+	// Keyed by the person: somebody else signing in keeps nothing of what was on screen.
+	if (session.status === "in") return <Console key={session.me.id} me={session.me} ended={session.ended} />;
 	return (
 		<Door>
 			{session.status === "loading" && <Loading rows={3} />}
@@ -118,21 +125,7 @@ export function App() {
 					</div>
 				</>
 			)}
-			{session.status === "out" && (
-				<>
-					<h1>Open the console from the relay’s machine</h1>
-					{session.why && (
-						<div role="status">
-							<Banner tone="note">{session.why}</Banner>
-						</div>
-					)}
-					<p>Run this on the computer the relay runs on, then open the link it prints:</p>
-					<pre>omp-mesh-relay console</pre>
-					<p className="muted">
-						The link works once, for one minute. The first time, add your name, which makes you the owner: <code>omp-mesh-relay console alice</code>
-					</p>
-				</>
-			)}
+			{session.status === "out" && <SignedOut why={session.why} />}
 		</Door>
 	);
 }
@@ -144,8 +137,9 @@ function hasPeriod({ page, id }: Route, admin: boolean): boolean {
 	return (page === "teams" || page === "projects") && id !== undefined && admin;
 }
 
-function Console({ me }: { me: Me }) {
+function Console({ me, ended }: { me: Me; ended?: string }) {
 	const hash = useHash();
+	const stale = useStore("stale");
 	const admin = me.role !== "member";
 	const named = parseRoute(hash);
 	// A member has their own page and the projects they are on.
@@ -159,7 +153,11 @@ function Console({ me }: { me: Me }) {
 
 	return (
 		<Shell me={me} page={route.page} path={`${route.page}/${route.id ?? ""}`} period={hasPeriod(route, admin)}>
-			<Page route={route} me={me} />
+			<Boundary key={`${route.page}/${route.id ?? ""}`}>
+				<Page route={route} me={me} />
+			</Boundary>
+			{stale && !ended && <SignInAgain me={me} />}
+			{ended && <SessionEnded why={ended} />}
 		</Shell>
 	);
 }
@@ -172,7 +170,7 @@ function Page({ route, me }: { route: Route; me: Me }) {
 		case "metrics":
 			return <MetricsPage query={query} />;
 		case "people":
-			return id ? <PersonPage key={id} id={id} me={me} /> : <PeoplePage />;
+			return id ? <PersonPage key={id} id={id} me={me} /> : <PeoplePage me={me} />;
 		case "teams":
 			return id ? <TeamPage key={id} id={id} me={me} /> : <TeamsPage />;
 		case "projects":

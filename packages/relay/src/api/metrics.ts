@@ -159,7 +159,7 @@ export const metrics: Handlers<
 	},
 
 	"metrics.relay": (ctx, asked) => {
-		requireGroup(ctx, count(ctx, "SELECT count(*) AS n FROM members WHERE removed_at IS NULL AND suspended_at IS NULL"));
+		requireGroup(ctx, count(ctx, "SELECT count(*) AS n FROM members WHERE removed_at IS NULL AND suspended_at IS NULL AND lapsed_at IS NULL"));
 		return report(ctx, asked, { kind: "relay", name: "everyone" }, { scope: {} });
 	},
 

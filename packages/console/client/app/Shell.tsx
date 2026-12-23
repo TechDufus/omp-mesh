@@ -5,13 +5,14 @@ import { ArrowRightLeft, ChartColumn, FolderGit2, HeartPulse, House, KeyRound, L
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Dialog } from "../kit/Dialog";
 import { Segmented } from "../kit/Segmented";
-import { Failed } from "../kit/states";
+import { Banner, Failed } from "../kit/states";
 import { type ThemePreference, useThemePreference } from "../kit/theme";
 import { ago } from "./format";
+import { outcomeText } from "./github";
 import { Mark } from "./Mark";
 import type { PageId } from "./route";
 import { useShortcuts, useShortcutsSetting } from "./shortcuts";
-import { api, changed, choosePeriod, type Days, dismissNotice, explain, notify, PERIODS, signedOut, useStore } from "./store";
+import { api, cameBack, changed, choosePeriod, type Days, dismissNotice, explain, notify, PERIODS, signedOut, useStore } from "./store";
 
 interface NavItem {
 	page: PageId;
@@ -109,7 +110,11 @@ function Sidebar({ me, page, onPick }: { me: Me; page: PageId; onPick?: () => vo
 	const [shortcuts, setShortcuts] = useShortcutsSetting();
 	const signOut = () =>
 		api("session.close", {}).then(
-			() => signedOut("You signed out."),
+			() => {
+				// What an earlier visit to GitHub said belongs to whoever was here.
+				cameBack(undefined);
+				signedOut("You signed out.");
+			},
 			(cause: unknown) => notify(explain(cause)),
 		);
 	return (
@@ -172,6 +177,7 @@ export function Shell({ me, page, path, period, children }: ShellProps) {
 	const [menu, setMenu] = useState(false);
 	const [scrolled, setScrolled] = useState(false);
 	const offline = useStore("offline");
+	const visit = useStore("visit");
 	const days = useStore("days");
 	const main = useRef<HTMLElement>(null);
 	const shown = useRef(path);
@@ -231,6 +237,20 @@ export function Shell({ me, page, path, period, children }: ShellProps) {
 					{offline && (
 						<div className="offline">
 							<Failed message="The relay is not answering. What you see may be out of date. Check that it is running; this page tries again by itself." />
+						</div>
+					)}
+					{visit && (
+						<div className="offline" role="status">
+							<Banner
+								tone="warn"
+								action={
+									<button type="button" className="btn btn-small" onClick={() => cameBack(undefined)}>
+										Dismiss
+									</button>
+								}
+							>
+								{outcomeText(visit)}
+							</Banner>
 						</div>
 					)}
 					{children}

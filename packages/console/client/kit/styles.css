@@ -104,6 +104,8 @@ html {
 
 body {
 	margin: 0;
+	/* The door's top margin would otherwise push the whole page down and give it a scrollbar. */
+	display: flow-root;
 	min-height: 100dvh;
 	background: var(--bg);
 	color: var(--ink-1);
@@ -1774,6 +1776,54 @@ dialog.drawer .dialog-box {
 	align-items: center;
 	gap: 10px;
 	font-weight: 600;
+}
+
+/* Covers what was on screen for a session that has ended. */
+dialog.blocking::backdrop {
+	background: var(--page);
+}
+
+.foreign {
+	overflow-wrap: anywhere;
+}
+
+.found {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.stack {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+
+.steps {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding-left: 18px;
+	list-style: decimal;
+}
+
+.door .btn {
+	min-height: 36px;
+}
+
+.locked-out {
+	border-top: 1px solid var(--line-1);
+	padding-top: 10px;
+	font-size: 12.5px;
+	color: var(--ink-3);
+}
+
+.locked-out summary {
+	cursor: pointer;
+}
+
+.locked-out .steps {
+	margin-top: 8px;
 }
 
 .door pre {

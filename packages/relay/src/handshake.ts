@@ -32,10 +32,18 @@ function refuseRemoved(hub: Hub, conn: Conn, device: DeviceRow | undefined): voi
 	refuse(hub, conn, device?.revoked_why === "code_reused" ? "code_reused" : "removed", CLOSE.revoked);
 }
 
-/** Turns a suspended person's machine away for now: it keeps trying, and is let in once the suspension is lifted. */
+/**
+ * Turns a person's machine away for now: it keeps trying, and is let in once their suspension is lifted, or GitHub
+ * has answered again.
+ */
 function turnedOut(hub: Hub, conn: Conn, memberId: string): boolean {
-	if (memberById(hub.store.db, memberId)?.suspended_at == null) return false;
-	refuse(hub, conn, "suspended", CLOSE.suspended);
+	const member = memberById(hub.store.db, memberId);
+	if (member && (member.suspended_at !== null || member.lapsed_at !== null)) {
+		refuse(hub, conn, "suspended", CLOSE.suspended);
+		return true;
+	}
+	if (!hub.waits(memberId)) return false;
+	refuse(hub, conn, "unavailable", CLOSE.failed);
 	return true;
 }
 

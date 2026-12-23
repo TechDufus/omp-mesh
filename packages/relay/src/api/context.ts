@@ -2,6 +2,7 @@
 import type { Database } from "bun:sqlite";
 import { ApiError, type Input, type OperationId, type Output, type Role, type Scope } from "@omp-mesh/api";
 import { sha256 } from "@omp-mesh/protocol";
+import type { GithubSignIn } from "../github/service";
 import type { Hub } from "../hub";
 import { anyMember, audit, type MemberRow } from "../store/directory";
 
@@ -24,14 +25,24 @@ export interface Env {
 	/** `wss://…` or a loopback `ws://…` as machines reach it, when that is known. */
 	codeUrl?: string;
 	startedAt: number;
+	github: GithubSignIn;
 }
 
-export interface Ctx extends Env {
+/** What only a browser's request carries. */
+export interface Browser {
+	/** The `Origin` of a request that changes something; it has been checked against the relay's own. */
+	origin?: string;
+	userAgent?: string;
+}
+
+export interface Ctx extends Env, Browser {
 	db: Database;
 	caller: Caller;
 	operation: OperationId;
 	/** Set by the session operations: a new session's token, or null to end the browser's. */
 	cookie?: string | null;
+	/** Set when the browser is about to go to GitHub: what ties its return to it. */
+	flow?: string;
 }
 
 export type Handlers<K extends OperationId> = { [Id in K]: (ctx: Ctx, input: Input<Id>) => Output<Id> | Promise<Output<Id>> };
@@ -59,7 +70,8 @@ export function seesAll(caller: Caller): boolean {
 
 export function requireFresh(ctx: Ctx): void {
 	if (ctx.caller.kind === "person" && ctx.hub.store.now() - ctx.caller.session.created_at >= FRESH_MS) {
-		throw new ApiError("fresh_sign_in", "you signed in more than 15 minutes ago; run `omp-mesh-relay console` on the relay's machine for a new link");
+		const how = ctx.github.config ? "sign in with GitHub again" : "run `omp-mesh-relay console` on the relay's machine for a new link";
+		throw new ApiError("fresh_sign_in", `you signed in more than 15 minutes ago; ${how}`);
 	}
 }
 
@@ -90,6 +102,13 @@ export function repeated(ctx: Ctx, id: string, input: object, taken: boolean): b
 	if (known) return true;
 	ctx.db.query("INSERT INTO creations(id, input_hash, at) VALUES(?, ?, ?)").run(id, hash, ctx.hub.store.now());
 	return false;
+}
+
+/** What an admin or a key may not do to an admin or owner; anyone may act on themselves where the role allows at all. */
+export function guardTarget(caller: Caller, whom: MemberRow): void {
+	if (caller.kind === "cli" || whom.role === "member") return;
+	if (caller.kind === "person" && (caller.member.role === "owner" || caller.member.id === whom.id)) return;
+	throw new ApiError("forbidden", `only an owner may do this to an ${whom.role}`);
 }
 
 /** Roles from the least. */

@@ -1,19 +1,49 @@
 import type { Me, Settings } from "@omp-mesh/api";
 import { useId, useState } from "react";
 import { Failed } from "../kit/states";
+import { counted } from "../app/effects";
 import { useLoad } from "../app/query";
 import { api, changed, explain, notify } from "../app/store";
 import { Check, Confirm, PageHead, Read, Section } from "../app/ui";
+import { GithubSettings } from "./github";
 
 export function SettingsPage({ me }: { me: Me }) {
 	const settings = useLoad("settings", () => api("settings.get", {}));
 	return (
 		<div className="page page-narrow">
 			<PageHead title="Settings" about={me.role === "owner" ? "Settings for the whole relay." : "Settings for the whole relay. Only an owner can change them."} />
+			{me.role === "owner" && <GithubSettings me={me} />}
 			<Read from={settings} rows={3}>
 				{state => <Form settings={state} owner={me.role === "owner"} />}
 			</Read>
+			{me.role === "owner" && <EndSessions />}
 		</div>
+	);
+}
+
+function EndSessions() {
+	const [asking, setAsking] = useState(false);
+	return (
+		<Section title="Signed-in browsers">
+			<p className="section-note">For when a browser or an account may be in the wrong hands. Your own browser stays signed in, and machines stay connected.</p>
+			<div className="actions">
+				<button type="button" className="btn btn-danger" onClick={() => setAsking(true)}>
+					Sign everybody out
+				</button>
+			</div>
+			{asking && (
+				<Confirm
+					title="Sign everybody out?"
+					confirm="Sign everybody out"
+					onClose={() => setAsking(false)}
+					effects={async () => ["Every other browser, of every person, is signed out at once.", "Each signs in again when they next need the console. Machines stay connected."]}
+					onConfirm={async () => {
+						const { ended } = await api("sessions.endAll", {});
+						return `Signed out ${counted(ended, "browser")}.`;
+					}}
+				/>
+			)}
+		</Section>
 	);
 }
 

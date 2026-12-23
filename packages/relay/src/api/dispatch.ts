@@ -4,7 +4,8 @@
  */
 import { ApiError, BadInput, type Input, type OperationId, type Operation, operations, type Output, type Shape } from "@omp-mesh/api";
 import { anyMember, audit, deviceById, type MemberRow } from "../store/directory";
-import { actorOf, type Caller, type Ctx, type Env, type Handlers, rank, requireFresh } from "./context";
+import { actorOf, type Browser, type Caller, type Ctx, type Env, type Handlers, guardTarget, rank, requireFresh } from "./context";
+import { github } from "./github";
 import { keyById, keys } from "./keys";
 import { machines } from "./machines";
 import { metrics } from "./metrics";
@@ -16,7 +17,7 @@ import { system } from "./system";
 import { teams } from "./teams";
 
 // A missing handler does not compile.
-const handlers: Handlers<OperationId> = { ...session, ...people, ...teams, ...projects, ...machines, ...records, ...keys, ...system, ...metrics };
+const handlers: Handlers<OperationId> = { ...session, ...people, ...teams, ...projects, ...machines, ...records, ...keys, ...system, ...metrics, ...github };
 
 function permit(op: Operation<Shape, unknown>, caller: Caller): void {
 	if (caller.kind === "cli" || op.role === "anyone") return;
@@ -38,24 +39,22 @@ function permitTarget(ctx: Ctx, op: Operation<Shape, unknown>, input: object): v
 	const memberId = op.target === "person" ? id : op.target === "machine" ? deviceById(db, id)?.member_id : keyById(ctx, id)?.maker;
 	const whom: MemberRow | undefined = memberId === undefined ? undefined : anyMember(db, memberId);
 	// What is not there, the handler says.
-	if (!whom || whom.role === "member") return;
-	if (caller.kind === "person") {
-		if (caller.member.role === "owner" || caller.member.id === whom.id) return;
-		// Keys rank below admins, so another admin may take one over or end it; an owner's stays the owner's.
-		if (op.target === "key" && whom.role === "admin") return;
-	}
-	throw new ApiError("forbidden", `only an owner may do this to an ${whom.role}`);
+	if (!whom) return;
+	// Keys rank below admins, so another admin may take one over or end it; an owner's stays the owner's.
+	if (op.target === "key" && caller.kind === "person" && whom.role === "admin") return;
+	guardTarget(caller, whom);
 }
 
 export interface Answer<K extends OperationId> {
 	output: Output<K>;
 	/** A new session's token, or null to end the browser's. */
 	cookie?: string | null;
+	flow?: string;
 }
 
-export async function dispatch<K extends OperationId>(env: Env, caller: Caller, id: K, input: unknown): Promise<Answer<K>> {
+export async function dispatch<K extends OperationId>(env: Env, caller: Caller, id: K, input: unknown, browser: Browser = {}): Promise<Answer<K>> {
 	const op: Operation<Shape, unknown> = operations[id];
-	const ctx: Ctx = { ...env, db: env.hub.store.db, caller, operation: id };
+	const ctx: Ctx = { ...env, ...browser, db: env.hub.store.db, caller, operation: id };
 	let target = "";
 	try {
 		permit(op, caller);
@@ -77,7 +76,7 @@ export async function dispatch<K extends OperationId>(env: Env, caller: Caller, 
 		const handler = handlers[id] as (ctx: Ctx, input: Input<K>) => Output<K> | Promise<Output<K>>;
 		const output = await handler(ctx, checked as Input<K>);
 		// Only what the table names leaves the relay.
-		return { output: op.output(output) as Output<K>, cookie: ctx.cookie };
+		return { output: op.output(output) as Output<K>, cookie: ctx.cookie, flow: ctx.flow };
 	} catch (error) {
 		// Refused tries to change something are what an audit is read for.
 		if (error instanceof ApiError && (error.code === "forbidden" || error.code === "fresh_sign_in") && op.method !== "GET" && (caller.kind === "person" || caller.kind === "key")) {

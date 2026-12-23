@@ -36,6 +36,32 @@ export class QuietLog {
 	}
 }
 
+/** Lets through so many a minute from one source, and so many from all of them; holds nothing longer than that. */
+export class Throttle {
+	#since = Number.NEGATIVE_INFINITY;
+	#total = 0;
+	readonly #counts = new Map<string, number>();
+
+	constructor(
+		readonly perSource: number,
+		readonly inAll = Number.POSITIVE_INFINITY,
+	) {}
+
+	take(source: string, now: number): boolean {
+		if (now - this.#since >= WINDOW_MS) {
+			this.#since = now;
+			this.#total = 0;
+			this.#counts.clear();
+		}
+		const count = (this.#counts.get(source) ?? 0) + 1;
+		// One source over its own limit does not use up what the others share.
+		if (count > this.perSource || this.#total >= this.inAll) return false;
+		this.#counts.set(source, count);
+		this.#total++;
+		return true;
+	}
+}
+
 /** Counts failed enrollments per source address in a sliding window. Successes never count. */
 export class SourceLimiter {
 	readonly #failures = new Map<string, number[]>();

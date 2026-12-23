@@ -52,7 +52,9 @@ A machine is called after its host name, and the people you work with see it. `/
 omp-mesh-relay console alice     # prints a link that works once, within a minute; the first time it makes alice the owner
 ```
 
-Open it on the relay's machine and press "Sign in". It shows people, teams, projects and who has access to what and why, machines, deliveries without their text, audit log, service keys, health and settings, and [metrics](docs/console.md#metrics) per person, team and project: activity, runs, tokens, estimated cost, models, tools, and where something got stuck. Never text, only from conversations of the relay's projects, and everybody sees their own. `serve --time-zone Europe/Berlin` sets what a day is; one setting turns numbers per person off for good. Behind a proxy start the relay with `--public-url https://mesh.example.org`. Everything it does goes through the [API](docs/api.md). Sign-in with GitHub is [not built yet](docs/console.md).
+Open it on the relay's machine and press "Sign in". It shows people, teams, projects and who has access to what and why, machines, deliveries without their text, audit log, service keys, health and settings, and [metrics](docs/console.md#metrics) per person, team and project: activity, runs, tokens, estimated cost, models, tools, and where something got stuck. Never text, only from conversations of the relay's projects, and everybody sees their own. `serve --time-zone Europe/Berlin` sets what a day is; one setting turns numbers per person off for good. Behind a proxy start the relay with `--public-url https://mesh.example.org`. Everything it does goes through the [API](docs/api.md).
+
+Others sign in with GitHub, as members of your organization or as accounts you invite, once an owner has set it up under Settings in the console: see [signing in](docs/console.md#signing-in). `omp-mesh-relay invite --github <login>` invites from the command line.
 
 To look around first: `bun packages/relay/src/seed-demo.ts <empty folder>` makes an invented company and prints how to open it.
 

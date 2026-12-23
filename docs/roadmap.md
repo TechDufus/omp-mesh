@@ -79,6 +79,20 @@ Nobody else is enrolled until all of these hold:
 - Somebody from another project who answers an `anyone@` question can ask back before answering. Today the first reply ends their right to write.
 - Whoever owns the work content has approved where the relay runs.
 
+## Internet gate
+
+No relay gets a public address, not even for one person, until all of these hold (D51):
+
+- Signed out, the relay tells only that it is one, how to sign in and that it is up: no names, counts or version. Every other operation refuses, tested over the whole table of operations, so that a new one cannot be forgotten.
+- Owners and admins need a passkey besides GitHub, so that a stolen GitHub account is not enough. The command line on the relay's machine stays the way back in.
+- Owners are told of a new owner or admin, a new sign-in method, a new service key that manages people, and an owner's sign-in from a new browser.
+- A person sees their own open sessions and can end them; an owner can end everybody's.
+- Limits hold for each address and for all together, also for half-open and slow connections. A flood from strangers does not cut off machines that are connected.
+- HTTPS only, with HSTS; scripts only from the relay itself, enforced with Trusted Types.
+- Two reviews that did not write the code, one of the relay and one of the console, tried the attacks in [management](console.md#what-an-attacker-gets), and every serious finding is fixed and has a test. Malformed input is generated against every public door.
+- Everything the program contains is listed and pinned, and an update can be verified.
+- There is a page for whoever runs it: address, proxy, updates, backups, and what to do after a break-in, which was rehearsed once.
+
 ## 3. Second person
 
 One repository, two people. API keys, relay health page, retention, claims, isolated reviews. Measure the pilot questions again with the real thing.

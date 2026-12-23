@@ -3,7 +3,8 @@
  * is written here, not read from the table, so that a rule changed there fails here, and so does a new operation.
  */
 import { Database } from "bun:sqlite";
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { generateKeyPairSync } from "node:crypto";
 import { join } from "node:path";
 import { ApiError, type Call, createClient, type Input, OPERATION_IDS, type OperationId, operations, type Role, SCOPES } from "@omp-mesh/api";
 import { newSecret, sha256 } from "@omp-mesh/protocol";
@@ -39,10 +40,13 @@ let mesh: Mesh;
 let base: string;
 let origin: string;
 const calls = {} as Record<CallerKind, Call>;
+/** The ids of the three people who call. */
+const callers = {} as Record<TargetKind, string>;
 const targets = {} as Record<TargetKind, Target>;
 let webApp: string;
 
 const id = () => crypto.randomUUID();
+const APP_KEY = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }).toString();
 let serial = 0;
 const fresh = (prefix: string) => `${prefix}-${++serial}`;
 
@@ -50,7 +54,7 @@ const fresh = (prefix: string) => `${prefix}-${++serial}`;
 function signIn(personId: string): string {
 	const token = newSecret();
 	const db = new Database(join(mesh.dir, "relay.db"));
-	db.query("INSERT INTO sessions(hash, member_id, created_at, seen_at) VALUES(?, ?, ?, ?)").run(sha256(token), personId, mesh.time, mesh.time);
+	db.query("INSERT INTO sessions(hash, id, member_id, created_at, seen_at) VALUES(?, ?, ?, ?, ?)").run(sha256(token), id(), personId, mesh.time, mesh.time);
 	db.close();
 	return token;
 }
@@ -75,7 +79,8 @@ beforeAll(async () => {
 	await addPerson("olga", "owner");
 	for (const role of TARGETS) {
 		const caller = { member: "mia", admin: "ada", owner: "otto" }[role];
-		calls[role] = withSession(signIn(await addPerson(caller, role)));
+		callers[role] = await addPerson(caller, role);
+		calls[role] = withSession(signIn(callers[role]));
 		// The targets are other people than the callers, so that "themselves" is tried apart.
 		const person = await addPerson(`target-${role}`, role);
 		targets[role] = { person, machine: (await mesh.device(`target-${role}`)).id };
@@ -87,10 +92,37 @@ beforeAll(async () => {
 	webApp = projects.items.find(project => project.name === "web-app")?.id ?? "";
 }, 30_000);
 
+// Some operations sign browsers out, and a minute between steps keeps the walk under the limits for strangers.
+beforeEach(() => {
+	mesh.time += 60_000;
+	for (const role of TARGETS) calls[role] = withSession(signIn(callers[role]));
+});
+
 afterAll(() => mesh.stop());
 
 const RULES: { [K in OperationId]: Rule & { input: (target: Target) => Input<K> } } = {
 	"session.open": { who: "anyone", key: true, input: () => ({ token: newSecret() }) },
+	"session.options": { who: "anyone", key: true, input: () => ({}) },
+	"session.github": { who: "anyone", key: true, input: () => ({}) },
+	"me.sessions": { who: "member", key: false, input: () => ({}) },
+	"me.endSession": { who: "member", key: false, input: () => ({ session: NOBODY }) },
+	"me.linkGithub": { who: "member", key: false, input: () => ({}) },
+	// Ending every other session would sign out the other callers; a stranger to the walk asks for these.
+	"me.endOtherSessions": { who: "member", key: false, input: () => ({}) },
+	"sessions.endAll": { who: "owner", key: false, input: () => ({}) },
+	"people.linkGithub": { who: "owner", key: false, input: () => ({ person: targets.member.person, login: "kim" }) },
+	"people.unlinkGithub": { who: "owner", key: false, input: () => ({ person: targets.member.person }) },
+	"people.setInvitationEnd": { who: "admin", key: true, on: "person", input: t => ({ person: t.person }) },
+	"invitations.list": { who: "admin", key: true, input: () => ({}) },
+	"invitations.lookup": { who: "admin", key: true, input: () => ({ login: "kim" }) },
+	"invitations.create": { who: "admin", key: true, input: () => ({ id: id(), login: "kim" }) },
+	"invitations.withdraw": { who: "admin", key: true, input: () => ({ invitation: NOBODY }) },
+	"github.get": { who: "owner", key: false, input: () => ({}) },
+	"github.setup": { who: "owner", key: false, input: () => ({ who: "invited" }) },
+	"github.configure": { who: "owner", key: false, input: () => ({ who: "invited", client_id: "Iv1", client_secret: "x", private_key: APP_KEY }) },
+	"github.update": { who: "owner", key: false, input: () => ({ who: "invited" }) },
+	"github.check": { who: "owner", key: false, input: () => ({}) },
+	"github.disconnect": { who: "owner", key: false, input: () => ({}) },
 	"session.close": { who: "member", key: false, input: () => ({}) },
 	"me.get": { who: "member", key: false, input: () => ({}) },
 	"me.access": { who: "member", key: false, input: () => ({}) },
@@ -172,10 +204,8 @@ function expected(rule: Rule, caller: CallerKind, target: TargetKind | undefined
 }
 
 async function verdict(operation: OperationId, caller: CallerKind, input: unknown): Promise<string> {
-	// Signing out would end the caller's session for the rest of the walk.
-	const call = operation === "session.close" && caller !== "stranger" && caller !== "key" ? withSession(signIn(await idOf(caller))) : calls[caller];
 	try {
-		await call(operation, input as never);
+		await calls[caller](operation, input as never);
 		return "allowed";
 	} catch (error) {
 		if (!(error instanceof ApiError)) throw error;
@@ -190,6 +220,19 @@ const idOf = async (role: "member" | "admin" | "owner"): Promise<string> => (awa
 
 test("the walk covers every operation of the table", () => {
 	expect(Object.keys(RULES).sort()).toEqual([...OPERATION_IDS].sort());
+});
+
+test("without signing in there is only the sign-in itself and the one-time link", async () => {
+	expect(OPERATION_IDS.filter(each => operations[each].role === "anyone").sort()).toEqual(["session.github", "session.open", "session.options"]);
+	// Whatever else is asked, with whatever input, the answer is the same: nothing about what exists.
+	for (const operation of OPERATION_IDS) {
+		if (operations[operation].role === "anyone") continue;
+		const [known, unknown] = await Promise.all(
+			[RULES[operation].input(targets.admin), {}].map(input => calls.stranger(operation, input as never).then(() => "answered", error => (error as ApiError).status)),
+		);
+		// An input the path cannot be made of is no other answer.
+		expect([operation, known, unknown]).toEqual([operation, 401, 401]);
+	}
 });
 
 describe("who may do what, to whom", () => {

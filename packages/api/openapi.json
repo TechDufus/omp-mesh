@@ -77,6 +77,45 @@
 										"fresh_until": {
 											"type": "integer",
 											"minimum": 0
+										},
+										"github": {
+											"type": "object",
+											"properties": {
+												"login": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"linked_at": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"organization": {
+													"type": "boolean"
+												},
+												"invitation": {
+													"type": "object",
+													"properties": {
+														"ends": {
+															"type": "string",
+															"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+														},
+														"by": {
+															"type": "string",
+															"maxLength": 512
+														},
+														"at": {
+															"type": "integer",
+															"minimum": 0
+														}
+													},
+													"additionalProperties": false
+												}
+											},
+											"required": [
+												"login",
+												"linked_at"
+											],
+											"additionalProperties": false
 										}
 									},
 									"required": [
@@ -115,6 +154,908 @@
 								"schema": {
 									"type": "object",
 									"properties": {},
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			},
+			"get": {
+				"operationId": "session.options",
+				"summary": "What the signed-out page needs: whether sign-in with GitHub is on, and for which organization.",
+				"x-role": "anyone",
+				"security": [],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"github": {
+											"type": "object",
+											"properties": {
+												"who": {
+													"type": "string",
+													"enum": [
+														"invited",
+														"organization",
+														"both"
+													]
+												},
+												"organization": {
+													"type": "string",
+													"maxLength": 512
+												}
+											},
+											"required": [
+												"who"
+											],
+											"additionalProperties": false
+										}
+									},
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/session/github": {
+			"post": {
+				"operationId": "session.github",
+				"summary": "Starts signing in with GitHub: the browser goes to `url` and comes back to the console page `back`.",
+				"x-role": "anyone",
+				"security": [],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"back": {
+										"type": "string",
+										"pattern": "^#\\/(?:overview|metrics|people|teams|projects|machines|deliveries|audit|keys|health|settings|me)(?:\\/[0-9A-Za-z-]{1,64})?(?:\\?[\\w=&.%:-]{0,200})?$"
+									}
+								},
+								"additionalProperties": false
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"url": {
+											"type": "string",
+											"maxLength": 2000
+										}
+									},
+									"required": [
+										"url"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/me/sessions": {
+			"get": {
+				"operationId": "me.sessions",
+				"summary": "The browsers you are signed in with.",
+				"x-role": "member",
+				"security": [
+					{
+						"session": []
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"items": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"created_at": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"seen_at": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"browser": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"via": {
+														"type": "string",
+														"enum": [
+															"link",
+															"github"
+														]
+													},
+													"current": {
+														"type": "boolean"
+													}
+												},
+												"required": [
+													"id",
+													"created_at",
+													"seen_at",
+													"browser",
+													"via",
+													"current"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"items"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			},
+			"delete": {
+				"operationId": "me.endOtherSessions",
+				"summary": "Signs out every browser of yours but this one.",
+				"x-role": "member",
+				"security": [
+					{
+						"session": []
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"ended": {
+											"type": "integer",
+											"minimum": 0
+										}
+									},
+									"required": [
+										"ended"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/me/sessions/{session}": {
+			"delete": {
+				"operationId": "me.endSession",
+				"summary": "Signs one of your browsers out at once.",
+				"x-role": "member",
+				"security": [
+					{
+						"session": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "session",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {},
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/sessions": {
+			"delete": {
+				"operationId": "sessions.endAll",
+				"summary": "Signs out every browser of everybody; yours stays.",
+				"x-role": "owner",
+				"security": [
+					{
+						"session": []
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"ended": {
+											"type": "integer",
+											"minimum": 0
+										}
+									},
+									"required": [
+										"ended"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/invitations": {
+			"get": {
+				"operationId": "invitations.list",
+				"summary": "GitHub accounts invited that have not signed in yet.",
+				"x-role": "admin",
+				"x-scope": "people:read",
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"items": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"login": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"account": {
+														"type": "integer",
+														"minimum": 1
+													},
+													"projects": {
+														"type": "array",
+														"items": {
+															"type": "object",
+															"properties": {
+																"id": {
+																	"type": "string",
+																	"maxLength": 36,
+																	"format": "uuid"
+																},
+																"name": {
+																	"type": "string",
+																	"maxLength": 512
+																}
+															},
+															"required": [
+																"id",
+																"name"
+															],
+															"additionalProperties": false
+														}
+													},
+													"teams": {
+														"type": "array",
+														"items": {
+															"type": "object",
+															"properties": {
+																"id": {
+																	"type": "string",
+																	"maxLength": 36,
+																	"format": "uuid"
+																},
+																"name": {
+																	"type": "string",
+																	"maxLength": 512
+																}
+															},
+															"required": [
+																"id",
+																"name"
+															],
+															"additionalProperties": false
+														}
+													},
+													"ends": {
+														"type": "string",
+														"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+													},
+													"by": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"at": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"required": [
+													"id",
+													"login",
+													"account",
+													"projects",
+													"teams",
+													"by",
+													"at"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"items"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			},
+			"post": {
+				"operationId": "invitations.create",
+				"summary": "Invites one GitHub account, as a member at most. An account somebody here has signed in with is given the projects and teams at once; `person` links it to somebody added by hand (owners only). Send the answer's `link`, which by itself grants nothing.",
+				"x-role": "admin",
+				"x-scope": "people:write",
+				"x-fresh-sign-in": true,
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "Idempotency-Key",
+						"in": "header",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						},
+						"description": "A new UUID; it becomes the new thing's id."
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"login": {
+										"type": "string",
+										"pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$"
+									},
+									"account": {
+										"type": "integer",
+										"minimum": 1
+									},
+									"projects": {
+										"type": "array",
+										"items": {
+											"type": "string",
+											"maxLength": 36,
+											"format": "uuid"
+										},
+										"maxItems": 100
+									},
+									"teams": {
+										"type": "array",
+										"items": {
+											"type": "string",
+											"maxLength": 36,
+											"format": "uuid"
+										},
+										"maxItems": 100
+									},
+									"ends": {
+										"type": "string",
+										"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+									},
+									"person": {
+										"type": "string",
+										"maxLength": 36,
+										"format": "uuid"
+									}
+								},
+								"required": [
+									"login"
+								],
+								"additionalProperties": false
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"link": {
+											"type": "string",
+											"maxLength": 2000
+										},
+										"invitation": {
+											"type": "object",
+											"properties": {
+												"id": {
+													"type": "string",
+													"maxLength": 36,
+													"format": "uuid"
+												},
+												"login": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"account": {
+													"type": "integer",
+													"minimum": 1
+												},
+												"projects": {
+													"type": "array",
+													"items": {
+														"type": "object",
+														"properties": {
+															"id": {
+																"type": "string",
+																"maxLength": 36,
+																"format": "uuid"
+															},
+															"name": {
+																"type": "string",
+																"maxLength": 512
+															}
+														},
+														"required": [
+															"id",
+															"name"
+														],
+														"additionalProperties": false
+													}
+												},
+												"teams": {
+													"type": "array",
+													"items": {
+														"type": "object",
+														"properties": {
+															"id": {
+																"type": "string",
+																"maxLength": 36,
+																"format": "uuid"
+															},
+															"name": {
+																"type": "string",
+																"maxLength": 512
+															}
+														},
+														"required": [
+															"id",
+															"name"
+														],
+														"additionalProperties": false
+													}
+												},
+												"ends": {
+													"type": "string",
+													"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+												},
+												"by": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"at": {
+													"type": "integer",
+													"minimum": 0
+												}
+											},
+											"required": [
+												"id",
+												"login",
+												"account",
+												"projects",
+												"teams",
+												"by",
+												"at"
+											],
+											"additionalProperties": false
+										},
+										"person": {
+											"type": "object",
+											"properties": {
+												"id": {
+													"type": "string",
+													"maxLength": 36,
+													"format": "uuid"
+												},
+												"name": {
+													"type": "string",
+													"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+												},
+												"role": {
+													"type": "string",
+													"enum": [
+														"member",
+														"admin",
+														"owner"
+													]
+												},
+												"state": {
+													"type": "string",
+													"enum": [
+														"active",
+														"suspended",
+														"removed"
+													]
+												},
+												"version": {
+													"type": "integer",
+													"minimum": 1
+												},
+												"created_at": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"machine_count": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"online": {
+													"type": "boolean"
+												},
+												"suspended_for": {
+													"type": "array",
+													"items": {
+														"type": "string",
+														"enum": [
+															"admin",
+															"not_in_org",
+															"invite_ended"
+														]
+													}
+												},
+												"github": {
+													"type": "object",
+													"properties": {
+														"login": {
+															"type": "string",
+															"maxLength": 512
+														},
+														"linked_at": {
+															"type": "integer",
+															"minimum": 0
+														},
+														"organization": {
+															"type": "boolean"
+														},
+														"invitation": {
+															"type": "object",
+															"properties": {
+																"ends": {
+																	"type": "string",
+																	"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+																},
+																"by": {
+																	"type": "string",
+																	"maxLength": 512
+																},
+																"at": {
+																	"type": "integer",
+																	"minimum": 0
+																}
+															},
+															"additionalProperties": false
+														}
+													},
+													"required": [
+														"login",
+														"linked_at"
+													],
+													"additionalProperties": false
+												}
+											},
+											"required": [
+												"id",
+												"name",
+												"role",
+												"state",
+												"version",
+												"created_at",
+												"machine_count",
+												"online",
+												"suspended_for"
+											],
+											"additionalProperties": false
+										}
+									},
+									"required": [
+										"link"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/invitations/lookup": {
+			"get": {
+				"operationId": "invitations.lookup",
+				"summary": "The GitHub account a username names, to confirm before inviting it, and who here already has it.",
+				"x-role": "admin",
+				"x-scope": "people:read",
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "login",
+						"in": "query",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"login": {
+											"type": "string",
+											"maxLength": 512
+										},
+										"account": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"name": {
+											"type": "string",
+											"maxLength": 512
+										},
+										"person": {
+											"type": "object",
+											"properties": {
+												"id": {
+													"type": "string",
+													"maxLength": 36,
+													"format": "uuid"
+												},
+												"name": {
+													"type": "string",
+													"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+												},
+												"role": {
+													"type": "string",
+													"enum": [
+														"member",
+														"admin",
+														"owner"
+													]
+												},
+												"state": {
+													"type": "string",
+													"enum": [
+														"active",
+														"suspended",
+														"removed"
+													]
+												}
+											},
+											"required": [
+												"id",
+												"name",
+												"role",
+												"state"
+											],
+											"additionalProperties": false
+										}
+									},
+									"required": [
+										"login",
+										"account"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/invitations/{invitation}": {
+			"delete": {
+				"operationId": "invitations.withdraw",
+				"summary": "Withdraws an invitation nobody has used yet.",
+				"x-role": "admin",
+				"x-scope": "people:write",
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "invitation",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {},
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/me/github": {
+			"post": {
+				"operationId": "me.linkGithub",
+				"summary": "Starts linking your GitHub account, so that you can sign in with it: the browser goes to `url`.",
+				"x-role": "member",
+				"x-fresh-sign-in": true,
+				"security": [
+					{
+						"session": []
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"back": {
+										"type": "string",
+										"pattern": "^#\\/(?:overview|metrics|people|teams|projects|machines|deliveries|audit|keys|health|settings|me)(?:\\/[0-9A-Za-z-]{1,64})?(?:\\?[\\w=&.%:-]{0,200})?$"
+									}
+								},
+								"additionalProperties": false
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"url": {
+											"type": "string",
+											"maxLength": 2000
+										}
+									},
+									"required": [
+										"url"
+									],
 									"additionalProperties": false
 								}
 							}
@@ -176,6 +1117,45 @@
 										"fresh_until": {
 											"type": "integer",
 											"minimum": 0
+										},
+										"github": {
+											"type": "object",
+											"properties": {
+												"login": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"linked_at": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"organization": {
+													"type": "boolean"
+												},
+												"invitation": {
+													"type": "object",
+													"properties": {
+														"ends": {
+															"type": "string",
+															"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+														},
+														"by": {
+															"type": "string",
+															"maxLength": 512
+														},
+														"at": {
+															"type": "integer",
+															"minimum": 0
+														}
+													},
+													"additionalProperties": false
+												}
+											},
+											"required": [
+												"login",
+												"linked_at"
+											],
+											"additionalProperties": false
 										}
 									},
 									"required": [
@@ -1676,6 +2656,56 @@
 													},
 													"online": {
 														"type": "boolean"
+													},
+													"suspended_for": {
+														"type": "array",
+														"items": {
+															"type": "string",
+															"enum": [
+																"admin",
+																"not_in_org",
+																"invite_ended"
+															]
+														}
+													},
+													"github": {
+														"type": "object",
+														"properties": {
+															"login": {
+																"type": "string",
+																"maxLength": 512
+															},
+															"linked_at": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"organization": {
+																"type": "boolean"
+															},
+															"invitation": {
+																"type": "object",
+																"properties": {
+																	"ends": {
+																		"type": "string",
+																		"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+																	},
+																	"by": {
+																		"type": "string",
+																		"maxLength": 512
+																	},
+																	"at": {
+																		"type": "integer",
+																		"minimum": 0
+																	}
+																},
+																"additionalProperties": false
+															}
+														},
+														"required": [
+															"login",
+															"linked_at"
+														],
+														"additionalProperties": false
 													}
 												},
 												"required": [
@@ -1686,7 +2716,8 @@
 													"version",
 													"created_at",
 													"machine_count",
-													"online"
+													"online",
+													"suspended_for"
 												],
 												"additionalProperties": false
 											}
@@ -1798,6 +2829,56 @@
 										},
 										"online": {
 											"type": "boolean"
+										},
+										"suspended_for": {
+											"type": "array",
+											"items": {
+												"type": "string",
+												"enum": [
+													"admin",
+													"not_in_org",
+													"invite_ended"
+												]
+											}
+										},
+										"github": {
+											"type": "object",
+											"properties": {
+												"login": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"linked_at": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"organization": {
+													"type": "boolean"
+												},
+												"invitation": {
+													"type": "object",
+													"properties": {
+														"ends": {
+															"type": "string",
+															"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+														},
+														"by": {
+															"type": "string",
+															"maxLength": 512
+														},
+														"at": {
+															"type": "integer",
+															"minimum": 0
+														}
+													},
+													"additionalProperties": false
+												}
+											},
+											"required": [
+												"login",
+												"linked_at"
+											],
+											"additionalProperties": false
 										}
 									},
 									"required": [
@@ -1808,7 +2889,8 @@
 										"version",
 										"created_at",
 										"machine_count",
-										"online"
+										"online",
+										"suspended_for"
 									],
 									"additionalProperties": false
 								}
@@ -1895,6 +2977,56 @@
 										"online": {
 											"type": "boolean"
 										},
+										"suspended_for": {
+											"type": "array",
+											"items": {
+												"type": "string",
+												"enum": [
+													"admin",
+													"not_in_org",
+													"invite_ended"
+												]
+											}
+										},
+										"github": {
+											"type": "object",
+											"properties": {
+												"login": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"linked_at": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"organization": {
+													"type": "boolean"
+												},
+												"invitation": {
+													"type": "object",
+													"properties": {
+														"ends": {
+															"type": "string",
+															"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+														},
+														"by": {
+															"type": "string",
+															"maxLength": 512
+														},
+														"at": {
+															"type": "integer",
+															"minimum": 0
+														}
+													},
+													"additionalProperties": false
+												}
+											},
+											"required": [
+												"login",
+												"linked_at"
+											],
+											"additionalProperties": false
+										},
 										"teams": {
 											"type": "array",
 											"items": {
@@ -1927,6 +3059,7 @@
 										"created_at",
 										"machine_count",
 										"online",
+										"suspended_for",
 										"teams"
 									],
 									"additionalProperties": false
@@ -2041,6 +3174,56 @@
 										},
 										"online": {
 											"type": "boolean"
+										},
+										"suspended_for": {
+											"type": "array",
+											"items": {
+												"type": "string",
+												"enum": [
+													"admin",
+													"not_in_org",
+													"invite_ended"
+												]
+											}
+										},
+										"github": {
+											"type": "object",
+											"properties": {
+												"login": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"linked_at": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"organization": {
+													"type": "boolean"
+												},
+												"invitation": {
+													"type": "object",
+													"properties": {
+														"ends": {
+															"type": "string",
+															"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+														},
+														"by": {
+															"type": "string",
+															"maxLength": 512
+														},
+														"at": {
+															"type": "integer",
+															"minimum": 0
+														}
+													},
+													"additionalProperties": false
+												}
+											},
+											"required": [
+												"login",
+												"linked_at"
+											],
+											"additionalProperties": false
 										}
 									},
 									"required": [
@@ -2051,7 +3234,8 @@
 										"version",
 										"created_at",
 										"machine_count",
-										"online"
+										"online",
+										"suspended_for"
 									],
 									"additionalProperties": false
 								}
@@ -2145,6 +3329,56 @@
 										},
 										"online": {
 											"type": "boolean"
+										},
+										"suspended_for": {
+											"type": "array",
+											"items": {
+												"type": "string",
+												"enum": [
+													"admin",
+													"not_in_org",
+													"invite_ended"
+												]
+											}
+										},
+										"github": {
+											"type": "object",
+											"properties": {
+												"login": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"linked_at": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"organization": {
+													"type": "boolean"
+												},
+												"invitation": {
+													"type": "object",
+													"properties": {
+														"ends": {
+															"type": "string",
+															"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+														},
+														"by": {
+															"type": "string",
+															"maxLength": 512
+														},
+														"at": {
+															"type": "integer",
+															"minimum": 0
+														}
+													},
+													"additionalProperties": false
+												}
+											},
+											"required": [
+												"login",
+												"linked_at"
+											],
+											"additionalProperties": false
 										}
 									},
 									"required": [
@@ -2155,7 +3389,8 @@
 										"version",
 										"created_at",
 										"machine_count",
-										"online"
+										"online",
+										"suspended_for"
 									],
 									"additionalProperties": false
 								}
@@ -2271,6 +3506,56 @@
 										},
 										"online": {
 											"type": "boolean"
+										},
+										"suspended_for": {
+											"type": "array",
+											"items": {
+												"type": "string",
+												"enum": [
+													"admin",
+													"not_in_org",
+													"invite_ended"
+												]
+											}
+										},
+										"github": {
+											"type": "object",
+											"properties": {
+												"login": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"linked_at": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"organization": {
+													"type": "boolean"
+												},
+												"invitation": {
+													"type": "object",
+													"properties": {
+														"ends": {
+															"type": "string",
+															"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+														},
+														"by": {
+															"type": "string",
+															"maxLength": 512
+														},
+														"at": {
+															"type": "integer",
+															"minimum": 0
+														}
+													},
+													"additionalProperties": false
+												}
+											},
+											"required": [
+												"login",
+												"linked_at"
+											],
+											"additionalProperties": false
 										}
 									},
 									"required": [
@@ -2281,7 +3566,8 @@
 										"version",
 										"created_at",
 										"machine_count",
-										"online"
+										"online",
+										"suspended_for"
 									],
 									"additionalProperties": false
 								}
@@ -2377,6 +3663,56 @@
 										},
 										"online": {
 											"type": "boolean"
+										},
+										"suspended_for": {
+											"type": "array",
+											"items": {
+												"type": "string",
+												"enum": [
+													"admin",
+													"not_in_org",
+													"invite_ended"
+												]
+											}
+										},
+										"github": {
+											"type": "object",
+											"properties": {
+												"login": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"linked_at": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"organization": {
+													"type": "boolean"
+												},
+												"invitation": {
+													"type": "object",
+													"properties": {
+														"ends": {
+															"type": "string",
+															"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+														},
+														"by": {
+															"type": "string",
+															"maxLength": 512
+														},
+														"at": {
+															"type": "integer",
+															"minimum": 0
+														}
+													},
+													"additionalProperties": false
+												}
+											},
+											"required": [
+												"login",
+												"linked_at"
+											],
+											"additionalProperties": false
 										}
 									},
 									"required": [
@@ -2387,7 +3723,8 @@
 										"version",
 										"created_at",
 										"machine_count",
-										"online"
+										"online",
+										"suspended_for"
 									],
 									"additionalProperties": false
 								}
@@ -2482,6 +3819,56 @@
 										},
 										"online": {
 											"type": "boolean"
+										},
+										"suspended_for": {
+											"type": "array",
+											"items": {
+												"type": "string",
+												"enum": [
+													"admin",
+													"not_in_org",
+													"invite_ended"
+												]
+											}
+										},
+										"github": {
+											"type": "object",
+											"properties": {
+												"login": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"linked_at": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"organization": {
+													"type": "boolean"
+												},
+												"invitation": {
+													"type": "object",
+													"properties": {
+														"ends": {
+															"type": "string",
+															"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+														},
+														"by": {
+															"type": "string",
+															"maxLength": 512
+														},
+														"at": {
+															"type": "integer",
+															"minimum": 0
+														}
+													},
+													"additionalProperties": false
+												}
+											},
+											"required": [
+												"login",
+												"linked_at"
+											],
+											"additionalProperties": false
 										}
 									},
 									"required": [
@@ -2492,7 +3879,8 @@
 										"version",
 										"created_at",
 										"machine_count",
-										"online"
+										"online",
+										"suspended_for"
 									],
 									"additionalProperties": false
 								}
@@ -2589,6 +3977,56 @@
 										},
 										"online": {
 											"type": "boolean"
+										},
+										"suspended_for": {
+											"type": "array",
+											"items": {
+												"type": "string",
+												"enum": [
+													"admin",
+													"not_in_org",
+													"invite_ended"
+												]
+											}
+										},
+										"github": {
+											"type": "object",
+											"properties": {
+												"login": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"linked_at": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"organization": {
+													"type": "boolean"
+												},
+												"invitation": {
+													"type": "object",
+													"properties": {
+														"ends": {
+															"type": "string",
+															"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+														},
+														"by": {
+															"type": "string",
+															"maxLength": 512
+														},
+														"at": {
+															"type": "integer",
+															"minimum": 0
+														}
+													},
+													"additionalProperties": false
+												}
+											},
+											"required": [
+												"login",
+												"linked_at"
+											],
+											"additionalProperties": false
 										}
 									},
 									"required": [
@@ -2599,7 +4037,480 @@
 										"version",
 										"created_at",
 										"machine_count",
-										"online"
+										"online",
+										"suspended_for"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/people/{person}/github": {
+			"put": {
+				"operationId": "people.linkGithub",
+				"summary": "Links a GitHub account to a person who does not do it themselves.",
+				"x-role": "owner",
+				"x-fresh-sign-in": true,
+				"security": [
+					{
+						"session": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "person",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"login": {
+										"type": "string",
+										"pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$"
+									}
+								},
+								"required": [
+									"login"
+								],
+								"additionalProperties": false
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "string",
+											"maxLength": 36,
+											"format": "uuid"
+										},
+										"name": {
+											"type": "string",
+											"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+										},
+										"role": {
+											"type": "string",
+											"enum": [
+												"member",
+												"admin",
+												"owner"
+											]
+										},
+										"state": {
+											"type": "string",
+											"enum": [
+												"active",
+												"suspended",
+												"removed"
+											]
+										},
+										"version": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"created_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"machine_count": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"online": {
+											"type": "boolean"
+										},
+										"suspended_for": {
+											"type": "array",
+											"items": {
+												"type": "string",
+												"enum": [
+													"admin",
+													"not_in_org",
+													"invite_ended"
+												]
+											}
+										},
+										"github": {
+											"type": "object",
+											"properties": {
+												"login": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"linked_at": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"organization": {
+													"type": "boolean"
+												},
+												"invitation": {
+													"type": "object",
+													"properties": {
+														"ends": {
+															"type": "string",
+															"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+														},
+														"by": {
+															"type": "string",
+															"maxLength": 512
+														},
+														"at": {
+															"type": "integer",
+															"minimum": 0
+														}
+													},
+													"additionalProperties": false
+												}
+											},
+											"required": [
+												"login",
+												"linked_at"
+											],
+											"additionalProperties": false
+										}
+									},
+									"required": [
+										"id",
+										"name",
+										"role",
+										"state",
+										"version",
+										"created_at",
+										"machine_count",
+										"online",
+										"suspended_for"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			},
+			"delete": {
+				"operationId": "people.unlinkGithub",
+				"summary": "Unlinks a person's GitHub account. They are signed out, and no longer compared with the organization.",
+				"x-role": "owner",
+				"x-fresh-sign-in": true,
+				"security": [
+					{
+						"session": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "person",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "string",
+											"maxLength": 36,
+											"format": "uuid"
+										},
+										"name": {
+											"type": "string",
+											"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+										},
+										"role": {
+											"type": "string",
+											"enum": [
+												"member",
+												"admin",
+												"owner"
+											]
+										},
+										"state": {
+											"type": "string",
+											"enum": [
+												"active",
+												"suspended",
+												"removed"
+											]
+										},
+										"version": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"created_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"machine_count": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"online": {
+											"type": "boolean"
+										},
+										"suspended_for": {
+											"type": "array",
+											"items": {
+												"type": "string",
+												"enum": [
+													"admin",
+													"not_in_org",
+													"invite_ended"
+												]
+											}
+										},
+										"github": {
+											"type": "object",
+											"properties": {
+												"login": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"linked_at": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"organization": {
+													"type": "boolean"
+												},
+												"invitation": {
+													"type": "object",
+													"properties": {
+														"ends": {
+															"type": "string",
+															"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+														},
+														"by": {
+															"type": "string",
+															"maxLength": 512
+														},
+														"at": {
+															"type": "integer",
+															"minimum": 0
+														}
+													},
+													"additionalProperties": false
+												}
+											},
+											"required": [
+												"login",
+												"linked_at"
+											],
+											"additionalProperties": false
+										}
+									},
+									"required": [
+										"id",
+										"name",
+										"role",
+										"state",
+										"version",
+										"created_at",
+										"machine_count",
+										"online",
+										"suspended_for"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/people/{person}/invitation": {
+			"patch": {
+				"operationId": "people.setInvitationEnd",
+				"summary": "Sets the day an invited person's access by invitation ends, or, without `ends`, that it does not.",
+				"x-role": "admin",
+				"x-scope": "people:write",
+				"x-target": "person",
+				"x-fresh-sign-in": true,
+				"security": [
+					{
+						"session": []
+					},
+					{
+						"key": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "person",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"ends": {
+										"type": "string",
+										"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+									}
+								},
+								"additionalProperties": false
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "string",
+											"maxLength": 36,
+											"format": "uuid"
+										},
+										"name": {
+											"type": "string",
+											"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+										},
+										"role": {
+											"type": "string",
+											"enum": [
+												"member",
+												"admin",
+												"owner"
+											]
+										},
+										"state": {
+											"type": "string",
+											"enum": [
+												"active",
+												"suspended",
+												"removed"
+											]
+										},
+										"version": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"created_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"machine_count": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"online": {
+											"type": "boolean"
+										},
+										"suspended_for": {
+											"type": "array",
+											"items": {
+												"type": "string",
+												"enum": [
+													"admin",
+													"not_in_org",
+													"invite_ended"
+												]
+											}
+										},
+										"github": {
+											"type": "object",
+											"properties": {
+												"login": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"linked_at": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"organization": {
+													"type": "boolean"
+												},
+												"invitation": {
+													"type": "object",
+													"properties": {
+														"ends": {
+															"type": "string",
+															"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+														},
+														"by": {
+															"type": "string",
+															"maxLength": 512
+														},
+														"at": {
+															"type": "integer",
+															"minimum": 0
+														}
+													},
+													"additionalProperties": false
+												}
+											},
+											"required": [
+												"login",
+												"linked_at"
+											],
+											"additionalProperties": false
+										}
+									},
+									"required": [
+										"id",
+										"name",
+										"role",
+										"state",
+										"version",
+										"created_at",
+										"machine_count",
+										"online",
+										"suspended_for"
 									],
 									"additionalProperties": false
 								}
@@ -12134,6 +14045,930 @@
 				}
 			}
 		},
+		"/github": {
+			"get": {
+				"operationId": "github.get",
+				"summary": "Sign-in with GitHub: whether it is on, and how the last comparison went.",
+				"x-role": "owner",
+				"security": [
+					{
+						"session": []
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"server": {
+											"type": "string",
+											"maxLength": 512
+										},
+										"callbacks": {
+											"type": "array",
+											"items": {
+												"type": "string",
+												"maxLength": 512
+											}
+										},
+										"app": {
+											"type": "object",
+											"properties": {
+												"who": {
+													"type": "string",
+													"enum": [
+														"invited",
+														"organization",
+														"both"
+													]
+												},
+												"organization": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"slug": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"url": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"settings_url": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"install_url": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"installed": {
+													"type": "boolean"
+												},
+												"public": {
+													"type": "boolean"
+												}
+											},
+											"required": [
+												"who",
+												"slug",
+												"url",
+												"settings_url"
+											],
+											"additionalProperties": false
+										},
+										"checked_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"ok_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"problem": {
+											"type": "string",
+											"maxLength": 512
+										},
+										"waiting": {
+											"type": "boolean"
+										},
+										"held_back": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"person": {
+														"type": "object",
+														"properties": {
+															"id": {
+																"type": "string",
+																"maxLength": 36,
+																"format": "uuid"
+															},
+															"name": {
+																"type": "string",
+																"maxLength": 512
+															}
+														},
+														"required": [
+															"id",
+															"name"
+														],
+														"additionalProperties": false
+													},
+													"role": {
+														"type": "string",
+														"enum": [
+															"member",
+															"admin",
+															"owner"
+														]
+													}
+												},
+												"required": [
+													"person",
+													"role"
+												],
+												"additionalProperties": false
+											}
+										},
+										"linked": {
+											"type": "integer",
+											"minimum": 0
+										}
+									},
+									"required": [
+										"server",
+										"callbacks",
+										"waiting",
+										"held_back",
+										"linked"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			},
+			"put": {
+				"operationId": "github.configure",
+				"summary": "Uses an app that exists already. Its secrets are stored beside the database and never shown again.",
+				"x-role": "owner",
+				"x-fresh-sign-in": true,
+				"security": [
+					{
+						"session": []
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"who": {
+										"type": "string",
+										"enum": [
+											"invited",
+											"organization",
+											"both"
+										]
+									},
+									"organization": {
+										"type": "string",
+										"pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$"
+									},
+									"client_id": {
+										"type": "string",
+										"pattern": "^[A-Za-z0-9._-]{1,100}$"
+									},
+									"client_secret": {
+										"type": "string",
+										"pattern": "^[\\x21-\\x7e]{1,200}$"
+									},
+									"private_key": {
+										"type": "string",
+										"maxLength": 10000
+									}
+								},
+								"required": [
+									"who",
+									"client_id",
+									"client_secret",
+									"private_key"
+								],
+								"additionalProperties": false
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"server": {
+											"type": "string",
+											"maxLength": 512
+										},
+										"callbacks": {
+											"type": "array",
+											"items": {
+												"type": "string",
+												"maxLength": 512
+											}
+										},
+										"app": {
+											"type": "object",
+											"properties": {
+												"who": {
+													"type": "string",
+													"enum": [
+														"invited",
+														"organization",
+														"both"
+													]
+												},
+												"organization": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"slug": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"url": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"settings_url": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"install_url": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"installed": {
+													"type": "boolean"
+												},
+												"public": {
+													"type": "boolean"
+												}
+											},
+											"required": [
+												"who",
+												"slug",
+												"url",
+												"settings_url"
+											],
+											"additionalProperties": false
+										},
+										"checked_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"ok_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"problem": {
+											"type": "string",
+											"maxLength": 512
+										},
+										"waiting": {
+											"type": "boolean"
+										},
+										"held_back": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"person": {
+														"type": "object",
+														"properties": {
+															"id": {
+																"type": "string",
+																"maxLength": 36,
+																"format": "uuid"
+															},
+															"name": {
+																"type": "string",
+																"maxLength": 512
+															}
+														},
+														"required": [
+															"id",
+															"name"
+														],
+														"additionalProperties": false
+													},
+													"role": {
+														"type": "string",
+														"enum": [
+															"member",
+															"admin",
+															"owner"
+														]
+													}
+												},
+												"required": [
+													"person",
+													"role"
+												],
+												"additionalProperties": false
+											}
+										},
+										"linked": {
+											"type": "integer",
+											"minimum": 0
+										}
+									},
+									"required": [
+										"server",
+										"callbacks",
+										"waiting",
+										"held_back",
+										"linked"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			},
+			"patch": {
+				"operationId": "github.update",
+				"summary": "Changes who may sign in. Refused while somebody would lose their only way in, or an invitation would be left open.",
+				"x-role": "owner",
+				"x-fresh-sign-in": true,
+				"security": [
+					{
+						"session": []
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"who": {
+										"type": "string",
+										"enum": [
+											"invited",
+											"organization",
+											"both"
+										]
+									},
+									"organization": {
+										"type": "string",
+										"pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$"
+									}
+								},
+								"required": [
+									"who"
+								],
+								"additionalProperties": false
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"server": {
+											"type": "string",
+											"maxLength": 512
+										},
+										"callbacks": {
+											"type": "array",
+											"items": {
+												"type": "string",
+												"maxLength": 512
+											}
+										},
+										"app": {
+											"type": "object",
+											"properties": {
+												"who": {
+													"type": "string",
+													"enum": [
+														"invited",
+														"organization",
+														"both"
+													]
+												},
+												"organization": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"slug": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"url": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"settings_url": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"install_url": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"installed": {
+													"type": "boolean"
+												},
+												"public": {
+													"type": "boolean"
+												}
+											},
+											"required": [
+												"who",
+												"slug",
+												"url",
+												"settings_url"
+											],
+											"additionalProperties": false
+										},
+										"checked_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"ok_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"problem": {
+											"type": "string",
+											"maxLength": 512
+										},
+										"waiting": {
+											"type": "boolean"
+										},
+										"held_back": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"person": {
+														"type": "object",
+														"properties": {
+															"id": {
+																"type": "string",
+																"maxLength": 36,
+																"format": "uuid"
+															},
+															"name": {
+																"type": "string",
+																"maxLength": 512
+															}
+														},
+														"required": [
+															"id",
+															"name"
+														],
+														"additionalProperties": false
+													},
+													"role": {
+														"type": "string",
+														"enum": [
+															"member",
+															"admin",
+															"owner"
+														]
+													}
+												},
+												"required": [
+													"person",
+													"role"
+												],
+												"additionalProperties": false
+											}
+										},
+										"linked": {
+											"type": "integer",
+											"minimum": 0
+										}
+									},
+									"required": [
+										"server",
+										"callbacks",
+										"waiting",
+										"held_back",
+										"linked"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			},
+			"delete": {
+				"operationId": "github.disconnect",
+				"summary": "Turns sign-in with GitHub off and forgets the app's secrets. Linked accounts are kept.",
+				"x-role": "owner",
+				"security": [
+					{
+						"session": []
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"server": {
+											"type": "string",
+											"maxLength": 512
+										},
+										"callbacks": {
+											"type": "array",
+											"items": {
+												"type": "string",
+												"maxLength": 512
+											}
+										},
+										"app": {
+											"type": "object",
+											"properties": {
+												"who": {
+													"type": "string",
+													"enum": [
+														"invited",
+														"organization",
+														"both"
+													]
+												},
+												"organization": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"slug": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"url": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"settings_url": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"install_url": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"installed": {
+													"type": "boolean"
+												},
+												"public": {
+													"type": "boolean"
+												}
+											},
+											"required": [
+												"who",
+												"slug",
+												"url",
+												"settings_url"
+											],
+											"additionalProperties": false
+										},
+										"checked_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"ok_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"problem": {
+											"type": "string",
+											"maxLength": 512
+										},
+										"waiting": {
+											"type": "boolean"
+										},
+										"held_back": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"person": {
+														"type": "object",
+														"properties": {
+															"id": {
+																"type": "string",
+																"maxLength": 36,
+																"format": "uuid"
+															},
+															"name": {
+																"type": "string",
+																"maxLength": 512
+															}
+														},
+														"required": [
+															"id",
+															"name"
+														],
+														"additionalProperties": false
+													},
+													"role": {
+														"type": "string",
+														"enum": [
+															"member",
+															"admin",
+															"owner"
+														]
+													}
+												},
+												"required": [
+													"person",
+													"role"
+												],
+												"additionalProperties": false
+											}
+										},
+										"linked": {
+											"type": "integer",
+											"minimum": 0
+										}
+									},
+									"required": [
+										"server",
+										"callbacks",
+										"waiting",
+										"held_back",
+										"linked"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/github/setup": {
+			"post": {
+				"operationId": "github.setup",
+				"summary": "Starts registering the app, under `organization` or, for invited accounts only, under your own GitHub account: the browser goes to `url`, a page of the relay that hands the app's description to GitHub.",
+				"x-role": "owner",
+				"x-fresh-sign-in": true,
+				"security": [
+					{
+						"session": []
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"who": {
+										"type": "string",
+										"enum": [
+											"invited",
+											"organization",
+											"both"
+										]
+									},
+									"organization": {
+										"type": "string",
+										"pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$"
+									},
+									"back": {
+										"type": "string",
+										"pattern": "^#\\/(?:overview|metrics|people|teams|projects|machines|deliveries|audit|keys|health|settings|me)(?:\\/[0-9A-Za-z-]{1,64})?(?:\\?[\\w=&.%:-]{0,200})?$"
+									}
+								},
+								"required": [
+									"who"
+								],
+								"additionalProperties": false
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"url": {
+											"type": "string",
+											"maxLength": 2000
+										}
+									},
+									"required": [
+										"url"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/github/check": {
+			"post": {
+				"operationId": "github.check",
+				"summary": "Compares the organization's members now. `allow` names held-back people who may be suspended.",
+				"x-role": "owner",
+				"security": [
+					{
+						"session": []
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"allow": {
+										"type": "array",
+										"items": {
+											"type": "string",
+											"maxLength": 36,
+											"format": "uuid"
+										},
+										"maxItems": 1000
+									}
+								},
+								"additionalProperties": false
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"server": {
+											"type": "string",
+											"maxLength": 512
+										},
+										"callbacks": {
+											"type": "array",
+											"items": {
+												"type": "string",
+												"maxLength": 512
+											}
+										},
+										"app": {
+											"type": "object",
+											"properties": {
+												"who": {
+													"type": "string",
+													"enum": [
+														"invited",
+														"organization",
+														"both"
+													]
+												},
+												"organization": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"slug": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"url": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"settings_url": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"install_url": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"installed": {
+													"type": "boolean"
+												},
+												"public": {
+													"type": "boolean"
+												}
+											},
+											"required": [
+												"who",
+												"slug",
+												"url",
+												"settings_url"
+											],
+											"additionalProperties": false
+										},
+										"checked_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"ok_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"problem": {
+											"type": "string",
+											"maxLength": 512
+										},
+										"waiting": {
+											"type": "boolean"
+										},
+										"held_back": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"person": {
+														"type": "object",
+														"properties": {
+															"id": {
+																"type": "string",
+																"maxLength": 36,
+																"format": "uuid"
+															},
+															"name": {
+																"type": "string",
+																"maxLength": 512
+															}
+														},
+														"required": [
+															"id",
+															"name"
+														],
+														"additionalProperties": false
+													},
+													"role": {
+														"type": "string",
+														"enum": [
+															"member",
+															"admin",
+															"owner"
+														]
+													}
+												},
+												"required": [
+													"person",
+													"role"
+												],
+												"additionalProperties": false
+											}
+										},
+										"linked": {
+											"type": "integer",
+											"minimum": 0
+										}
+									},
+									"required": [
+										"server",
+										"callbacks",
+										"waiting",
+										"held_back",
+										"linked"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
 		"/health": {
 			"get": {
 				"operationId": "health.get",
@@ -12292,6 +15127,75 @@
 												"at"
 											],
 											"additionalProperties": false
+										},
+										"github": {
+											"type": "object",
+											"properties": {
+												"who": {
+													"type": "string",
+													"enum": [
+														"invited",
+														"organization",
+														"both"
+													]
+												},
+												"organization": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"ok_at": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"problem": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"waiting": {
+													"type": "boolean"
+												}
+											},
+											"required": [
+												"who",
+												"waiting"
+											],
+											"additionalProperties": false
+										},
+										"ending": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"person": {
+														"type": "object",
+														"properties": {
+															"id": {
+																"type": "string",
+																"maxLength": 36,
+																"format": "uuid"
+															},
+															"name": {
+																"type": "string",
+																"maxLength": 512
+															}
+														},
+														"required": [
+															"id",
+															"name"
+														],
+														"additionalProperties": false
+													},
+													"ends": {
+														"type": "string",
+														"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+													}
+												},
+												"required": [
+													"person",
+													"ends"
+												],
+												"additionalProperties": false
+											}
 										}
 									},
 									"required": [
@@ -12304,7 +15208,8 @@
 										"projects",
 										"machines",
 										"deliveries",
-										"database_bytes"
+										"database_bytes",
+										"ending"
 									],
 									"additionalProperties": false
 								}

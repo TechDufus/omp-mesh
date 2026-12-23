@@ -2,6 +2,7 @@
 import type { Check as Checker, Reason } from "@omp-mesh/api";
 import { ChevronLeft, Copy, User, Users } from "lucide-react";
 import { type ReactNode, type SubmitEvent, useEffect, useId, useRef, useState } from "react";
+import { Boundary } from "../kit/Boundary";
 import { Dialog } from "../kit/Dialog";
 import { Sparkline } from "../kit/Sparkline";
 import { Failed, Loading } from "../kit/states";
@@ -46,9 +47,16 @@ export function Section({ title, count, actions, note, children }: { title: stri
 				</div>
 				{actions && <div className="card-actions">{actions}</div>}
 			</header>
-			<div className="card-body">{children}</div>
+			<div className="card-body">
+				<Boundary>{children}</Boundary>
+			</div>
 		</section>
 	);
+}
+
+/** Draws inside the boundary, where an error of `draw` is caught. */
+function Shown<T>({ data, draw }: { data: T; draw: (data: T) => ReactNode }) {
+	return draw(data);
 }
 
 /** Shows a read once there is something to show, and why not until then. */
@@ -58,7 +66,13 @@ export function Read<T>({ from, children, rows }: { from: Loaded<T>; children: (
 	return (
 		<>
 			{from.error && !(offline && from.data !== undefined) && <Failed message={from.error} retry={from.reload} />}
-			{from.data === undefined ? !from.error && <Loading rows={rows} /> : children(from.data)}
+			{from.data === undefined ? (
+				!from.error && <Loading rows={rows} />
+			) : (
+				<Boundary of={from.data}>
+					<Shown data={from.data} draw={children} />
+				</Boundary>
+			)}
 		</>
 	);
 }
@@ -160,7 +174,8 @@ export function FormDialog({ title, submit, danger, ready = true, onClose, onSub
 		onSubmit().then(
 			done => {
 				changed();
-				if (done === null) return;
+				// The dialog stays for a further step.
+				if (done === null) return alive.current ? setBusy(false) : undefined;
 				if (done) notify(done);
 				if (alive.current) onClose();
 			},
@@ -233,7 +248,7 @@ interface FieldProps {
 	hint?: ReactNode;
 	value: string;
 	onChange: (value: string) => void;
-	type?: "text" | "number" | "date" | "search";
+	type?: "text" | "number" | "date" | "search" | "password";
 	autoFocus?: boolean;
 	invalid?: string;
 	lines?: number;

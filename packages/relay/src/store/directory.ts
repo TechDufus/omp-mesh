@@ -10,6 +10,8 @@ export interface MemberRow {
 	removed_at: number | null;
 	/** By an admin. */
 	suspended_at: number | null;
+	/** Because no reason to be here holds: see `identities.ts`. */
+	lapsed_at: number | null;
 	version: number;
 }
 
@@ -92,7 +94,7 @@ export function labelOf(db: Database, id: string): string {
 	return id;
 }
 
-const MEMBER = "SELECT id, name, role, created_at, removed_at, suspended_at, version FROM members";
+export const MEMBER = "SELECT id, name, role, created_at, removed_at, suspended_at, lapsed_at, version FROM members";
 
 /** Removed or not. */
 export function anyMember(db: Database, id: string): MemberRow | undefined {

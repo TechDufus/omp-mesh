@@ -1,4 +1,4 @@
-import { type MetricsRow, type Person, personName } from "@omp-mesh/api";
+import { type Me, type MetricsRow, type Person, personName } from "@omp-mesh/api";
 import { UserPlus } from "lucide-react";
 import { useState } from "react";
 import { Empty } from "../kit/states";
@@ -9,6 +9,7 @@ import { useLoad } from "../app/query";
 import { navigate } from "../app/route";
 import { api, type Days, useStore } from "../app/store";
 import { Check, Field, FormDialog, nameProblem, PageHead, Read, Section } from "../app/ui";
+import { InviteDialog, Invitations } from "./invite";
 import { PersonState, RoleTag } from "./parts";
 
 const COLUMNS: Column<Person>[] = [
@@ -70,7 +71,7 @@ function withNumbers(rows: ReadonlyMap<string, MetricsRow>, days: Days): Column<
 	];
 }
 
-export function PeoplePage() {
+export function PeoplePage({ me }: { me: Me }) {
 	const people = useLoad("people", () => api("people.list", {}), 10_000);
 	const days = useStore("days");
 	const numbers = useLoad(`people:numbers:${days}`, () => api("metrics.people", { days }), 60_000);
@@ -79,10 +80,21 @@ export function PeoplePage() {
 	const [find, setFind] = useState("");
 	const [removed, setRemoved] = useState(false);
 	const [adding, setAdding] = useState(false);
+	const [inviting, setInviting] = useState(false);
+	const relay = useLoad("people:health", () => api("health.get", {}), 60_000);
+	const github = relay.data?.github;
+	const invites = github !== undefined && github.who !== "organization";
 	const add = (
-		<button type="button" className="btn btn-primary" onClick={() => setAdding(true)}>
-			<UserPlus size={15} aria-hidden /> Add a person
-		</button>
+		<>
+			<button type="button" className={invites ? "btn" : "btn btn-primary"} onClick={() => setAdding(true)}>
+				<UserPlus size={15} aria-hidden /> Add a person
+			</button>
+			{invites && (
+				<button type="button" className="btn btn-primary" onClick={() => setInviting(true)}>
+					Invite a GitHub account
+				</button>
+			)}
+		</>
 	);
 
 	return (
@@ -119,7 +131,9 @@ export function PeoplePage() {
 					);
 				}}
 			</Read>
+			{github && <Invitations />}
 			{adding && <AddPerson onClose={() => setAdding(false)} />}
+			{inviting && <InviteDialog me={me} people={people.data?.items ?? []} onClose={() => setInviting(false)} />}
 		</div>
 	);
 }

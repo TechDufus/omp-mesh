@@ -25,6 +25,7 @@ import {
 
 export type AdminCommand =
 	| { cmd: "invite"; member: string; url?: string }
+	| { cmd: "invite-github"; login: string; projects: string[]; teams: string[]; ends?: string }
 	/** `hidden` absent: a new project follows the relay's setting, an existing one stays as it is. */
 	| { cmd: "project-add"; name: string; remotes: string[]; hidden?: boolean }
 	| { cmd: "project-remove-remote"; name: string; remote: string }
@@ -86,14 +87,14 @@ export function auditOf(db: Database): string {
 /** `online` names the connected conversations of a device; a relay that is not running has none. */
 export function statusOf(db: Database, now: number, online: ReadonlyMap<string, string[]> = new Map()): RelayStatus {
 	const members = db
-		.query<{ id: string; name: string; role: Role; suspended_at: number | null }, []>("SELECT id, name, role, suspended_at FROM members WHERE removed_at IS NULL ORDER BY name")
+		.query<{ id: string; name: string; role: Role; suspended_at: number | null; lapsed_at: number | null }, []>("SELECT id, name, role, suspended_at, lapsed_at FROM members WHERE removed_at IS NULL ORDER BY name")
 		.all();
 	const names = (sql: string, id: string) => db.query<{ name: string }, [string]>(sql).all(id).map(row => row.name);
 	return {
 		members: members.map(member => ({
 			name: member.name,
 			role: member.role,
-			suspended: member.suspended_at !== null,
+			suspended: member.suspended_at !== null || member.lapsed_at !== null,
 			projects: names("SELECT p.name FROM access a JOIN projects p ON p.id = a.project_id WHERE a.member_id = ? ORDER BY p.name", member.id),
 			devices: db
 				.query<{ name: string; id: string; revoked_at: number | null; vouched: number }, [string]>("SELECT name, id, revoked_at, vouched FROM devices WHERE member_id = ? ORDER BY created_at, name")
@@ -144,6 +145,12 @@ export function parseAdminCommand(value: unknown): AdminCommand | undefined {
 	switch (cmd) {
 		case "invite":
 			return member === undefined ? undefined : { cmd, member, url: text("url") };
+		case "invite-github": {
+			const login = text("login");
+			const projects = list("projects");
+			const teams = list("teams");
+			return login === undefined || !projects || !teams ? undefined : { cmd, login, projects, teams, ends: text("ends") };
+		}
 		case "project-add": {
 			const remotes = list("remotes");
 			return name === undefined || !remotes ? undefined : { cmd, name, remotes, hidden: flag("hidden") };
@@ -267,6 +274,7 @@ async function execute(env: AdminEnv, command: AdminCommand): Promise<AdminReply
 				throw new Refused(`there is no member ${command.member}; ${way}`);
 			}
 			if (member.suspended_at !== null) throw new Refused(`${command.member} is suspended; \`member resume ${command.member}\` lifts that`);
+			if (member.lapsed_at !== null) throw new Refused(`${command.member} is suspended: they left the organization or their invitation ended`);
 			const code = hub.store.tx(now => {
 				const { id, secret } = createCode(db, member.id, null, now);
 				audit(db, now, "cli", "invite", id, { person: member.id });
@@ -279,6 +287,13 @@ async function execute(env: AdminEnv, command: AdminCommand): Promise<AdminReply
 					? undefined
 					: `${command.member} already has ${devices.join(", ")}. A machine that joins with this code gets no messages and can send none while they are active, since none of them vouches for it. For another machine of ${command.member}, run \`/mesh connect\` on one of theirs instead; if theirs are lost, revoke them.`;
 			return { ok: true, code: formatCode({ ...code, relayKey: hub.key.publicKey, url }), warning };
+		}
+		case "invite-github": {
+			const projects = command.projects.map(name => requireProject(db, name).id);
+			const teams = command.teams.map(name => requireTeam(db, name).id);
+			const { link, invitation, person } = await run(env, "invitations.create", { id: crypto.randomUUID(), login: command.login, projects, teams, ends: command.ends });
+			const who = person ? `${person.name} already signs in with that account and now has this too` : `invited GitHub account ${invitation?.login}`;
+			return { ok: true, message: `${who}\nSend them this address; they sign in with GitHub: ${link}` };
 		}
 		case "project-add": {
 			if (!isName(command.name)) throw new Refused(`${command.name} is not a project name; use a-z, 0-9 and -, at most 24`);
@@ -439,7 +454,7 @@ async function consoleLink(env: AdminEnv, name: string | undefined): Promise<Adm
 	const { hub } = env;
 	const db = hub.store.db;
 	const owners = db
-		.query<{ name: string }, []>("SELECT name FROM members WHERE role = 'owner' AND removed_at IS NULL AND suspended_at IS NULL ORDER BY created_at, name")
+		.query<{ name: string }, []>("SELECT name FROM members WHERE role = 'owner' AND removed_at IS NULL AND suspended_at IS NULL AND lapsed_at IS NULL ORDER BY created_at, name")
 		.all()
 		.map(row => row.name);
 	const wanted = name ?? owners[0];
@@ -447,6 +462,7 @@ async function consoleLink(env: AdminEnv, name: string | undefined): Promise<Adm
 	if (owners.length === 0) {
 		const member = await addedMember(env, wanted);
 		if (member.suspended_at !== null) throw new Refused(`${wanted} is suspended; \`member resume ${wanted}\` lifts that`);
+		if (member.lapsed_at !== null) throw new Refused(`${wanted} left the organization or their invitation ended; unlink their GitHub account first (\`api people.unlinkGithub\`)`);
 		await run(env, "people.setRole", { person: member.id, role: "owner", version: member.version });
 	} else if (!owners.includes(wanted)) {
 		throw new Refused(`${wanted} is not an owner; \`member role ${wanted} owner\` makes them one`);

@@ -4,6 +4,7 @@ import { BadFrame, CLOSE, type ErrorCode, exportKey, generateKey, importKey, isU
 import type { Server, ServerWebSocket } from "bun";
 import { type AdminEnv, parseAdminCommand, runAdmin } from "./admin";
 import { createWeb, isLoopback, MAX_REQUEST_BYTES } from "./api/http";
+import { GithubSignIn } from "./github/service";
 import { handle } from "./handlers";
 import { handshake } from "./handshake";
 import { type Conn, Hub, type SocketData } from "./hub";
@@ -33,6 +34,8 @@ export interface RelayOptions {
 	publicUrl?: string;
 	/** The IANA zone that names days, taken when the database has none yet. */
 	timeZone?: string;
+	/** The GitHub server people sign in with: `https://github.com`, or a GitHub Enterprise Server. */
+	githubUrl?: string;
 	now?: () => number;
 	log?: (line: string) => void;
 }
@@ -46,15 +49,19 @@ export interface Relay {
 	tick(): void;
 }
 
-/** The origin of a public address; plain `http://` only where nobody else can listen. */
-function originOf(text: string): string {
+/** The origin of an address this relay talks to or is reached at; plain `http://` only where nobody else can listen. */
+function originOf(what: string, text: string): string {
 	const url = URL.parse(text);
 	const secure = url?.protocol === "https:" || (url?.protocol === "http:" && isLoopback(url.hostname));
 	if (!url || !secure || url.username || url.password || url.search || url.hash || url.pathname !== "/") {
-		throw new Error(`the public address must be https://host[:port] (http:// only on loopback), not ${text}`);
+		throw new Error(`${what} must be https://host[:port] (http:// only on loopback), not ${text}`);
 	}
 	return url.origin;
 }
+
+/** Connections that have not said who they are: what one address may hold at once, and all of them together. */
+const WAITING_PER_SOURCE = 512;
+const WAITING_IN_ALL = 4096;
 
 function relayKey(dir: string): KeyPair {
 	const path = join(dir, KEY_FILE);
@@ -78,7 +85,8 @@ export async function claimSocket(path: string): Promise<void> {
 export async function startRelay(options: RelayOptions): Promise<Relay> {
 	const { host, tls, behindProxy } = options;
 	if (!tls && !behindProxy && !isLoopback(host)) throw new Error(`refusing to listen on ${host} without TLS; give --tls-cert and --tls-key, or --behind-proxy when a proxy ends TLS`);
-	const publicUrl = options.publicUrl === undefined ? undefined : originOf(options.publicUrl);
+	const publicUrl = options.publicUrl === undefined ? undefined : originOf("the public address", options.publicUrl);
+	const githubUrl = originOf("the GitHub address", options.githubUrl ?? "https://github.com");
 	const dir = resolve(options.dir);
 	const log = options.log ?? (() => {});
 	prepareDir(dir);
@@ -94,6 +102,18 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
 		throw error;
 	}
 	const limiter = new SourceLimiter();
+
+	// A machine that has said who it is, is never turned away for how many others have not.
+	const waiting = new Map<string, number>();
+	const counted = new WeakSet<Conn>();
+	let waitingInAll = 0;
+	const release = (conn: Conn) => {
+		if (!counted.delete(conn)) return;
+		waitingInAll--;
+		const left = (waiting.get(conn.source) ?? 1) - 1;
+		if (left > 0) waiting.set(conn.source, left);
+		else waiting.delete(conn.source);
+	};
 
 	const receive = (conn: Conn, data: string) => {
 		try {
@@ -145,6 +165,7 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
 				const forwarded = behindProxy ? request.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim() : undefined;
 				const source = forwarded || server.requestIP(request)?.address || "unknown";
 				if (pathname !== "/v1/connect") return web(request, source);
+				if (waitingInAll >= WAITING_IN_ALL || (waiting.get(source) ?? 0) >= WAITING_PER_SOURCE) return new Response("too many connections; try again\n", { status: 429 });
 				if (server.upgrade(request, { data: { source } })) return undefined;
 				return new Response("a WebSocket upgrade is required\n", { status: 426 });
 			},
@@ -157,19 +178,26 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
 					conn.timer = setTimeout(() => hub.close(conn, CLOSE.bad), HI_MS);
 					ws.data.conn = conn;
 					hub.conns.add(conn);
+					counted.add(conn);
+					waitingInAll++;
+					waiting.set(conn.source, (waiting.get(conn.source) ?? 0) + 1);
 				},
 				message(ws: ServerWebSocket<SocketData>, data) {
 					const conn = ws.data.conn;
 					if (!conn || conn.closed) return;
 					if (typeof data === "string") receive(conn, data);
 					else hub.close(conn, CLOSE.bad);
+					if (conn.stage === "live") release(conn);
 				},
 				close(ws: ServerWebSocket<SocketData>, code) {
 					if (code === CLOSE.oversize) {
 						const from = ws.data.conn?.conversation?.address ?? ws.data.source;
 						hub.quiet.say("frame too large", `${from} sent a frame over ${MAX_FRAME_BYTES} bytes and was cut off`, store.now());
 					}
-					if (ws.data.conn) hub.socketClosed(ws.data.conn);
+					if (ws.data.conn) {
+						release(ws.data.conn);
+						hub.socketClosed(ws.data.conn);
+					}
 				},
 			},
 		});
@@ -185,6 +213,11 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
 	const url = `${tls ? "wss" : "ws"}://${address}`;
 	// Without TLS the relay's own machine reaches it by loopback wherever it also listens there.
 	const local = isLoopback(bare) ? address : bare === "0.0.0.0" || bare === "::" ? `${bare === "::" ? "[::1]" : "127.0.0.1"}:${server.port}` : undefined;
+	// Where a browser may be when GitHub sends it back: the public address, and this machine's own names for loopback.
+	const scheme = tls ? "https" : "http";
+	const loopback = local ? [`${scheme}://127.0.0.1:${server.port}`, `${scheme}://localhost:${server.port}`] : [];
+	const origins = [...new Set([...(publicUrl ? [publicUrl] : []), ...loopback])];
+	const github = new GithubSignIn({ hub, dir, server: githubUrl, origins, log });
 	env = {
 		hub,
 		dir,
@@ -192,10 +225,14 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
 		codeUrl: publicUrl ? publicUrl.replace(/^http/, "ws") : isLoopback(bare) && !behindProxy ? url : undefined,
 		startedAt: store.now(),
 		consoleUrl: local && !tls ? `http://${local}` : (publicUrl ?? `${tls ? "https" : "http"}://${address}`),
+		github,
 	};
 	web = createWeb({ env, tls: tls !== undefined, log });
 
-	const tick = () => hub.tick();
+	const tick = () => {
+		hub.tick();
+		github.tick();
+	};
 	const timer = setInterval(() => {
 		try {
 			tick();
@@ -211,6 +248,7 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
 	const stop = async () => {
 		hub.stopped = true;
 		clearInterval(timer);
+		github.close();
 		for (const conn of hub.conns) {
 			// Spread the reconnects out.
 			if (conn.stage === "live") hub.send(conn, { t: "drain", retry_after_ms: 500 + Math.floor(Math.random() * 4500) });

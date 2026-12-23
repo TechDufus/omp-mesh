@@ -1,10 +1,11 @@
 /** Signing in with the command line's link, and what a person sees and does about themselves. */
-import { ApiError, type Me } from "@omp-mesh/api";
+import type { Database } from "bun:sqlite";
+import { ApiError, type BrowserSession, type Me } from "@omp-mesh/api";
 import { formatCode, MAX_OPEN_CODES, newSecret, sha256, DAY, HOUR } from "@omp-mesh/protocol";
 import { anyMember, audit, codeById, createCode, deviceById, memberById } from "../store/directory";
 import { type Ctx, FRESH_MS, found, type Handlers, record, repeated, signedIn } from "./context";
 import { machinesWhere, removeMachine } from "./machines";
-import { accessItems } from "./people";
+import { accessItems, accountOf } from "./people";
 
 export const SESSION_IDLE_MS = 12 * HOUR;
 export const SESSION_MS = 7 * DAY;
@@ -17,13 +18,27 @@ export interface SessionRow {
 	seen_at: number;
 }
 
+/** Only the family: enough to tell one's browsers apart, and nothing that follows one around. */
+function familyOf(userAgent: string | undefined): string {
+	// In this order: Edge also says Chrome, and Chrome also says Safari.
+	return /Edg/.test(userAgent ?? "") ? "Edge" : /Firefox\//.test(userAgent ?? "") ? "Firefox" : /Chrom(e|ium)\//.test(userAgent ?? "") ? "Chrome" : /Safari\//.test(userAgent ?? "") ? "Safari" : "Other";
+}
+
+/** A new session and its token, of which the database keeps the hash. Call inside the transaction that audits it. */
+export function openSession(db: Database, memberId: string, now: number, via: BrowserSession["via"], userAgent: string | undefined): string {
+	db.query("DELETE FROM sessions WHERE seen_at <= ? OR created_at <= ?").run(now - SESSION_IDLE_MS, now - SESSION_MS);
+	const token = newSecret();
+	db.query("INSERT INTO sessions(hash, id, member_id, created_at, seen_at, via, browser) VALUES(?, ?, ?, ?, ?, ?, ?)").run(sha256(token), crypto.randomUUID(), memberId, now, now, via, familyOf(userAgent));
+	return token;
+}
+
 /** The session a cookie stands for, while its person may still use it. Use pushes the idle limit on. */
 export function sessionOf(ctx: Pick<Ctx, "db" | "hub">, token: string): SessionRow | undefined {
 	const now = ctx.hub.store.now();
 	const row = ctx.db
 		.query<SessionRow, [string]>(
 			`SELECT s.hash, s.member_id, s.created_at, s.seen_at FROM sessions s JOIN members m ON m.id = s.member_id
-			 WHERE s.hash = ? AND m.removed_at IS NULL AND m.suspended_at IS NULL`,
+			 WHERE s.hash = ? AND m.removed_at IS NULL AND m.suspended_at IS NULL AND m.lapsed_at IS NULL`,
 		)
 		.get(sha256(token));
 	if (!row || now - row.seen_at >= SESSION_IDLE_MS || now - row.created_at >= SESSION_MS) return undefined;
@@ -45,26 +60,25 @@ function me(ctx: Ctx, memberId: string, session: { created_at: number; seen_at: 
 		signed_in_at: session.created_at,
 		expires_at: Math.min(session.created_at + SESSION_MS, session.seen_at + SESSION_IDLE_MS),
 		fresh_until: session.created_at + FRESH_MS,
+		github: accountOf(ctx, member.id),
 	};
 }
 
-export const session: Handlers<"session.open" | "session.close" | "me.get" | "me.access" | "me.machines" | "me.removeMachine" | "me.createCode"> = {
+export const session: Handlers<
+	"session.open" | "session.close" | "me.get" | "me.access" | "me.machines" | "me.removeMachine" | "me.createCode" | "me.sessions" | "me.endSession" | "me.endOtherSessions" | "sessions.endAll"
+> = {
 	"session.open": (ctx, { token }) => {
-		const secret = newSecret();
 		const opened = ctx.hub.store.tx(now => {
 			ctx.db.query("DELETE FROM owner_links WHERE expires_at <= ?").run(now);
-			ctx.db.query("DELETE FROM sessions WHERE seen_at <= ? OR created_at <= ?").run(now - SESSION_IDLE_MS, now - SESSION_MS);
 			const link = ctx.db.query<{ member_id: string }, [string]>("DELETE FROM owner_links WHERE hash = ? RETURNING member_id").get(sha256(token));
 			const member = link && anyMember(ctx.db, link.member_id);
-			if (!member || member.role !== "owner" || member.removed_at !== null || member.suspended_at !== null) return undefined;
-			const row = { hash: sha256(secret), member_id: member.id, created_at: now, seen_at: now };
-			ctx.db.query("INSERT INTO sessions(hash, member_id, created_at, seen_at) VALUES(?, ?, ?, ?)").run(row.hash, row.member_id, now, now);
+			if (!member || member.role !== "owner" || member.removed_at !== null || member.suspended_at !== null || member.lapsed_at !== null) return undefined;
 			audit(ctx.db, now, member.id, ctx.operation, member.name, { person: member.id, address: ctx.caller.kind === "stranger" ? ctx.caller.address : undefined });
-			return row;
+			return { member: member.id, secret: openSession(ctx.db, member.id, now, "link", ctx.userAgent), created_at: now, seen_at: now };
 		});
 		if (!opened) throw new ApiError("unauthorized", "this link was used, is older than a minute or is not an owner's; run `omp-mesh-relay console` for a new one");
-		ctx.cookie = secret;
-		return me(ctx, opened.member_id, opened);
+		ctx.cookie = opened.secret;
+		return me(ctx, opened.member, opened);
 	},
 
 	"session.close": ctx => {
@@ -72,6 +86,52 @@ export const session: Handlers<"session.open" | "session.close" | "me.get" | "me
 		ctx.db.query("DELETE FROM sessions WHERE hash = ?").run(session.hash);
 		ctx.cookie = null;
 		return {};
+	},
+
+	"me.sessions": ctx => {
+		const { member, session } = signedIn(ctx);
+		const now = ctx.hub.store.now();
+		return {
+			items: ctx.db
+				.query<{ id: string; hash: string; created_at: number; seen_at: number; browser: string; via: BrowserSession["via"] }, [string, number, number]>(
+					"SELECT id, hash, created_at, seen_at, browser, via FROM sessions WHERE member_id = ? AND seen_at > ? AND created_at > ? ORDER BY seen_at DESC, created_at DESC",
+				)
+				.all(member.id, now - SESSION_IDLE_MS, now - SESSION_MS)
+				.map(({ hash, ...row }) => ({ ...row, current: hash === session.hash })),
+		};
+	},
+
+	"me.endSession": (ctx, { session: id }) => {
+		const { member, session } = signedIn(ctx);
+		const ended = ctx.hub.store.tx(() => {
+			const row = ctx.db.query<{ hash: string }, [string, string]>("DELETE FROM sessions WHERE id = ? AND member_id = ? RETURNING hash").get(id, member.id);
+			if (row) record(ctx, member.name, member.id);
+			return row;
+		});
+		if (!ended) throw new ApiError("not_found", "there is no such session of yours");
+		if (ended.hash === session.hash) ctx.cookie = null;
+		return {};
+	},
+
+	"me.endOtherSessions": ctx => {
+		const { member, session } = signedIn(ctx);
+		const ended = ctx.hub.store.tx(() => {
+			const { changes } = ctx.db.query("DELETE FROM sessions WHERE member_id = ? AND hash <> ?").run(member.id, session.hash);
+			record(ctx, member.name, member.id);
+			return changes;
+		});
+		return { ended };
+	},
+
+	"sessions.endAll": ctx => {
+		const keep = ctx.caller.kind === "person" ? ctx.caller.session.hash : "";
+		const ended = ctx.hub.store.tx(() => {
+			const { changes } = ctx.db.query("DELETE FROM sessions WHERE hash <> ?").run(keep);
+			record(ctx, "everybody");
+			return changes;
+		});
+		ctx.hub.log(`ended ${ended} sessions of everybody`);
+		return { ended };
 	},
 
 	"me.get": ctx => {

@@ -1,27 +1,63 @@
 /**
- * The API and the console over HTTP: who is asking, whether this site may ask, the input taken apart from the request,
- * and errors as problem documents. `/v1/connect` is not here: machines sign what they send and cookies mean nothing
- * to it.
+ * The API, the console and the visits to GitHub over HTTP: who is asking, whether this site may ask, how often, the
+ * input taken apart from the request, and errors as problem documents. `/v1/connect` is not here: machines sign what
+ * they send and cookies mean nothing to it.
+ *
+ * Without signing in, a browser reaches the console's files, `/healthz`, what the sign-in page shows, the start and
+ * end of a sign-in and the command line's one-time link, and nothing that tells whether a person or a project exists.
  */
 import { API_BASE, ApiError, type MetricsReport, type MetricsTable, OPERATION_IDS, type Operation, type OperationId, operations, pathFields, type Problem, PROBLEMS, type Shape } from "@omp-mesh/api";
 import { consoleFiles } from "@omp-mesh/console";
 import { MINUTE, sha256 } from "@omp-mesh/protocol";
-import { SourceLimiter } from "../limiter";
-import { audit } from "../store/directory";
-import type { Caller, Env } from "./context";
+import { FLOW_COOKIE, FLOW_COOKIE_SECONDS, type Finished } from "../github/service";
+import { SourceLimiter, Throttle } from "../limiter";
+import { MEMBER } from "../store/directory";
+import type { Browser, Caller, Env } from "./context";
 import { csvOf } from "./csv";
 import { type Answer, dispatch } from "./dispatch";
 import { KEY_PREFIX } from "./keys";
-import { SESSION_MS, sessionOf } from "./session";
+import { SESSION_MS, type SessionRow, sessionOf } from "./session";
 
 /** `__Host-` ties a cookie to one secure origin; a browser refuses it over plain HTTP, which only loopback serves. */
-const SECURE_COOKIE = "__Host-mesh_session";
-const PLAIN_COOKIE = "mesh_session";
+const SESSION_COOKIE = "mesh_session";
+const HOST_PREFIX = "__Host-";
 const REQUESTS_PER_MINUTE = 600;
+/** What whoever has not signed in may ask in a minute: from one address, and all of them together. */
+const STRANGER = { perSource: 300, inAll: 3000 };
+const SIGN_IN_STARTS = { perSource: 20, inAll: 300 };
+const SIGN_IN_ENDS_PER_SOURCE = 30;
 export const MAX_REQUEST_BYTES = 128 * 1024;
 
+const GITHUB_PAGES: Record<string, true> = { "/github/register": true, "/github/callback": true, "/github/setup": true, "/github/installed": true };
+
+const PERMISSIONS = [
+	"accelerometer",
+	"autoplay",
+	"camera",
+	"clipboard-read",
+	"display-capture",
+	"encrypted-media",
+	"fullscreen",
+	"geolocation",
+	"gyroscope",
+	"hid",
+	"idle-detection",
+	"magnetometer",
+	"microphone",
+	"midi",
+	"payment",
+	"publickey-credentials-get",
+	"screen-wake-lock",
+	"serial",
+	"usb",
+	"xr-spatial-tracking",
+];
+
 const SECURITY_HEADERS: Record<string, string> = {
-	"content-security-policy": "default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'",
+	"content-security-policy":
+		"default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; require-trusted-types-for 'script'; trusted-types 'none'",
+	// The console's copy buttons write to the clipboard; nothing else is used.
+	"permissions-policy": [...PERMISSIONS.map(feature => `${feature}=()`), "clipboard-write=(self)"].join(", "),
 	"x-content-type-options": "nosniff",
 	"x-frame-options": "DENY",
 	"referrer-policy": "no-referrer",
@@ -118,47 +154,55 @@ function problem(error: ApiError, headers: Headers): Response {
 	return new Response(JSON.stringify(body), { status: error.status, headers });
 }
 
-/** Requests of one account in the running minute. */
-class AccountLimiter {
-	#since = 0;
-	#counts = new Map<string, number>();
-
-	take(account: string, now: number): boolean {
-		if (now - this.#since >= MINUTE) {
-			this.#since = now;
-			this.#counts.clear();
-		}
-		const count = (this.#counts.get(account) ?? 0) + 1;
-		this.#counts.set(account, count);
-		return count <= REQUESTS_PER_MINUTE;
-	}
-}
+/** Text as the content of an HTML attribute. */
+const escaped = (text: string): string => text.replace(/[&<>"']/g, char => `&#${char.charCodeAt(0)};`);
 
 export function createWeb({ env, tls, log }: WebOptions): (request: Request, source: string) => Promise<Response> {
 	const files = consoleFiles();
-	const { hub } = env;
+	const { hub, github } = env;
 	const db = hub.store.db;
 	const failures = new SourceLimiter();
-	const accounts = new AccountLimiter();
+	const accounts = new Throttle(REQUESTS_PER_MINUTE);
+	const strangers = new Throttle(STRANGER.perSource, STRANGER.inAll);
+	const starts = new Throttle(SIGN_IN_STARTS.perSource, SIGN_IN_STARTS.inAll);
+	const ends = new Throttle(SIGN_IN_ENDS_PER_SOURCE);
 	const publicOrigin = env.publicUrl;
 	const publicSecure = publicOrigin?.startsWith("https://") ?? false;
 	const publicHost = publicOrigin ? new URL(publicOrigin).host : undefined;
+	const always = { ...SECURITY_HEADERS, ...(publicSecure && { "strict-transport-security": "max-age=31536000" }) };
 
 	/** The configured address, or this machine's own by the name the browser used for it. */
 	const ownOrigin = (origin: string | null, host: string | null): boolean =>
 		origin !== null &&
 		(origin === publicOrigin || (host !== null && isLoopback(new URL(`http://${host}`).hostname) && origin === `${tls ? "https" : "http"}://${host}`));
 
+	/** Over the public address only the cookie a browser keeps to that origin counts. */
+	const cookie = (request: Request, name: string): string | undefined =>
+		cookieOf(request.headers.get("cookie"), publicSecure && request.headers.get("host") === publicHost ? [`${HOST_PREFIX}${name}`] : [`${HOST_PREFIX}${name}`, name]);
+
+	const setCookie = (headers: Headers, name: string, value: string | null, seconds: number, secure: boolean): void => {
+		headers.append(
+			"set-cookie",
+			`${secure ? HOST_PREFIX : ""}${name}=${value ?? ""}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${value === null ? 0 : seconds}${secure ? "; Secure" : ""}`,
+		);
+	};
+
+	const sessionIn = (request: Request): SessionRow | undefined => {
+		const token = cookie(request, SESSION_COOKIE);
+		return token === undefined ? undefined : sessionOf({ db, hub }, token);
+	};
+
 	/** A service key, or nothing. */
 	const keyCaller = (authorization: string, address: string): Caller => {
 		const now = hub.store.now();
 		if (failures.blockedFor(address, now) > 0) throw new ApiError("rate_limited", "too many failed sign-ins from this address; wait a minute");
 		const secret = authorization.startsWith("Bearer ") ? authorization.slice(7).trim() : "";
+		// Looked up by its hash, so that how long the answer takes says nothing about the secret.
 		const key = secret.startsWith(KEY_PREFIX)
 			? db
 					.query<{ id: string; scopes: string; last_used_at: number | null }, [string, number]>(
 						`SELECT k.id, k.scopes, k.last_used_at FROM service_keys k JOIN members m ON m.id = k.maker
-						 WHERE k.hash = ? AND k.revoked_at IS NULL AND k.expires_at > ? AND m.removed_at IS NULL AND m.suspended_at IS NULL AND m.role <> 'member'`,
+						 WHERE k.hash = ? AND k.revoked_at IS NULL AND k.expires_at > ? AND m.removed_at IS NULL AND m.suspended_at IS NULL AND m.lapsed_at IS NULL AND m.role <> 'member'`,
 					)
 					.get(sha256(secret), now)
 			: null;
@@ -170,52 +214,57 @@ export function createWeb({ env, tls, log }: WebOptions): (request: Request, sou
 		return { kind: "key", id: key.id, scopes: JSON.parse(key.scopes), address };
 	};
 
-	const callerOf = (request: Request, host: string | null, address: string): Caller => {
+	const callerOf = (request: Request, address: string): Caller => {
 		const authorization = request.headers.get("authorization");
 		if (authorization !== null) return keyCaller(authorization, address);
-		// Over the public address only the cookie a browser keeps to that origin counts.
-		const token = cookieOf(request.headers.get("cookie"), publicSecure && host === publicHost ? [SECURE_COOKIE] : [SECURE_COOKIE, PLAIN_COOKIE]);
-		const session = token === undefined ? undefined : sessionOf({ db, hub }, token);
-		const member = session && db.query<Extract<Caller, { kind: "person" }>["member"], [string]>("SELECT id, name, role, created_at, removed_at, suspended_at, version FROM members WHERE id = ?").get(session.member_id);
+		const session = sessionIn(request);
+		const member = session && db.query<Extract<Caller, { kind: "person" }>["member"], [string]>(`${MEMBER} WHERE id = ?`).get(session.member_id);
 		return session && member ? { kind: "person", member, session, address } : { kind: "stranger", address };
 	};
 
+	/** Counts a request of somebody who has not signed in; whoever has is never turned away for what strangers do. */
+	const admit = (request: Request, address: string): boolean => sessionIn(request) !== undefined || strangers.take(address, hub.store.now());
+
 	const api = async (request: Request, url: URL, address: string): Promise<Response> => {
-		const headers = new Headers(SECURITY_HEADERS);
+		const headers = new Headers(always);
 		headers.set("cache-control", "no-store");
 		try {
 			if (hub.stopped) throw new ApiError("internal", "the relay is stopping; try again in a moment");
 			const route = ROUTES.find(each => each.op.method === request.method && each.pattern.test(url.pathname));
-			if (!route) throw new ApiError("not_found", "there is no such operation; docs/api.md lists them");
 			const host = request.headers.get("host");
 			const origin = request.headers.get("origin");
-			const caller = callerOf(request, host, address);
+			const caller = callerOf(request, address);
+			const now = hub.store.now();
+			if (caller.kind === "stranger" && !strangers.take(address, now)) throw new ApiError("rate_limited", "too many requests; wait a minute");
+			if (!route) throw new ApiError("not_found", "there is no such operation; docs/api.md lists them");
+			// Before anything of the request is read: without signing in there is nothing to say about it.
+			if (caller.kind === "stranger" && route.op.role !== "anyone") throw new ApiError("unauthorized", "sign in, or give a service key");
 			const changes = request.method !== "GET";
 			// A browser sends its cookie along by itself, so a change must also come from the console's own page.
 			if (changes && caller.kind !== "key" && !ownOrigin(origin, host)) {
 				throw new ApiError("wrong_origin", "open the console at the address the relay was started with, or on its own machine");
 			}
-			const now = hub.store.now();
-			if (caller.kind === "stranger" && failures.blockedFor(address, now) > 0) throw new ApiError("rate_limited", "too many failed sign-ins from this address; wait a minute");
+			if (caller.kind === "stranger") {
+				if (failures.blockedFor(address, now) > 0) throw new ApiError("rate_limited", "too many failed sign-ins from this address; wait a minute");
+				if (route.id === "session.github" && !starts.take(address, now)) throw new ApiError("rate_limited", "too many sign-ins are being started; wait a minute");
+			}
 			const account = caller.kind === "key" ? caller.id : caller.kind === "person" ? caller.member.id : undefined;
 			if (account !== undefined && !accounts.take(account, now)) throw new ApiError("rate_limited", "too many requests; wait a minute");
 			const input = await inputOf(request, url, route);
+			const browser: Browser = { origin: changes ? (origin ?? undefined) : undefined, userAgent: request.headers.get("user-agent") ?? undefined };
 			let answer: Answer<OperationId>;
 			try {
-				answer = await dispatch(env, caller, route.id, input);
+				answer = await dispatch(env, caller, route.id, input, browser);
 			} catch (error) {
 				if (route.id === "session.open" && error instanceof ApiError) {
 					failures.fail(address, now);
-					hub.store.tx(at => audit(db, at, "stranger", route.id, "a console link", { address, refused: true }));
+					hub.refusedSignIn("stranger", "session.open", "a console link", { address });
 				}
 				throw error;
 			}
-			if (answer.cookie !== undefined) {
-				const secure = tls || (origin?.startsWith("https://") ?? false);
-				const name = secure ? SECURE_COOKIE : PLAIN_COOKIE;
-				const life = answer.cookie === null ? 0 : SESSION_MS / 1000;
-				headers.append("set-cookie", `${name}=${answer.cookie ?? ""}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${life}${secure ? "; Secure" : ""}`);
-			}
+			const secure = tls || (origin?.startsWith("https://") ?? false);
+			if (answer.cookie !== undefined) setCookie(headers, SESSION_COOKIE, answer.cookie, SESSION_MS / 1000, secure);
+			if (answer.flow !== undefined) setCookie(headers, FLOW_COOKIE, answer.flow, FLOW_COOKIE_SECONDS, secure);
 			const { output } = answer;
 			if (route.op.lines) {
 				headers.set("content-type", "application/x-ndjson");
@@ -239,18 +288,71 @@ export function createWeb({ env, tls, log }: WebOptions): (request: Request, sou
 		}
 	};
 
+	/** The pages a browser passes through on its way to GitHub and back. */
+	const visit = async (request: Request, url: URL, address: string): Promise<Response> => {
+		const headers = new Headers(always);
+		headers.set("cache-control", "no-store");
+		const state = url.searchParams.get("state");
+		const flow = cookie(request, FLOW_COOKIE);
+		const now = hub.store.now();
+		// Somebody on the way back with what they left with is not turned away for what strangers do.
+		const returning = github.expects(state, flow);
+		if (!returning && !admit(request, address)) return new Response("too many requests; wait a minute\n", { status: 429, headers });
+		const go = (finished: Finished): Response => {
+			const secure = tls || (publicSecure && request.headers.get("host") === publicHost);
+			if (finished.session !== undefined) setCookie(headers, SESSION_COOKIE, finished.session, SESSION_MS / 1000, secure);
+			headers.set("location", finished.location);
+			return new Response(undefined, { status: 303, headers });
+		};
+		try {
+			if (url.pathname === "/github/register") {
+				const registration = github.registration(state, flow);
+				if (!registration) return go({ location: "/#/settings?github=expired" });
+				headers.set("content-security-policy", `default-src 'none'; base-uri 'none'; form-action ${github.server}; frame-ancestors 'none'`);
+				headers.set("content-type", "text/html; charset=utf-8");
+				return new Response(
+					`<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light dark"><title>Register the app on GitHub</title></head>
+<body><main>
+<h1>Register the app on GitHub</h1>
+<p>GitHub shows what the app may do and lets you choose its name. Afterwards you come back to this relay.</p>
+<form method="post" action="${escaped(registration.action)}"><input type="hidden" name="manifest" value="${escaped(registration.manifest)}"><button type="submit" autofocus>Continue to GitHub</button></form>
+</main></body>
+</html>
+`,
+					{ headers },
+				);
+			}
+			if (url.pathname === "/github/installed") {
+				const session = sessionIn(request);
+				const owner = session && db.query("SELECT 1 FROM members WHERE id = ? AND role = 'owner'").get(session.member_id);
+				// What the address says about an installation is not believed, and nobody else is told anything.
+				if (!owner) return go({ location: "/#/overview" });
+				return go({ location: `/#/settings?github=${(await github.installed()) ? "installed" : "not_installed"}` });
+			}
+			if (flow !== undefined && !ends.take(address, now)) return new Response("too many requests; wait a minute\n", { status: 429, headers });
+			const browser = { address, userAgent: request.headers.get("user-agent") ?? undefined };
+			const finished =
+				url.pathname === "/github/setup"
+					? await github.registered(url.searchParams, flow, sessionIn(request), browser)
+					: await github.callback(url.searchParams, flow, sessionIn(request), browser);
+			return go(finished);
+		} catch (error) {
+			log(`GET ${url.pathname} failed: ${error instanceof Error ? error.message : String(error)}`);
+			return go({ location: "/#/overview?github=unreachable" });
+		}
+	};
+
 	return async (request, source) => {
 		const url = new URL(request.url);
 		if (url.pathname.startsWith(`${API_BASE}/`)) return api(request, url, source);
+		if (request.method === "GET" && Object.hasOwn(GITHUB_PAGES, url.pathname)) return visit(request, url, source);
+		if (!admit(request, source)) return new Response("too many requests; wait a minute\n", { status: 429, headers: always });
 		const file = request.method === "GET" || request.method === "HEAD" ? files.get(url.pathname) : undefined;
-		if (!file) return new Response("not found\n", { status: 404, headers: SECURITY_HEADERS });
+		if (!file) return new Response("not found\n", { status: 404, headers: always });
 		return new Response(file.body, {
-			headers: {
-				...SECURITY_HEADERS,
-				"content-type": file.type,
-				"cache-control": file.immutable ? "public, max-age=31536000, immutable" : "no-cache",
-				...(publicSecure && { "strict-transport-security": "max-age=31536000" }),
-			},
+			headers: { ...always, "content-type": file.type, "cache-control": file.immutable ? "public, max-age=31536000, immutable" : "no-cache" },
 		});
 	};
 }

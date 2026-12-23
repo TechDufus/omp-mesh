@@ -1,0 +1,162 @@
+// Signing in with GitHub: the signed-out page, and the sign-in again that a change asks for after 15 minutes.
+import { ApiError, type Me, type SignInOptions } from "@omp-mesh/api";
+import { useEffect, useRef, useState } from "react";
+import { Banner, Failed, Loading } from "../kit/states";
+import { Dialog } from "../kit/Dialog";
+import { back, GithubButton, outcomeText } from "./github";
+import { useLoad } from "./query";
+import { api, changed, explain, freshEnough, signedIn, signedOut, typing, useStore } from "./store";
+
+/** For whoever can reach the relay's machine: the one way in that needs no GitHub. */
+function ConsoleCommand({ first }: { first?: boolean }) {
+	return (
+		<ol className="steps">
+			<li>
+				On the computer the relay runs on, run <code>omp-mesh-relay console</code>
+				{first && (
+					<>
+						{" "}
+						(the very first time, add your name, which makes you the owner: <code>omp-mesh-relay console alice</code>)
+					</>
+				)}
+				.
+			</li>
+			<li>Open the link it prints and press Sign in. The link works once, for one minute.</li>
+			{first && <li>Under Settings, set up sign-in with GitHub, so that nobody needs a command again.</li>}
+		</ol>
+	);
+}
+
+/** Who the button is for, in one line. */
+function forWhom({ who, organization }: NonNullable<SignInOptions["github"]>): string {
+	if (who === "invited") return "For people who were invited.";
+	if (who === "organization") return `For members of ${organization}.`;
+	return `For members of ${organization} and people who were invited.`;
+}
+
+/** The signed-out page's content: a button where sign-in with GitHub is on, the way to set it up where it is not. */
+export function SignedOut({ why }: { why?: string }) {
+	const visit = useStore("visit");
+	const options = useLoad("session-options", () => api("session.options", {}));
+	const github = options.data?.github;
+	const problem = visit ? outcomeText(visit, github?.organization) : why;
+	const said = problem && (
+		<div role="status">
+			<Banner tone="note">{problem}</Banner>
+		</div>
+	);
+	if (!options.data) {
+		return options.error ? <Failed message={options.error} retry={options.reload} /> : <Loading rows={2} />;
+	}
+	if (!github) {
+		return (
+			<>
+				<h1>Sign-in is not set up yet</h1>
+				{said}
+				<p>Whoever runs this relay can come in and set it up:</p>
+				<ConsoleCommand first />
+			</>
+		);
+	}
+	return (
+		<>
+			<h1>Sign in to omp-mesh</h1>
+			{said}
+			<p className="muted">{forWhom(github)}</p>
+			<div className="actions">
+				<GithubButton className="btn btn-primary" start={() => api("session.github", { back: back() })} autoFocus>
+					Sign in with GitHub
+				</GithubButton>
+			</div>
+			<details className="locked-out">
+				<summary>Locked out? The person who runs the relay can print a one-time link</summary>
+				<ConsoleCommand />
+			</details>
+		</>
+	);
+}
+
+/** Shown when a change was refused for want of a sign-in from the last 15 minutes. */
+export function SignInAgain({ me }: { me: Me }) {
+	const options = useLoad("session-options", () => api("session.options", {}));
+	// With something typed, the sign-in happens in a new tab, and this one keeps it.
+	const [keep] = useState(typing);
+	const [opened, setOpened] = useState(false);
+	// Somebody who has no GitHub account linked would come back as somebody new.
+	const github = options.data?.github && me.github;
+	return (
+		<Dialog title="Sign in again" onClose={freshEnough}>
+			<div className="dialog-body">
+				<p>Giving more access than before needs a sign-in from the last 15 minutes. Nothing was changed.</p>
+				{!options.data && !options.error ? (
+					<Loading rows={1} />
+				) : !github ? (
+					<>
+						<ConsoleCommand />
+						{keep && <p>What you typed stays here: come back to this tab afterwards and press the button again.</p>}
+					</>
+				) : opened ? (
+					<p role="status">Sign in in the new tab. Then close this, and press the button again.</p>
+				) : (
+					<p>{keep ? "GitHub opens in a new tab, so that what you typed stays here." : "You come back to this page; then do it again."}</p>
+				)}
+			</div>
+			<div className="dialog-foot">
+				<button type="button" className={opened ? "btn btn-primary" : "btn"} onClick={freshEnough}>
+					{opened ? "Done" : "Not now"}
+				</button>
+				{github && !opened && (
+					<GithubButton className="btn btn-primary" start={() => api("session.github", { back: back() })} aside={keep ? () => setOpened(true) : undefined} autoFocus>
+						Sign in with GitHub
+					</GithubButton>
+				)}
+			</div>
+		</Dialog>
+	);
+}
+
+/** Over whatever was typed when the session ended. Signing in elsewhere in this browser closes it by itself. */
+export function SessionEnded({ why }: { why: string }) {
+	const options = useLoad("session-options", () => api("session.options", {}));
+	const [problem, setProblem] = useState<string>();
+	const resume = () =>
+		api("me.get", {}).then(
+			me => {
+				signedIn(me);
+				changed();
+			},
+			(cause: unknown) => setProblem(cause instanceof ApiError && cause.code === "unauthorized" ? "You are not signed in yet." : explain(cause)),
+		);
+	const check = useRef(resume);
+	check.current = resume;
+	useEffect(() => {
+		const back = () => void check.current();
+		window.addEventListener("focus", back);
+		return () => window.removeEventListener("focus", back);
+	}, []);
+	return (
+		<Dialog title={why} className="blocking" onClose={ignore}>
+			<div className="dialog-body">
+				<p>What you typed is still here. Sign in again in a new tab, then come back.</p>
+				{options.data && !options.data.github && <ConsoleCommand />}
+				{problem && <Banner tone="warn">{problem}</Banner>}
+			</div>
+			<div className="dialog-foot">
+				<button type="button" className="btn btn-ghost" onClick={() => signedOut(why)}>
+					Leave without it
+				</button>
+				<button type="button" className="btn" onClick={() => void resume()}>
+					I have signed in
+				</button>
+				{options.data?.github && (
+					<GithubButton className="btn btn-primary" start={() => api("session.github", {})} aside={ignore} autoFocus>
+						Sign in with GitHub
+					</GithubButton>
+				)}
+			</div>
+		</Dialog>
+	);
+}
+
+/** For a dialog that only its buttons close. */
+function ignore(): void {}

@@ -213,16 +213,19 @@ export class Mesh {
 	time = 1_800_000_000_000;
 	relay!: Relay;
 	#clients: Client[] = [];
+	/** Where the relay takes GitHub to be. Nothing listens there unless a test says where an invented one does. */
+	githubUrl = "http://127.0.0.1:9";
 
-	static async start(): Promise<Mesh> {
+	static async start(githubUrl?: string): Promise<Mesh> {
 		const mesh = new Mesh();
+		if (githubUrl !== undefined) mesh.githubUrl = githubUrl;
 		await mesh.boot();
 		return mesh;
 	}
 
 	/** web-app: alice and bob; api: bob and carol; secret (hidden): carol. */
-	static async team(): Promise<Mesh> {
-		const mesh = await Mesh.start();
+	static async team(githubUrl?: string): Promise<Mesh> {
+		const mesh = await Mesh.start(githubUrl);
 		await mesh.admin({ cmd: "project-add", name: "web-app", remotes: ["https://github.com/acme/web-app"], hidden: false });
 		await mesh.admin({ cmd: "project-add", name: "api", remotes: ["git@github.com:acme/api.git"], hidden: false });
 		await mesh.admin({ cmd: "project-add", name: "secret", remotes: ["https://github.com/acme/secret"], hidden: true });
@@ -233,7 +236,7 @@ export class Mesh {
 	}
 
 	async boot(): Promise<void> {
-		this.relay = await startRelay({ dir: this.dir, host: "127.0.0.1", port: 0, now: () => this.time, timeZone: "UTC" });
+		this.relay = await startRelay({ dir: this.dir, host: "127.0.0.1", port: 0, now: () => this.time, timeZone: "UTC", githubUrl: this.githubUrl });
 	}
 
 	async restart(): Promise<void> {

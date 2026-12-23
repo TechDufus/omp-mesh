@@ -1,10 +1,10 @@
 # Management: teams, API, console, metrics
 
-Status: **step A, the console and the metrics are built**; sign-in with GitHub is not. Missing from A: asking for access, and "Start over". Decisions D45 to D50. Corrected after two reviews (access, data and API). Builds on [phase 1](phase-1.md) and replaces the console part of [the research](research/05-console.md) where they differ.
+Status: **step A, the console, the metrics and sign-in with GitHub are built**; sign-in has been tried against an invented GitHub only, not yet a real one. Missing from A: asking for access, and "Start over". Decisions D45 to D50. Corrected after two reviews (access, data and API). Builds on [phase 1](phase-1.md) and replaces the console part of [the research](research/05-console.md) where they differ.
 
 ## In short
 
-- People sign in with GitHub, limited to one organization. Nobody hands out join codes by hand any more.
+- People sign in with GitHub, as members of one organization or as accounts an admin invited. Nobody hands out join codes by hand any more.
 - People get into projects directly or through a team. Only admins change that.
 - One HTTP API does everything. The console, the command line and scripts use the same operations, checks and audit log.
 - Admins see many numbers per person, and never the text of a message.
@@ -40,18 +40,29 @@ flowchart LR
 
 ## Signing in
 
-A **GitHub App** that the company creates and installs on its organization, with one permission: *Members, read*. No access to code. The first owner uses a one-time link printed by the relay's command line, and the console leads through the rest.
+Sign-in is through a **GitHub App**. The first owner opens the console with a one-time link printed by the relay's command line, and registers the app from Settings by GitHub's [app manifest](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest), or enters one by hand. It has no webhook and no access to code. Two ways in, either alone or both:
 
-1. The browser goes to GitHub and back, with PKCE and a `state` that is bound to this browser and works once.
-2. The relay asks whether the membership is `active` ([endpoint](https://docs.github.com/en/rest/orgs/members#get-an-organization-membership-for-the-authenticated-user)), compares the organization's **numeric id**, and throws the person's token away.
-3. A person is found by GitHub's numeric id and nothing else. An unknown one becomes a new person; a name that was ever used gets a number. Someone who already exists from the command line is linked by an owner, never by an equal name. Names are never given out twice.
-4. Every hour the relay compares the organization's members, with the app's own token. For each one missing it asks GitHub again about that person, and only a clear "not a member" suspends. It stops and warns instead if an owner or more than a few people would go, if the list is incomplete, or if the app itself lost its access.
+- **Members of one organization.** The app is the organization's and installed on it, with one permission: *Members, read*.
+- **Invited accounts.** An admin, or a service key with `people:write`, invites one GitHub account by its username, with projects, teams and optionally an end date. The relay looks the account up, asks to confirm it, and keeps its numeric id: a renamed account stays the same person, and a username somebody else takes over later gets nothing. The link sent along grants nothing. Without an organization the app is the owner's own, with no permission and no installation.
 
-**Suspended** has two independent reasons, *by an admin* and *not in the organization*, so the hourly check never undoes an admin. A suspended person's browser and machines are out at once, their unread messages are withdrawn, and their machines stay known: when the reason goes, they come back by themselves.
+As soon as accounts can be invited the app has to be public, because GitHub [lets only the owning organization's members authorize a private one](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/making-a-github-app-public-or-private). Public means that anybody may press the button; who is neither invited nor a member is refused and leaves only an audit entry. Installing the app elsewhere gains nothing: the relay keeps the organization's numeric id and asks for the installation on exactly that organization, never taking it from an address.
 
-**Sessions:** a random cookie (`__Host-`, `Secure`, `HttpOnly`, `SameSite=Lax`), new at each sign-in, stored as a hash, 12 idle hours or 7 days, checked against the person's state on every request. Giving somebody more rights, making a key or a join code needs a sign-in younger than 15 minutes. Taking rights away never does. The connection for machines ignores cookies.
+1. The browser goes to GitHub and back, with PKCE and a `state` that is bound to this browser and works once, for ten minutes.
+2. The relay asks with the app's own token whether the membership is `active`, compares the organization's **numeric id**, and throws the person's token away.
+3. A person is found by GitHub's numeric id and nothing else. An unknown account that is let in becomes a new person: role member, and no projects but those of an invitation. A name ever used gets a number. Someone who exists already links their account while signed in, or an owner does it for them, never by an equal name. One account is one person.
+4. Every hour the relay compares the organization's members. For each one missing it asks GitHub again about that person, and only a clear "not a member" suspends. It stops and warns instead if an owner or more than three people would go, until an owner confirms, and changes nothing if GitHub does not answer, answers oddly, or the app lost its access. Invited accounts are not compared: an invited person stays when they leave the organization.
 
-Later through the same table: OIDC for Google, Microsoft and Okta.
+**Suspended** has reasons that are lifted each on their own: *by an admin*, *not in the organization*, and *invitation ended*, from its day in the relay's time zone until an admin extends it. So the hourly check never undoes an admin, and it never suspends the only owner. A suspended person's browser and machines are out at once, their unread messages are withdrawn, and their machines stay known: when the reason goes, they come back by themselves.
+
+If GitHub cannot be asked for 7 days, new connections of people who are here as members only wait; open ones go on. After a backup is restored nobody comes in through GitHub until one comparison has succeeded, and invitations, links and end dates taken away since the backup stay taken away. The one-time link always works, for owners.
+
+The app's **secrets** (client secret, private key) are in `github.json` in the data folder, readable by the relay's user only: in no database, answer, log or backup, so that a copy of a backup cannot speak as the app. A relay moved to another machine needs them entered again; links and invitations come back with the database.
+
+The browser may be at the public address or at `http://127.0.0.1:<port>` on the relay's machine. `serve --github-url https://github.example.org` uses a GitHub Enterprise Server.
+
+**Sessions:** a random cookie (`__Host-` and `Secure` behind https, `HttpOnly`, `SameSite=Lax`), new at each sign-in, stored as a hash, 12 idle hours or 7 days, checked against the person's state on every request. Everybody sees their signed-in browsers and can end one or all others; an owner can end everybody's. Giving somebody more rights, making a key or a join code needs a sign-in younger than 15 minutes. Taking rights away never does. The connection for machines ignores cookies.
+
+Later through the same table: passkeys, and OIDC for Google, Microsoft and Okta.
 
 ## Connecting a machine
 
@@ -144,6 +155,8 @@ Part of the relay's one file. It looks and handles like omp's own `/stats` (MIT,
 
 | If they have | They get | What limits it |
 |---|---|---|
+| The address | The sign-in page, whether GitHub is on and the organization's name, the console's files, `/healthz` | Every other operation refuses before reading its input; requests, sign-ins and unidentified connections are limited per address and in all |
+| An invited or member account | Their own pages; the names and repositories of open projects, and `anyone@` questions to them; the people of their own projects | New projects are hidden unless opened |
 | A member's browser session | Their pages and numbers; can remove their machines | A code needs a fresh sign-in, and its machine gets nothing until vouched for |
 | An admin's session | Members, projects, all numbers; can add themselves to a project | Audit log; members of a project are told of new ones; no text, no codes for others, no power over admins |
 | An owner's session | Also roles and sign-in | Fresh sign-in; backups cannot be downloaded; the command line stays above |
@@ -153,7 +166,7 @@ Part of the relay's one file. It looks and handles like omp's own `/stats` (MIT,
 
 Also: `Origin` checks on every change and every live channel against the relay's configured public address, a strict content security policy, no third-party scripts, limits per address and account. The audit log has actor, action, target, time, address and result, refused attempts too, and cannot be changed through the API.
 
-**Backups** leave out message text, sessions and the GitHub App's key, which lives in its own file. After a restore every session and service key is void, and nobody comes in through GitHub until one comparison has succeeded. Suspensions and lost roles are kept beside `revoked.json`, so an old backup does not undo them.
+**Backups** leave out message text, sessions and the GitHub App's secrets, which live in their own file. After a restore every session and service key is void, and nobody comes in through GitHub until one comparison has succeeded. Suspensions and lost roles are kept beside `revoked.json`, so an old backup does not undo them.
 
 ## Data
 

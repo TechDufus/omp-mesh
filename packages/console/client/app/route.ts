@@ -1,8 +1,8 @@
 // Adapted from omp-cloud's dashboard hash router (MIT; see ../kit/LICENSE).
+import { CONSOLE_PAGES } from "@omp-mesh/api";
 import { useSyncExternalStore } from "react";
 
-export const PAGES = ["overview", "metrics", "people", "teams", "projects", "machines", "deliveries", "audit", "keys", "health", "settings", "me"] as const;
-export type PageId = (typeof PAGES)[number];
+export type PageId = (typeof CONSOLE_PAGES)[number];
 
 export interface Route {
 	page: PageId;
@@ -16,9 +16,10 @@ export interface Route {
 export function parseRoute(hash: string): Route | undefined {
 	const [path, search] = hash.split("?");
 	const [, first, second] = path.split("/");
-	const page = PAGES.find(candidate => candidate === first);
+	const page = CONSOLE_PAGES.find(candidate => candidate === first);
 	if (!page) return undefined;
-	return { page, ...(second ? { id: decodeURIComponent(second) } : {}), query: new URLSearchParams(search) };
+	// Ids are letters, digits and hyphens. Anybody can write an address, so anything else names nothing.
+	return { page, ...(second && /^[0-9A-Za-z-]+$/.test(second) ? { id: second } : {}), query: new URLSearchParams(search) };
 }
 
 function subscribe(callback: () => void): () => void {

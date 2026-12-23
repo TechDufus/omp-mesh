@@ -65,6 +65,12 @@ const report = { ...range, group_by: optional(choice("day", "model", "tool", "ag
 /** A table has one row for each thing, so there is nothing to group by. */
 const table = range;
 const newKey = object({ key: t.serviceKey, secret: optional(text()) });
+/** A console page to come back to, such as `#/me`: one of its own pages, never an address from elsewhere. */
+const back = optional(text({ pattern: new RegExp(`^#/(?:${t.CONSOLE_PAGES.join("|")})(?:/[0-9A-Za-z-]{1,64})?(?:\\?[\\w=&.%:-]{0,200})?$`) }));
+const visit = object({ url: text({ max: 2000 }) });
+/** A GitHub login or organization name; bots and apps end in `[bot]`, which is left out. */
+const login = text({ pattern: /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/ });
+const who = choice(...t.WAYS_IN);
 
 export const operations = {
 	"session.open": operation({
@@ -82,6 +88,90 @@ export const operations = {
 		about: "Signs this browser out.",
 		input: none,
 		output: done,
+	}),
+	"session.options": operation({
+		method: "GET",
+		path: "/session",
+		role: "anyone",
+		about: "What the signed-out page needs: whether sign-in with GitHub is on, and for which organization.",
+		input: none,
+		output: t.signInOptions,
+	}),
+	"session.github": operation({
+		method: "POST",
+		path: "/session/github",
+		role: "anyone",
+		about: "Starts signing in with GitHub: the browser goes to `url` and comes back to the console page `back`.",
+		input: object({ back }),
+		output: visit,
+	}),
+
+	"me.sessions": operation({ method: "GET", path: "/me/sessions", role: "member", about: "The browsers you are signed in with.", input: none, output: items(t.browserSession) }),
+	"me.endSession": operation({
+		method: "DELETE",
+		path: "/me/sessions/{session}",
+		role: "member",
+		about: "Signs one of your browsers out at once.",
+		input: object({ session: t.id }),
+		output: done,
+	}),
+	"me.endOtherSessions": operation({
+		method: "DELETE",
+		path: "/me/sessions",
+		role: "member",
+		about: "Signs out every browser of yours but this one.",
+		input: none,
+		output: object({ ended: int() }),
+	}),
+	"sessions.endAll": operation({
+		method: "DELETE",
+		path: "/sessions",
+		role: "owner",
+		about: "Signs out every browser of everybody; yours stays.",
+		input: none,
+		output: object({ ended: int() }),
+	}),
+
+	"invitations.list": operation({ method: "GET", path: "/invitations", role: "admin", scope: "people:read", about: "GitHub accounts invited that have not signed in yet.", input: none, output: items(t.invitation) }),
+	"invitations.lookup": operation({
+		method: "GET",
+		path: "/invitations/lookup",
+		role: "admin",
+		scope: "people:read",
+		about: "The GitHub account a username names, to confirm before inviting it, and who here already has it.",
+		input: object({ login }),
+		output: object({ login: text(), account: int(1), name: optional(text()), person: optional(t.personRef) }),
+	}),
+	"invitations.create": operation({
+		method: "POST",
+		path: "/invitations",
+		role: "admin",
+		scope: "people:write",
+		fresh: true,
+		creates: true,
+		about:
+			"Invites one GitHub account, as a member at most. An account somebody here has signed in with is given the projects and teams at once; `person` links it to somebody added by hand (owners only). Send the answer's `link`, which by itself grants nothing.",
+		input: object({ id: t.id, login, account: optional(int(1)), projects: optional(list(t.id, 100)), teams: optional(list(t.id, 100)), ends: optional(t.date), person: optional(t.id) }),
+		output: object({ link: text({ max: 2000 }), invitation: optional(t.invitation), person: optional(t.person) }),
+	}),
+	"invitations.withdraw": operation({
+		method: "DELETE",
+		path: "/invitations/{invitation}",
+		role: "admin",
+		scope: "people:write",
+		about: "Withdraws an invitation nobody has used yet.",
+		input: object({ invitation: t.id }),
+		output: done,
+	}),
+
+	"me.linkGithub": operation({
+		method: "POST",
+		path: "/me/github",
+		role: "member",
+		fresh: true,
+		about: "Starts linking your GitHub account, so that you can sign in with it: the browser goes to `url`.",
+		input: object({ back }),
+		output: visit,
 	}),
 
 	"me.get": operation({ method: "GET", path: "/me", role: "member", about: "Who is signed in, and until when.", input: none, output: t.me }),
@@ -193,6 +283,35 @@ export const operations = {
 		versioned: true,
 		about: "Brings a removed person back, with no project and no machine.",
 		input: object({ person: t.id, version: t.version }),
+		output: t.person,
+	}),
+	"people.linkGithub": operation({
+		method: "PUT",
+		path: "/people/{person}/github",
+		role: "owner",
+		fresh: true,
+		about: "Links a GitHub account to a person who does not do it themselves.",
+		input: object({ person: t.id, login }),
+		output: t.person,
+	}),
+	"people.setInvitationEnd": operation({
+		method: "PATCH",
+		path: "/people/{person}/invitation",
+		role: "admin",
+		scope: "people:write",
+		target: "person",
+		fresh: true,
+		about: "Sets the day an invited person's access by invitation ends, or, without `ends`, that it does not.",
+		input: object({ person: t.id, ends: optional(t.date) }),
+		output: t.person,
+	}),
+	"people.unlinkGithub": operation({
+		method: "DELETE",
+		path: "/people/{person}/github",
+		role: "owner",
+		fresh: true,
+		about: "Unlinks a person's GitHub account. They are signed out, and no longer compared with the organization.",
+		input: object({ person: t.id }),
 		output: t.person,
 	}),
 	"people.access": operation({
@@ -551,6 +670,57 @@ export const operations = {
 		output: t.metricsReport,
 	}),
 
+	"github.get": operation({ method: "GET", path: "/github", role: "owner", about: "Sign-in with GitHub: whether it is on, and how the last comparison went.", input: none, output: t.githubState }),
+	"github.setup": operation({
+		method: "POST",
+		path: "/github/setup",
+		role: "owner",
+		fresh: true,
+		about: "Starts registering the app, under `organization` or, for invited accounts only, under your own GitHub account: the browser goes to `url`, a page of the relay that hands the app's description to GitHub.",
+		input: object({ who, organization: optional(login), back }),
+		output: visit,
+	}),
+	"github.configure": operation({
+		method: "PUT",
+		path: "/github",
+		role: "owner",
+		fresh: true,
+		about: "Uses an app that exists already. Its secrets are stored beside the database and never shown again.",
+		input: object({
+			who,
+			organization: optional(login),
+			client_id: text({ pattern: /^[A-Za-z0-9._-]{1,100}$/ }),
+			client_secret: text({ pattern: /^[\x21-\x7e]{1,200}$/ }),
+			private_key: text({ max: 10_000 }),
+		}),
+		output: t.githubState,
+	}),
+	"github.update": operation({
+		method: "PATCH",
+		path: "/github",
+		role: "owner",
+		fresh: true,
+		about: "Changes who may sign in. Refused while somebody would lose their only way in, or an invitation would be left open.",
+		input: object({ who, organization: optional(login) }),
+		output: t.githubState,
+	}),
+	"github.check": operation({
+		method: "POST",
+		path: "/github/check",
+		role: "owner",
+		about: "Compares the organization's members now. `allow` names held-back people who may be suspended.",
+		input: object({ allow: optional(list(t.id, 1000)) }),
+		output: t.githubState,
+	}),
+	"github.disconnect": operation({
+		method: "DELETE",
+		path: "/github",
+		role: "owner",
+		about: "Turns sign-in with GitHub off and forgets the app's secrets. Linked accounts are kept.",
+		input: none,
+		output: t.githubState,
+	}),
+
 	"health.get": operation({ method: "GET", path: "/health", role: "admin", scope: "health:read", about: "The relay's state.", input: none, output: t.health }),
 	"settings.get": operation({ method: "GET", path: "/settings", role: "admin", about: "The relay's settings.", input: none, output: t.settings }),
 	"settings.update": operation({
@@ -583,7 +753,7 @@ export const OPERATION_IDS = Object.keys(operations) as OperationId[];
  * What the audit log names besides operations: what machines do, and the command line's join codes and owner links.
  * The relay can write no other action.
  */
-export const AUDIT_EVENTS = ["enroll", "certify", "invite", "console_link", "revoke", "left", "code_reused"] as const;
+export const AUDIT_EVENTS = ["enroll", "certify", "invite", "console_link", "revoke", "left", "code_reused", "not_in_org", "back_in_org", "invite_ended"] as const;
 export type AuditEvent = (typeof AUDIT_EVENTS)[number];
 
 /** Actions that only rows written by a phase 1 relay carry, so that they still read after an upgrade. */

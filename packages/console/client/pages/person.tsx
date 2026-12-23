@@ -9,21 +9,23 @@ import { api, changed, explain, notify } from "../app/store";
 import { Check, Confirm, Field, Figures, FormDialog, nameProblem, PageHead, Read, Reasons, Section, Select } from "../app/ui";
 import { AuditRows } from "./audit";
 import { NumbersSection } from "./numbers";
+import { PersonGithub } from "./account";
 import { Machines, mayTouch, PersonState, ProjectLink, RoleTag } from "./parts";
 
 export function PersonPage({ id, me }: { id: string; me: Me }) {
 	const person = useLoad(
 		`person:${id}`,
 		async () => {
-			const [detail, access, machines, history, teams, projects] = await Promise.all([
+			const [detail, access, machines, history, teams, projects, health] = await Promise.all([
 				api("people.get", { person: id }),
 				api("people.access", { person: id }),
 				api("people.machines", { person: id }),
 				api("audit.list", { person: id, limit: 8 }),
 				api("teams.list", {}),
 				api("projects.list", {}),
+				api("health.get", {}),
 			]);
-			return { detail, access: access.items, machines: machines.items, history: history.items, teams: teams.items, projects: projects.items };
+			return { detail, access: access.items, machines: machines.items, history: history.items, teams: teams.items, projects: projects.items, github: health.github !== undefined };
 		},
 		10_000,
 	);
@@ -31,7 +33,7 @@ export function PersonPage({ id, me }: { id: string; me: Me }) {
 		<div className="page">
 			{!person.data && <PageHead title="Person" back={{ href: "#/people", label: "People" }} />}
 			<Read from={person}>
-				{({ detail, access, machines, history, teams, projects }) => {
+				{({ detail, access, machines, history, teams, projects, github }) => {
 					const may = mayTouch(me, detail);
 					const gone = detail.state === "removed";
 					return (
@@ -43,7 +45,12 @@ export function PersonPage({ id, me }: { id: string; me: Me }) {
 								{detail.id === me.id && <span className="muted">This is you</span>}
 							</PageHead>
 							{!may && <p className="section-note">Only an owner can change an owner or an admin.</p>}
-							{detail.state === "suspended" && <p className="section-note">Suspended: signed out, machines disconnected, and on no project until the suspension is lifted.</p>}
+							{detail.state === "suspended" && (
+								<p className="section-note">
+									Suspended: signed out, machines disconnected, and on no project.{detail.suspended_for.length > 0 && ` Because ${listed(detail.suspended_for.map(reason => SUSPENDED_BECAUSE[reason]))}.`}
+								</p>
+							)}
+							{(github || detail.github) && <PersonGithub person={detail} me={me} may={may} />}
 							{!gone && (
 								<Figures
 									items={[
@@ -128,6 +135,13 @@ function lastSeen(machines: readonly Machine[]): string {
 
 type Asking = "rename" | "role" | "suspend" | "remove";
 
+/** Why somebody is suspended and what lifts it, one clause for each reason. */
+const SUSPENDED_BECAUSE: Record<PersonDetail["suspended_for"][number], string> = {
+	admin: "an admin suspended them, which an admin lifts",
+	not_in_org: "GitHub says they are not in the organization, which lifts by itself when they are back",
+	invite_ended: "their invitation ended, which a later end date lifts",
+};
+
 function PersonActions({ person, me }: { person: PersonDetail; me: Me }) {
 	const [asking, setAsking] = useState<Asking>();
 	const close = () => setAsking(undefined);
@@ -165,7 +179,8 @@ function PersonActions({ person, me }: { person: PersonDetail; me: Me }) {
 					Change role
 				</button>
 			)}
-			{person.state === "suspended" ? (
+			{/* Only an admin's own suspension is an admin's to lift; the others follow GitHub and the invitation. */}
+			{person.state === "suspended" && (person.suspended_for.includes("admin") || person.suspended_for.length === 0) ? (
 				<button type="button" className="btn" onClick={() => give("people.unsuspend", `Suspension lifted. ${person.name}’s machines reconnect by themselves.`)}>
 					Lift suspension
 				</button>

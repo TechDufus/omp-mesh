@@ -289,4 +289,68 @@ CREATE TABLE machine_days(
 -- The last batch counted of each omp process, and which machine that process is on.
 CREATE TABLE usage_batches(instance TEXT PRIMARY KEY, device_id TEXT NOT NULL, seq INTEGER NOT NULL, at INTEGER NOT NULL) STRICT, WITHOUT ROWID;
 `,
+	`
+-- Sign-in with GitHub. A person is found by the account's numeric id on one server, and by nothing else.
+CREATE TABLE identities(
+	server TEXT NOT NULL,
+	subject INTEGER NOT NULL,
+	member_id TEXT NOT NULL UNIQUE REFERENCES members,
+	login TEXT NOT NULL,
+	linked_at INTEGER NOT NULL,
+	verified_at INTEGER NOT NULL,
+	-- Why the account lets them in. The organization: null when it never did, 0 once they left it.
+	org_member INTEGER,
+	-- An invitation: invited_at is null when there was none, ends_day when it has no end.
+	invited_by TEXT,
+	invited_at INTEGER,
+	ends_day INTEGER,
+	PRIMARY KEY(server, subject)
+) STRICT;
+-- Accounts invited that have not signed in yet; projects and teams are JSON lists of ids.
+CREATE TABLE invitations(
+	id TEXT PRIMARY KEY,
+	server TEXT NOT NULL,
+	subject INTEGER NOT NULL,
+	login TEXT NOT NULL,
+	projects TEXT NOT NULL,
+	teams TEXT NOT NULL,
+	ends_day INTEGER,
+	invited_by TEXT NOT NULL,
+	invited_at INTEGER NOT NULL,
+	UNIQUE(server, subject)
+) STRICT;
+-- Sessions can be listed and ended one by one, and say how and from what kind of browser they were made. Those made
+-- before are ended.
+DELETE FROM sessions;
+ALTER TABLE sessions ADD COLUMN id TEXT NOT NULL DEFAULT '';
+ALTER TABLE sessions ADD COLUMN via TEXT NOT NULL DEFAULT 'link' CHECK(via IN('link','github'));
+ALTER TABLE sessions ADD COLUMN browser TEXT NOT NULL DEFAULT '';
+-- Suspended because no reason to be here holds any more; independent of suspension by an admin.
+ALTER TABLE members ADD COLUMN lapsed_at INTEGER;
+DROP VIEW access;
+CREATE VIEW access(project_id, member_id) AS
+	SELECT x.project_id, x.member_id FROM project_members x
+		JOIN members m ON m.id = x.member_id AND m.removed_at IS NULL AND m.suspended_at IS NULL AND m.lapsed_at IS NULL
+		JOIN projects p ON p.id = x.project_id AND p.archived_at IS NULL
+	UNION
+	SELECT x.project_id, y.member_id FROM team_projects x
+		JOIN team_members y ON y.team_id = x.team_id
+		JOIN members m ON m.id = y.member_id AND m.removed_at IS NULL AND m.suspended_at IS NULL AND m.lapsed_at IS NULL
+		JOIN projects p ON p.id = x.project_id AND p.archived_at IS NULL;
+-- How comparing with the organization last went; a row only while the organization is one of the ways in.
+CREATE TABLE github_check(
+	id INTEGER PRIMARY KEY CHECK(id = 1),
+	checked_at INTEGER,
+	ok_at INTEGER,
+	problem TEXT,
+	-- JSON list of member ids that are not members any more and were not suspended without a word.
+	held_back TEXT NOT NULL DEFAULT '[]',
+	-- The app was last seen installed.
+	installed INTEGER NOT NULL DEFAULT 0,
+	-- Restored from a backup and not compared since: nobody comes in through GitHub yet.
+	restored INTEGER NOT NULL DEFAULT 0,
+	-- Invited accounts are a way in too, so whoever is invited does not wait for GitHub.
+	invites INTEGER NOT NULL DEFAULT 0
+) STRICT;
+`,
 ];

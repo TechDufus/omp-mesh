@@ -21,9 +21,9 @@ interface Spec {
 
 const COMMANDS: Record<string, Spec> = {
 	serve: {
-		takes: "--host <host> --port <port> [--tls-cert <file> --tls-key <file>] [--behind-proxy] [--public-url https://host[:port]] [--time-zone <zone>]",
-		about: "run the relay; without TLS or a proxy that ends it, only on a loopback address. --public-url is where browsers and machines reach it. --time-zone names the days of the numbers, chosen at the first start, else this machine's",
-		options: ["host", "port", "tls-cert", "tls-key", "behind-proxy", "public-url", "time-zone"],
+		takes: "--host <host> --port <port> [--tls-cert <file> --tls-key <file>] [--behind-proxy] [--public-url https://host[:port]] [--time-zone <zone>] [--github-url <url>]",
+		about: "run the relay; without TLS or a proxy that ends it, only on a loopback address. --public-url is where browsers and machines reach it. --time-zone names the days of the numbers, chosen at the first start, else this machine's. --github-url is a GitHub Enterprise Server",
+		options: ["host", "port", "tls-cert", "tls-key", "behind-proxy", "public-url", "time-zone", "github-url"],
 		words: [0, 0],
 	},
 	console: {
@@ -33,9 +33,9 @@ const COMMANDS: Record<string, Spec> = {
 		words: [0, 1],
 	},
 	invite: {
-		takes: "--member <name> [--url wss://host[:port]]",
-		about: "print a code that joins one machine of a member to the relay; it works once, for ten minutes",
-		options: ["member", "url"],
+		takes: "--member <name> [--url wss://host[:port]] | --github <login> [--project <p>…] [--team <t>…] [--ends YYYY-MM-DD]",
+		about: "print a code that joins one machine of a member to the relay (once, for ten minutes), or invite a GitHub account to sign in",
+		options: ["member", "url", "github", "project", "team", "ends"],
 		words: [0, 0],
 	},
 	"project add": {
@@ -126,6 +126,10 @@ interface Values {
 	"behind-proxy"?: boolean;
 	"public-url"?: string;
 	"time-zone"?: string;
+	"github-url"?: string;
+	github?: string;
+	team?: string[];
+	ends?: string;
 	member?: string[];
 	url?: string;
 	hidden?: boolean;
@@ -150,6 +154,10 @@ function parse(argv: string[]): { values: Values; positionals: string[] } {
 				"behind-proxy": { type: "boolean" },
 				"public-url": { type: "string" },
 				"time-zone": { type: "string" },
+				"github-url": { type: "string" },
+				github: { type: "string" },
+				team: { type: "string", multiple: true },
+				ends: { type: "string" },
 				member: { type: "string", multiple: true },
 				url: { type: "string" },
 				hidden: { type: "boolean" },
@@ -188,6 +196,11 @@ function request(name: string, args: string[], values: Values): AdminCommand {
 	};
 	switch (name) {
 		case "invite": {
+			if (values.github !== undefined) {
+				if (values.member !== undefined || values.url !== undefined) throw new Usage("`invite` takes --github or --member, not both", name);
+				return { cmd: "invite-github", login: values.github, projects: values.project ?? [], teams: values.team ?? [], ends: values.ends };
+			}
+			if (values.project !== undefined || values.team !== undefined || values.ends !== undefined) throw new Usage("--project, --team and --ends go with `invite --github`", name);
 			const [member, another] = values.member ?? need("member");
 			if (another !== undefined) throw new Usage("`invite` takes one --member", name);
 			return { cmd: "invite", member, url: values.url };
@@ -305,7 +318,17 @@ async function serve(dir: string, values: Values): Promise<void> {
 	const key = values["tls-key"];
 	if (!cert !== !key) throw new Usage("--tls-cert and --tls-key go together", "serve");
 	const tls = cert && key ? { cert: pem("tls-cert", cert), key: pem("tls-key", key) } : undefined;
-	const relay = await startRelay({ dir, host, port, tls, behindProxy: values["behind-proxy"], publicUrl: values["public-url"], timeZone: values["time-zone"], log: line => console.log(`${new Date().toISOString()} ${line}`) });
+	const relay = await startRelay({
+		dir,
+		host,
+		port,
+		tls,
+		behindProxy: values["behind-proxy"],
+		publicUrl: values["public-url"],
+		timeZone: values["time-zone"],
+		githubUrl: values["github-url"],
+		log: line => console.log(`${new Date().toISOString()} ${line}`),
+	});
 	const stop = () => {
 		relay.stop().then(
 			() => process.exit(0),

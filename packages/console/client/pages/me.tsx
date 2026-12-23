@@ -9,6 +9,7 @@ import { moment } from "../app/format";
 import { useLoad } from "../app/query";
 import { api, changed, explain, useStore } from "../app/store";
 import { Check, PageHead, Read, Reasons, Section, Secret } from "../app/ui";
+import { MyGithub, MySessions } from "./account";
 import { FullReport, useReport, Withheld } from "./numbers";
 import { Machines, ProjectLink, RoleTag } from "./parts";
 
@@ -115,6 +116,8 @@ export function MePage({ me }: { me: Me }) {
 									</>
 								)}
 							</Section>
+							<MyGithub me={me} />
+							<MySessions />
 							<Recorded />
 						</>
 					);

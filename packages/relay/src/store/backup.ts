@@ -20,6 +20,8 @@ export interface PersonMark {
 	removed: boolean;
 	/** The last day whose numbers an owner deleted. */
 	erased?: number;
+	/** The day their access by invitation ends, as last set. */
+	ends?: number;
 }
 
 export interface Revoked {
@@ -27,6 +29,10 @@ export interface Revoked {
 	keys: string[];
 	/** By member id. */
 	people: Record<string, PersonMark>;
+	/** Ids of invitations that were used or withdrawn. */
+	invitations: string[];
+	/** GitHub accounts that were unlinked: `<server> <account id> <member id>`. */
+	unlinked: string[];
 }
 
 export function parseRevoked(text: string, path: string): Revoked {
@@ -40,7 +46,10 @@ export function parseRevoked(text: string, path: string): Revoked {
 	if (typeof value !== "object" || value === null) throw damaged();
 	const keys: unknown = Reflect.get(value, "keys");
 	const marks: unknown = Reflect.get(value, "people") ?? {};
-	if (!Array.isArray(keys) || !keys.every(key => typeof key === "string") || typeof marks !== "object" || marks === null) throw damaged();
+	const invitations: unknown = Reflect.get(value, "invitations") ?? [];
+	const unlinked: unknown = Reflect.get(value, "unlinked") ?? [];
+	const texts = (list: unknown): list is string[] => Array.isArray(list) && list.every(each => typeof each === "string");
+	if (!texts(keys) || !texts(invitations) || !texts(unlinked) || typeof marks !== "object" || marks === null) throw damaged();
 	const people: Record<string, PersonMark> = {};
 	for (const [id, mark] of Object.entries(marks)) {
 		if (typeof mark !== "object" || mark === null) throw damaged();
@@ -48,17 +57,18 @@ export function parseRevoked(text: string, path: string): Revoked {
 		const suspended: unknown = Reflect.get(mark, "suspended");
 		const removed: unknown = Reflect.get(mark, "removed");
 		const erased: unknown = Reflect.get(mark, "erased");
+		const ends: unknown = Reflect.get(mark, "ends");
 		if (role === undefined || typeof suspended !== "boolean" || typeof removed !== "boolean") throw damaged();
-		if (erased !== undefined && typeof erased !== "number") throw damaged();
-		people[id] = { role, suspended, removed, erased };
+		if ((erased !== undefined && typeof erased !== "number") || (ends !== undefined && typeof ends !== "number")) throw damaged();
+		people[id] = { role, suspended, removed, erased, ends };
 	}
-	return { keys, people };
+	return { keys, people, invitations, unlinked };
 }
 
-export const revokedText = (keys: Iterable<string>, people: Revoked["people"]): string => JSON.stringify({ keys: [...keys], people });
+export const revokedText = (revoked: Revoked): string => JSON.stringify(revoked);
 
-export function writeRevoked(path: string, keys: Iterable<string>, people: Revoked["people"]): void {
-	writeFileSync(`${path}.tmp`, revokedText(keys, people), { mode: 0o600 });
+export function writeRevoked(path: string, revoked: Revoked): void {
+	writeFileSync(`${path}.tmp`, revokedText(revoked), { mode: 0o600 });
 	renameSync(`${path}.tmp`, path);
 }
 
@@ -150,14 +160,16 @@ export function restoreBackup(dir: string, file: string): void {
 	const keyPath = join(dir, KEY_FILE);
 	if (existsSync(keyPath) && readFileSync(keyPath, "utf8") !== key) throw new Error(`${keyPath} is another relay's key; restore into another directory`);
 	const revokedPath = join(dir, REVOKED_FILE);
-	const carried = parseRevoked(revoked, `the list of removed devices in ${file}`);
-	const keys = new Set(carried.keys);
-	let { people } = carried;
+	let merged = parseRevoked(revoked, `the list of removed devices in ${file}`);
 	if (existsSync(revokedPath)) {
 		const kept = parseRevoked(readFileSync(revokedPath, "utf8"), revokedPath);
-		for (const each of kept.keys) keys.add(each);
-		// The directory's file is the newer word on everyone it names.
-		people = { ...people, ...kept.people };
+		merged = {
+			keys: [...new Set([...merged.keys, ...kept.keys])],
+			// The directory's file is the newer word on everyone it names.
+			people: { ...merged.people, ...kept.people },
+			invitations: [...new Set([...merged.invitations, ...kept.invitations])],
+			unlinked: kept.unlinked,
+		};
 	}
 
 	prepareDir(dir);
@@ -171,7 +183,7 @@ export function restoreBackup(dir: string, file: string): void {
 		} finally {
 			db.close();
 		}
-		writeRevoked(revokedPath, keys, people);
+		writeRevoked(revokedPath, merged);
 		writeFileSync(keyPath, key, { mode: 0o600 });
 		renameSync(staging, path);
 	} finally {

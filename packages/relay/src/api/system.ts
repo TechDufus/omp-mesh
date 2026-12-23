@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { ApiError, type Backup, type Health, type Settings } from "@omp-mesh/api";
 import pkg from "../../package.json";
 import { fileReason } from "../store/backup";
-import { zoneName } from "../store/days";
+import { dateOf, zoneName } from "../store/days";
 import { prepareDir } from "../store/db";
 import { type Ctx, type Handlers, record, sameVersion } from "./context";
 
@@ -53,8 +53,8 @@ function health(ctx: Ctx): Health {
 		public_url: ctx.publicUrl,
 		connected: { people: people.size, machines: machines.size, conversations },
 		people: {
-			active: count("SELECT count(*) AS n FROM members WHERE removed_at IS NULL AND suspended_at IS NULL"),
-			suspended: count("SELECT count(*) AS n FROM members WHERE removed_at IS NULL AND suspended_at IS NOT NULL"),
+			active: count("SELECT count(*) AS n FROM members WHERE removed_at IS NULL AND suspended_at IS NULL AND lapsed_at IS NULL"),
+			suspended: count("SELECT count(*) AS n FROM members WHERE removed_at IS NULL AND (suspended_at IS NOT NULL OR lapsed_at IS NOT NULL)"),
 			removed: count("SELECT count(*) AS n FROM members WHERE removed_at IS NOT NULL"),
 		},
 		teams: count("SELECT count(*) AS n FROM teams"),
@@ -74,7 +74,26 @@ function health(ctx: Ctx): Health {
 		},
 		database_bytes: count("SELECT page_count * page_size AS n FROM pragma_page_count(), pragma_page_size()"),
 		backup: latest && { name: latest.name, at: latest.at },
+		github: signInHealth(ctx),
+		ending: ending(ctx),
 	};
+}
+
+function signInHealth(ctx: Ctx): Health["github"] {
+	const state = ctx.github.state();
+	return state.app && { who: state.app.who, organization: state.app.organization, ok_at: state.ok_at, problem: state.problem, waiting: state.waiting };
+}
+
+/** Invited people whose access by invitation ends within two weeks and who have nothing else that ends later. */
+function ending(ctx: Ctx): Health["ending"] {
+	const today = ctx.hub.meter.day();
+	return ctx.db
+		.query<{ id: string; name: string; ends_day: number }, [number, number]>(
+			`SELECT m.id, m.name, i.ends_day FROM identities i JOIN members m ON m.id = i.member_id
+			 WHERE i.ends_day > ? AND i.ends_day <= ? AND m.removed_at IS NULL AND m.lapsed_at IS NULL AND coalesce(i.org_member, 0) = 0 ORDER BY i.ends_day, m.name`,
+		)
+		.all(today, today + 14)
+		.map(row => ({ person: { id: row.id, name: row.name }, ends: dateOf(row.ends_day) }));
 }
 
 function settings(ctx: Ctx): Settings {

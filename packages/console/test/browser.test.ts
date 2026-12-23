@@ -291,4 +291,30 @@ describe.skipIf(!chrome)("the console in a browser", () => {
 		expect(wide).toEqual([]);
 		expect(browser.errors).toEqual([]);
 	}, 30_000);
+
+	test("a proxy's answer for a restarting relay, or one of an unexpected shape, leaves the page standing", async () => {
+		await browser.go("#/teams");
+		await browser.see("platform");
+		const answerWith = (body: string, status: number) =>
+			browser.view.evaluate(`(real => {
+				window.realFetch ??= real;
+				window.fetch = (url, init) => String(url).includes("/teams") ? Promise.resolve(new Response(${JSON.stringify(body)}, { status: ${status} })) : window.realFetch(url, init);
+			})(window.fetch.bind(window))`);
+		await answerWith("Bad Gateway", 502);
+		await browser.go("#/people");
+		await browser.go("#/teams");
+		await browser.see("The relay could not be reached.");
+		await answerWith("{}", 200);
+		await browser.go("#/people");
+		await browser.go("#/teams");
+		await browser.see("could not be shown");
+		// The rest of the page stands.
+		await browser.see("New team");
+		await browser.view.evaluate("window.fetch = window.realFetch");
+		await browser.go("#/people");
+		await browser.see("Everyone");
+		// The broken answer is the point: what it broke is logged, and nothing else may be.
+		browser.forgive(/TypeError|above error|occurred in|error boundary/i);
+		expect(browser.errors).toEqual([]);
+	}, 30_000);
 });

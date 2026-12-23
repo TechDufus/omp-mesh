@@ -1,12 +1,42 @@
 /** People, their roles and suspension, and why each is on a project. */
 import type { Database } from "bun:sqlite";
-import { ApiError, type Person, type Reason, type Ref } from "@omp-mesh/api";
-import { activeDevices, anyMember, createMember, everNamed, freeName, labelOf, type MemberRow } from "../store/directory";
+import { ApiError, type GithubAccount, type Person, type Reason, type Ref } from "@omp-mesh/api";
+import { dateOf } from "../store/days";
+import { activeDevices, anyMember, createMember, everNamed, freeName, labelOf, MEMBER, type MemberRow } from "../store/directory";
+import { type Identity, identityOf, invitationHolds } from "../store/identities";
 import { actorOf, type Ctx, found, type Handlers, present, record, repeated, requireFresh, sameVersion } from "./context";
 import { machinesWhere } from "./machines";
 
-export const stateOf = (member: { removed_at: number | null; suspended_at: number | null }): Person["state"] =>
-	member.removed_at !== null ? "removed" : member.suspended_at !== null ? "suspended" : "active";
+export const stateOf = (member: { removed_at: number | null; suspended_at: number | null; lapsed_at: number | null }): Person["state"] =>
+	member.removed_at !== null ? "removed" : member.suspended_at !== null || member.lapsed_at !== null ? "suspended" : "active";
+
+/** The linked account as the console shows it. */
+function accountView(ctx: Ctx, identity: Identity): GithubAccount {
+	return {
+		login: identity.login,
+		linked_at: identity.linked_at,
+		organization: identity.org_member === null ? undefined : identity.org_member === 1,
+		invitation:
+			identity.invited_at === null
+				? undefined
+				: { ends: identity.ends_day === null ? undefined : dateOf(identity.ends_day), by: identity.invited_by === null ? undefined : labelOf(ctx.db, identity.invited_by), at: identity.invited_at },
+	};
+}
+
+/** The GitHub account a person signs in with on the server this relay uses now. */
+export function accountOf(ctx: Ctx, memberId: string): GithubAccount | undefined {
+	const identity = identityOf(ctx.db, memberId);
+	return identity && identity.server === ctx.github.server ? accountView(ctx, identity) : undefined;
+}
+
+/** Each reason that keeps a person out. */
+function suspendedFor(ctx: Ctx, member: MemberRow, identity: Identity | undefined): Person["suspended_for"] {
+	const reasons: Person["suspended_for"] = member.suspended_at === null ? [] : ["admin"];
+	if (member.lapsed_at === null || !identity) return reasons;
+	if (identity.org_member === 0) reasons.push("not_in_org");
+	if (identity.invited_at !== null && !invitationHolds(identity, ctx.hub.meter.day())) reasons.push("invite_ended");
+	return reasons;
+}
 
 function view(ctx: Ctx, members: MemberRow[]): Person[] {
 	const machines = new Map(
@@ -17,19 +47,24 @@ function view(ctx: Ctx, members: MemberRow[]): Person[] {
 	);
 	const online = new Set<string>();
 	for (const conversation of ctx.hub.live.values()) if (conversation.conn) online.add(conversation.memberId);
-	return members.map(m => ({
-		id: m.id,
-		name: m.name,
-		role: m.role,
-		state: stateOf(m),
-		version: m.version,
-		created_at: m.created_at,
-		machine_count: machines.get(m.id) ?? 0,
-		online: online.has(m.id),
-	}));
+	return members.map(m => {
+		const identity = identityOf(ctx.db, m.id);
+		return {
+			id: m.id,
+			name: m.name,
+			role: m.role,
+			state: stateOf(m),
+			version: m.version,
+			created_at: m.created_at,
+			machine_count: machines.get(m.id) ?? 0,
+			online: online.has(m.id),
+			suspended_for: suspendedFor(ctx, m, identity),
+			github: identity && identity.server === ctx.github.server ? accountView(ctx, identity) : undefined,
+		};
+	});
 }
 
-const personOf = (ctx: Ctx, id: string): Person => view(ctx, [found(anyMember(ctx.db, id), "person")])[0];
+export const personOf = (ctx: Ctx, id: string): Person => view(ctx, [found(anyMember(ctx.db, id), "person")])[0];
 
 interface ReasonRow {
 	member_id: string;
@@ -88,7 +123,7 @@ export function accessItems(db: Database, memberId: string): { project: Ref; rea
 /** Without an owner nobody could manage the relay from the console; only its command line could. */
 function keepAnOwner(db: Database, member: MemberRow): void {
 	if (member.role !== "owner" || stateOf(member) !== "active") return;
-	const owners = db.query<{ n: number }, []>("SELECT count(*) AS n FROM members WHERE role = 'owner' AND removed_at IS NULL AND suspended_at IS NULL").get();
+	const owners = db.query<{ n: number }, []>("SELECT count(*) AS n FROM members WHERE role = 'owner' AND removed_at IS NULL AND suspended_at IS NULL AND lapsed_at IS NULL").get();
 	if ((owners?.n ?? 0) <= 1) throw new ApiError("last_owner", `${member.name} is the only owner; make somebody else an owner first`);
 }
 
@@ -116,7 +151,7 @@ export const people: Handlers<
 	| "people.machines"
 > = {
 	"people.list": ctx => ({
-		items: view(ctx, ctx.db.query<MemberRow, []>("SELECT id, name, role, created_at, removed_at, suspended_at, version FROM members ORDER BY name").all()),
+		items: view(ctx, ctx.db.query<MemberRow, []>(`${MEMBER} ORDER BY name`).all()),
 	}),
 
 	"people.get": (ctx, { person }) => ({
@@ -180,7 +215,12 @@ export const people: Handlers<
 	"people.unsuspend": (ctx, { person, version }) => {
 		const changed = change(ctx, person, version, () => {
 			const member = present(ctx, person);
-			if (member.suspended_at === null) return;
+			if (member.suspended_at === null) {
+				if (member.lapsed_at !== null) {
+					throw new ApiError("conflict", `no admin suspended ${member.name}; they come back when GitHub says they are a member again, or when their invitation is extended`);
+				}
+				return;
+			}
 			ctx.db.query("UPDATE members SET suspended_at = NULL, version = version + 1 WHERE id = ?").run(person);
 			record(ctx, member.name, person);
 		});
