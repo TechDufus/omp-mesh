@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { IrcMessage } from "@oh-my-pi/pi-coding-agent/irc/irc-types";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
 import { detectPastedSecrets } from "@oh-my-pi/pi-coding-agent/secrets/detect";
+import type { SessionEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
 import {
 	agentKey,
 	type DeliveryState,
@@ -368,6 +369,7 @@ export class Mesh {
 	async #bind(ctx: ExtensionContext, turn: number, unused: boolean): Promise<void> {
 		const { sessionManager } = ctx;
 		const entries = sessionManager.getEntries();
+		this.#typedAt = lastTyped(entries);
 		const notes = entries.flatMap(entry => (entry.type === "custom" && entry.customType === ENTRY ? [entry.data as Note] : []));
 		const noted = notes.findLast((note): note is { record: SessionRecord } => "record" in note)?.record;
 		for (const note of notes) {
@@ -737,7 +739,7 @@ export class Mesh {
 	#publishStatus(): void {
 		this.#heed();
 		const state = mainSession()?.isStreaming ? "busy" : "idle";
-		const typed_ago_s = this.#typedAt === undefined ? undefined : Math.floor((Date.now() - this.#typedAt) / 1000);
+		const typed_ago_s = this.#typedAt === undefined ? undefined : Math.max(0, Math.floor((Date.now() - this.#typedAt) / 1000));
 		const branch = this.#checkout?.branch;
 		const repo = this.#checkout?.repos.find(one => Object.hasOwn(this.#store?.scope().repos ?? {}, one));
 		// A branch is free text an agent can choose, so a held conversation publishes none.
@@ -1264,6 +1266,20 @@ export class Mesh {
 			this.#code = undefined;
 		}
 	}
+}
+
+/**
+ * When a person last wrote in this conversation, by its session. What omp or an agent wrote in their place says so, and a
+ * teammate's message is no user message; an extension's prompt counts as theirs unless the extension says otherwise.
+ */
+export function lastTyped(entries: readonly SessionEntry[]): number | undefined {
+	for (let at = entries.length - 1; at >= 0; at--) {
+		const entry = entries[at];
+		if (entry.type !== "message") continue;
+		const { message } = entry;
+		if (message.role === "user" && !message.synthetic && message.attribution !== "agent") return message.timestamp;
+	}
+	return undefined;
 }
 
 /** The kinds of secret in a text. Commit ids and message ids look random but are what teammates talk about. */
