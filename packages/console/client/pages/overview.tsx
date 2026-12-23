@@ -39,7 +39,7 @@ function attention(health: Health, people: readonly Person[], machines: readonly
 			tone: health.github.waiting ? "bad" : "warn",
 			text: (
 				<>
-					The comparison with the organization is not working: {health.github.problem}
+					Comparing with the organization: {health.github.problem}
 					{health.github.waiting && " New connections of people who sign in with GitHub wait until it works again."}{" "}
 					{me.role === "owner" && <a href="#/settings">Sign-in with GitHub</a>}
 				</>

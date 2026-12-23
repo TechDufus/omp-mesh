@@ -590,7 +590,7 @@ export class GithubSignIn {
 				throw new ApiError("conflict", `${shut.slice(0, 5).join(", ")}${shut.length > 5 ? ` and ${shut.length - 5} more` : ""} would lose their only way in; invite them first, or remove them`);
 			}
 			const open = invitesCount(config.who) ? 0 : openInvitations(db, config.server).length;
-			if (open > 0) throw new ApiError("conflict", `${open} invitations are open; withdraw them first`);
+			if (open > 0) throw new ApiError("conflict", open === 1 ? "one invitation is open; withdraw it first" : `${open} invitations are open; withdraw them first`);
 			audit(db, now, by.actor, by.action, config.organization ? `${config.who}, ${config.organization.login}` : config.who, { address: by.address });
 		});
 		writeConfig(this.#env.dir, config);

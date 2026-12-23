@@ -187,20 +187,22 @@ function On({ state, app, me }: { state: GithubState; app: NonNullable<GithubSta
 					Install the app on {app.organization}, then press “Check now”.
 				</Banner>
 			)}
-			{state.problem && <Banner tone="warn">{state.problem}</Banner>}
-			{state.waiting && <Banner tone="bad">New connections of people who sign in with GitHub wait until it has answered again.</Banner>}
-			{state.held_back.length > 0 && (
+			{/* What went wrong names whoever is held back, so it is said once, with the button for them. */}
+			{(state.problem !== undefined || state.held_back.length > 0) && (
 				<Banner
 					tone="warn"
 					action={
-						<button type="button" className="btn btn-small btn-danger" onClick={() => setAsking("suspend")}>
-							Suspend them
-						</button>
+						state.held_back.length > 0 && (
+							<button type="button" className="btn btn-small btn-danger" onClick={() => setAsking("suspend")}>
+								Suspend them
+							</button>
+						)
 					}
 				>
-					No longer in {app.organization}, and not suspended yet because it would be too many at once, or an owner: {held}.
+					{state.problem ?? `Not suspended yet: ${held}.`}
 				</Banner>
 			)}
+			{state.waiting && <Banner tone="bad">New connections of people who sign in with GitHub wait until it has answered again.</Banner>}
 			<div className="actions">
 				<GithubButton start={() => (me.github ? api("session.github", { back: "#/settings" }) : api("me.linkGithub", { back: back() }))}>Test it</GithubButton>
 				{app.organization && (
@@ -244,8 +246,9 @@ function On({ state, app, me }: { state: GithubState; app: NonNullable<GithubSta
 						"Each comes back by themselves if GitHub says they are in the organization again.",
 					]}
 					onConfirm={async () => {
-						await api("github.check", { allow: state.held_back.map(item => item.person.id) });
-						return "Suspended.";
+						const after = await api("github.check", { allow: state.held_back.map(item => item.person.id) });
+						// The relay never suspends the only owner, whatever is allowed.
+						return after.held_back.length === 0 ? "Suspended." : (after.problem ?? "Not everybody was suspended.");
 					}}
 				/>
 			)}
