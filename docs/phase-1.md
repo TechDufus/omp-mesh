@@ -196,7 +196,9 @@ A message holds 32 KiB of text and, encoded as JSON with what the relay adds, at
 ```text
 packages/
   protocol/   frames, signing, addresses, remotes, limits; no dependencies
+  api/        every operation as one table (console.md)
   relay/      one Bun binary: server, SQLite store, presence, admin commands
+  console/    the admin console, bundled into the relay (console.md)
   plugin/     the omp extension, bundled to one file
 test/
   harness/    isolated omp and fake model, moved out of spikes/native-refs
@@ -205,13 +207,22 @@ test/
 
 | Plugin file | Owns |
 |---|---|
+| `index.ts` | omp's events, passed to the part that owns them |
+| `mesh.ts` | The conversation on screen: its relay, who it can reach, what it sends, the status line |
 | `binding.ts` | Which relay a conversation has; saving and inheriting it |
 | `hold.ts` | Whether it read something outside the relay, and what. The only place that decides |
 | `work.ts`, `tool.ts` | What this conversation and the person's others work on, and where they meet; the `mesh` tool |
+| `repos.ts` | What a checkout belongs to, and what in it is unpublished |
+| `public.ts` | Whether a repository is public, asked only of a fixed list of hosts |
+| `sessions.ts` | Binding and hold on disk, by session id |
+| `local.ts` | The other omp sessions of this machine: their relay, and whether they are held (D30) |
+| `config.ts` | What this machine knows about each relay it joined |
 | `link.ts` | The socket. Never blocks a handler |
 | `peers.ts` | Stand-in sessions, and the only call that sends |
 | `inbound.ts` | Signature, limits, take, hand over, record, settle |
-| `roster.ts` | Who is here: the agent's line, `agent://peers`, the status line |
+| `journal.ts` | What became of each message this machine took |
+| `wording.ts` | What the plugin says to a model, the agent's line and the note in `agent://peers` included |
+| `meter.ts`, `numbers.ts` | Counting usage, never text; keeping it until the relay confirms |
 | `commands.ts` | `/mesh`, `/mesh take`, `/mesh connect`, `/mesh leave` |
 
 Taken from omp at run time (probed): the agent registry and the secret detector. Copied as patterns: `collab/` and `irc/mesh-link.ts`.
