@@ -94,10 +94,10 @@ describe("delivery", () => {
 		await until("the person is told", () => (asks("notify").some(text => text.includes("stay with the conversation before this one")) ? true : undefined));
 		const fork = await until("the fork's address", async () => {
 			const address = await connected(laptop);
-			return address !== lap && (await command(desktop, "/mesh")).includes(address) ? address : undefined;
+			// As one that is there: `/mesh` also names who took the last messages.
+			return address !== lap && (await command(desktop, "/mesh")).split("\n").some(line => line.startsWith(`    ${address} `)) ? address : undefined;
 		});
-		// Listed is not yet known to omp: for a moment a write to a new address fails.
-		await until("the fork takes a message", async () => ((await write(desktop, fork, "SIDEQ LEAVE-MARK")).isError ? undefined : true));
+		expect((await write(desktop, fork, "SIDEQ LEAVE-MARK")).text).toContain("Sent to");
 		await answered();
 		await command(laptop, "/mesh leave");
 		expect(asks("confirm").at(-1)).toContain("will never enter this conversation");
