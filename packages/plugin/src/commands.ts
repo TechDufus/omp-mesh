@@ -192,8 +192,8 @@ function describe(mesh: Mesh, store: RelayStore): string {
 	const numbers = mesh.numbers();
 	if (numbers) lines.push(numbers);
 	const preview = (text: string) => (text.length > PREVIEW ? `${text.slice(0, PREVIEW)}…` : text);
-	for (const { from, text, answer } of mesh.pending()) {
-		lines.push(`  from ${from}: ${preview(text)}`);
+	for (const { from, text, answer, because } of mesh.pending()) {
+		lines.push(`  from ${from}${because ? ` (waits ${because})` : ""}: ${preview(text)}`);
 		if (answer !== undefined) lines.push(`    answered in your name: ${preview(answer)}`);
 	}
 	const roster = mesh.roster();

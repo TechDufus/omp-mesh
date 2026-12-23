@@ -65,8 +65,19 @@ export interface InboundHost {
 	reply(to: Envelope, text: string): Promise<void>;
 	/** The answer to an open question is here and waits for the person. */
 	heldHere(askedId: string, from: string, reason: Reason): void;
-	/** Tells the person. */
+	/** Tells the person. Never a message's text: omp keeps a notice for good, and shows the message itself once it enters. */
 	notice(text: string): void;
+	/** Something started to wait for the person. */
+	waits(): void;
+}
+
+/** A message that waits for the person, as `/mesh` lists it: harmless to a terminal, and shortened. */
+export interface Pending {
+	from: string;
+	text: string;
+	/** What was answered in the person's name. */
+	answer?: string;
+	because?: string;
 }
 
 interface Item {
@@ -74,6 +85,8 @@ interface Item {
 	attempt: number;
 	/** What a side turn answered; the text is still to enter the conversation. */
 	answer?: string;
+	/** Why it waits for the person. */
+	reason?: Reason;
 	handedAt?: number;
 }
 
@@ -185,12 +198,20 @@ export class Inbound {
 		return this.#kept.size + this.#waiting.size + this.#held;
 	}
 
+	/** Those of them that a side turn answered in the person's name. */
+	get answered(): number {
+		return this.#kept.size;
+	}
+
 	/** What waits for the person, here or back at the relay, oldest first, for them to see. */
-	pending(): { from: string; text: string; answer?: string }[] {
+	pending(): Pending[] {
 		const line = (text: string) => shown(text, 200).replaceAll("\n", " ");
 		return [...this.#due(), ...this.#parked.values()]
 			.sort((a, b) => a.envelope.sent_at - b.envelope.sent_at)
-			.map(({ envelope, answer }) => ({ from: envelope.sender.address, text: line(envelope.body), ...(answer === undefined ? {} : { answer: line(answer) }) }));
+			.map(({ envelope, answer, reason }) => {
+				const because = reason && BECAUSE[reason];
+				return { from: envelope.sender.address, text: line(envelope.body), ...(answer === undefined ? {} : { answer: line(answer) }), ...(because ? { because } : {}) };
+			});
 	}
 
 	/** The relay's count of messages held for this person. */
@@ -319,13 +340,13 @@ export class Inbound {
 		const { envelope, attempt } = item;
 		this.#answering.delete(envelope.id);
 		this.#ready.delete(envelope.id);
-		this.#host.notice(`A message from ${envelope.sender.address} waits${BECAUSE[reason] ?? ""}. It comes with your next prompt:\n${shown(envelope.body)}`);
 		this.#heldAnswer(envelope.reply_to, envelope.sender.address, reason);
 		// Without a connection to say so, it stays here.
 		if (this.#host.send({ t: "ack", delivery: envelope.id, attempt, state: "held", reason })) {
 			this.#journal.delete(envelope.id);
-			this.#parked.set(envelope.id, item);
-		} else this.#waiting.set(envelope.id, item);
+			this.#parked.set(envelope.id, { ...item, reason });
+		} else this.#waiting.set(envelope.id, { ...item, reason });
+		this.#host.waits();
 	}
 
 	/**
@@ -396,7 +417,7 @@ export class Inbound {
 	/** Sends the answer, and keeps message and answer until they are in the conversation. */
 	async #replyWith(item: Item, answer: string): Promise<void> {
 		const { envelope, attempt } = item;
-		const { id, sender, body } = envelope;
+		const { id } = envelope;
 		const kept: Item = { envelope, attempt, answer };
 		// Written down before it leaves: after a crash it must not be answered a second time.
 		this.#journal.set(id, this.#entry(attempt, false, undefined, kept));
@@ -413,7 +434,7 @@ export class Inbound {
 		}
 		if (this.#left.signal.aborted) return;
 		this.#ack(id, attempt, "side_answered");
-		this.#host.notice(`Answered ${sender.address} automatically. It asked:\n${shown(body)}\nThe answer:\n${shown(answer)}\nBoth enter this conversation with your next prompt.`);
+		this.#host.waits();
 	}
 
 	async #hand(item: Item, how: Entry): Promise<void> {
@@ -580,17 +601,17 @@ export class Inbound {
 	}
 }
 
-/** What the person reads after "waits"; news and old mail need no reason. */
+/** What the person reads in `/mesh` after "waits"; news and old mail need no reason. */
 const BECAUSE: Partial<Record<Reason, string>> = {
-	limit: " because of the limit on messages between agents",
-	held_conversation: " because this conversation does not answer by itself",
+	limit: "because of the limit on messages between agents",
+	held_conversation: "because this conversation does not answer by itself",
 };
 
 /**
  * Someone else's text as the person's terminal shows it: nothing that could move the cursor, change colours or turn the
  * reading order, and only so much of it, saying how much is left out.
  */
-function shown(text: string, max = 600): string {
+function shown(text: string, max: number): string {
 	const plain = text.replace(/\r\n?|\t/g, found => (found === "\t" ? " " : "\n")).replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, "");
 	return plain.length <= max ? plain : `${plain.slice(0, max).toWellFormed()}… [shortened: ${plain.length - max} more characters]`;
 }

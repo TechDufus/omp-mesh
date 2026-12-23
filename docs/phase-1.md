@@ -21,8 +21,8 @@ Status: **built**, and run between two real machines ([what three testers found]
 | Something private from elsewhere is read | Sends from that conversation are held |
 | A message contains a secret | It is refused, naming the kind of secret, never the value |
 | A message comes while your agent works | It joins that run at the next step, as a message of a local agent does (D44) |
-| A message comes while your agent is idle | A side turn without tools answers it, knowing the earlier messages that still wait. You see both at once; they enter the conversation with your next prompt |
-| A message waits for you | You see its text, shortened, and `/mesh` lists it. What waited at the relay while this machine was off shows only as a number |
+| A message comes while your agent is idle | A side turn without tools answers it, knowing the earlier messages that still wait. Both enter the conversation with your next prompt |
+| A message waits for you | The line above the composer says how many wait and how many were answered in your name. `/mesh` shows their text, shortened, the answers, and why one waits. The text itself appears only as omp's message card, once it enters the conversation. What waited at the relay while this machine was off shows only as a number |
 | Agents answer each other in circles, or old mail arrives | The limits hold it, and the sender is told why |
 
 You are asked in four cases: joining, a repository owner you have not accepted, a checkout that belongs partly to something else, and a send from a held conversation.

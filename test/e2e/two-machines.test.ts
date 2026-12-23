@@ -94,6 +94,10 @@ describe("messages", () => {
 		await write(desktop, lap, "JUST-NEWS the login bug is fixed");
 		await until("it is held", async () => ((await relay.admin("status")).includes(`→ ${lap}  held`) ? true : undefined));
 		expect(JSON.stringify(await laptop.rpc("get_messages"))).not.toContain("the login bug is fixed");
+		// The person sees that something waits, and its text only once it enters.
+		const asks = (method: string) => JSON.stringify(laptop.frames.filter(frame => frame.type === "extension_ui_request" && frame.method === method));
+		await until("the line above the composer", () => (asks("setWidget").includes("wait for your next prompt") ? true : undefined));
+		expect(asks("notify")).not.toContain("the login bug is fixed");
 		const told = desktop.requests.length;
 		await desktop.turn([], "anything back?\n").done();
 		expect(heard(desktop, told)).toContain(`Your message to ${lap} waits until alice types there`);

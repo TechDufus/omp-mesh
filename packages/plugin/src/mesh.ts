@@ -28,7 +28,7 @@ import {
 import { askOwners, catchUp, currentEnv, decide, inheritedRecord } from "./binding";
 import { RelayStore } from "./config";
 import { type HoldScope, sshOrigin } from "./hold";
-import { Inbound, type InboundHost, Unasked } from "./inbound";
+import { Inbound, type InboundHost, type Pending, Unasked } from "./inbound";
 import { Journal } from "./journal";
 import { Link, type LinkState } from "./link";
 import { type LocalSession, LocalSessions } from "./local";
@@ -199,7 +199,7 @@ export class Mesh {
 		return this.#inbound?.waiting ?? 0;
 	}
 	/** Messages that wait in this conversation for the next prompt, with what was answered in the person's name. */
-	pending(): { from: string; text: string; answer?: string }[] {
+	pending(): Pending[] {
 		return this.#inbound?.pending() ?? [];
 	}
 	get address(): string | undefined {
@@ -897,7 +897,8 @@ export class Mesh {
 	/** The status line is gone on a narrow screen and while the agent works; what waits is also drawn above the composer. */
 	#showWaiting(): void {
 		const waiting = this.waiting;
-		const text = waiting > 0 ? `mesh: ${waiting} message(s) wait for your next prompt` : undefined;
+		const answered = this.#inbound?.answered ?? 0;
+		const text = waiting > 0 ? `mesh: ${waiting} message(s) wait for your next prompt${answered ? `, ${answered} answered in your name` : ""}. /mesh shows them` : undefined;
 		if (text === this.#widget || !this.#ctx?.hasUI) return;
 		this.#widget = text;
 		this.#ctx.ui.setWidget(ENTRY, text === undefined ? undefined : [text]);
@@ -1202,11 +1203,8 @@ export class Mesh {
 				this.#replies.set(state.id, address);
 			},
 			heldHere: (id, from, reason) => this.#heldHere(id, from, reason),
-			// Told when something starts or stops waiting.
-			notice: text => {
-				this.notice(text);
-				this.#showStatus();
-			},
+			notice: text => this.notice(text),
+			waits: () => this.#showStatus(),
 		};
 	}
 
