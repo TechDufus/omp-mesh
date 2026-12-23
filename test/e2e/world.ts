@@ -146,7 +146,7 @@ export class World {
 }
 
 /** Two machines of one person on a relay of their own: fresh limits, and nothing left over from another test. */
-export async function pair(world: World, project: string) {
+export async function pair(world: World, project: string, laptopOptions: StartOptions = {}) {
 	const relay = await world.relay(project);
 	const remote = `git@github.com:acme/${project}.git`;
 	await relay.admin("project", "add", project, remote);
@@ -156,7 +156,7 @@ export async function pair(world: World, project: string) {
 	const desk = await connected(desktop);
 	// The second machine joins with a code made by the first, which is what makes the two trust each other.
 	const code = /ompm1:\S+/.exec(await command(desktop, "/mesh connect"))?.[0];
-	const laptop = await world.omp("laptop", await world.checkout("laptop", project, remote));
+	const laptop = await world.omp("laptop", await world.checkout("laptop", project, remote), laptopOptions);
 	await command(laptop, `/mesh connect ${code}`);
 	const lap = await connected(laptop);
 	await until("both see each other", async () => ((await command(desktop, "/mesh")).includes(lap) && (await command(laptop, "/mesh")).includes(desk) ? true : undefined));

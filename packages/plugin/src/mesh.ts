@@ -27,7 +27,7 @@ import {
 import { askOwners, catchUp, currentEnv, decide, inheritedRecord } from "./binding";
 import { RelayStore } from "./config";
 import type { HoldScope } from "./hold";
-import { Inbound, type InboundHost } from "./inbound";
+import { Inbound, type InboundHost, Unasked } from "./inbound";
 import { Journal } from "./journal";
 import { Link, type LinkState } from "./link";
 import { LocalSessions } from "./local";
@@ -93,6 +93,8 @@ export class Mesh {
 	readonly locals: LocalSessions;
 	readonly publicRepos: PublicRepos;
 	readonly #standIns = new StandIns((address, message) => this.#send(address, message));
+	/** For the life of the process: a guard against runs must not end with a connection or a `/mesh leave`. */
+	readonly #unasked = new Unasked();
 
 	/** Changes with every conversation; work started for an earlier one stops when it notices. */
 	#turn = 0;
@@ -724,12 +726,13 @@ export class Mesh {
 	}
 	runEnded(): void {
 		this.#runOver = true;
+		this.#unasked.runEnded(() => this.#recorded());
 		this.#inbound?.runEnded();
 	}
 
 	/** Whether this model call is of a run that a late message started by itself, which must be stopped. */
-	startedByStranded(messages: Parameters<Inbound["startedByStranded"]>[0]): boolean {
-		if (!this.#inbound?.startedByStranded(messages)) return false;
+	startedByStranded(messages: Parameters<Unasked["startedRun"]>[0]): boolean {
+		if (!this.#unasked.startedRun(messages)) return false;
 		this.notice("omp-mesh: a message arrived as a run ended and was not allowed to start a new one. It is in the conversation and is read with your next prompt.");
 		return true;
 	}
@@ -918,6 +921,17 @@ export class Mesh {
 		else this.#standIns.expect(to, "none");
 	}
 
+	/** The ids of the teammates' messages that are in the conversation's session. */
+	#recorded(): Set<string> {
+		const ids = new Set<string>();
+		for (const entry of this.#ctx?.sessionManager.getEntries() ?? []) {
+			if (entry.type !== "custom_message" || entry.customType !== "irc:incoming") continue;
+			const details: unknown = entry.details;
+			if (typeof details === "object" && details !== null && "id" in details && typeof details.id === "string") ids.add(details.id);
+		}
+		return ids;
+	}
+
 	#inboundHost(store: RelayStore, link: Link, turn: number): InboundHost {
 		const mesh = this;
 		const sessionManager = this.#ctx?.sessionManager;
@@ -973,15 +987,8 @@ export class Mesh {
 				if (envelope.kind === "message" && envelope.reply_to) this.#close(envelope.reply_to, true);
 			},
 			queued: from => mainSession()?.hasQueuedIrcFrom(from) ?? false,
-			recorded: () => {
-				const ids = new Set<string>();
-				for (const entry of sessionManager?.getEntries() ?? []) {
-					if (entry.type !== "custom_message" || entry.customType !== "irc:incoming") continue;
-					const details: unknown = entry.details;
-					if (typeof details === "object" && details !== null && "id" in details && typeof details.id === "string") ids.add(details.id);
-				}
-				return ids;
-			},
+			unasked: this.#unasked,
+			recorded: () => this.#recorded(),
 			persist: async () => sessionManager?.ensureOnDisk(),
 			sideTurn: async (promptText, signal) => {
 				if (turn !== this.#turn || !this.#ctx?.runEphemeralTurn) throw new Error("no side turns here");
@@ -1023,6 +1030,7 @@ export class Mesh {
 	async typed(): Promise<void> {
 		this.#cause = undefined;
 		this.#typedAt = Date.now();
+		this.#unasked.prompted();
 		this.#link?.reclaim();
 		// `take_held` is followed by a heartbeat, whose answer says that all of it has come.
 		const taken = this.#inbound?.prompted();

@@ -170,17 +170,43 @@ describe("safety", () => {
 });
 
 describe("lifecycle", () => {
-	test("resuming keeps the address, /new gives another", async () => {
+	test("resuming keeps the address, /new gives another, and local:// stays the conversation's own", async () => {
+		// omp keeps `local://` with the first `main` agent of its registry when a caller names none, and teammates are
+		// registered as `main` too.
+		const probe = join(world.root, "first-main.js");
+		const source = `import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
+export default pi => pi.registerCommand("first-main", { handler: async (_args, ctx) => {
+	const mains = AgentRegistry.global().list().filter(ref => ref.kind === "main");
+	ctx.ui.notify(\`first=\${mains[0]?.session?.sessionManager.getSessionId()} more=\${mains.length > 1}\`);
+} });
+`;
+		await (world.laptop ? world.laptop.write(probe, source) : Bun.write(probe, source));
+		/** Writes and reads a `local://` file as the agent does, and returns the session file it landed beside. */
+		const localStaysOwn = async (mark: string) => {
+			const { sessionFile, sessionId } = await laptop.rpc("get_state");
+			expect(await command(laptop, "/first-main")).toContain(`first=${sessionId} more=true`);
+			expect((await laptop.tool("write", { path: "local://where.md", content: mark })).isError).toBe(false);
+			expect((await laptop.tool("read", { path: "local://where.md" })).text).toContain(mark);
+			expect(await world.exists("laptop", join(String(sessionFile).replace(/\.jsonl$/, ""), "local/where.md"))).toBe(true);
+			return String(sessionFile);
+		};
+
 		await laptop.close();
-		laptop = await world.omp("laptop", lapDir, { args: ["--continue"] });
+		laptop = await world.omp("laptop", lapDir, { args: ["--continue", "-e", probe] });
 		expect(await connected(laptop)).toBe(lap);
+		const first = await localStaysOwn("LOCAL-RESUMED");
 		await laptop.rpc("new_session");
 		const next = await until("a new address", async () => {
 			const address = await connected(laptop);
 			return address === lap ? undefined : address;
 		});
 		expect(next).not.toBe(lap);
-		lap = next;
+		await until("the teammate is back", async () => ((await command(laptop, "/mesh")).includes(desk) ? true : undefined));
+		expect(await localStaysOwn("LOCAL-NEW")).not.toBe(first);
+		await laptop.rpc("switch_session", { sessionPath: first });
+		lap = await connected(laptop);
+		await until("the teammate is there", async () => ((await command(laptop, "/mesh")).includes(desk) ? true : undefined));
+		expect(await localStaysOwn("LOCAL-SWITCHED-BACK")).toBe(first);
 	}, 60_000);
 
 	test("a message for a closed laptop arrives once in the next conversation there; an old one starts nothing", async () => {

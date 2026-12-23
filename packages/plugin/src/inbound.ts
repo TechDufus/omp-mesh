@@ -37,6 +37,8 @@ export interface InboundHost {
 	readonly member: string;
 	readonly sessionId: string;
 	readonly sessionFile: string | undefined;
+	/** The process's one record of what omp holds unasked. */
+	readonly unasked: Unasked;
 	/** This conversation's address once the relay gave one. */
 	readonly address: string | undefined;
 	/** The projects this conversation is in. */
@@ -72,7 +74,6 @@ interface Item {
 	attempt: number;
 	/** What a side turn answered; the text is still to enter the conversation. */
 	answer?: string;
-	how?: Entry;
 	handedAt?: number;
 }
 
@@ -84,6 +85,54 @@ interface Traits {
 	reply_to?: string;
 	hops: number;
 	ageMs: number;
+}
+
+/**
+ * What omp was given unasked and may still hold in its queue. A queue outlives the connection, `/mesh leave` included, so
+ * this lives as long as the process and not as long as an {@link Inbound}.
+ */
+export class Unasked {
+	/** Given to omp since the last run ended. */
+	readonly #queued = new Set<string>();
+	/** Not in the session when their run ended: omp starts a run by itself for what it still holds. */
+	readonly #stranded = new Set<string>();
+
+	add(id: string): void {
+		this.#queued.add(id);
+	}
+
+	runEnded(recorded: () => ReadonlySet<string>): void {
+		if (this.#queued.size === 0) return;
+		const seen = recorded();
+		for (const id of this.#queued) if (!seen.has(id)) this.#stranded.add(id);
+		this.#queued.clear();
+	}
+
+	/** The person typed: what runs now is theirs. */
+	prompted(): void {
+		this.#stranded.clear();
+	}
+
+	/**
+	 * Whether the model call about to be made is of a run that omp started by itself for a message that missed the end of
+	 * the run it was to join. Such a run must not happen: a message never starts one.
+	 */
+	startedRun(messages: readonly { role: string; customType?: string; display?: boolean; details?: unknown }[]): boolean {
+		if (this.#stranded.size === 0) return false;
+		let found = false;
+		for (let at = messages.length - 1; at >= 0; at--) {
+			const { role, customType, display, details } = messages[at];
+			if (role === "assistant") break;
+			// Something else started this run: a prompt, a tool's result, a job's news, another agent.
+			if (role === "user" || role === "toolResult") return false;
+			if (role !== "custom" || (!display && customType !== "irc:incoming")) continue;
+			const id = typeof details === "object" && details !== null && "id" in details ? details.id : undefined;
+			if (customType !== "irc:incoming" || typeof id !== "string" || !this.#stranded.has(id)) return false;
+			found = true;
+		}
+		if (found) this.#stranded.clear();
+		return found;
+	}
 }
 
 export class Inbound {
@@ -102,8 +151,6 @@ export class Inbound {
 	readonly #handed = new Map<string, Item>();
 	/** Those of {@link #kept} and {@link #waiting} that came along with the prompt whose run is starting or going on. */
 	readonly #prompted = new Set<string>();
-	/** Given to omp unasked and not in the session when their run ended: omp would start a run for them by itself. */
-	readonly #stranded = new Set<string>();
 	/** Tool calls of the conversation itself now running, and which of them are `wait`. */
 	readonly #tools = new Set<string>();
 	readonly #waits = new Set<string>();
@@ -351,7 +398,9 @@ export class Inbound {
 		this.#kept.delete(id);
 		this.#waiting.delete(id);
 		this.#journal.set(id, this.#entry(attempt, true, undefined, answer === undefined ? undefined : item));
-		this.#handed.set(id, { ...item, how, handedAt: Date.now() });
+		this.#handed.set(id, { ...item, handedAt: Date.now() });
+		// An answer may wake a run; nothing else may.
+		if (how !== "answer") this.#host.unasked.add(id);
 		const answers = reply_to === undefined ? undefined : this.#host.asked(reply_to);
 		const sentTo = parseAddress(to)?.kind === "conversation" && to !== this.#host.address ? to : undefined;
 		const text = framed(body, { from: sender.address, member: this.#host.member, answers, sentTo, answered: answer });
@@ -394,31 +443,8 @@ export class Inbound {
 		this.stepStarted();
 		this.#prompted.clear();
 		this.#fetching = false;
-		const recorded = this.#handed.size > 0 ? this.#host.recorded() : undefined;
-		for (const [id, { how }] of this.#handed) if (how !== "answer" && !recorded?.has(id)) this.#stranded.add(id);
 		for (const item of this.#ready.values()) this.#answer(item);
 		this.#ready.clear();
-	}
-
-	/**
-	 * Whether the model call about to be made is of a run that omp started by itself for a message that missed the end of
-	 * the run it was to join. Such a run must not happen: a message never starts one.
-	 */
-	startedByStranded(messages: readonly { role: string; customType?: string; display?: boolean; details?: unknown }[]): boolean {
-		if (this.#stranded.size === 0) return false;
-		let found = false;
-		for (let at = messages.length - 1; at >= 0; at--) {
-			const { role, customType, display, details } = messages[at];
-			if (role === "assistant") break;
-			// Something else started this run: a prompt, a tool's result, a job's news, another agent.
-			if (role === "user" || role === "toolResult") return false;
-			if (role !== "custom" || (!display && customType !== "irc:incoming")) continue;
-			const id = typeof details === "object" && details !== null && "id" in details ? details.id : undefined;
-			if (customType !== "irc:incoming" || typeof id !== "string" || !this.#stranded.has(id)) return false;
-			found = true;
-		}
-		if (found) this.#stranded.clear();
-		return found;
 	}
 
 	/** Kept and waiting messages, oldest first. */
@@ -431,7 +457,6 @@ export class Inbound {
 	 * they join this prompt; those that arrive later join the run it started. At most {@link MAX_HELD_BYTES} of them.
 	 */
 	async prompted(): Promise<void> {
-		this.#stranded.clear();
 		const idle = this.#host.idle();
 		let bytes = 0;
 		for (const { envelope, answer } of this.#due()) {

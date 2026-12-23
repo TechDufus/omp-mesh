@@ -1,5 +1,6 @@
 /** When a message reaches the agent it was for, and what its sender is told. Each test has a relay and machines of its own. */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { join } from "node:path";
 import { RUNS_PER_SENDER } from "../../packages/protocol/src/limits";
 import { type Omp, until } from "../harness/omp";
 import { command, heard, pair, peerMessages, World } from "./world";
@@ -97,6 +98,33 @@ describe("delivery", () => {
 		const typed = laptop.requests.length;
 		await laptop.turn([], "anything new?\n").done();
 		expect(heard(laptop, typed)).toContain("RACE-MARK");
+	}, 60_000);
+
+	test("a message omp still holds when the person presses Esc starts no run", async () => {
+		// The person's Esc, at the worst moment: the message has been given to omp and no step of the run has read it.
+		const esc = join(world.root, "esc.js");
+		const text = `export default pi => pi.on("tool_result", (event, ctx) => { if (JSON.stringify(event.content).includes("ESC-NOW")) ctx.abort(); });\n`;
+		await (world.laptop ? world.laptop.write(esc, text) : Bun.write(esc, text));
+		const { relay, desktop, laptop, lap } = await pair(world, "escape", { args: ["-e", esc] });
+		const turn = laptop.turn([
+			["bash", { command: "sleep 4; echo ESC-NOW" }],
+			["bash", { command: "echo the run went on" }],
+		]);
+		await turn.started("bash");
+		const from = laptop.requests.length;
+		await write(desktop, lap, "SIDEQ ESC-MARK still there?");
+		await until("the laptop has it", async () => ((await relay.admin("status")).includes(`→ ${lap}  granted`) ? true : undefined));
+		await turn.done();
+		await laptop.frame("the refusal", turn.mark, frame => frame.method === "notify" && String(frame.message).includes("was not allowed to start a new one"));
+		// Nothing says that no run follows.
+		await Bun.sleep(1500);
+		// It was given to the run, so no side turn either; and no model call of any kind read it.
+		expect(reading(laptop, from, "ESC-MARK")).toEqual({ withTools: [], without: [] });
+		expect(laptop.frames.slice(turn.mark).filter(frame => frame.type === "tool_execution_start")).toHaveLength(1);
+		const typed = laptop.requests.length;
+		await laptop.turn([], "anything new?\n").done();
+		expect(heard(laptop, typed)).toContain("ESC-MARK");
+		expect(peerMessages(laptop, "ESC-MARK")).toBe(1);
 	}, 60_000);
 
 	test("an open wait ends on the reply, though it comes from another address than the one asked", async () => {

@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ClientFrame, type Envelope, generateKey, type KeyPair, MAX_HOPS, MINUTE, type Reason, RUNS_PER_SENDER, signStatement } from "@omp-mesh/protocol";
-import { type Entry, Inbound, type InboundHost } from "../src/inbound";
+import { type Entry, Inbound, type InboundHost, Unasked } from "../src/inbound";
 import { Journal } from "../src/journal";
 
 const relay = generateKey().publicKey;
@@ -47,6 +47,7 @@ beforeEach(() => {
 		member: "alice",
 		sessionId: "session",
 		sessionFile: undefined,
+		unasked: new Unasked(),
 		address: SELF,
 		projects: () => ["web-app"],
 		trusts: key => key === trusted.publicKey,
@@ -116,6 +117,12 @@ async function prompt(...fromRelay: Envelope[]): Promise<ClientFrame[]> {
 	await typed;
 	await quiet();
 	return sent.slice(from);
+}
+
+/** What the plugin does when omp says a run of the conversation ended. */
+function runEnded(): void {
+	host.unasked.runEnded(() => recorded);
+	inbound.runEnded();
 }
 
 const acks = (frames: ClientFrame[]) => frames.flatMap(frame => (frame.t === "ack" ? [`${frame.state}${frame.reason ? `:${frame.reason}` : ""}`] : []));
@@ -196,25 +203,46 @@ describe("a message while a run is going on", () => {
 
 	test("is answered as when idle if the run ends before it could join", async () => {
 		await deliver(envelope());
-		inbound.runEnded();
+		runEnded();
 		await quiet();
 		expect([handed.length, sides.length]).toEqual([0, 1]);
 		expect(acks(sent)).toContain("side_answered");
 	});
 
-	test("that missed the run's end may not start one of its own", async () => {
+	/** A message omp was given in this run and still holds when the run ends, and the model call of the run it would start. */
+	async function missedTheEnd(left = false) {
 		drops = true;
 		const message = envelope();
 		await deliver(message);
 		inbound.toolEnded("call");
 		await quiet();
-		inbound.runEnded();
+		const from = sent.length;
+		if (left) inbound.close();
+		runEnded();
 		const record = { role: "custom", customType: "irc:incoming", display: true, details: { id: message.id } };
-		const before = [{ role: "user" }, { role: "assistant" }];
-		// A person, a tool or anything else starting that run keeps it.
-		expect(inbound.startedByStranded([...before, record, { role: "user" }])).toBe(false);
-		expect(inbound.startedByStranded([...before, record, { role: "custom", customType: "async-result", display: true }])).toBe(false);
-		expect(inbound.startedByStranded([...before, record, { role: "custom", customType: "omp-mesh:news", display: false }])).toBe(true);
+		return { from, woken: [{ role: "user" }, { role: "assistant" }, record] };
+	}
+
+	test("that missed the run's end may not start one of its own", async () => {
+		const { woken } = await missedTheEnd();
+		const news = { role: "custom", customType: "omp-mesh:news", display: false };
+		expect(host.unasked.startedRun([...woken, news])).toBe(true);
+	});
+
+	test.each<[string, { role: string; customType?: string; display?: boolean }]>([
+		["a prompt of the person", { role: "user" }],
+		["a tool's result", { role: "toolResult" }],
+		["a background job's news", { role: "custom", customType: "async-result", display: true }],
+	])("that missed the run's end leaves alone a run that %s started too", async (_cause, other) => {
+		const { woken } = await missedTheEnd();
+		expect(host.unasked.startedRun([...woken, other])).toBe(false);
+	});
+
+	test("may not start a run after `/mesh leave` either, and is not given back while omp has it", async () => {
+		// The connection goes while omp holds the message, before the run ends.
+		const { from, woken } = await missedTheEnd(true);
+		expect(acks(sent.slice(from))).toEqual([]);
+		expect(host.unasked.startedRun(woken)).toBe(true);
 	});
 
 	test("over the hop limit does not join: its sender is told", async () => {
