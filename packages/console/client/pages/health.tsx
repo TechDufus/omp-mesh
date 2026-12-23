@@ -56,7 +56,7 @@ export function HealthPage({ me }: { me: Me }) {
 								</dd>
 							</dl>
 						</Section>
-						{me.role === "owner" ? (
+						{me.rights === "owner" ? (
 							<Backups />
 						) : (
 							<Section title="Backups">

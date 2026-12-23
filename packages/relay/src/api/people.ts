@@ -241,6 +241,10 @@ export const people: Handlers<
 		ctx.hub.change(now => {
 			ctx.db.query("DELETE FROM project_members WHERE member_id = ?").run(person);
 			ctx.db.query("DELETE FROM team_members WHERE member_id = ?").run(person);
+			// Given anew, not remembered, should they come back.
+			for (const { credential_id } of ctx.db.query<{ credential_id: string }, [string]>("DELETE FROM passkeys WHERE member_id = ? RETURNING credential_id").all(person)) {
+				ctx.hub.forgetPasskey(credential_id);
+			}
 			ctx.db.query("UPDATE members SET removed_at = ?, version = version + 1 WHERE id = ?").run(now, person);
 			record(ctx, member.name, person);
 		});

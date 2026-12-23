@@ -9,6 +9,7 @@ import { createPrivateKey } from "node:crypto";
 import { ApiError, type GithubOutcome, type GithubState, type SignInOptions, type WayIn } from "@omp-mesh/api";
 import { HOUR, isMisleadingName, MINUTE, newSecret, sameText, sha256, toName } from "@omp-mesh/protocol";
 import type { Hub } from "../hub";
+import type { Passkeys } from "../passkey/policy";
 import { openSession, type SessionRow } from "../api/session";
 import { anyMember, audit, createMember, everNamed, freeName, memberById, memberName } from "../store/directory";
 import {
@@ -96,6 +97,8 @@ export interface SignInEnv {
 	server: string;
 	/** The addresses a browser may use to reach this relay: the public one and this machine's own. */
 	origins: readonly string[];
+	/** What a session may do without a passkey, for the visits that change sign-in. */
+	passkeys: Passkeys;
 	log: (line: string) => void;
 }
 
@@ -205,7 +208,8 @@ export class GithubSignIn {
 	#flow(flow: Omit<Flow, "browser" | "verifier" | "redirect" | "expires">, origin: string | undefined, path: string): { state: string; cookie: string; flow: Flow } {
 		const now = this.#env.hub.store.now();
 		if (origin === undefined || !this.#env.origins.includes(origin)) {
-			throw new ApiError("conflict", `GitHub can send you back to ${this.#env.origins.join(" or ")} only; open the console there`);
+			const { origins } = this.#env;
+			throw new ApiError("conflict", origins.length > 0 ? `GitHub can send you back to ${origins.join(" or ")} only; open the console there` : "signing in with GitHub needs a public address here; start the relay with `--public-url https://…`");
 		}
 		// Kept a while past their time, so that whoever comes back late is told why.
 		for (const [state, each] of this.#flows) if (each.expires + SETUP_FLOW_MS <= now) this.#flows.delete(state);
@@ -528,7 +532,7 @@ export class GithubSignIn {
 		if (!flow) return location("#/settings");
 		if (code === null || flow.who === undefined || flow.expires <= this.#env.hub.store.now()) return location("#/settings", "expired");
 		const owner = session && memberById(this.#env.hub.store.db, session.member_id);
-		if (!session || session.hash !== flow.session || owner?.role !== "owner") return location(flow.back, "session_ended");
+		if (!session || session.hash !== flow.session || !owner || this.#env.passkeys.rights(session, owner.role) !== "owner") return location(flow.back, "session_ended");
 		try {
 			const app = await this.api.convert(code);
 			const organization = flow.organization;

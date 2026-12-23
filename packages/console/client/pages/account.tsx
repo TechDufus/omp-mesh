@@ -46,7 +46,7 @@ export function PersonGithub({ person, me, may }: { person: PersonDetail; me: Me
 	const [asking, setAsking] = useState<"link" | "unlink" | "ends">();
 	const close = () => setAsking(undefined);
 	const account = person.github;
-	const owner = me.role === "owner" && person.state !== "removed";
+	const owner = me.rights === "owner" && person.state !== "removed";
 	return (
 		<Section
 			title="Sign-in"

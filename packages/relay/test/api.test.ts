@@ -10,7 +10,8 @@ import { ApiError, type Call, createClient, type Input, OPERATION_IDS, type Oper
 import { newSecret, sha256 } from "@omp-mesh/protocol";
 import { Mesh } from "./harness";
 
-const CALLERS = ["stranger", "member", "key", "admin", "owner"] as const;
+// The `bare` ones signed in with GitHub and have not confirmed with a passkey.
+const CALLERS = ["stranger", "member", "bare-admin", "bare-owner", "key", "admin", "owner"] as const;
 type CallerKind = (typeof CALLERS)[number];
 const TARGETS = ["member", "admin", "owner"] as const;
 type TargetKind = (typeof TARGETS)[number];
@@ -29,6 +30,8 @@ interface Rule {
 	key: boolean;
 	/** It is done to a person, so it is tried on each kind of target. */
 	on?: "person" | "machine" | "key";
+	/** One's own, but of an owner or admin it takes a confirmation. */
+	confirmed?: true;
 }
 
 /** Ids that name nothing, so that what is allowed changes nothing: the answer is then `not_found`. */
@@ -50,16 +53,22 @@ const APP_KEY = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.e
 let serial = 0;
 const fresh = (prefix: string) => `${prefix}-${++serial}`;
 
-/** A session as the owner link would make it, written straight in. */
-function signIn(personId: string): string {
+/** An https public address, so that owners and admins need a passkey; requests reach the relay as through its name. */
+const PUBLIC = { host: "mesh.example.org", origin: "https://mesh.example.org" };
+
+/** A session as the owner link or a sign-in with GitHub would make it, written straight in. */
+function signIn(personId: string, via: "link" | "github" = "link"): string {
 	const token = newSecret();
 	const db = new Database(join(mesh.dir, "relay.db"));
-	db.query("INSERT INTO sessions(hash, id, member_id, created_at, seen_at) VALUES(?, ?, ?, ?, ?)").run(sha256(token), id(), personId, mesh.time, mesh.time);
+	db.query("INSERT INTO sessions(hash, id, member_id, created_at, seen_at, via) VALUES(?, ?, ?, ?, ?, ?)").run(sha256(token), id(), personId, mesh.time, mesh.time, via);
 	db.close();
 	return token;
 }
 
-const withSession = (token: string): Call => createClient({ base, headers: { cookie: `mesh_session=${token}`, origin } });
+const withSession = (token: string): Call => createClient({ base, headers: { ...PUBLIC, cookie: `__Host-mesh_session=${token}` } });
+
+/** The people who call without having confirmed. */
+const bare = {} as Record<"bare-admin" | "bare-owner", string>;
 
 async function addPerson(name: string, role: Role): Promise<string> {
 	await mesh.admin({ cmd: "member-add", name, projects: ["web-app"] });
@@ -73,8 +82,11 @@ async function addPerson(name: string, role: Role): Promise<string> {
 
 beforeAll(async () => {
 	mesh = await Mesh.team();
+	mesh.publicUrl = PUBLIC.origin;
+	await mesh.restart();
 	base = mesh.relay.url.replace(/^ws/, "http");
-	origin = base;
+	bare["bare-admin"] = await addPerson("bea", "admin");
+	bare["bare-owner"] = await addPerson("oda", "owner");
 	// Somebody stays owner whatever the walk does.
 	await addPerson("olga", "owner");
 	for (const role of TARGETS) {
@@ -85,9 +97,9 @@ beforeAll(async () => {
 		const person = await addPerson(`target-${role}`, role);
 		targets[role] = { person, machine: (await mesh.device(`target-${role}`)).id };
 	}
-	calls.stranger = createClient({ base, headers: { origin } });
+	calls.stranger = createClient({ base, headers: PUBLIC });
 	const made = await calls.owner("keys.create", { id: id(), name: "walker", scopes: [...SCOPES] });
-	calls.key = createClient({ base, headers: { authorization: `Bearer ${made.secret}` } });
+	calls.key = createClient({ base, headers: { ...PUBLIC, authorization: `Bearer ${made.secret}` } });
 	const projects = await calls.owner("projects.list", {});
 	webApp = projects.items.find(project => project.name === "web-app")?.id ?? "";
 }, 30_000);
@@ -96,6 +108,7 @@ beforeAll(async () => {
 beforeEach(() => {
 	mesh.time += 60_000;
 	for (const role of TARGETS) calls[role] = withSession(signIn(callers[role]));
+	for (const [kind, person] of Object.entries(bare)) calls[kind as keyof typeof bare] = withSession(signIn(person, "github"));
 });
 
 afterAll(() => mesh.stop());
@@ -107,7 +120,7 @@ const RULES: { [K in OperationId]: Rule & { input: (target: Target) => Input<K> 
 	"session.github": { who: "anyone", key: true, input: () => ({}) },
 	"me.sessions": { who: "member", key: false, input: () => ({}) },
 	"me.endSession": { who: "member", key: false, input: () => ({ session: NOBODY }) },
-	"me.linkGithub": { who: "member", key: false, input: () => ({}) },
+	"me.linkGithub": { who: "member", key: false, confirmed: true, input: () => ({}) },
 	// Ending every other session would sign out the other callers; a stranger to the walk asks for these.
 	"me.endOtherSessions": { who: "member", key: false, input: () => ({}) },
 	"sessions.endAll": { who: "owner", key: false, input: () => ({}) },
@@ -125,11 +138,21 @@ const RULES: { [K in OperationId]: Rule & { input: (target: Target) => Input<K> 
 	"github.check": { who: "owner", key: false, input: () => ({}) },
 	"github.disconnect": { who: "owner", key: false, input: () => ({}) },
 	"session.close": { who: "member", key: false, input: () => ({}) },
+	"session.passkeyOptions": { who: "member", key: false, input: () => ({}) },
+	"session.passkey": { who: "member", key: false, input: () => ({ credential_id: "AA", client_data: "AA", authenticator_data: "AA", signature: "AA" }) },
+	"me.passkeys": { who: "member", key: false, input: () => ({}) },
+	// Members have none to register, and an unconfirmed owner or admin needs a code.
+	"me.passkeyOptions": { who: "admin", key: false, input: () => ({}) },
+	"me.registerPasskey": { who: "admin", key: false, input: () => ({ name: "walked", credential_id: "AA", client_data: "AA", attestation_object: "AA", transports: [] }) },
+	"me.removePasskey": { who: "member", key: false, confirmed: true, input: () => ({ passkey: NOBODY }) },
+	"people.passkeys": { who: "owner", key: false, input: () => ({ person: targets.admin.person }) },
+	"people.createPasskeyCode": { who: "owner", key: false, input: () => ({ id: id(), person: targets.member.person }) },
+	"people.removePasskey": { who: "owner", key: false, input: () => ({ person: targets.admin.person, passkey: NOBODY }) },
 	"me.get": { who: "member", key: false, input: () => ({}) },
 	"me.access": { who: "member", key: false, input: () => ({}) },
 	"me.machines": { who: "member", key: false, input: () => ({}) },
 	"me.removeMachine": { who: "member", key: false, input: () => ({ machine: NOBODY }) },
-	"me.createCode": { who: "member", key: false, input: () => ({ id: id() }) },
+	"me.createCode": { who: "member", key: false, confirmed: true, input: () => ({ id: id() }) },
 	"me.metrics": { who: "member", key: false, input: () => ({}) },
 	"people.metrics": { who: "admin", key: true, input: () => ({ person: targets.owner.person }) },
 	// Allowed, it deletes what was never recorded.
@@ -194,6 +217,8 @@ type Verdict = "allowed" | "unauthorized" | "forbidden";
 function expected(rule: Rule, caller: CallerKind, target: TargetKind | undefined): Verdict {
 	if (rule.who === "anyone") return "allowed";
 	if (caller === "stranger") return "unauthorized";
+	// Whatever their role, until confirmed they are members, and a fresh confirmation is what they lack.
+	if (caller === "bare-admin" || caller === "bare-owner") return rule.who === "member" && !rule.confirmed ? "allowed" : "forbidden";
 	// What concerns an admin or owner is an owner's business; a key ranks below an admin.
 	const guarded = rule.on !== undefined && target !== undefined && target !== "member";
 	if (caller === "key") return !rule.key || rule.who === "owner" || guarded ? "forbidden" : "allowed";
@@ -211,7 +236,9 @@ async function verdict(operation: OperationId, caller: CallerKind, input: unknow
 	} catch (error) {
 		if (!(error instanceof ApiError)) throw error;
 		if (error.status === 401) return "unauthorized";
-		if (error.status === 403) return "forbidden";
+		// A ceremony that does not check out is past the rules of who may hold one.
+		if (error.status === 403 && error.code !== "passkey_refused") return "forbidden";
+		if (error.code === "passkey_refused") return "allowed";
 		// Past the rules: what remains is the state of the directory, never a bad request or a failure.
 		return [404, 409, 412].includes(error.status) ? "allowed" : `${error.status} ${error.code}: ${error.message}`;
 	}
@@ -221,6 +248,14 @@ const idOf = async (role: "member" | "admin" | "owner"): Promise<string> => (awa
 
 test("the walk covers every operation of the table", () => {
 	expect(Object.keys(RULES).sort()).toEqual([...OPERATION_IDS].sort());
+});
+
+test("an owner or admin who has not confirmed is told so", async () => {
+	for (const caller of ["bare-admin", "bare-owner"] as const) {
+		await expect(calls[caller]("people.list", {})).rejects.toMatchObject({ code: "passkey_required" });
+		expect(await calls[caller]("me.get", {})).toMatchObject({ rights: "member", passkeys: { required: true, confirmed: false } });
+	}
+	expect(await calls.owner("me.get", {})).toMatchObject({ rights: "owner", passkeys: { required: true, confirmed: true } });
 });
 
 test("without signing in there is only the sign-in itself and the one-time link", async () => {

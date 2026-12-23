@@ -18,6 +18,7 @@ import { dispatch } from "./api/dispatch";
 import { readConfig } from "./github/config";
 import { GithubSignIn } from "./github/service";
 import { Hub } from "./hub";
+import { Passkeys, relyingParty } from "./passkey/policy";
 import { type InventedGithub, startGithub } from "./seed-github";
 import { DEMO_DAYS, inventedWork, type SeedMachine, seedUsage } from "./seed-usage";
 import { KEY_FILE } from "./store/backup";
@@ -182,8 +183,10 @@ async function seed(dir: string, githubPort: number): Promise<void> {
 	// Chooses this machine's time zone, which the days of the numbers are in.
 	hub.start();
 	const db = store.db;
-	const signIn = new GithubSignIn({ hub, dir, server: github.url, origins: RELAY_ORIGINS, log: line => console.log(line) });
-	const env: Env = { hub, dir, startedAt: time, codeUrl: "ws://127.0.0.1:8765", github: signIn };
+	// The demo's relay is a plain loopback one, where passkeys are optional.
+	const passkeys = new Passkeys(false, relyingParty(true, undefined, 8765));
+	const signIn = new GithubSignIn({ hub, dir, server: github.url, origins: RELAY_ORIGINS, passkeys, log: line => console.log(line) });
+	const env: Env = { hub, dir, startedAt: time, codeUrl: "ws://127.0.0.1:8765", github: signIn, passkeys };
 	const later = (ms: number) => {
 		time += ms;
 	};

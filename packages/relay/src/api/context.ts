@@ -2,8 +2,11 @@
 import type { Database } from "bun:sqlite";
 import { ApiError, type Input, type OperationId, type Output, type Role, type Scope } from "@omp-mesh/api";
 import { isMisleadingName, sha256 } from "@omp-mesh/protocol";
+import { confirmedAt } from "../passkey/policy";
 import type { GithubSignIn } from "../github/service";
 import type { Hub } from "../hub";
+import type { Passkeys } from "../passkey/policy";
+import type { SessionRow } from "./session";
 import { anyMember, audit, type MemberRow } from "../store/directory";
 
 /** A sign-in younger than this may give rights, make keys and join codes. */
@@ -12,7 +15,11 @@ export const FRESH_MS = 15 * 60_000;
 export type Caller =
 	/** The relay's own command line, which stands above every role. */
 	| { kind: "cli" }
-	| { kind: "person"; member: MemberRow; session: { hash: string; created_at: number; seen_at: number }; address?: string }
+	/**
+	 * `member.role` is what the session may do now, which is what every check reads; `held` is the person's own role. An
+	 * owner or admin who has not confirmed with a passkey has `member` there.
+	 */
+	| { kind: "person"; member: MemberRow; held: Role; session: SessionRow; address?: string }
 	| { kind: "key"; id: string; scopes: Scope[]; address?: string }
 	| { kind: "stranger"; address?: string };
 
@@ -26,6 +33,7 @@ export interface Env {
 	codeUrl?: string;
 	startedAt: number;
 	github: GithubSignIn;
+	passkeys: Passkeys;
 }
 
 /** What only a browser's request carries. */
@@ -71,10 +79,23 @@ export function seesAll(caller: Caller): boolean {
 }
 
 export function requireFresh(ctx: Ctx): void {
-	if (ctx.caller.kind === "person" && ctx.hub.store.now() - ctx.caller.session.created_at >= FRESH_MS) {
-		const how = ctx.github.config ? "sign in with GitHub again" : "run `omp-mesh-relay console` on the relay's machine for a new link";
-		throw new ApiError("fresh_sign_in", `you signed in more than 15 minutes ago; ${how}`);
+	const { caller, passkeys } = ctx;
+	if (caller.kind !== "person" || ctx.hub.store.now() - passkeys.freshFrom(caller.session, caller.held) < FRESH_MS) return;
+	if (passkeys.needed(caller.held)) {
+		throw confirmedAt(caller.session) === undefined
+			? passkeyRequired(ctx)
+			: new ApiError("fresh_sign_in", "you confirmed with your passkey more than 15 minutes ago; confirm again");
 	}
+	const how = ctx.github.config ? "sign in with GitHub again" : "run `omp-mesh-relay console` on the relay's machine for a new link";
+	throw new ApiError("fresh_sign_in", `you signed in more than 15 minutes ago; ${how}`);
+}
+
+/** What an owner or admin is told until they have confirmed. */
+export function passkeyRequired(ctx: Pick<Ctx, "passkeys">): ApiError {
+	const way = ctx.passkeys.rp
+		? "confirm with your passkey; without one, ask an owner for a code, or an owner runs `omp-mesh-relay console` on the relay's machine"
+		: "this relay has no address passkeys work at (start it with `--public-url https://…`); meanwhile an owner runs `omp-mesh-relay console`";
+	return new ApiError("passkey_required", `owners and admins confirm with a passkey here: ${way}`);
 }
 
 export function found<T>(row: T | undefined, what: string): T {

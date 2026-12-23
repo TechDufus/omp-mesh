@@ -17,7 +17,7 @@ interface Access {
 }
 
 export function ProjectPage({ id, me }: { id: string; me: Me }) {
-	const admin = me.role !== "member";
+	const admin = me.rights !== "member";
 	const project = useLoad(
 		`project:${id}`,
 		async () => {
@@ -194,7 +194,7 @@ function ProjectActions({ project }: { project: Project }) {
 }
 
 function People({ project, access, people, me }: { project: Project; access: readonly Access[]; people: readonly Person[]; me: Me }) {
-	const admin = me.role !== "member";
+	const admin = me.rights !== "member";
 	const [history, setHistory] = useState(false);
 	const [adding, setAdding] = useState(false);
 	const [removing, setRemoving] = useState<Access>();

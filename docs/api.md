@@ -62,7 +62,61 @@ Body: `back?: string`
 
 Returns: `{url: string}`
 
+#### session.passkeyOptions
+
+`POST /session/passkey/options` — Starts confirming with a passkey: what the browser is asked to sign, good once for five minutes.
+
+who: member.
+
+Returns: `{challenge: string, rp_id: string, allow: [{id: string, transports: [string]}], timeout_ms: integer}`
+
+#### session.passkey
+
+`POST /session/passkey` — Confirms with a passkey. The session gets the rights of its person's role, under a new cookie.
+
+who: member.
+
+Body: `credential_id: string`, `client_data: string`, `authenticator_data: string`, `signature: string`, `user_handle?: string`
+
+Returns: `Me`
+
 ### me
+
+#### me.passkeys
+
+`GET /me/passkeys` — Your passkeys.
+
+who: member.
+
+Returns: `{items: [{id: uuid, name: string, created_at: integer, used_at?: integer, synced: boolean, rp_id: string, here: boolean}]}`
+
+#### me.passkeyOptions
+
+`POST /me/passkeys/options` — Starts registering a passkey, for owners and admins: after confirming within 15 minutes, or, for the first one, with the code an owner made for you.
+
+who: member.
+
+Body: `code?: string`
+
+Returns: `{challenge: string, rp: {id: string, name: string}, user: {id: string, name: string, display_name: string}, algorithms: [integer], exclude: [{id: string, transports: [string]}], timeout_ms: integer}`
+
+#### me.registerPasskey
+
+`POST /me/passkeys` — Registers the passkey the browser made. The session is confirmed with it, under a new cookie.
+
+who: member.
+
+Body: `name: string`, `code?: string`, `credential_id: string`, `client_data: string`, `attestation_object: string`, `transports: [string]`
+
+Returns: `Me`
+
+#### me.removePasskey
+
+`DELETE /me/passkeys/{passkey}` — Removes a passkey of yours, and ends your other sessions.
+
+who: member; fresh sign-in.
+
+Returns: `{}`
 
 #### me.sessions
 
@@ -307,6 +361,30 @@ Returns: `Person`
 who: owner; fresh sign-in; `If-Match`.
 
 Returns: `Person`
+
+#### people.passkeys
+
+`GET /people/{person}/passkeys` — A person's passkeys.
+
+who: owner.
+
+Returns: `{items: [{id: uuid, name: string, created_at: integer, used_at?: integer, synced: boolean, rp_id: string, here: boolean}]}`
+
+#### people.createPasskeyCode
+
+`POST /people/{person}/passkey-code` — Makes a code with which an owner or admin without a passkey registers their first one, from their own signed-in browser. Hand it over outside the mesh; it works once, for 15 minutes, and is shown once.
+
+who: owner; fresh sign-in; `Idempotency-Key`.
+
+Returns: `{id: uuid, code?: string, expires_at: integer}`
+
+#### people.removePasskey
+
+`DELETE /people/{person}/passkeys/{passkey}` — Removes a person's passkey and ends their sessions.
+
+who: owner; fresh sign-in.
+
+Returns: `{}`
 
 #### people.access
 
@@ -732,7 +810,7 @@ Returns: `{server: string, callbacks: [string], app?: {who: "invited" \| "organi
 
 `DELETE /github` — Turns sign-in with GitHub off and forgets the app's secrets. Linked accounts are kept.
 
-who: owner.
+who: owner; fresh sign-in.
 
 Returns: `{server: string, callbacks: [string], app?: {who: "invited" \| "organization" \| "both", organization?: string, slug: string, url: string, settings_url: string, install_url?: string, installed?: boolean, public?: boolean}, checked_at?: integer, ok_at?: integer, problem?: string, waiting: boolean, held_back: [{person: Ref, role: "member" \| "admin" \| "owner", github?: string}], linked: integer}`
 
@@ -801,7 +879,7 @@ Returns: `Backup`
 - **Delivery** `{id: uuid, sender: {person: Ref, address: string}, to: string, recipient?: Ref, project: Ref, kind: "message" \| "progress", state: "pending" \| "offered" \| "held" \| "granted" \| "unsure" \| "recorded" \| "answered" \| "refused" \| "expired" \| "unconfirmed", why?: string, sent_at: integer, size_kib: 1 \| 4 \| 16 \| 32}`
 - **ServiceKey** `{id: uuid, name: string, scopes: ["people:read" \| "people:write" \| "teams:read" \| "teams:write" \| "projects:read" \| "projects:write" \| "machines:read" \| "machines:write" \| "deliveries:read" \| "audit:read" \| "health:read" \| "metrics:read"], maker: Ref, created_at: integer, expires_at: integer, last_used_at?: integer, revoked_at?: integer}`
 - **AuditEntry** `{id: integer, at: integer, actor: string, actor_kind: "person" \| "key" \| "machine" \| "relay" \| "cli" \| "stranger" \| "unknown", actor_person?: uuid, action: string, target: string, address?: string, result: "ok" \| "refused"}`
-- **Health** `{version: string, now: integer, started_at: integer, public_url?: string, connected: {people: integer, machines: integer, conversations: integer}, people: {active: integer, suspended: integer, removed: integer}, teams: integer, projects: integer, machines: {active: integer, unvouched: integer}, deliveries: {open: integer, held: integer, failed_24h: integer, oldest_open_s?: integer}, database_bytes: integer, backup?: {name: string, at: integer}, github?: {who: "invited" \| "organization" \| "both", organization?: string, ok_at?: integer, problem?: string, waiting: boolean}, ending: [{person: Ref, github?: string, ends: string}], proxy?: {refused: integer, at: integer, problem: string}}`
+- **Health** `{version: string, now: integer, started_at: integer, public_url?: string, connected: {people: integer, machines: integer, conversations: integer}, people: {active: integer, suspended: integer, removed: integer}, teams: integer, projects: integer, machines: {active: integer, unvouched: integer}, deliveries: {open: integer, held: integer, failed_24h: integer, oldest_open_s?: integer}, database_bytes: integer, backup?: {name: string, at: integer}, github?: {who: "invited" \| "organization" \| "both", organization?: string, ok_at?: integer, problem?: string, waiting: boolean}, ending: [{person: Ref, github?: string, ends: string}], proxy?: {refused: integer, at: integer, problem: string}, passkeys: {required: boolean, origin?: string, elsewhere: integer, without: [Ref]}}`
 - **Settings** `{new_projects_hidden: boolean, metrics: "people" \| "groups", time_zone: string, version: integer, public_url?: string}`
 - **Numbers** `{open_s: integer, conversations: integer, prompts: integer, runs: integer, run_s: integer, started_by_message: integer, joined_by_message: integer, secrets: integer, gated: integer, sent: integer, received: integer, got_reply: integer, expired: integer, refused: integer, held: integer, limits: integer, same_issue: integer, tool_calls: integer, subagents: integer, calls: integer, input_tokens: integer, output_tokens: integer, cache_read_tokens: integer, cache_write_tokens: integer, cost_microusd: integer, unpriced_calls: integer}`
 - **MetricsDay** `{date: string, first_at?: integer, last_at?: integer, open_s: integer, conversations: integer, prompts: integer, runs: integer, run_s: integer, started_by_message: integer, joined_by_message: integer, secrets: integer, gated: integer, sent: integer, received: integer, got_reply: integer, expired: integer, refused: integer, held: integer, limits: integer, same_issue: integer, tool_calls: integer, subagents: integer, calls: integer, input_tokens: integer, output_tokens: integer, cache_read_tokens: integer, cache_write_tokens: integer, cost_microusd: integer, unpriced_calls: integer}`
@@ -816,7 +894,7 @@ Returns: `Backup`
 - **MetricsRow** `{id?: uuid, name: string, totals: Numbers, before: Numbers, active_days: integer, last_at?: integer}`
 - **MetricsTable** `{from: string, to: string, previous: {from: string, to: string}, time_zone: string, collecting: "people" \| "groups", rows: [MetricsRow]}`
 - **Backup** `{name: string, at: integer, bytes: integer}`
-- **Me** `{id: uuid, name: string, role: "member" \| "admin" \| "owner", version: integer, signed_in_at: integer, expires_at: integer, fresh_until: integer, github?: GithubAccount}`
+- **Me** `{id: uuid, name: string, role: "member" \| "admin" \| "owner", version: integer, signed_in_at: integer, expires_at: integer, fresh_until: integer, rights: "member" \| "admin" \| "owner", github?: GithubAccount, passkeys: {required: boolean, confirmed: boolean, registered: integer, origin?: string}}`
 
 ## Errors
 
@@ -829,6 +907,8 @@ RFC 9457 `application/problem+json` with `type`, `title`, `status`, `code` and `
 | `forbidden` | 403 | You may not do this |
 | `wrong_origin` | 403 | The request came from another site |
 | `fresh_sign_in` | 403 | Sign in again to do this |
+| `passkey_required` | 403 | Confirm with your passkey |
+| `passkey_refused` | 403 | The passkey was not accepted |
 | `other_person` | 409 | Somebody else is signed in here now |
 | `not_found` | 404 | Not found |
 | `id_conflict` | 409 | This id was used for something else |

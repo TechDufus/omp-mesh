@@ -71,7 +71,7 @@ export function KeysPage({ me }: { me: Me }) {
 					const gone = items.filter(over).length;
 					const shown = items.filter(key => ended || !over(key));
 					// An owner's key is kept from other admins.
-					const may = (key: ServiceKey) => me.role === "owner" || roles.get(key.maker.id) !== "owner" || key.maker.id === me.id;
+					const may = (key: ServiceKey) => me.rights === "owner" || roles.get(key.maker.id) !== "owner" || key.maker.id === me.id;
 					const columns: Column<ServiceKey>[] = [
 						{
 							key: "name",

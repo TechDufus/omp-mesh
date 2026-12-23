@@ -52,7 +52,8 @@ describe.skipIf(!chrome)("the console under other people's hands", () => {
 	/** Nothing is on the error log but what a test is about. */
 	const nothingWrong = (...expected: RegExp[]) => {
 		for (const pattern of [SIGNED_OUT, /favicon\.ico/, ...expected]) browser.forgive(pattern);
-		expect(browser.errors).toEqual([]);
+		// Taken off the list, so that one test's complaint does not fail the next.
+		expect(browser.errors.splice(0)).toEqual([]);
 	};
 
 	/** Puts another session's cookie in the browser, as signing in as somebody else in another tab does. */
@@ -210,7 +211,8 @@ describe.skipIf(!chrome)("the console under other people's hands", () => {
 		other.view.close();
 		await browser.signIn(await link());
 		expect(await browser.view.evaluate<string>(`document.querySelector(".toast-host").textContent`)).toBe("");
-		nothingWrong();
+		// Gina's page may still have been reading when the session ended.
+		nothingWrong(/ 401 .*\/api\/v1\/people\/[^/]+\/(passkeys|metrics\?days=30)$/);
 	}, 40_000);
 
 	test("going back to a page the browser kept shows nothing of a session that is over", async () => {
@@ -244,6 +246,41 @@ describe.skipIf(!chrome)("the console under other people's hands", () => {
 		}
 		nothingWrong();
 	}, 30_000);
+
+	test("one refusal while the session holds does not sign anybody out", async () => {
+		await browser.go("#/overview");
+		await browser.view.evaluate(`(real => {
+			window.refused = 0;
+			window.fetch = (url, init) =>
+				String(url).endsWith("/api/v1/teams") && window.refused++ === 0
+					? Promise.resolve(new Response('{"code":"unauthorized","detail":"sign in"}', { status: 401 }))
+					: real(url, init);
+		})(window.fetch.bind(window))`);
+		await browser.go("#/teams");
+		await browser.until("window.refused === 1", "the refused read");
+		await browser.go("#/people");
+		await browser.see("Everyone");
+		expect(await browser.view.evaluate<boolean>(`document.querySelector(".door") === null`)).toBe(true);
+		nothingWrong();
+	}, 20_000);
+
+	test("what needs attention stays where it is when the numbers arrive", async () => {
+		await browser.go("#/people");
+		await browser.see("Everyone");
+		// The numbers are held back until the link's place has been read.
+		await browser.view.evaluate(`(real => {
+			const held = new Promise(resolve => (window.release = resolve));
+			window.fetch = async (url, init) => (String(url).includes("/metrics") && (await held), real(url, init));
+		})(window.fetch.bind(window))`);
+		await browser.go("#/overview");
+		await browser.see("No backup has been made from the console.");
+		const place = `[...document.querySelectorAll("a")].find(link => link.textContent === "Make one").getBoundingClientRect().top + scrollY`;
+		const before = await browser.view.evaluate<number>(place);
+		await browser.view.evaluate("window.release()");
+		await browser.until(`!document.querySelector(".skeleton")`, "the numbers");
+		expect(await browser.view.evaluate<number>(place)).toBe(before);
+		nothingWrong();
+	}, 20_000);
 
 	test("Health says when the proxy in front is refused requests", async () => {
 		await browser.go("#/overview");

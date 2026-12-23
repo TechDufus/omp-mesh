@@ -4,11 +4,12 @@ import { useEffect, useState } from "react";
 import { Banner, Failed, Loading } from "../kit/states";
 import { Dialog } from "../kit/Dialog";
 import { back, GithubButton, outcomeText } from "./github";
+import { ConfirmButton, passkeysUsable } from "./Passkey";
 import { useLoad } from "./query";
-import { api, changed, type Ended, freshEnough, loadSession, resume, signedIn, signedOut, typing, useStore } from "./store";
+import { api, changed, type Ended, freshEnough, loadSession, notify, resume, signedIn, signedOut, signOut, typing, useStore } from "./store";
 
 /** For whoever can reach the relay's machine: the one way in that needs no GitHub. */
-function ConsoleCommand({ first }: { first?: boolean }) {
+export function ConsoleCommand({ first }: { first?: boolean }) {
 	return (
 		<ol className="steps">
 			<li>
@@ -83,6 +84,48 @@ export function SignedOut({ why }: { why?: string }) {
 
 /** Shown when a change was refused for want of a sign-in from the last 15 minutes. */
 export function SignInAgain({ me }: { me: Me }) {
+	if (me.passkeys.required || (me.passkeys.registered > 0 && passkeysUsable(me))) return <ConfirmAgain me={me} />;
+	return <GithubAgain me={me} />;
+}
+
+/** A passkey is used in place, so nothing typed is lost. */
+function ConfirmAgain({ me }: { me: Me }) {
+	const usable = me.passkeys.registered > 0 && passkeysUsable(me);
+	return (
+		<Dialog title="Confirm it is you" onClose={freshEnough}>
+			<div className="dialog-body">
+				<p>This needs your passkey to have confirmed you in the last 15 minutes. Nothing was changed.</p>
+				{usable ? (
+					<p>Then press the button again.</p>
+				) : (
+					<>
+						<p>
+							No passkey of yours can be used here. Set one up under <a href="#/me">My mesh</a>, or use a one-time link:
+						</p>
+						<ConsoleCommand />
+					</>
+				)}
+			</div>
+			<div className="dialog-foot">
+				<button type="button" className="btn" onClick={freshEnough}>
+					Not now
+				</button>
+				{usable && (
+					<ConfirmButton
+						autoFocus
+						done={() => {
+							freshEnough();
+							changed();
+							notify("Confirmed. Press the button again.");
+						}}
+					/>
+				)}
+			</div>
+		</Dialog>
+	);
+}
+
+function GithubAgain({ me }: { me: Me }) {
 	const options = useLoad("session-options", () => api("session.options", {}));
 	// With something typed, the sign-in happens in a new tab, and this one keeps it.
 	const [keep] = useState(typing);
@@ -121,7 +164,7 @@ export function SignInAgain({ me }: { me: Me }) {
 }
 
 /** Over whatever was typed when the session was lost. Signing in elsewhere in this browser closes it by itself. */
-export function SessionEnded({ me, ended: { why, other } }: { me: Me; ended: Ended }) {
+export function SessionEnded({ me, ended: { why, other, passkey } }: { me: Me; ended: Ended }) {
 	const options = useLoad("session-options", () => api("session.options", {}));
 	const [problem, setProblem] = useState<string>();
 	const check = () => void resume().then(setProblem);
@@ -129,6 +172,21 @@ export function SessionEnded({ me, ended: { why, other } }: { me: Me; ended: End
 		window.addEventListener("focus", check);
 		return () => window.removeEventListener("focus", check);
 	}, []);
+	if (passkey) {
+		return (
+			<Dialog title={why} className="blocking" onClose={ignore}>
+				<div className="dialog-body">
+					<p>What you typed is still here.</p>
+				</div>
+				<div className="dialog-foot">
+					<button type="button" className="btn btn-ghost" onClick={signOut}>
+						Sign out
+					</button>
+					<ConfirmButton autoFocus />
+				</div>
+			</Dialog>
+		);
+	}
 	return (
 		<Dialog title={why} className="blocking" onClose={ignore}>
 			<div className="dialog-body">

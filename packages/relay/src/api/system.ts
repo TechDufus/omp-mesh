@@ -78,6 +78,24 @@ function health(ctx: Ctx): Health {
 		github: signInHealth(ctx),
 		ending: ending(ctx),
 		proxy: ctx.hub.proxyRefused,
+		passkeys: passkeyHealth(ctx),
+	};
+}
+
+function passkeyHealth(ctx: Ctx): Health["passkeys"] {
+	const { required, rp } = ctx.passkeys;
+	// Without an address for passkeys none works, and every comparison with NULL says so.
+	const here = rp?.id ?? null;
+	return {
+		required,
+		origin: rp?.origin,
+		elsewhere: ctx.db.query<{ n: number }, [string | null]>("SELECT count(*) AS n FROM passkeys WHERE rp_id IS NOT ?").get(here)?.n ?? 0,
+		without: ctx.db
+			.query<{ id: string; name: string }, [string | null]>(
+				`SELECT id, name FROM members m WHERE role <> 'member' AND removed_at IS NULL AND suspended_at IS NULL AND lapsed_at IS NULL
+				 AND NOT EXISTS(SELECT 1 FROM passkeys p WHERE p.member_id = m.id AND p.rp_id = ?) ORDER BY name`,
+			)
+			.all(here),
 	};
 }
 

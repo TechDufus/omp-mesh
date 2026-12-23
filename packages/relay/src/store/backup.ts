@@ -33,6 +33,8 @@ export interface Revoked {
 	invitations: string[];
 	/** GitHub accounts that were unlinked: `<server> <account id> <member id>`. */
 	unlinked: string[];
+	/** Credential ids of passkeys that were removed. */
+	passkeys: string[];
 }
 
 export function parseRevoked(text: string, path: string): Revoked {
@@ -48,8 +50,9 @@ export function parseRevoked(text: string, path: string): Revoked {
 	const marks: unknown = Reflect.get(value, "people") ?? {};
 	const invitations: unknown = Reflect.get(value, "invitations") ?? [];
 	const unlinked: unknown = Reflect.get(value, "unlinked") ?? [];
+	const passkeys: unknown = Reflect.get(value, "passkeys") ?? [];
 	const texts = (list: unknown): list is string[] => Array.isArray(list) && list.every(each => typeof each === "string");
-	if (!texts(keys) || !texts(invitations) || !texts(unlinked) || typeof marks !== "object" || marks === null) throw damaged();
+	if (!texts(keys) || !texts(invitations) || !texts(unlinked) || !texts(passkeys) || typeof marks !== "object" || marks === null) throw damaged();
 	const people: Record<string, PersonMark> = {};
 	for (const [id, mark] of Object.entries(marks)) {
 		if (typeof mark !== "object" || mark === null) throw damaged();
@@ -62,7 +65,7 @@ export function parseRevoked(text: string, path: string): Revoked {
 		if ((erased !== undefined && typeof erased !== "number") || (ends !== undefined && typeof ends !== "number")) throw damaged();
 		people[id] = { role, suspended, removed, erased, ends };
 	}
-	return { keys, people, invitations, unlinked };
+	return { keys, people, invitations, unlinked, passkeys };
 }
 
 export const revokedText = (revoked: Revoked): string => JSON.stringify(revoked);
@@ -75,7 +78,8 @@ export function writeRevoked(path: string, revoked: Revoked): void {
 /**
  * Writes a consistent copy of the database at `database` that knows it is one: serving it, once restored, starts a new
  * epoch. `files` are the relay's other files by name, carried inside so that one file restores everything. It holds no
- * message text and no session. Reads through a connection of its own, so it may run beside the relay.
+ * message text, no session and no code, and of passkeys only public keys. Reads through a connection of its own, so it
+ * may run beside the relay.
  */
 export function writeBackup(database: string, file: string, files: Readonly<Record<string, string>>): void {
 	if (existsSync(file)) throw new Error(`${file} exists already; choose another name`);
@@ -95,6 +99,7 @@ export function writeBackup(database: string, file: string, files: Readonly<Reco
 			copy.run("UPDATE envelopes SET body = '', sig = '', fingerprint = '' WHERE body <> ''");
 			copy.run("DELETE FROM sessions");
 			copy.run("DELETE FROM owner_links");
+			copy.run("DELETE FROM passkey_codes");
 			copy.run(BACKUP_SCHEMA);
 			for (const [name, content] of Object.entries(files)) copy.query(`INSERT INTO ${BACKUP_TABLE}(name, content) VALUES(?, ?)`).run(name, content);
 		})();
@@ -169,6 +174,7 @@ export function restoreBackup(dir: string, file: string): void {
 			people: { ...merged.people, ...kept.people },
 			invitations: [...new Set([...merged.invitations, ...kept.invitations])],
 			unlinked: kept.unlinked,
+			passkeys: [...new Set([...merged.passkeys, ...kept.passkeys])],
 		};
 	}
 

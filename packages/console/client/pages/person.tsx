@@ -11,6 +11,7 @@ import { Check, Confirm, Field, Figures, FormDialog, nameProblem, PageHead, Read
 import { AuditRows } from "./audit";
 import { NumbersSection } from "./numbers";
 import { PersonGithub } from "./account";
+import { PersonPasskeys } from "./passkeys";
 import { Machines, mayTouch, PersonState, ProjectLink, RoleTag } from "./parts";
 
 export function PersonPage({ id, me }: { id: string; me: Me }) {
@@ -52,6 +53,7 @@ export function PersonPage({ id, me }: { id: string; me: Me }) {
 								</p>
 							)}
 							{(github || detail.github) && <PersonGithub person={detail} me={me} may={may} />}
+							{me.rights === "owner" && <PersonPasskeys person={detail} me={me} />}
 							{!gone && (
 								<Figures
 									items={[
@@ -62,7 +64,7 @@ export function PersonPage({ id, me }: { id: string; me: Me }) {
 									]}
 								/>
 							)}
-							<NumbersSection scope={{ kind: "person", id: detail.id }} extra={me.role === "owner" && <DeleteNumbers person={detail} />} />
+							<NumbersSection scope={{ kind: "person", id: detail.id }} extra={me.rights === "owner" && <DeleteNumbers person={detail} />} />
 							{gone ? (
 								<Empty title={`${detail.name} was removed`}>They have no project and no machine. The name stays taken. Restoring brings the person back with neither.</Empty>
 							) : (
@@ -163,7 +165,7 @@ function PersonActions({ person, me, may }: { person: PersonDetail; me: Me; may:
 			{may && person.state !== "removed" && (
 				<>
 					{person.machine_count === 0 && button("rename", "Rename")}
-					{me.role === "owner" && button("role", "Change role")}
+					{me.rights === "owner" && button("role", "Change role")}
 					{liftable(person) ? button("lift", "Lift suspension") : button("suspend", "Suspend", true)}
 					{button("remove", "Remove", true)}
 				</>

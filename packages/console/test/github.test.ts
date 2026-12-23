@@ -61,6 +61,8 @@ describe.skipIf(!chrome)("sign-in with GitHub in a browser", () => {
 	const as = (login: string) => press(`continue as ${login}`, "Invented GitHub: authorize");
 
 	const signOut = async () => {
+		// A read still on its way when the session ends is refused, which would be logged.
+		await browser.until(`!document.querySelector(".skeleton")`, "the page being read");
 		await browser.click("Sign out");
 		await arrive("You signed out.");
 	};
@@ -241,7 +243,7 @@ describe.skipIf(!chrome)("sign-in with GitHub in a browser", () => {
 		const elsewhere = await new Visitor(mesh).console("alice");
 		await elsewhere.call("sessions.endAll", {});
 		await elsewhere.call("me.endOtherSessions", {});
-		await browser.click("Add person");
+		await browser.send();
 		await arrive("What you typed as alice is still here.");
 		await browser.click("I have signed in");
 		await arrive("You are not signed in yet.");
@@ -266,7 +268,7 @@ describe.skipIf(!chrome)("sign-in with GitHub in a browser", () => {
 			const tab = targetInfos.find(target => target.type === "page" && target.openerId !== undefined && target.url.includes(part));
 			if (tab) return tab.targetId;
 			if (Date.now() > end) throw new Error(`no new tab came to ${part}: ${targetInfos.map(target => target.url).join(", ")}`);
-			await browser.view.evaluate("new Promise(requestAnimationFrame)");
+			await browser.view.evaluate("new Promise(resolve => setTimeout(resolve, 10))");
 		}
 	};
 

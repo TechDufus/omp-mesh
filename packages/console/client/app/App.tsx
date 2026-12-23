@@ -18,10 +18,11 @@ import { SettingsPage } from "../pages/settings";
 import { TeamPage } from "../pages/team";
 import { TeamsPage } from "../pages/teams";
 import { Mark } from "./Mark";
+import { PasskeyGate } from "./Passkey";
 import { parseRoute, type Route, useHash } from "./route";
 import { Shell } from "./Shell";
 import { SessionEnded, SignedOut, SignInAgain } from "./SignIn";
-import { api, cameBack, type Ended, explain, loadSession, notify, signedIn, signedOut, unreachable, useStore } from "./store";
+import { api, asksForPasskey, cameBack, type Ended, explain, loadSession, notify, signedIn, signedOut, unreachable, useStore } from "./store";
 
 /** The one card shown to whoever is not in yet. */
 function Door({ children }: { children: ReactNode }) {
@@ -96,6 +97,14 @@ function LinkDoor({ token, me }: { token: string; me?: Me }) {
 
 export function App() {
 	const session = useStore("session");
+	const without = useStore("without");
+	if (session.status === "in" && !session.ended && asksForPasskey(session.me, without)) {
+		return (
+			<Door key={session.me.id}>
+				<PasskeyGate me={session.me} />
+			</Door>
+		);
+	}
 	// Keyed by the person: somebody else signing in keeps nothing of what was on screen.
 	if (session.status === "in") return <Console key={session.me.id} me={session.me} ended={session.ended} />;
 	return (
@@ -128,7 +137,7 @@ function hasPeriod({ page, id }: Route, admin: boolean): boolean {
 function Console({ me, ended }: { me: Me; ended?: Ended }) {
 	const hash = useHash();
 	const stale = useStore("stale");
-	const admin = me.role !== "member";
+	const admin = me.rights !== "member";
 	const named = parseRoute(hash);
 	// A member has their own page and the projects they are on.
 	const allowed = named && (admin || named.page === "me" || (named.page === "projects" && named.id !== undefined));

@@ -168,6 +168,7 @@ export class Hub {
 	#people: Revoked["people"] = {};
 	#invitations = new Set<string>();
 	#unlinked = new Set<string>();
+	#passkeys = new Set<string>();
 	#refusals = { since: Number.NEGATIVE_INFINITY, n: 0 };
 	#dirty = new Set<string>();
 	#presenceSent = new Map<string, number>();
@@ -199,6 +200,7 @@ export class Hub {
 			this.#people = revoked.people;
 			this.#invitations = new Set(revoked.invitations);
 			this.#unlinked = new Set(revoked.unlinked);
+			this.#passkeys = new Set(revoked.passkeys);
 		}
 		const restored = db.query<{ restored: number }, []>("SELECT restored FROM meta").get()?.restored === 1;
 		if (restored) {
@@ -211,6 +213,7 @@ export class Hub {
 				db.run("UPDATE enroll_codes SET expires_at = 0");
 				db.run("DELETE FROM sessions");
 				db.run("DELETE FROM owner_links");
+				db.run("DELETE FROM passkey_codes");
 				db.query("UPDATE service_keys SET revoked_at = ? WHERE revoked_at IS NULL").run(now);
 				this.#takeAgain(now);
 				for (const [id, { erased }] of Object.entries(this.#people)) if (erased !== undefined) this.meter.fold([id], erased);
@@ -308,12 +311,13 @@ export class Hub {
 		}
 		for (const id of this.#invitations) db.query("DELETE FROM invitations WHERE id = ?").run(id);
 		for (const unlinked of this.#unlinked) db.query("DELETE FROM identities WHERE server || ' ' || subject || ' ' || member_id = ?").run(unlinked);
+		for (const passkey of this.#passkeys) db.query("DELETE FROM passkeys WHERE credential_id = ?").run(passkey);
 		// Nobody comes in through GitHub before it has been asked about them again.
 		db.run("UPDATE github_check SET restored = 1");
 	}
 
 	#taken(): Revoked {
-		return { keys: [...this.#revoked], people: this.#people, invitations: [...this.#invitations], unlinked: [...this.#unlinked] };
+		return { keys: [...this.#revoked], people: this.#people, invitations: [...this.#invitations], unlinked: [...this.#unlinked], passkeys: [...this.#passkeys] };
 	}
 
 	/** Beside the database, so that restoring an older copy of it cannot undo what was taken. */
@@ -324,6 +328,12 @@ export class Hub {
 	/** An invitation was used or withdrawn. */
 	forgetInvitation(id: string): void {
 		this.#invitations.add(id);
+		this.#writeTaken();
+	}
+
+	/** A passkey was removed. */
+	forgetPasskey(credentialId: string): void {
+		this.#passkeys.add(credentialId);
 		this.#writeTaken();
 	}
 
@@ -357,12 +367,12 @@ export class Hub {
 	 * Notes a refused sign-in, which anybody can cause: an hour records its share and counts the rest, so that a flood
 	 * neither fills the disk nor buries what else happened.
 	 */
-	refusedSignIn(actor: string, action: "session.open" | "session.github", subject: string, about: { person?: string; address?: string }): void {
+	refusedSignIn(actor: string, action: "session.open" | "session.github" | "session.passkey" | "me.registerPasskey", subject: string, about: { person?: string; address?: string }): void {
 		const db = this.store.db;
 		this.store.tx(now => {
 			if (now - this.#refusals.since >= HOUR) {
 				const dropped = this.#refusals.n - REFUSALS_PER_HOUR;
-				if (dropped > 0) audit(db, now, "relay", action, `${dropped} more refused sign-ins were not recorded`, { refused: true });
+				if (dropped > 0) audit(db, now, "relay", action, `${dropped} more refused sign-ins and passkeys were not recorded`, { refused: true });
 				this.#refusals = { since: now, n: 0 };
 			}
 			if (++this.#refusals.n <= REFUSALS_PER_HOUR) audit(db, now, actor, action, subject, { ...about, refused: true });
@@ -402,10 +412,12 @@ export class Hub {
 			refusePerson(db, fx, member, now);
 			db.query("DELETE FROM sessions WHERE member_id = ?").run(member);
 			db.query("DELETE FROM owner_links WHERE member_id = ?").run(member);
+			db.query("DELETE FROM passkey_codes WHERE member_id = ?").run(member);
 			db.query("UPDATE enroll_codes SET expires_at = ? WHERE member_id = ? AND device_id IS NULL").run(now, member);
 		}
 		for (const [project, member] of change.lost) refuseMember(db, fx, member, project, now);
 		for (const member of change.demoted) {
+			db.query("DELETE FROM passkey_codes WHERE member_id = ?").run(member);
 			const ended = db.query<{ name: string }, [number, string]>("UPDATE service_keys SET revoked_at = ? WHERE maker = ? AND revoked_at IS NULL RETURNING name").all(now, member);
 			for (const key of ended) audit(db, now, "relay", "keys.revoke", `key ${key.name} of ${memberName(db, member)}`, { person: member });
 		}

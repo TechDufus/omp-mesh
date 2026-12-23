@@ -433,4 +433,34 @@ UPDATE audit SET
 		(SELECT maker FROM service_keys WHERE id = audit.actor),
 		(SELECT member_id FROM devices WHERE id = audit.actor));
 `,
+	`
+-- Passkeys: the second thing an owner or admin proves. Public keys only; a session says when it last was confirmed.
+ALTER TABLE sessions ADD COLUMN passkey_at INTEGER;
+CREATE TABLE passkeys(
+	id TEXT PRIMARY KEY,
+	member_id TEXT NOT NULL REFERENCES members,
+	-- The name of the address it was made for; it works at no other.
+	rp_id TEXT NOT NULL,
+	credential_id TEXT NOT NULL UNIQUE,
+	alg INTEGER NOT NULL,
+	-- A JSON Web Key.
+	public_key TEXT NOT NULL,
+	sign_count INTEGER NOT NULL,
+	backup_eligible INTEGER NOT NULL,
+	-- JSON list of what the browser said it can be reached over.
+	transports TEXT NOT NULL,
+	name TEXT NOT NULL,
+	created_at INTEGER NOT NULL,
+	used_at INTEGER
+) STRICT;
+CREATE INDEX passkeys_person ON passkeys(member_id);
+-- The one code open for a person who has no passkey yet; its hash only.
+CREATE TABLE passkey_codes(
+	member_id TEXT PRIMARY KEY REFERENCES members,
+	id TEXT NOT NULL UNIQUE,
+	hash TEXT NOT NULL,
+	made_by TEXT NOT NULL,
+	expires_at INTEGER NOT NULL
+) STRICT;
+`,
 ];

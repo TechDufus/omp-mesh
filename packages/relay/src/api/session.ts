@@ -3,6 +3,7 @@ import type { Database } from "bun:sqlite";
 import { ApiError, type BrowserSession, type Me } from "@omp-mesh/api";
 import { formatCode, MAX_OPEN_CODES, newSecret, sha256, DAY, HOUR } from "@omp-mesh/protocol";
 import { anyMember, audit, codeById, createCode, deviceById, memberById } from "../store/directory";
+import { confirmedAt } from "../passkey/policy";
 import { type Ctx, FRESH_MS, found, type Handlers, record, repeated, signedIn } from "./context";
 import { machinesWhere, removeMachine } from "./machines";
 import { accessItems, accountOf } from "./people";
@@ -16,6 +17,9 @@ export interface SessionRow {
 	member_id: string;
 	created_at: number;
 	seen_at: number;
+	via: BrowserSession["via"];
+	/** When it was last confirmed with a passkey. */
+	passkey_at: number | null;
 }
 
 /** Only the family: enough to tell one's browsers apart, and nothing that follows one around. */
@@ -37,7 +41,7 @@ export function sessionOf(ctx: Pick<Ctx, "db" | "hub">, token: string): SessionR
 	const now = ctx.hub.store.now();
 	const row = ctx.db
 		.query<SessionRow, [string]>(
-			`SELECT s.hash, s.member_id, s.created_at, s.seen_at FROM sessions s JOIN members m ON m.id = s.member_id
+			`SELECT s.hash, s.member_id, s.created_at, s.seen_at, s.via, s.passkey_at FROM sessions s JOIN members m ON m.id = s.member_id
 			 WHERE s.hash = ? AND m.removed_at IS NULL AND m.suspended_at IS NULL AND m.lapsed_at IS NULL`,
 		)
 		.get(sha256(token));
@@ -50,17 +54,23 @@ export function sessionOf(ctx: Pick<Ctx, "db" | "hub">, token: string): SessionR
 	return row;
 }
 
-function me(ctx: Ctx, memberId: string, session: { created_at: number; seen_at: number }): Me {
+export function me(ctx: Ctx, memberId: string, session: SessionRow): Me {
 	const member = found(memberById(ctx.db, memberId), "person");
+	const { passkeys } = ctx;
+	const { rp } = passkeys;
+	const registered = rp ? ctx.db.query<{ n: number }, [string, string]>("SELECT count(*) AS n FROM passkeys WHERE member_id = ? AND rp_id = ?").get(member.id, rp.id)?.n : 0;
+	const freshFrom = passkeys.freshFrom(session, member.role);
 	return {
 		id: member.id,
 		name: member.name,
 		role: member.role,
+		rights: passkeys.rights(session, member.role),
 		version: member.version,
 		signed_in_at: session.created_at,
 		expires_at: Math.min(session.created_at + SESSION_MS, session.seen_at + SESSION_IDLE_MS),
-		fresh_until: session.created_at + FRESH_MS,
+		fresh_until: freshFrom === 0 ? 0 : freshFrom + FRESH_MS,
 		github: accountOf(ctx, member.id),
+		passkeys: { required: passkeys.needed(member.role), confirmed: confirmedAt(session) !== undefined, registered: registered ?? 0, origin: rp?.origin },
 	};
 }
 
@@ -74,11 +84,11 @@ export const session: Handlers<
 			const member = link && anyMember(ctx.db, link.member_id);
 			if (!member || member.role !== "owner" || member.removed_at !== null || member.suspended_at !== null || member.lapsed_at !== null) return undefined;
 			audit(ctx.db, now, member.id, ctx.operation, member.name, { person: member.id, address: ctx.caller.kind === "stranger" ? ctx.caller.address : undefined });
-			return { member: member.id, secret: openSession(ctx.db, member.id, now, "link", ctx.userAgent), created_at: now, seen_at: now };
+			return { member: member.id, secret: openSession(ctx.db, member.id, now, "link", ctx.userAgent), now };
 		});
 		if (!opened) throw new ApiError("unauthorized", "this link was used, is older than a minute or is not an owner's; run `omp-mesh-relay console` for a new one");
 		ctx.cookie = opened.secret;
-		return me(ctx, opened.member, opened);
+		return me(ctx, opened.member, { hash: sha256(opened.secret), member_id: opened.member, created_at: opened.now, seen_at: opened.now, via: "link", passkey_at: null });
 	},
 
 	"session.close": ctx => {

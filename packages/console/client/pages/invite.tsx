@@ -124,7 +124,7 @@ export function InviteDialog({ me, people, onClose }: { me: Me; people: readonly
 						</>
 					)}
 					<Field label="Access ends on (optional)" type="date" value={ends} onChange={setEnds} hint="On that day they are suspended; you can extend it." />
-					{me.role === "owner" && !found.person && (
+					{me.rights === "owner" && !found.person && (
 						<Select
 							label="Is this somebody added by hand?"
 							value={person}

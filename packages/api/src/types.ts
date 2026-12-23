@@ -227,6 +227,16 @@ export const health = object({
 	 * `X-Forwarded-For`; absent when there were none. `problem` is the latest.
 	 */
 	proxy: optional(object({ refused: int(1), at: time, problem: text() })),
+	passkeys: object({
+		/** Owners and admins need one, as on every relay but a plain loopback one. */
+		required: bool,
+		/** Where a browser can use them; absent when the relay has no address they work at. */
+		origin: optional(text()),
+		/** Passkeys registered for another address, which cannot be used. */
+		elsewhere: int(),
+		/** Owners and admins with none that works here. */
+		without: list(ref),
+	}),
 });
 
 export const USAGE_MODES = ["people", "groups"] as const;
@@ -523,8 +533,63 @@ export const me = object({
 	expires_at: time,
 	/** Until then the session may give rights, make keys and join codes. */
 	fresh_until: time,
+	/** What this session may do now: `member` for an owner or admin who has not confirmed with a passkey yet. */
+	rights: role,
 	github: optional(githubAccount),
+	passkeys: object({
+		/** This person is an owner or admin here, where that takes a passkey. */
+		required: bool,
+		/** This session was made with the command line's link, or confirmed with a passkey. */
+		confirmed: bool,
+		/** Passkeys of theirs that work at the relay's address. */
+		registered: int(),
+		/**
+		 * Where a browser can use passkeys. Absent when the relay has no address they work at: it needs an https
+		 * `--public-url` with a name, not a bare address.
+		 */
+		origin: optional(text()),
+	}),
 });
+
+/** A base64url value of the browser's WebAuthn answers, bounded. */
+const encoded = (max: number) => text({ pattern: /^[A-Za-z0-9_-]+$/, max });
+export const credentialId = encoded(1364);
+export const clientData = encoded(4096);
+export const attestationObject = encoded(8192);
+export const authenticatorData = encoded(2048);
+export const signature = encoded(1024);
+export const userHandle = encoded(128);
+/** Not limited to the names the standard knows: the browser is told them back as it gave them. */
+export const transports = list(text({ pattern: /^[a-z-]{1,32}$/ }), 8);
+
+export const passkey = object({
+	id,
+	/** What its owner calls it. */
+	name: label,
+	created_at: time,
+	used_at: optional(time),
+	/** Its provider keeps a copy elsewhere, as a phone's or a password manager's passkey is. */
+	synced: bool,
+	/** The name it was registered for, and whether that is the relay's address now; if not, it cannot be used. */
+	rp_id: text(),
+	here: bool,
+});
+
+const allowed = list(object({ id: text(), transports: list(text()) }));
+
+/** What `navigator.credentials.create` is given; binary values are base64url. */
+export const passkeyRegistration = object({
+	challenge: text(),
+	rp: object({ id: text(), name: text() }),
+	user: object({ id: text(), name: text(), display_name: text() }),
+	/** COSE algorithm numbers, in the order preferred. */
+	algorithms: list(int(-65535)),
+	exclude: allowed,
+	timeout_ms: int(),
+});
+
+/** What `navigator.credentials.get` is given. */
+export const passkeyConfirmation = object({ challenge: text(), rp_id: text(), allow: allowed, timeout_ms: int() });
 
 export type Role = Infer<typeof role>;
 export type Scope = Infer<typeof scope>;
@@ -550,6 +615,7 @@ export type MetricsRow = Infer<typeof metricsRow>;
 export type MetricsTable = Infer<typeof metricsTable>;
 export type Backup = Infer<typeof backup>;
 export type Me = Infer<typeof me>;
+export type Passkey = Infer<typeof passkey>;
 export type GithubAccount = Infer<typeof githubAccount>;
 export type SignInOptions = Infer<typeof signInOptions>;
 export type GithubState = Infer<typeof githubState>;

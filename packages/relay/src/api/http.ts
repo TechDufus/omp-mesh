@@ -11,7 +11,7 @@ import { consoleFiles } from "@omp-mesh/console";
 import { MINUTE, sha256 } from "@omp-mesh/protocol";
 import { FLOW_COOKIE, FLOW_COOKIE_SECONDS, type Finished } from "../github/service";
 import { SourceLimiter, Throttle } from "../limiter";
-import { MEMBER } from "../store/directory";
+import { MEMBER, memberById } from "../store/directory";
 import type { Browser, Caller, Env } from "./context";
 import { csvOf } from "./csv";
 import { type Answer, dispatch } from "./dispatch";
@@ -49,7 +49,6 @@ const PERMISSIONS = [
 	"microphone",
 	"midi",
 	"payment",
-	"publickey-credentials-get",
 	"screen-wake-lock",
 	"serial",
 	"usb",
@@ -59,8 +58,8 @@ const PERMISSIONS = [
 const SECURITY_HEADERS: Record<string, string> = {
 	"content-security-policy":
 		"default-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; require-trusted-types-for 'script'; trusted-types 'none'",
-	// The console's copy buttons write to the clipboard; nothing else is used.
-	"permissions-policy": [...PERMISSIONS.map(feature => `${feature}=()`), "clipboard-write=(self)"].join(", "),
+	// The console uses the clipboard for its copy buttons and passkeys for confirming; nothing else.
+	"permissions-policy": [...PERMISSIONS.map(feature => `${feature}=()`), "clipboard-write=(self)", "publickey-credentials-create=(self)", "publickey-credentials-get=(self)"].join(", "),
 	"x-content-type-options": "nosniff",
 	"x-frame-options": "DENY",
 	"referrer-policy": "no-referrer",
@@ -174,13 +173,24 @@ export function createWeb({ env, tls, log }: WebOptions): (request: Request, sou
 	const publicHost = publicOrigin ? new URL(publicOrigin).host : undefined;
 	const always = { ...SECURITY_HEADERS, ...(publicSecure && { "strict-transport-security": "max-age=31536000" }) };
 
-	/** The configured address, or this machine's own by the name the browser used for it. */
-	const ownOrigin = (origin: string | null, host: string | null): boolean =>
-		origin !== null &&
-		(origin === publicOrigin || (host !== null && isLoopback(new URL(`http://${host}`).hostname) && origin === `${tls ? "https" : "http"}://${host}`));
+	/**
+	 * The configured address. This machine's own name too, by which the browser came, only while there is no https
+	 * public address, where the command line's link has no other; and never for a request a proxy says it passed on.
+	 */
+	const ownOrigin = (request: Request): boolean => {
+		const origin = request.headers.get("origin");
+		if (origin === null) return false;
+		if (origin === publicOrigin) return true;
+		const host = request.headers.get("host");
+		if (publicSecure || host === null || request.headers.has("x-forwarded-for")) return false;
+		return isLoopback(new URL(`http://${host}`).hostname) && origin === `${tls ? "https" : "http"}://${host}`;
+	};
 
 	/** Came over the public https address: by its `Host`, or through a proxy, whatever it made of the `Host`. */
 	const isPublic = (request: Request): boolean => publicSecure && (request.headers.has("x-forwarded-for") || request.headers.get("host") === publicHost);
+
+	/** A loopback name that is not the public one, on a relay with an https public address. */
+	const strayLoopback = (host: string | null): boolean => publicSecure && host !== publicHost && isLoopback(URL.parse(`http://${host}`)?.hostname ?? "");
 
 	/** Over the public address only the cookie a browser keeps to that origin counts. */
 	const cookie = (request: Request, name: string): string | undefined =>
@@ -224,8 +234,10 @@ export function createWeb({ env, tls, log }: WebOptions): (request: Request, sou
 		const authorization = request.headers.get("authorization");
 		if (authorization !== null) return keyCaller(authorization, address);
 		const session = sessionIn(request);
-		const member = session && db.query<Extract<Caller, { kind: "person" }>["member"], [string]>(`${MEMBER} WHERE id = ?`).get(session.member_id);
-		return session && member ? { kind: "person", member, session, address } : { kind: "stranger", address };
+		const row = session && db.query<Extract<Caller, { kind: "person" }>["member"], [string]>(`${MEMBER} WHERE id = ?`).get(session.member_id);
+		if (!session || !row) return { kind: "stranger", address };
+		// The one place a session's rights are decided: every check reads them from here.
+		return { kind: "person", member: { ...row, role: env.passkeys.rights(session, row.role) }, held: row.role, session, address };
 	};
 
 	/** Counts a request of somebody who has not signed in; whoever has is never turned away for what strangers do. */
@@ -237,7 +249,6 @@ export function createWeb({ env, tls, log }: WebOptions): (request: Request, sou
 		try {
 			if (hub.stopped) throw new ApiError("internal", "the relay is stopping; try again in a moment");
 			const route = ROUTES.find(each => each.op.method === request.method && each.pattern.test(url.pathname));
-			const host = request.headers.get("host");
 			const origin = request.headers.get("origin");
 			const caller = callerOf(request, address);
 			const now = hub.store.now();
@@ -252,7 +263,7 @@ export function createWeb({ env, tls, log }: WebOptions): (request: Request, sou
 			if (caller.kind === "stranger" && route.op.role !== "anyone") throw new ApiError("unauthorized", "sign in, or give a service key");
 			const changes = request.method !== "GET";
 			// A browser sends its cookie along by itself, so a change must also come from the console's own page.
-			if (changes && caller.kind !== "key" && !ownOrigin(origin, host)) {
+			if (changes && caller.kind !== "key" && !ownOrigin(request)) {
 				throw new ApiError("wrong_origin", "open the console at the address the relay was started with, or on its own machine");
 			}
 			if (caller.kind === "stranger") {
@@ -339,7 +350,8 @@ export function createWeb({ env, tls, log }: WebOptions): (request: Request, sou
 			}
 			if (url.pathname === "/github/installed") {
 				const session = sessionIn(request);
-				const owner = session && db.query("SELECT 1 FROM members WHERE id = ? AND role = 'owner'").get(session.member_id);
+				const role = session && memberById(db, session.member_id)?.role;
+				const owner = session && role && env.passkeys.rights(session, role) === "owner";
 				// What the address says about an installation is not believed, and nobody else is told anything.
 				if (!owner) return go({ location: "/#/overview" });
 				return go(await github.installed(flow));
@@ -360,6 +372,10 @@ export function createWeb({ env, tls, log }: WebOptions): (request: Request, sou
 
 	return async (request, source) => {
 		const url = new URL(request.url);
+		// A browser at a loopback name is not at the https public address; keys name themselves.
+		if (strayLoopback(request.headers.get("host")) && !request.headers.has("authorization")) {
+			return new Response(`open the console at ${publicOrigin}\n`, { status: 421, headers: always });
+		}
 		if (url.pathname.startsWith(`${API_BASE}/`)) return api(request, url, source);
 		if (request.method === "GET" && Object.hasOwn(GITHUB_PAGES, url.pathname)) return visit(request, url, source);
 		if (!admit(request, source)) return new Response("too many requests; wait a minute\n", { status: 429, headers: always });

@@ -6,6 +6,8 @@ export const PROBLEMS = {
 	forbidden: { status: 403, title: "You may not do this" },
 	wrong_origin: { status: 403, title: "The request came from another site" },
 	fresh_sign_in: { status: 403, title: "Sign in again to do this" },
+	passkey_required: { status: 403, title: "Confirm with your passkey" },
+	passkey_refused: { status: 403, title: "The passkey was not accepted" },
 	other_person: { status: 409, title: "Somebody else is signed in here now" },
 	not_found: { status: 404, title: "Not found" },
 	id_conflict: { status: 409, title: "This id was used for something else" },

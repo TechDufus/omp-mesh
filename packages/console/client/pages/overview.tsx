@@ -33,6 +33,31 @@ const DAY_MS = 86_400_000;
 function attention(health: Health, people: readonly Person[], machines: readonly Machine[], keys: readonly ServiceKey[], me: Me): Attention[] {
 	const found: Attention[] = [];
 	const { failed_24h, held } = health.deliveries;
+	const { required, origin, elsewhere, without } = health.passkeys;
+	if (required && origin === undefined) {
+		found.push({ id: "passkey-address", tone: "bad", text: "Owners and admins need a passkey, and this relay has no address one works at: it needs an https public address with a name. Until then only a one-time link gives them their rights." });
+	} else if (required && without.length > 0) {
+		const other = without.find(person => person.id !== me.id);
+		found.push({
+			id: "passkeys",
+			tone: "warn",
+			text: (
+				<>
+					{listed(without.map(person => person.name))} {without.length === 1 ? "has" : "have"} no passkey, and sign{without.length === 1 ? "s" : ""} in with a member’s rights only.{" "}
+					{!other ? (
+						<a href="#/me">Set yours up</a>
+					) : me.rights === "owner" ? (
+						<a href={`#/people/${other.id}`}>Make a code for {other.name}</a>
+					) : (
+						"An owner can make a code on their page."
+					)}
+				</>
+			),
+		});
+	}
+	if (elsewhere > 0) {
+		found.push({ id: "passkeys-elsewhere", tone: "warn", text: `${counted(elsewhere, "passkey was", "passkeys were")} made for another address of the relay and cannot be used.` });
+	}
 	if (health.proxy) {
 		found.push({
 			id: "proxy",
@@ -52,7 +77,7 @@ function attention(health: Health, people: readonly Person[], machines: readonly
 				<>
 					Comparing with the organization: {health.github.problem}
 					{health.github.waiting && " New connections of people who sign in with GitHub wait until it works again."}{" "}
-					{me.role === "owner" && <a href="#/settings">Sign-in with GitHub</a>}
+					{me.rights === "owner" && <a href="#/settings">Sign-in with GitHub</a>}
 				</>
 			),
 		});
@@ -124,7 +149,7 @@ function attention(health: Health, people: readonly Person[], machines: readonly
 			text: (
 				<>
 					{health.backup ? `The last backup made here is from ${day(health.backup.at)}.` : "No backup has been made from the console."}{" "}
-					{me.role === "owner" ? <a href="#/health">Make one</a> : "An owner can make one under Health."}
+					{me.rights === "owner" ? <a href="#/health">Make one</a> : "An owner can make one under Health."}
 				</>
 			),
 		});
@@ -178,7 +203,7 @@ export function OverviewPage({ me }: { me: Me }) {
 									{ label: "Teams", value: health.teams },
 								]}
 							/>
-							{!health.github && me.role === "owner" && (
+							{!health.github && me.rights === "owner" && (
 								<Section title="Sign-in with GitHub is not set up">
 									<p>
 										Until it is, the only way in is a one-time link printed on the relay’s machine. <a href="#/settings">Set it up</a>
@@ -192,7 +217,7 @@ export function OverviewPage({ me }: { me: Me }) {
 									</p>
 								</Section>
 							)}
-							<Glance />
+							{/* Above the numbers, which arrive later and grow: its links would move from under a press. */}
 							<Section title="Needs attention" count={items.length}>
 								{items.length === 0 ? (
 									<Empty title="Nothing needs you right now" />
@@ -209,6 +234,7 @@ export function OverviewPage({ me }: { me: Me }) {
 									</ul>
 								)}
 							</Section>
+							<Glance />
 							<Section title="Connected now" count={online.size}>
 								{online.size === 0 ? (
 									<Empty title="Nobody is connected">A person appears here while omp is open in a repository of one of their projects.</Empty>

@@ -35,6 +35,8 @@ test("answers carry the headers that keep a browser careful; HSTS only where the
 		expect(headers.get("content-security-policy")).toContain("require-trusted-types-for 'script'");
 		expect(headers.get("content-security-policy")).toContain("form-action 'self'");
 		expect(headers.get("permissions-policy")).toContain("camera=()");
+		// Passkeys, for this origin only.
+		expect(headers.get("permissions-policy")).toContain("publickey-credentials-get=(self)");
 		expect(headers.get("strict-transport-security")).toBeNull();
 	}
 	expect((await get("/api/v1/session")).headers.get("cache-control")).toBe("no-store");

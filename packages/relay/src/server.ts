@@ -5,6 +5,7 @@ import type { Server, ServerWebSocket } from "bun";
 import { type AdminEnv, parseAdminCommand, runAdmin } from "./admin";
 import { createWeb, isLoopback, MAX_REQUEST_BYTES } from "./api/http";
 import { GithubSignIn } from "./github/service";
+import { Passkeys, relyingParty } from "./passkey/policy";
 import { handle } from "./handlers";
 import { handshake } from "./handshake";
 import { type Conn, Hub, type SocketData } from "./hub";
@@ -36,6 +37,11 @@ export interface RelayOptions {
 	timeZone?: string;
 	/** The GitHub server people sign in with: `https://github.com`, or a GitHub Enterprise Server. */
 	githubUrl?: string;
+	/**
+	 * Owners and admins need a passkey on a plain loopback relay too, which needs none. It only adds: nothing turns the
+	 * requirement off elsewhere. For trying it in a browser, which makes passkeys for `localhost` without a certificate.
+	 */
+	requirePasskeys?: boolean;
 	now?: () => number;
 	log?: (line: string) => void;
 }
@@ -99,7 +105,11 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
 	if (!tls && !behindProxy && !isLoopback(host)) throw new Error(`refusing to listen on ${host} without TLS; give --tls-cert and --tls-key, or --behind-proxy when a proxy ends TLS`);
 	const publicUrl = options.publicUrl === undefined ? undefined : originOf("the public address", options.publicUrl);
 	const githubUrl = originOf("the GitHub address", options.githubUrl ?? "https://github.com");
-	const proxyHost = behindProxy && publicUrl?.startsWith("https://") ? new URL(publicUrl).host : undefined;
+	const publicSecure = publicUrl?.startsWith("https://") ?? false;
+	const proxyHost = behindProxy && publicUrl && publicSecure ? new URL(publicUrl).host : undefined;
+	const bare = host.replace(/^\[|\]$/g, "");
+	// Only a relay nobody but its own machine can reach goes without passkeys and answers to its loopback names.
+	const plain = !tls && !behindProxy && isLoopback(bare) && !publicSecure;
 	const dir = resolve(options.dir);
 	const log = options.log ?? (() => {});
 	prepareDir(dir);
@@ -228,25 +238,34 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
 		throw error;
 	}
 
-	const bare = host.replace(/^\[|\]$/g, "");
 	const address = `${bare.includes(":") ? `[${bare}]` : bare}:${server.port}`;
 	const url = `${tls ? "wss" : "ws"}://${address}`;
 	// Without TLS the relay's own machine reaches it by loopback wherever it also listens there.
 	const local = isLoopback(bare) ? address : bare === "0.0.0.0" || bare === "::" ? `${bare === "::" ? "[::1]" : "127.0.0.1"}:${server.port}` : undefined;
-	// Where a browser may be when GitHub sends it back: the public address, and this machine's own names for loopback,
-	// where those are not refused.
+	// Where a browser may be when GitHub sends it back: the public address, and this machine's own names for loopback
+	// only where nobody else reaches the relay.
 	const scheme = tls ? "https" : "http";
-	const loopback = local && proxyHost === undefined ? [`${scheme}://127.0.0.1:${server.port}`, `${scheme}://localhost:${server.port}`] : [];
+	const loopback = plain ? [`http://127.0.0.1:${server.port}`, `http://localhost:${server.port}`] : [];
 	const origins = [...new Set([...(publicUrl ? [publicUrl] : []), ...loopback])];
-	const github = new GithubSignIn({ hub, dir, server: githubUrl, origins, log });
+	const rp = relyingParty(plain, publicUrl, server.port ?? 0);
+	const passkeys = new Passkeys(!plain || options.requirePasskeys === true, rp);
+	if (!rp) {
+		log(`passkeys are required here for owners and admins, and there is no address they work at: ${publicUrl ? "the public address is a bare IP, and a passkey needs a name" : "`--public-url https://<name>` is missing"}. Until then owners act as owners only through \`console\`, admins not at all, and nobody signs in with GitHub from elsewhere`);
+	} else {
+		const elsewhere = store.db.query<{ n: number }, [string]>("SELECT count(*) AS n FROM passkeys WHERE rp_id <> ?").get(rp.id)?.n ?? 0;
+		if (elsewhere > 0) log(`${elsewhere} passkeys were registered for another address than ${rp.id} and do not work here: owners get in with \`console\`, admins with a code from an owner`);
+	}
+	const github = new GithubSignIn({ hub, dir, server: githubUrl, origins, passkeys, log });
 	env = {
 		hub,
 		dir,
 		publicUrl,
 		codeUrl: publicUrl ? publicUrl.replace(/^http/, "ws") : isLoopback(bare) && !behindProxy ? url : undefined,
 		startedAt: store.now(),
-		consoleUrl: local && !tls && proxyHost === undefined ? `http://${local}` : (publicUrl ?? `${tls ? "https" : "http"}://${address}`),
+		// Where loopback names are refused, the link has to name the public address.
+		consoleUrl: publicUrl && (publicSecure || tls) ? publicUrl : `${scheme}://${local ?? address}`,
 		github,
+		passkeys,
 	};
 	web = createWeb({ env, tls: tls !== undefined, log });
 

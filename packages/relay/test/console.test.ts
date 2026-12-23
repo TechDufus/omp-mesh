@@ -1,7 +1,9 @@
 /** How a browser gets in: the one-time link, the session cookie, and which sites may ask. */
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { startGithub } from "../src/seed-github";
 import { startRelay } from "../src/server";
 import { Mesh } from "./harness";
 
@@ -116,13 +118,81 @@ test("behind a proxy, the public address is the one a browser may ask from, with
 	expect(health.proxy).toMatchObject({ refused: 9, problem: expect.stringContaining("not mesh.example.org") });
 });
 
-test("an https proxy in front without `--behind-proxy` still gets the cookie only https sends", async () => {
+test("with an https public address, no loopback name is answered, and an unannounced proxy gets the https cookie", async () => {
 	await mesh.relay.stop();
 	mesh.relay = await startRelay({ dir: mesh.dir, host: "127.0.0.1", port: 0, now: () => mesh.time, publicUrl: "https://mesh.example.org" });
 	base = mesh.relay.url.replace(/^ws/, "http");
-	// The proxy rewrote `Host` to the upstream's address, as some do by themselves.
-	const opened = await open((await link("olga")).split("=")[1], { origin: "https://mesh.example.org", "x-forwarded-for": "203.0.113.7" });
+	const token = (await link("olga")).split("=")[1];
+	// A proxy that rewrote `Host` to the upstream's address, as some do by themselves, or a browser at this machine's name.
+	for (const host of [undefined, "localhost"]) {
+		const refused = await open(token, { origin: base, ...(host && { host }) });
+		expect([refused.status, refused.headers.get("set-cookie")]).toEqual([421, null]);
+	}
+	const opened = await open(token, { origin: "https://mesh.example.org", host: "mesh.example.org", "x-forwarded-for": "203.0.113.7" });
 	expect(opened.headers.get("set-cookie")).toMatch(/^__Host-mesh_session=.*; Secure$/);
+});
+
+test("with TLS and no public address, a sign-in with GitHub gives an owner a member's rights, and `serve` says why", async () => {
+	await mesh.relay.stop();
+	const [key, cert] = [join(mesh.dir, "tls.key"), join(mesh.dir, "tls.crt")];
+	// A certificate of its own, made here: no key of any kind is kept in the repository.
+	const made = Bun.spawnSync(["openssl", "req", "-x509", "-newkey", "ed25519", "-nodes", "-keyout", key, "-out", cert, "-days", "1", "-subj", "/CN=localhost"], { stderr: "ignore" });
+	expect(made.exitCode).toBe(0);
+	const said: string[] = [];
+	mesh.relay = await startRelay({
+		dir: mesh.dir,
+		host: "127.0.0.1",
+		port: 0,
+		now: () => mesh.time,
+		tls: { cert: readFileSync(cert, "utf8"), key: readFileSync(key, "utf8") },
+		log: line => said.push(line),
+	});
+	base = mesh.relay.url.replace(/^ws/, "http");
+	expect(said.join("\n")).toContain("`--public-url https://<name>` is missing");
+
+	const token = (await link("olga")).split("=")[1];
+	const trust = { tls: { rejectUnauthorized: false } };
+	const opened = await fetch(`${base}/api/v1/session`, { ...trust, method: "POST", headers: { "content-type": "application/json", origin: base }, body: JSON.stringify({ token }) });
+	expect(await opened.json()).toMatchObject({ role: "owner", rights: "owner", passkeys: { required: true, confirmed: true } });
+
+	// As a sign-in with GitHub would leave it: the session says how it was made.
+	const db = new Database(join(mesh.dir, "relay.db"));
+	db.run("UPDATE sessions SET via = 'github'");
+	db.close();
+	const cookie = cookieOf(opened);
+	const me = await (await fetch(`${base}/api/v1/me`, { ...trust, headers: { cookie } })).json();
+	expect(me).toMatchObject({ role: "owner", rights: "member", passkeys: { required: true, confirmed: false } });
+	expect((me as { passkeys: { origin?: string } }).passkeys.origin).toBeUndefined();
+	const refused = await fetch(`${base}/api/v1/people`, { ...trust, headers: { cookie } });
+	expect([refused.status, await refused.json()]).toMatchObject([403, { code: "passkey_required", detail: expect.stringContaining("--public-url") }]);
+});
+
+test("behind a proxy without a public address, a forged loopback name starts no sign-in with GitHub", async () => {
+	const github = startGithub({ now: () => mesh.time });
+	try {
+		await mesh.relay.stop();
+		mesh.relay = await startRelay({ dir: mesh.dir, host: "127.0.0.1", port: 0, now: () => mesh.time, behindProxy: true, githubUrl: github.url });
+		base = mesh.relay.url.replace(/^ws/, "http");
+		const owner = cookieOf(await open((await link("olga")).split("=")[1]));
+		const app = github.createApp({ owner: { login: "acme", id: 9001, type: "Organization" }, public: true, members: true, callbacks: [`${base}/github/callback`] });
+		github.install(app, "acme");
+		const configured = await fetch(`${base}/api/v1/github`, {
+			method: "PUT",
+			headers: { cookie: owner, origin: base, "content-type": "application/json" },
+			body: JSON.stringify({ who: "organization", organization: "acme", client_id: app.client_id, client_secret: app.client_secret, private_key: app.private_key }),
+		});
+		expect(configured.status).toBe(200);
+		// What a proxy that rewrites `Host` passes on, with an `Origin` made up to match, is not a way in.
+		for (const forwarded of [{ "x-forwarded-for": "203.0.113.7" }, undefined]) {
+			const started = await fetch(`${base}/api/v1/session/github`, { method: "POST", headers: { "content-type": "application/json", origin: base, ...forwarded }, body: "{}" });
+			expect([started.status, ((await started.json()) as { code: string }).code]).toEqual(forwarded ? [403, "wrong_origin"] : [409, "conflict"]);
+		}
+		// The command line's link still opens the console, at this machine only.
+		const forwarded = await open((await link("olga")).split("=")[1], { origin: base, "x-forwarded-for": "203.0.113.7" });
+		expect(forwarded.status).toBe(403);
+	} finally {
+		github.stop();
+	}
 });
 
 test("a page showing one person acts for nobody else, whoever signed in since", async () => {

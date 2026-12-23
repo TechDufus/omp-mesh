@@ -12,7 +12,7 @@ import { outcomeText } from "./github";
 import { Mark } from "./Mark";
 import type { PageId } from "./route";
 import { useShortcuts, useShortcutsSetting } from "./shortcuts";
-import { api, cameBack, changed, choosePeriod, type Days, dismissNotice, explain, notify, PERIODS, signedOut, useStore } from "./store";
+import { cameBack, changed, choosePeriod, type Days, dismissNotice, goWithout, PERIODS, signOut, useStore } from "./store";
 
 interface NavItem {
 	page: PageId;
@@ -108,19 +108,10 @@ function LiveChip() {
 
 function Sidebar({ me, page, onPick }: { me: Me; page: PageId; onPick?: () => void }) {
 	const [shortcuts, setShortcuts] = useShortcutsSetting();
-	const signOut = () =>
-		api("session.close", {}).then(
-			() => {
-				// What an earlier visit to GitHub said belongs to whoever was here.
-				cameBack(undefined);
-				signedOut("You signed out.");
-			},
-			(cause: unknown) => notify(explain(cause)),
-		);
 	return (
 		<div className="sidebar">
 			<nav className="nav" aria-label="Pages">
-				{(me.role === "member" ? MEMBER_NAV : ADMIN_NAV).map(group => (
+				{(me.rights === "member" ? MEMBER_NAV : ADMIN_NAV).map(group => (
 					<div key={group.label} className="nav-group">
 						<div className="nav-heading">{group.label}</div>
 						<ul>
@@ -140,6 +131,7 @@ function Sidebar({ me, page, onPick }: { me: Me; page: PageId; onPick?: () => vo
 			<div className="sidebar-foot">
 				<div>
 					<strong>{me.name}</strong>, {ROLE_WORDS[me.role]}
+					{me.rights !== me.role && " (not confirmed)"}
 				</div>
 				{shortcuts && (
 					<>
@@ -181,7 +173,7 @@ export function Shell({ me, page, path, period, children }: ShellProps) {
 	const days = useStore("days");
 	const main = useRef<HTMLElement>(null);
 	const shown = useRef(path);
-	useShortcuts(me.role === "member" ? MEMBER_KEYS : ADMIN_KEYS, period);
+	useShortcuts(me.rights === "member" ? MEMBER_KEYS : ADMIN_KEYS, period);
 
 	useEffect(() => {
 		const onScroll = () => setScrolled(window.scrollY > 4);
@@ -237,6 +229,20 @@ export function Shell({ me, page, path, period, children }: ShellProps) {
 					{offline && (
 						<div className="offline">
 							<Failed message="The relay is not answering. What you see may be out of date. Check that it is running; this page tries again by itself." />
+						</div>
+					)}
+					{me.rights !== me.role && (
+						<div className="offline">
+							<Banner
+								tone="note"
+								action={
+									<button type="button" className="btn btn-small" onClick={() => goWithout(me, false)}>
+										Confirm with passkey
+									</button>
+								}
+							>
+								You have a member’s rights here until you confirm with your passkey.
+							</Banner>
 						</div>
 					)}
 					{visit && (

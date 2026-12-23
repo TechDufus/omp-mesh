@@ -58,11 +58,25 @@ If GitHub cannot be asked for 7 days, new connections of people who are here as 
 
 The app's **secrets** (client secret, private key) are in `github.json` in the data folder, readable by the relay's user only: in no database, answer, log or backup, so that a copy of a backup cannot speak as the app. A relay moved to another machine needs them entered again; links and invitations come back with the database.
 
-The browser may be at the public address or at `http://127.0.0.1:<port>` on the relay's machine. `serve --github-url https://github.example.org` uses a GitHub Enterprise Server.
+The browser may be at the public address, or on a plain loopback relay at `http://127.0.0.1:<port>`. `serve --github-url https://github.example.org` uses a GitHub Enterprise Server.
 
 **Sessions:** a random cookie (`__Host-` and `Secure` behind https, `HttpOnly`, `SameSite=Lax`), new at each sign-in, stored as a hash, 12 idle hours or 7 days, checked against the person's state on every request. Everybody sees their signed-in browsers and can end one or all others; an owner can end everybody's. Giving somebody more rights, making a key or a join code needs a sign-in younger than 15 minutes. Taking rights away never does. The connection for machines ignores cookies.
 
-Later through the same table: passkeys, and OIDC for Google, Microsoft and Okta.
+### Passkeys
+
+Whoever takes over an owner's or admin's GitHub account does not get the mesh: owners and admins also confirm with a **passkey** (WebAuthn). Members never need one. Until they confirm, their session has a member's rights only, checked in the one place every operation passes, and it cannot make a join code, so no machine can be joined in their name. Confirming gives the session the rights of their role under a new cookie; "within 15 minutes" then means confirmed within 15 minutes, which covers giving access and rights, keys, lifting a suspension, restoring, inviting and changing sign-in.
+
+**Where it is required:** everywhere but a plain loopback relay (loopback `--host`, no TLS, no `--behind-proxy`, no https `--public-url`), where it is optional. No setting turns it off. Passkeys work at one address with a name: the https `--public-url`, or `http://localhost:<port>` on a plain loopback relay, never a bare IP. A relay that needs them and has no such address says so when it starts: owners then have their rights only through the command line's link, admins not at all, and it answers to no loopback name from a browser once it has an https public address.
+
+**The first passkey is the weak moment**, so a sign-in with GitHub alone never registers one. It takes the command line's one-time link, or a code an owner makes on that person's page, hands over outside the mesh, and which works once, for 15 minutes, for that person only. Further ones need one of the person's passkeys, confirmed just before, or the link.
+
+**Lost:** another owner removes it on the person's page, which ends that person's sessions, and makes a new code; the last owner uses `omp-mesh-relay console`. Removing a person drops their passkeys.
+
+**Checks:** the steps of [WebAuthn Level 3](https://www.w3.org/TR/webauthn-3/) §7.1 and §7.2 with WebCrypto: a random challenge used once, within five minutes, by the session it was given to; the exact origin and RP id; a user the authenticator verified; ES256, EdDSA (Ed25519) or RS256; a signature counter that has counted must go on. No attestation is asked for. The relay keeps public keys only, so a backup holds nothing that signs; a removed passkey stays removed after a restore. **Changing the public address** leaves every passkey behind: `serve` says so, Settings shows it, owners get in with the link and admins with a code.
+
+Service keys and machines are unaffected; making or rotating a service key takes the passkey.
+
+Later through the same table: OIDC for Google, Microsoft and Okta.
 
 ## Connecting a machine
 
@@ -162,6 +176,7 @@ Part of the relay's one file. It looks and handles like omp's own `/stats` (MIT,
 | A member's browser session | Their pages and numbers; can remove their machines | A code needs a fresh sign-in, and its machine gets nothing until vouched for |
 | An admin's session | Members, projects, all numbers; can add themselves to a project | Audit log; members of a project are told of new ones; no text, no codes for others, no power over admins |
 | An owner's session | Also roles and sign-in | Fresh sign-in; backups cannot be downloaded; the command line stays above |
+| An owner's or admin's GitHub account | A member's view of them: their own pages, no join code, no admin or owner operation | The passkey, which GitHub does not hold; no first passkey without the command line or an owner's code |
 | A service key | Its scopes, on members only | Expiry, last use shown, ends with its maker |
 | The organization on GitHub | New sign-ins as anybody in it | Existing people's machines are unaffected; a new machine needs vouching; "Start over" shows |
 | The relay's machine or a backup | The last day's messages (a backup has none); can invent a first machine for somebody who has none | Step C |

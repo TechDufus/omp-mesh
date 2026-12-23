@@ -215,6 +215,10 @@ export class Mesh {
 	#clients: Client[] = [];
 	/** Where the relay takes GitHub to be. Nothing listens there unless a test says where an invented one does. */
 	githubUrl = "http://127.0.0.1:9";
+	/** The relay's `--public-url`; https makes owners and admins need a passkey. */
+	publicUrl?: string;
+	/** Owners and admins need a passkey on this loopback relay too. */
+	requirePasskeys?: boolean;
 
 	static async start(githubUrl?: string): Promise<Mesh> {
 		const mesh = new Mesh();
@@ -236,7 +240,7 @@ export class Mesh {
 	}
 
 	async boot(): Promise<void> {
-		this.relay = await startRelay({ dir: this.dir, host: "127.0.0.1", port: 0, now: () => this.time, timeZone: "UTC", githubUrl: this.githubUrl });
+		this.relay = await startRelay({ dir: this.dir, host: "127.0.0.1", port: 0, now: () => this.time, timeZone: "UTC", githubUrl: this.githubUrl, publicUrl: this.publicUrl, requirePasskeys: this.requirePasskeys });
 	}
 
 	async restart(): Promise<void> {

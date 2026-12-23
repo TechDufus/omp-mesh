@@ -42,14 +42,17 @@ export class Browser {
 		return browser;
 	}
 
-	/** Waits, frame by frame in the page itself, until the expression is true there. */
+	/**
+	 * Waits in the page itself until the expression is true there. By timer: a tab that another one has come in front of
+	 * draws no frames, and a wait for one would never end.
+	 */
 	async until(expression: string, what: string): Promise<void> {
 		const seen = await this.view.evaluate<boolean>(`new Promise(resolve => {
 			const end = performance.now() + ${WAIT_MS};
-			const look = () => (${expression}) ? resolve(true) : performance.now() > end ? resolve(false) : requestAnimationFrame(look);
+			const look = () => (${expression}) ? resolve(true) : performance.now() > end ? resolve(false) : setTimeout(look, 10);
 			look();
 		})`);
-		if (!seen) throw new Error(`never saw ${what}; the page says:\n${await this.view.evaluate("document.body.innerText")}`);
+		if (!seen) throw new Error(`never saw ${what}; the page says:\n${await this.text()}`);
 	}
 
 	/** Loads `url` as a fresh page: a change of the fragment alone would load nothing. */
@@ -74,9 +77,26 @@ export class Browser {
 			})()`,
 			`a button or link “${name}”`,
 		);
+		// A press is made in the tab in front, whichever another tab of a test left there.
+		await this.view.cdp("Page.bringToFront");
 		// A click waits for the element to be in the viewport, and does not bring it there itself.
 		await this.view.scrollTo(`[data-test="${mark}"]`);
-		await this.view.click(`[data-test="${mark}"]`);
+		await this.view.click(`[data-test="${mark}"]`).catch(async (cause: unknown) => {
+			throw new Error(`could not press “${name}”: ${cause}; the page says:\n${await this.text()}`);
+		});
+	}
+
+	/** What the page says, for a failure to show. */
+	text(): Promise<string> {
+		return this.view.evaluate<string>("document.body.innerText");
+	}
+
+	/**
+	 * Presses the button that sends the open dialog, also when something came over the dialog meanwhile, as when the
+	 * page's own reading finds the session gone before the press does.
+	 */
+	async send(): Promise<void> {
+		await this.view.evaluate(`document.querySelector("dialog[open] button[type=submit]").click()`);
 	}
 
 	/** Focuses the field of this label, in the open dialog if there is one. */

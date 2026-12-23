@@ -78,6 +78,14 @@
 											"type": "integer",
 											"minimum": 0
 										},
+										"rights": {
+											"type": "string",
+											"enum": [
+												"member",
+												"admin",
+												"owner"
+											]
+										},
 										"github": {
 											"type": "object",
 											"properties": {
@@ -121,6 +129,31 @@
 												"linked_at"
 											],
 											"additionalProperties": false
+										},
+										"passkeys": {
+											"type": "object",
+											"properties": {
+												"required": {
+													"type": "boolean"
+												},
+												"confirmed": {
+													"type": "boolean"
+												},
+												"registered": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"origin": {
+													"type": "string",
+													"maxLength": 512
+												}
+											},
+											"required": [
+												"required",
+												"confirmed",
+												"registered"
+											],
+											"additionalProperties": false
 										}
 									},
 									"required": [
@@ -130,7 +163,9 @@
 										"version",
 										"signed_in_at",
 										"expires_at",
-										"fresh_until"
+										"fresh_until",
+										"rights",
+										"passkeys"
 									],
 									"additionalProperties": false
 								}
@@ -310,6 +345,727 @@
 									"required": [
 										"url"
 									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/session/passkey/options": {
+			"post": {
+				"operationId": "session.passkeyOptions",
+				"summary": "Starts confirming with a passkey: what the browser is asked to sign, good once for five minutes.",
+				"x-role": "member",
+				"security": [
+					{
+						"session": []
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"challenge": {
+											"type": "string",
+											"maxLength": 512
+										},
+										"rp_id": {
+											"type": "string",
+											"maxLength": 512
+										},
+										"allow": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"transports": {
+														"type": "array",
+														"items": {
+															"type": "string",
+															"maxLength": 512
+														}
+													}
+												},
+												"required": [
+													"id",
+													"transports"
+												],
+												"additionalProperties": false
+											}
+										},
+										"timeout_ms": {
+											"type": "integer",
+											"minimum": 0
+										}
+									},
+									"required": [
+										"challenge",
+										"rp_id",
+										"allow",
+										"timeout_ms"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/session/passkey": {
+			"post": {
+				"operationId": "session.passkey",
+				"summary": "Confirms with a passkey. The session gets the rights of its person's role, under a new cookie.",
+				"x-role": "member",
+				"security": [
+					{
+						"session": []
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"credential_id": {
+										"type": "string",
+										"pattern": "^[A-Za-z0-9_-]+$",
+										"maxLength": 1364
+									},
+									"client_data": {
+										"type": "string",
+										"pattern": "^[A-Za-z0-9_-]+$",
+										"maxLength": 4096
+									},
+									"authenticator_data": {
+										"type": "string",
+										"pattern": "^[A-Za-z0-9_-]+$",
+										"maxLength": 2048
+									},
+									"signature": {
+										"type": "string",
+										"pattern": "^[A-Za-z0-9_-]+$",
+										"maxLength": 1024
+									},
+									"user_handle": {
+										"type": "string",
+										"pattern": "^[A-Za-z0-9_-]+$",
+										"maxLength": 128
+									}
+								},
+								"required": [
+									"credential_id",
+									"client_data",
+									"authenticator_data",
+									"signature"
+								],
+								"additionalProperties": false
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "string",
+											"maxLength": 36,
+											"format": "uuid"
+										},
+										"name": {
+											"type": "string",
+											"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+										},
+										"role": {
+											"type": "string",
+											"enum": [
+												"member",
+												"admin",
+												"owner"
+											]
+										},
+										"version": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"signed_in_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"expires_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"fresh_until": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"rights": {
+											"type": "string",
+											"enum": [
+												"member",
+												"admin",
+												"owner"
+											]
+										},
+										"github": {
+											"type": "object",
+											"properties": {
+												"login": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"account": {
+													"type": "integer",
+													"minimum": 1
+												},
+												"linked_at": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"organization": {
+													"type": "boolean"
+												},
+												"invitation": {
+													"type": "object",
+													"properties": {
+														"ends": {
+															"type": "string",
+															"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+														},
+														"by": {
+															"type": "string",
+															"maxLength": 512
+														},
+														"at": {
+															"type": "integer",
+															"minimum": 0
+														}
+													},
+													"additionalProperties": false
+												}
+											},
+											"required": [
+												"login",
+												"account",
+												"linked_at"
+											],
+											"additionalProperties": false
+										},
+										"passkeys": {
+											"type": "object",
+											"properties": {
+												"required": {
+													"type": "boolean"
+												},
+												"confirmed": {
+													"type": "boolean"
+												},
+												"registered": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"origin": {
+													"type": "string",
+													"maxLength": 512
+												}
+											},
+											"required": [
+												"required",
+												"confirmed",
+												"registered"
+											],
+											"additionalProperties": false
+										}
+									},
+									"required": [
+										"id",
+										"name",
+										"role",
+										"version",
+										"signed_in_at",
+										"expires_at",
+										"fresh_until",
+										"rights",
+										"passkeys"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/me/passkeys": {
+			"get": {
+				"operationId": "me.passkeys",
+				"summary": "Your passkeys.",
+				"x-role": "member",
+				"security": [
+					{
+						"session": []
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"items": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"pattern": "^[^\\p{Cc}\\p{Cf}]{1,64}$"
+													},
+													"created_at": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"used_at": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"synced": {
+														"type": "boolean"
+													},
+													"rp_id": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"here": {
+														"type": "boolean"
+													}
+												},
+												"required": [
+													"id",
+													"name",
+													"created_at",
+													"synced",
+													"rp_id",
+													"here"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"items"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			},
+			"post": {
+				"operationId": "me.registerPasskey",
+				"summary": "Registers the passkey the browser made. The session is confirmed with it, under a new cookie.",
+				"x-role": "member",
+				"security": [
+					{
+						"session": []
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"name": {
+										"type": "string",
+										"pattern": "^[^\\p{Cc}\\p{Cf}]{1,64}$"
+									},
+									"code": {
+										"type": "string",
+										"maxLength": 100
+									},
+									"credential_id": {
+										"type": "string",
+										"pattern": "^[A-Za-z0-9_-]+$",
+										"maxLength": 1364
+									},
+									"client_data": {
+										"type": "string",
+										"pattern": "^[A-Za-z0-9_-]+$",
+										"maxLength": 4096
+									},
+									"attestation_object": {
+										"type": "string",
+										"pattern": "^[A-Za-z0-9_-]+$",
+										"maxLength": 8192
+									},
+									"transports": {
+										"type": "array",
+										"items": {
+											"type": "string",
+											"pattern": "^[a-z-]{1,32}$"
+										},
+										"maxItems": 8
+									}
+								},
+								"required": [
+									"name",
+									"credential_id",
+									"client_data",
+									"attestation_object",
+									"transports"
+								],
+								"additionalProperties": false
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "string",
+											"maxLength": 36,
+											"format": "uuid"
+										},
+										"name": {
+											"type": "string",
+											"pattern": "^[a-z0-9](?:[a-z0-9-]{0,22}[a-z0-9])?$"
+										},
+										"role": {
+											"type": "string",
+											"enum": [
+												"member",
+												"admin",
+												"owner"
+											]
+										},
+										"version": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"signed_in_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"expires_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"fresh_until": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"rights": {
+											"type": "string",
+											"enum": [
+												"member",
+												"admin",
+												"owner"
+											]
+										},
+										"github": {
+											"type": "object",
+											"properties": {
+												"login": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"account": {
+													"type": "integer",
+													"minimum": 1
+												},
+												"linked_at": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"organization": {
+													"type": "boolean"
+												},
+												"invitation": {
+													"type": "object",
+													"properties": {
+														"ends": {
+															"type": "string",
+															"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+														},
+														"by": {
+															"type": "string",
+															"maxLength": 512
+														},
+														"at": {
+															"type": "integer",
+															"minimum": 0
+														}
+													},
+													"additionalProperties": false
+												}
+											},
+											"required": [
+												"login",
+												"account",
+												"linked_at"
+											],
+											"additionalProperties": false
+										},
+										"passkeys": {
+											"type": "object",
+											"properties": {
+												"required": {
+													"type": "boolean"
+												},
+												"confirmed": {
+													"type": "boolean"
+												},
+												"registered": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"origin": {
+													"type": "string",
+													"maxLength": 512
+												}
+											},
+											"required": [
+												"required",
+												"confirmed",
+												"registered"
+											],
+											"additionalProperties": false
+										}
+									},
+									"required": [
+										"id",
+										"name",
+										"role",
+										"version",
+										"signed_in_at",
+										"expires_at",
+										"fresh_until",
+										"rights",
+										"passkeys"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/me/passkeys/options": {
+			"post": {
+				"operationId": "me.passkeyOptions",
+				"summary": "Starts registering a passkey, for owners and admins: after confirming within 15 minutes, or, for the first one, with the code an owner made for you.",
+				"x-role": "member",
+				"security": [
+					{
+						"session": []
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"code": {
+										"type": "string",
+										"maxLength": 100
+									}
+								},
+								"additionalProperties": false
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"challenge": {
+											"type": "string",
+											"maxLength": 512
+										},
+										"rp": {
+											"type": "object",
+											"properties": {
+												"id": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"name": {
+													"type": "string",
+													"maxLength": 512
+												}
+											},
+											"required": [
+												"id",
+												"name"
+											],
+											"additionalProperties": false
+										},
+										"user": {
+											"type": "object",
+											"properties": {
+												"id": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"name": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"display_name": {
+													"type": "string",
+													"maxLength": 512
+												}
+											},
+											"required": [
+												"id",
+												"name",
+												"display_name"
+											],
+											"additionalProperties": false
+										},
+										"algorithms": {
+											"type": "array",
+											"items": {
+												"type": "integer",
+												"minimum": -65535
+											}
+										},
+										"exclude": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"transports": {
+														"type": "array",
+														"items": {
+															"type": "string",
+															"maxLength": 512
+														}
+													}
+												},
+												"required": [
+													"id",
+													"transports"
+												],
+												"additionalProperties": false
+											}
+										},
+										"timeout_ms": {
+											"type": "integer",
+											"minimum": 0
+										}
+									},
+									"required": [
+										"challenge",
+										"rp",
+										"user",
+										"algorithms",
+										"exclude",
+										"timeout_ms"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/me/passkeys/{passkey}": {
+			"delete": {
+				"operationId": "me.removePasskey",
+				"summary": "Removes a passkey of yours, and ends your other sessions.",
+				"x-role": "member",
+				"x-fresh-sign-in": true,
+				"security": [
+					{
+						"session": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "passkey",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {},
 									"additionalProperties": false
 								}
 							}
@@ -1188,6 +1944,14 @@
 											"type": "integer",
 											"minimum": 0
 										},
+										"rights": {
+											"type": "string",
+											"enum": [
+												"member",
+												"admin",
+												"owner"
+											]
+										},
 										"github": {
 											"type": "object",
 											"properties": {
@@ -1231,6 +1995,31 @@
 												"linked_at"
 											],
 											"additionalProperties": false
+										},
+										"passkeys": {
+											"type": "object",
+											"properties": {
+												"required": {
+													"type": "boolean"
+												},
+												"confirmed": {
+													"type": "boolean"
+												},
+												"registered": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"origin": {
+													"type": "string",
+													"maxLength": 512
+												}
+											},
+											"required": [
+												"required",
+												"confirmed",
+												"registered"
+											],
+											"additionalProperties": false
 										}
 									},
 									"required": [
@@ -1240,7 +2029,9 @@
 										"version",
 										"signed_in_at",
 										"expires_at",
-										"fresh_until"
+										"fresh_until",
+										"rights",
+										"passkeys"
 									],
 									"additionalProperties": false
 								}
@@ -4678,6 +5469,218 @@
 										"online",
 										"suspended_for"
 									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/people/{person}/passkeys": {
+			"get": {
+				"operationId": "people.passkeys",
+				"summary": "A person's passkeys.",
+				"x-role": "owner",
+				"security": [
+					{
+						"session": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "person",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"items": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"name": {
+														"type": "string",
+														"pattern": "^[^\\p{Cc}\\p{Cf}]{1,64}$"
+													},
+													"created_at": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"used_at": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"synced": {
+														"type": "boolean"
+													},
+													"rp_id": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"here": {
+														"type": "boolean"
+													}
+												},
+												"required": [
+													"id",
+													"name",
+													"created_at",
+													"synced",
+													"rp_id",
+													"here"
+												],
+												"additionalProperties": false
+											}
+										}
+									},
+									"required": [
+										"items"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/people/{person}/passkey-code": {
+			"post": {
+				"operationId": "people.createPasskeyCode",
+				"summary": "Makes a code with which an owner or admin without a passkey registers their first one, from their own signed-in browser. Hand it over outside the mesh; it works once, for 15 minutes, and is shown once.",
+				"x-role": "owner",
+				"x-fresh-sign-in": true,
+				"security": [
+					{
+						"session": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "person",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					},
+					{
+						"name": "Idempotency-Key",
+						"in": "header",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						},
+						"description": "A new UUID; it becomes the new thing's id."
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"id": {
+											"type": "string",
+											"maxLength": 36,
+											"format": "uuid"
+										},
+										"code": {
+											"type": "string",
+											"maxLength": 512
+										},
+										"expires_at": {
+											"type": "integer",
+											"minimum": 0
+										}
+									},
+									"required": [
+										"id",
+										"expires_at"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/people/{person}/passkeys/{passkey}": {
+			"delete": {
+				"operationId": "people.removePasskey",
+				"summary": "Removes a person's passkey and ends their sessions.",
+				"x-role": "owner",
+				"x-fresh-sign-in": true,
+				"security": [
+					{
+						"session": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "person",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					},
+					{
+						"name": "passkey",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {},
 									"additionalProperties": false
 								}
 							}
@@ -14840,6 +15843,7 @@
 				"operationId": "github.disconnect",
 				"summary": "Turns sign-in with GitHub off and forgets the app's secrets. Linked accounts are kept.",
 				"x-role": "owner",
+				"x-fresh-sign-in": true,
 				"security": [
 					{
 						"session": []
@@ -15495,6 +16499,50 @@
 												"problem"
 											],
 											"additionalProperties": false
+										},
+										"passkeys": {
+											"type": "object",
+											"properties": {
+												"required": {
+													"type": "boolean"
+												},
+												"origin": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"elsewhere": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"without": {
+													"type": "array",
+													"items": {
+														"type": "object",
+														"properties": {
+															"id": {
+																"type": "string",
+																"maxLength": 36,
+																"format": "uuid"
+															},
+															"name": {
+																"type": "string",
+																"maxLength": 512
+															}
+														},
+														"required": [
+															"id",
+															"name"
+														],
+														"additionalProperties": false
+													}
+												}
+											},
+											"required": [
+												"required",
+												"elsewhere",
+												"without"
+											],
+											"additionalProperties": false
 										}
 									},
 									"required": [
@@ -15508,7 +16556,8 @@
 										"machines",
 										"deliveries",
 										"database_bytes",
-										"ending"
+										"ending",
+										"passkeys"
 									],
 									"additionalProperties": false
 								}
@@ -15816,6 +16865,8 @@
 										"forbidden",
 										"wrong_origin",
 										"fresh_sign_in",
+										"passkey_required",
+										"passkey_refused",
 										"other_person",
 										"not_found",
 										"id_conflict",

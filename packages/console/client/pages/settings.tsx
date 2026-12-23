@@ -12,12 +12,12 @@ export function SettingsPage({ me }: { me: Me }) {
 	const settings = useLoad("settings", () => api("settings.get", {}));
 	return (
 		<div className="page page-narrow">
-			<PageHead title="Settings" about={me.role === "owner" ? "Settings for the whole relay." : "Settings for the whole relay. Only an owner can change them."} />
-			{me.role === "owner" && <GithubSettings me={me} />}
+			<PageHead title="Settings" about={me.rights === "owner" ? "Settings for the whole relay." : "Settings for the whole relay. Only an owner can change them."} />
+			{me.rights === "owner" && <GithubSettings me={me} />}
 			<Read from={settings} rows={3}>
-				{state => <Form settings={state} owner={me.role === "owner"} />}
+				{state => <Form settings={state} owner={me.rights === "owner"} />}
 			</Read>
-			{me.role === "owner" && <EndSessions />}
+			{me.rights === "owner" && <EndSessions />}
 		</div>
 	);
 }
@@ -45,6 +45,29 @@ function EndSessions() {
 				/>
 			)}
 		</Section>
+	);
+}
+
+/** Where passkeys work, which follows from the address: changing it leaves the old ones behind. */
+function Passkeys() {
+	const health = useLoad("settings-passkeys", () => api("health.get", {}));
+	return (
+		<Read from={health} rows={2}>
+			{({ passkeys }) => (
+				<>
+					<dl className="facts">
+						<dt>Passkeys work at</dt>
+						<dd>{passkeys.origin ? <code>{passkeys.origin}</code> : <span className="muted">No address they work at</span>}</dd>
+						<dt>Required</dt>
+						<dd>{passkeys.required ? "For every owner and admin" : "No: this relay answers only on its own computer"}</dd>
+					</dl>
+					<p className="section-note">
+						A passkey belongs to the name in the address. After a change of the public address, the ones made before cannot be used
+						{passkeys.elsewhere > 0 ? ` (${passkeys.elsewhere} now)` : ""}: sign in with a one-time link and set up new ones.
+					</p>
+				</>
+			)}
+		</Read>
 	);
 }
 
@@ -209,6 +232,7 @@ function Form({ settings, owner }: { settings: Settings; owner: boolean }) {
 				<p className="section-note">
 					Set when the relay starts, with <code>omp-mesh-relay serve --public-url</code>. It cannot be changed here.
 				</p>
+				<Passkeys />
 			</Section>
 			{asking && <ChangeNumbers settings={settings} metrics={asking} onClose={() => setAsking(undefined)} />}
 			{opening && <OpenNewProjects settings={settings} onClose={() => setOpening(false)} />}

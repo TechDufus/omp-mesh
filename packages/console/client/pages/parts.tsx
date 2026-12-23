@@ -69,7 +69,7 @@ export const repositoryList = (value: string): string[] => value.split(/[\s,]+/)
 
 /** Whether the signed-in person may change somebody: an owner or admin only an owner or they themselves may. */
 export function mayTouch(me: Me, target: { id: string; role: PersonRef["role"] }): boolean {
-	return me.role === "owner" || target.role === "member" || target.id === me.id;
+	return me.rights === "owner" || target.role === "member" || target.id === me.id;
 }
 
 function machineState(machine: Machine) {
