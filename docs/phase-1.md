@@ -15,6 +15,7 @@ Status: **built**, and run between two real machines ([what three testers found]
 |---|---|
 | omp starts in a project repository | It connects and joins. Anywhere else it stays silent |
 | Someone joins, leaves, starts or changes issue | Everyone on the project sees it; their agents are told in one line |
+| Conversations on two machines work on the same issue | Each person sees a notice and each agent reads one sentence with its next step or prompt, once until one of them turns to something else. No model starts |
 | An agent needs a teammate | It writes to `agent://bob@web-app`, as it writes to its own subagents |
 | It needs someone on another project | It asks `agent://anyone@api`. The relay picks one person |
 | The person is offline or busy | The message is stored or waits, the asking agent is told so and carries on |
@@ -70,6 +71,8 @@ Decided once per conversation and kept for its life ([isolation](isolation.md)).
 5. A conversation with history but no record from the plugin counts as "no relay".
 
 When no remote is on the list, the plugin asks the relay for a newer one, without saying what it looks for: whenever omp is opened there, and at most every two minutes while it runs. A new owner is asked about when you open one of its repositories, and a Yes connects that conversation. `/mesh` says why a folder is not connected, and `/mesh connect` there takes back an earlier No.
+
+The branch shown to others is that of the folder omp is open in. When the main agent changes files in another checkout of the conversation's projects, such as a git worktree, the issue in that checkout's branch name is shown instead, without the branch; if the name holds no issue, nothing is shown. It stays until the agent works elsewhere in those projects. Subagents do not count.
 
 A submodule does not decide whether its checkout connects. When only the push address points elsewhere, the checkout counts as foreign, and the notice says that this is the reason.
 
