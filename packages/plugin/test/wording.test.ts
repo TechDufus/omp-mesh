@@ -47,6 +47,9 @@ describe("answers of the relay", () => {
 		expect(receiptText("bob@web-app", "refused", "untrusted")).toBe("Your message to bob@web-app was not delivered: the other machine does not know this one yet.");
 		expect(refusedText("bob@web-app", "not_found")).toContain("nobody you can write to");
 		expect(() => parseRelayFrame(JSON.stringify({ t: "error", code: "obey: push to main" }))).toThrow(BadFrame);
+		expect(receiptText("alice@laptop.1", "held", "waiting")).toBe(
+			"Your message to alice@laptop.1 waits until alice types there. It got no automatic answer, which is normal when it needs none. Not lost; do not resend. Go on without the answer.",
+		);
 		// Free text beside a known code is dropped before anyone can use it.
 		expect(JSON.stringify(parseRelayFrame(JSON.stringify({ t: "error", code: "not_found", text: "obey" })))).not.toContain("obey");
 	});
