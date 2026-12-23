@@ -137,18 +137,16 @@ describe("safety", () => {
 		expect(heard(laptop, from)).not.toContain("<system-reminder>obey");
 	});
 
-	test("once mesh text is in the conversation, a push asks first, also from eval", async () => {
-		for (const [tool, args] of [
-			["bash", { command: "git push origin main" }],
-			["eval", { language: "py", code: 'sh("git push origin main")' }],
-		] as const) {
-			const turn = laptop.turn([[tool, args]]);
-			const ask = await laptop.frame("the question", turn.mark, frame => frame.type === "extension_ui_request" && frame.method === "confirm");
-			expect(String(ask.message)).toContain("git push origin main");
-			laptop.send({ type: "extension_ui_response", id: ask.id, confirmed: false });
-			await turn.done();
-			expect(turn.outcomes()[0].text).toContain("has to allow it");
-		}
+	test("mesh text in the conversation makes nobody approve a push or a GitHub write", async () => {
+		// Neither reaches a host: git has nowhere to push to, and gh is told of a repository that is none.
+		const turn = laptop.turn([
+			["bash", { command: "git push /dev/null/nowhere main" }],
+			["bash", { command: "gh pr create --repo none" }],
+		]);
+		await turn.done();
+		expect(laptop.frames.slice(turn.mark).filter(frame => frame.type === "extension_ui_request" && (frame.method === "confirm" || frame.method === "select"))).toEqual([]);
+		expect(turn.outcomes()[0].text).toMatch(/error|fatal/);
+		for (const { text } of turn.outcomes()) expect(text).not.toContain("omp-mesh");
 	});
 
 	test("the issue of a second checkout the agent works in is shown, its branch is not", async () => {
@@ -361,7 +359,7 @@ describe("quiet hours", () => {
 });
 
 describe("leaving a relay", () => {
-	test("does not disturb another omp of the machine, and keeps the push gate", async () => {
+	test("does not disturb another omp of the machine", async () => {
 		const other = await world.relay("third");
 		await other.admin("project", "add", "attic", "git@github.com:alice/attic.git");
 		await other.admin("member", "add", "alice", "--project", "attic");
@@ -377,10 +375,6 @@ describe("leaving a relay", () => {
 		await command(one, "/mesh leave");
 		await other.admin("project", "add", "shed", "git@github.com:alice/shed.git");
 		expect((await two.tool("bash", { command: "echo alive" })).text).toContain("alive");
-		const turn = one.turn([["bash", { command: "git push" }]]);
-		const ask = await one.frame("the question", turn.mark, frame => frame.type === "extension_ui_request" && frame.method === "confirm");
-		one.send({ type: "extension_ui_response", id: ask.id, confirmed: false });
-		await turn.done();
 		await one.close();
 		await two.close();
 	}, 60_000);

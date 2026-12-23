@@ -52,13 +52,13 @@ Deterministic: decided by code from typed values, where the act happens, failing
 | 2. Who really sent it | | Every message is signed by the sending device, covering id, addresses, project, body, `reply_to`, `hops` and time. The recipient checks the signature against device keys it trusts, so a malicious relay cannot pose as you |
 | 3. Who may talk | collab's write token | The relay checks device, member and project on every frame; the recipient checks again |
 | 4. Where it leaves | URL writes are refused inside the URL layer | The stand-in session is the only door out: right relay, not held, no secret, sent by the main agent. Subagents ask their main agent, as omp already does for broadcasts |
-| 5. What it may start | side turns run without tools | A message never starts a run that has tools, except the answer to the conversation's own question (D43). To an idle agent it is answered in a side turn with no tools (D8); a working one gets it in the run that is going (D44). Once mesh text is in a conversation, pushes, GitHub writes, deploys and changes to agent or git settings ask you first (D24) |
+| 5. What it may start | side turns run without tools | A message never starts a run that has tools, except the answer to the conversation's own question (D43). To an idle agent it is answered in a side turn with no tools (D8); a working one gets it in the run that is going (D44). What that agent then does asks you nothing because of it (D52) |
 | 6. What it may cost | the local mesh's wake budget | D19, counted by the relay per person across all their machines, and again by the plugin; the stricter wins |
 | 7. When in doubt | a crashed or slow `tool_call` handler blocks the call | Held, or no mesh |
 | 8. The wall | `--profile` | Optional pin per relay (D35) |
 | 9. Seatbelt | restricted folders | Exact targets for file tools and omp URLs, a text scan for `bash` and `eval`. It can only add a hold |
 
-What this cannot promise: a path or process id assembled inside a script escapes layer 9, and any process running as you can read your files and your device key. Layer 8 closes the first for transcripts, memory and local messages. A stolen device can speak as you until it is revoked: it can ask questions, and so learn what your conversations know, but it cannot start tools unasked. **It can steer an agent that is working** (D44), or one that asked it something: its text then stands in a conversation that has tools, marked as untrusted, with only the gate before pushes, GitHub writes and deploys. The gate recognises commands by their text. It sees through simple quoting, a variable that holds `git`, and `curl` to the GitHub and GitLab APIs, but not through encodings or a script that assembles the command; branch protection is the boundary there.
+What this cannot promise: a path or process id assembled inside a script escapes layer 9, and any process running as you can read your files and your device key. Layer 8 closes the first for transcripts, memory and local messages. A stolen device can speak as you until it is revoked: it can ask questions, and so learn what your conversations know, but it cannot start tools unasked. **It can steer an agent that is working** (D44), or one that asked it something: its text then stands in a conversation that has tools, marked as untrusted, and nothing asks you before that agent pushes, writes to GitHub or deploys. You accept that by joining (D52); branch protection is the boundary there.
 
 ## Which conversations connect
 
@@ -215,7 +215,7 @@ Open by design: an unpacked archive whose only planted remote is a project repos
 - When nine or more subagents run at once, omp moves some to worker threads. The guards follow them there: a repository they read holds the conversation from its next send, what would ask you is refused, and only the main agent writes to teammates. Tested with twelve; in Tern only that they start and finish. Not tested there: holds from omp URLs, messages of local sessions, revived subagents.
 - Process start times, which tell a reused process id apart, are tested on Linux only.
 - A message that enters a conversation while a tool runs counts as read only at the end of that run.
-- If a message is queued when a run is aborted, and something else of omp's starts the next run, the message comes along in it, with the gate on.
+- If a message is queued when a run is aborted, and something else of omp's starts the next run, the message comes along in it.
 - A backup does not know of machines removed after it was made. `restore` keeps those that the folder's `revoked.json` still names.
 - A suspended machine looks present for up to two minutes, until the relay misses it.
 - Git aliases and local tag messages in a public clone are not recognised as unpublished text.

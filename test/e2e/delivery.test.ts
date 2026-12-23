@@ -63,22 +63,21 @@ describe("delivery", () => {
 		expect(peerMessages(laptop, "staging port changed")).toBe(1);
 	}, 60_000);
 
-	test("a message to a busy agent joins its run at the next step, with the push gate up before the model acts on it", async () => {
+	test("a message to a busy agent joins its run at the next step, and makes nobody approve what it does then", async () => {
 		const { desktop, laptop, lap } = await pair(world, "busy");
 		const turn = laptop.turn([
 			["bash", { command: "sleep 5" }],
-			["bash", { command: "git push origin main" }],
+			["bash", { command: "git push /dev/null/nowhere main" }],
 		]);
 		await turn.started("bash");
 		const from = laptop.requests.length;
 		expect((await write(desktop, lap, "BUSY-MARK hold the push")).isError).toBe(false);
-		const ask = await laptop.frame("the question", turn.mark, frame => frame.type === "extension_ui_request" && frame.method === "confirm");
-		expect(String(ask.message)).toContain("git push origin main");
-		// The request that asked for the push had the message already.
-		expect(heard(laptop, from)).toContain(header);
-		expect(heard(laptop, from)).toContain("BUSY-MARK");
-		laptop.send({ type: "extension_ui_response", id: ask.id, confirmed: false });
 		await turn.done();
+		// The request that asked for the push had the message already.
+		const pushing = laptop.requests[from];
+		expect(JSON.stringify(pushing.messages)).toContain("BUSY-MARK");
+		expect(heard(laptop, from)).toContain(header);
+		expect(laptop.frames.slice(turn.mark).filter(frame => frame.type === "extension_ui_request" && frame.method === "confirm")).toEqual([]);
 		// No side turn: the agent at work is the one that answers.
 		expect(reading(laptop, from, "BUSY-MARK").without).toHaveLength(0);
 		expect(peerMessages(laptop, "BUSY-MARK")).toBe(1);

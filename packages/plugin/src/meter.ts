@@ -141,10 +141,6 @@ export class Meter {
 		this.#count({ tool: toolKind(name) });
 	}
 
-	gated(): void {
-		this.#count({ gated: 1 });
-	}
-
 	secret(): void {
 		this.#count({ secrets: 1 });
 	}

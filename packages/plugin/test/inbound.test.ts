@@ -59,7 +59,7 @@ beforeEach(() => {
 		asked: id => asked.get(id),
 		silent: () => (held ? "held_conversation" : undefined),
 		idle: () => idle,
-		entering: (_envelope, how: Entry) => void order.push(`gate:${how}`),
+		entering: (_envelope, how: Entry) => void order.push(`entering:${how}`),
 		hand: async (envelope, body) => {
 			order.push("hand");
 			handed.push({ id: envelope.id, body });
@@ -218,7 +218,7 @@ describe("a message while a run is going on", () => {
 		inbound.toolStarted("call", "bash");
 	});
 
-	test("joins that run once the tool is done, with no side turn, and the gate is up first", async () => {
+	test("joins that run once the tool is done, with no side turn, and is announced first", async () => {
 		const message = envelope();
 		await deliver(message);
 		expect(handed).toHaveLength(0);
@@ -226,7 +226,7 @@ describe("a message while a run is going on", () => {
 		await quiet();
 		await inbound.settle();
 		expect(handed.map(one => one.id)).toEqual([message.id]);
-		expect(order).toEqual(["gate:aside", "hand"]);
+		expect(order).toEqual(["entering:aside", "hand"]);
 		expect([sides.length, replies.length]).toEqual([0, 0]);
 		expect(acks(sent)).toContain("recorded");
 	});

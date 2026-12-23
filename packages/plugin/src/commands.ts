@@ -187,7 +187,6 @@ function describe(mesh: Mesh, store: RelayStore): string {
 	if (mesh.linkProblem) lines.push(`Because ${mesh.linkProblem}.`);
 	if (!mesh.vouched) lines.push(`Not vouched for: ${UNVOUCHED}.`);
 	if (record.held) lines.push(`Asks before sending: this conversation read ${record.held.what}.`);
-	if (record.mesh) lines.push("Messages from the mesh are part of this conversation: pushes, GitHub writes and deploys ask first.");
 	if (mesh.waiting) lines.push(`${mesh.waiting} message(s) wait for your next prompt.`);
 	const numbers = mesh.numbers();
 	if (numbers) lines.push(numbers);

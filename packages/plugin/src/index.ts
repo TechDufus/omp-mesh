@@ -2,7 +2,6 @@ import type { ExtensionAPI, ExtensionContext, ToolResultEvent } from "@oh-my-pi/
 import { getAgentDir } from "@oh-my-pi/pi-utils";
 import { HEARTBEAT_MS } from "@omp-mesh/protocol";
 import { registerCommands } from "./commands";
-import { gateReason } from "./gate";
 import { editTargets, mentionReason, readReason } from "./hold";
 import { localTargets } from "./local";
 import { Mesh } from "./mesh";
@@ -116,13 +115,6 @@ function guard(pi: ExtensionAPI, mesh: Mesh): void {
 		if (scope) {
 			const reason = await readReason(event.toolName, input, { ...scope, memoryIsLocal: await mesh.memoryIsLocal() });
 			if (reason) mesh.hold(reason);
-		}
-		if (mesh.record.mesh) {
-			const what = gateReason(event.toolName, input);
-			if (what && !(await mesh.confirmGate(what, describe(event.toolName, input), ctx))) {
-				mesh.meter.gated();
-				return { block: true, reason: `This ${what}. A message from the mesh is part of this conversation, so its person has to allow it, and did not.` };
-			}
 		}
 		mesh.meter.tool(event.toolName);
 		if (ctx.agent.kind === "main") {

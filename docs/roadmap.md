@@ -19,7 +19,7 @@ Prove on a released omp that a plugin can make a remote agent look native. Resul
 
 Done. Two results limit the design:
 
-- Shell and file access inside `eval` raises no `tool_call` of its own, so the gate (D24) and foreign-read detection (D29) see only the cell's source.
+- Shell and file access inside `eval` raises no `tool_call` of its own, so foreign-read detection (D29) sees only the cell's source.
 - `session://<id>` opens any project's transcript, and a shell redirect reaches any local session by pid (D30).
 
 Read in source but not run: provider-hosted tools, and background memory other than Mnemopi.
@@ -50,7 +50,7 @@ Done when, between two machines:
 - Killing the relay for ten minutes leaves both omp sessions usable, and nothing accepted is lost.
 - Restarting omp with resume keeps the address; `/new` gives a different one.
 - A revoked device is disconnected in about a second.
-- An unsolicited message from the other machine, signed with a valid key, cannot cause a tool call; and once mesh text is in a conversation, a push asks first.
+- An unsolicited message from the other machine, signed with a valid key, cannot cause a tool call in an idle conversation; and one that is in a conversation makes nobody approve what its agent does (D52).
 - A relay that forges a sender, changes a body or adds a device is refused by the plugin, and each attack in the [security review](research/07-review-security.md) has a test.
 - With several members on several projects, `bob@web-app` and `anyone@api` each reach exactly one allowed conversation, also when two open at once.
 - With two relays configured, a session bound to one sends nothing to the other, and a session in an unbound repository connects to neither.
@@ -61,7 +61,7 @@ Done when, between two machines:
 
 Done when:
 
-- A scripted hostile peer cannot cause a tool call, an unapproved file change or an unscanned reply with anything unsolicited, and a hostile answer cannot cause an unconfirmed push or GitHub write. This test suite stays in CI for good.
+- A scripted hostile peer cannot cause a tool call, an unapproved file change or an unscanned reply with anything unsolicited. What a hostile answer of another person may lead to unasked is decided at the team gate. This test suite stays in CI for good.
 - Two agents told to keep replying to each other stop at the limit.
 - Overlap on one issue notifies both people and starts no model. Built, from the issue each conversation shows.
 
@@ -72,7 +72,8 @@ Nobody else is enrolled until all of these hold:
 - Recipients verify signatures against other people's devices, not only their own, and learn those devices without trusting the relay.
 - Joining a project needs an explicit invitation by someone who manages it, and the relay enforces membership on every frame.
 - The audit log has a page and an export.
-- Provider-hosted tools and background memory are confirmed to respect the gate, or are switched off while it is on. This is unverified today.
+- Whether pushes, GitHub writes and deploys ask first once text of another person is in a conversation is decided again. Between one person's own machines nothing asks (D52).
+- Provider-hosted tools and background memory are confirmed to respect the hold (D29), and a gate if one is decided on, or are switched off while it is on. This is unverified today.
 - Backup and restore have been exercised.
 - An automatic answer quotes earlier waiting messages only to the person who wrote them. Today it quotes all, which is right only between one person's own machines.
 - Joining a run that is going (D44) is decided again for messages of other people.

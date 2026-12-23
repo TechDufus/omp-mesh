@@ -233,7 +233,7 @@ export class Mesh {
 		if (unused) this.sessions.forget(this.#sessionId);
 		this.#ready = this.#bind(ctx, turn, unused).catch(error => {
 			// Without knowing what the conversation may do, it does nothing, and every guard stays up.
-			this.#record = { relay: this.sessions.get(this.#sessionId)?.relay ?? null, mesh: true, held: { kind: "unknown", what: "omp-mesh could not start" } };
+			this.#record = { relay: this.sessions.get(this.#sessionId)?.relay ?? null, held: { kind: "unknown", what: "omp-mesh could not start" } };
 			this.notice(`omp-mesh is off here: ${error instanceof Error ? error.message : "it could not start"}`, "warning");
 		});
 	}
@@ -400,7 +400,7 @@ export class Mesh {
 		if (record && own && parentSession) {
 			// A copy can be older than what is known about the original by now.
 			const parent = inheritedRecord(past);
-			record = { ...record, held: record.held ?? parent?.held, mesh: record.mesh || parent?.mesh };
+			record = { ...record, held: record.held ?? parent?.held };
 		}
 		if (!record && stores.length > 0) {
 			record = await this.#decide(cwd, checkout, stores, turn);
@@ -548,10 +548,6 @@ export class Mesh {
 			}
 		}
 		return answer === once || answer === always;
-	}
-
-	async confirmGate(what: string, call: string, ctx: ExtensionContext): Promise<boolean> {
-		return (await this.#confirm(`This ${what}. Allow it?`, `A message from the mesh is part of this conversation.\n\n${call}`, ctx)) === true;
 	}
 
 	/** Undefined when there is nobody to ask. */
@@ -1222,10 +1218,6 @@ export class Mesh {
 				if (envelope.kind === "message" && !answered && !(envelope.reply_to && this.#asked.has(envelope.reply_to))) {
 					this.#owed.set(envelope.sender.address, envelope);
 				}
-				// The guard on pushes and the like is up before the model can read a word of it.
-				if (this.#record.mesh || turn !== this.#turn) return;
-				this.#record = { ...this.#record, mesh: true };
-				this.#save();
 			},
 			hand: async (envelope, body) => {
 				const { address } = envelope.sender;

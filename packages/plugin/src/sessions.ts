@@ -6,7 +6,6 @@ export type HoldReason = { kind: "repository" | "push" | "url" | "transcript" | 
 export interface SessionRecord {
 	relay: string | null;
 	held?: HoldReason;
-	mesh?: boolean;
 	allowed?: string[];
 }
 
@@ -44,10 +43,6 @@ function parseRecord(value: unknown): SessionRecord | undefined {
 	if ("held" in value) {
 		record.held = parseHold(value.held);
 		if (!record.held) return undefined;
-	}
-	if ("mesh" in value) {
-		if (typeof value.mesh !== "boolean") return undefined;
-		record.mesh = value.mesh;
 	}
 	if ("allowed" in value) {
 		const { allowed } = value;

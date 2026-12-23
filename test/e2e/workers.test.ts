@@ -110,27 +110,17 @@ describe("subagents on worker threads", () => {
 		await second.close();
 	}, 120_000);
 
-	test("what guards the main agent guards them there: the push gate, and the hold on what they read", async () => {
+	test("what they read there holds the conversation, as what the main agent reads does", async () => {
 		const { desk, laptop, log } = await machines("guarded");
 		const foreign = await world.checkout("laptop", "client", "git@github.com:other/client.git");
-		// Mesh text in the conversation puts the gate up.
-		await laptop.tool("write", { path: `agent://${desk}`, content: "SIDEQ anything new?" });
-		await until("the answer", () => (heard(laptop).includes("SIDE-ANSWER") ? true : undefined));
 		// With eight at work on the main thread, omp puts the next four on a worker: what is seen of them happens there.
 		await laptop.turn([spawn([["bash", { command: "sleep 8" }]], 8, "Filler")]).done(60_000);
 		await until("eight at work", async () => ((await calls(log).catch(() => [])).length === 8 ? true : undefined));
-		// Were the push let through, git would fail here and reach no host.
-		const four: [string, object][] = [
-			["read", { path: join(foreign, "README.md") }],
-			["bash", { command: "git push /dev/null/nowhere main" }],
-		];
-		await laptop.turn([spawn(four, 4, "Guarded")]).done(60_000);
+		await laptop.turn([spawn([["read", { path: join(foreign, "README.md") }]], 4, "Guarded")]).done(60_000);
 		await results(() => heard(laptop));
 		const reads = (await calls(log)).filter(call => call.tool === "read");
 		expect(reads).toHaveLength(4);
 		expect(reads.every(call => call.worker)).toBe(true);
-		expect(toolResults(laptop)).toContain("has to allow it");
-		expect(toolResults(laptop)).not.toContain("failed to push some refs");
 		// The hold a subagent found is the conversation's: its next send asks.
 		const turn = laptop.turn([["write", { path: `agent://${desk}`, content: "after the subagents" }]]);
 		const ask = await laptop.frame("the question", turn.mark, frame => frame.type === "extension_ui_request" && frame.method === "select");

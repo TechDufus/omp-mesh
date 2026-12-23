@@ -99,13 +99,9 @@ describe("numbers", () => {
 		await until("the subagents' results", () => (laptop.requests.some(request => request.messages.some(message => textOf(message.content).includes("background jobs have"))) ? true : undefined), 90_000);
 		await desktop.turn([["write", { path: `agent://${lap}`, content: "SIDEQ how far are you?" }]]).done();
 		await until("the answer at the desktop", () => (desktop.requests.some(request => request.messages.some(message => textOf(message.content).includes("SIDE-ANSWER"))) ? true : undefined));
-		// What the plugin itself stopped: a secret in a message, and a push its person turned down.
+		// What the plugin itself stopped: a secret in a message.
 		const secret = ["ghp", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"].join("_");
 		await desktop.turn([["write", { path: `agent://${lap}`, content: `use ${secret}` }]]).done();
-		const push = desktop.turn([["bash", { command: "git push /dev/null/nowhere main" }]]);
-		const ask = await desktop.frame("the question", push.mark, frame => frame.type === "extension_ui_request" && frame.method === "confirm");
-		desktop.send({ type: "extension_ui_response", id: ask.id, confirmed: false });
-		await push.done();
 		// A reply omp removes and asks for again, one that fails after the provider billed it, and one turned away unread.
 		await laptop.turn([], "FAULT:empty:a\n").done(60_000);
 		await laptop.turn([], "FAULT:cut:b\n").done(60_000);
@@ -123,7 +119,7 @@ describe("numbers", () => {
 
 		await arrived(relay, () => served(desktop, laptop, resumed));
 		const counted = activity(relay);
-		expect(counted).toMatchObject({ prompts: 10, secrets: 1, gated: 1, tool_shell: 13, tool_read: 1, tool_task: 1, tool_edit: 2, agent_task: 12 });
+		expect(counted).toMatchObject({ prompts: 9, secrets: 1, gated: 0, tool_shell: 13, tool_read: 1, tool_task: 1, tool_edit: 2, agent_task: 12 });
 		// The answer woke the desktop's conversation or joined the run that was still going.
 		expect(counted.started_by_message + counted.joined_by_message).toBe(1);
 		expect(counted.runs).toBe(10 + counted.started_by_message);
