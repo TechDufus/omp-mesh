@@ -21,7 +21,7 @@ async function ask(omp: Omp, to: string, content: string, waits = 0) {
 }
 
 describe("cards", () => {
-	test("the incoming card shows the message first and leaves a notice; the outgoing card says what became of it", async () => {
+	test("the incoming card shows the message first and nothing is said beside it; the outgoing card says what became of it", async () => {
 		const { desktop, laptop, desk, lap } = await pair(world, "cards");
 		const mark = laptop.frames.length;
 		expect((await ask(desktop, lap, "CARD-QUESTION: which port?")).outcome).toBe("sent");
@@ -30,8 +30,9 @@ describe("cards", () => {
 		const { details } = card.message as { details: { message: string } };
 		expect(details.message.split("\n")[0]).toBe("> CARD-QUESTION: which port?");
 		expect(details.message).toContain("[omp-mesh]");
-		// omp takes the card off the screen after a few seconds; the notice is what stays.
-		await laptop.frame("the notice", mark, frame => frame.type === "extension_ui_request" && frame.method === "notify" && String(frame.message).includes(desk));
+		await until("the laptop's agent has read it", () => (laptop.findMessage("CARD-QUESTION") ? true : undefined));
+		// The card is omp's; a line of ours for each message would only fill the feed.
+		expect(laptop.frames.slice(mark).filter(frame => frame.type === "extension_ui_request" && frame.method === "notify" && String(frame.message).includes(desk))).toEqual([]);
 
 		await laptop.close();
 		await until("the laptop is gone", async () => ((await ask(desktop, "me@cards", "ARE-YOU-THERE")).outcome === "stored" ? true : undefined), 30_000);

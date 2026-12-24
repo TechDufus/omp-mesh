@@ -1,9 +1,11 @@
 /**
  * Every sentence the plugin says to a model. Built only from checked names, numbers and the fixed lists below: a relay or a
  * teammate can choose which sentence appears, never what it says. Message bodies travel only through omp's own peer
- * messages, quoted line by line by {@link framed}, with the plugin's note after them.
+ * messages, quoted line by line by {@link framed}, with the plugin's note after them. A path is the agent's own word, or one
+ * that exists in its checkout.
  */
-import { type DeliveryState, type ErrorCode, type Issue, MAX_HOPS, MINUTE, parseAddress, type Peer, type Reason, type WaitWhy } from "@omp-mesh/protocol";
+import { type DeliveryState, type ErrorCode, type Issue, MAX_HOPS, MINUTE, parseAddress, type Peer, type Reason, type WaitWhy, type WorkItem } from "@omp-mesh/protocol";
+import type { Claim, Meeting } from "./work";
 
 const MAX_NAMES = 8;
 
@@ -196,6 +198,76 @@ export function sameIssueText(address: string, member: string, { repo, number }:
 	return `${other} works on issue ${number} of ${repo} too, as this conversation does.`;
 }
 
+/** What of somebody else's work a model may read: paths that exist here, and the repository when there are several. */
+export interface Known {
+	paths: readonly string[];
+	repo?: string;
+}
+
+/** What somebody else's conversation works on, for a model. Paths that are not known here are free text of theirs, and only counted. */
+function workText({ claimed, issue, paths, since_s }: WorkItem, known: Known): string {
+	const rest = paths.length - known.paths.length;
+	const more = known.paths.length - MAX_NAMES;
+	const files = [...known.paths.slice(0, MAX_NAMES).map(path => (path === "." ? "the whole repository" : `\`${path}\``)), ...(more > 0 ? [`${more} more`] : []), ...(rest > 0 ? [`${count(rest, "path")} not in your checkout`] : [])];
+	const what = [...(issue === undefined ? [] : [`issue ${issue}`]), ...files].join(", ") + (known.repo ? ` in ${known.repo}` : "");
+	return `${claimed ? "claimed" : "changed"} ${what} (${claimed ? "" : "last change "}${agoText(since_s * 1000)})`;
+}
+
+const idleText = (idle_s: number | undefined): string => (idle_s === undefined || idle_s < 600 ? "" : `, idle for ${idle_s < 7200 ? `${Math.floor(idle_s / 60)} minutes` : `${Math.floor(idle_s / 3600)} hours`}`);
+
+const askText = (addresses: readonly string[]): string => `ask them with \`write\` to ${addresses.map(address => `\`agent://${address}\``).join(", ")}`;
+
+/**
+ * Beside an `edit` or `write` of `path`: who else changed or claimed it. `path` is the agent's own word. A change may be
+ * merged by now, which only the agent can tell.
+ */
+export function changingText(path: string, met: readonly Meeting[], main: boolean): string {
+	const who = met.map(({ address, item, idle_s }) => `\`${address}\` ${item.claimed ? "claimed" : "changed"} it ${agoText(item.since_s * 1000)}${item.issue === undefined ? "" : `, for issue ${item.issue}`}${idleText(idle_s)}`);
+	const unless = met.some(({ item }) => item.claimed) ? "Before you go on with it" : "If their change is not in your branch yet, then before you go on";
+	const ask = main ? askText(met.map(({ address }) => address)) : "tell your main agent, which can ask them";
+	return `omp-mesh: \`${path}\` is not only yours. Another of your person's agents: ${who.join("; ")}. Your change is made all the same. ${unless}, ${ask}.`;
+}
+
+export const claimFirstText = "omp-mesh: another of your person's agents is at work in this repository; agent://peers says on what. Claim what you are going to work on with the `mesh` tool, so that it is not done twice. The files you change are shown to them by themselves.";
+
+/** When somebody claims what this conversation is at work on. Only the later one is to ask, or both would wait or both go on. */
+export const claimMetText = ({ address, item, later }: Meeting & { later: boolean }, known: Known): string =>
+	`\`${address}\` ${workText(item, known)}, which this conversation is at work on too. ${later ? "They came after you and are told to ask you: go on unless you hear from them." : `They were there first: before you go on, ${askText([address])}.`}`;
+
+const claimText = ({ repo, issue, paths }: Pick<Claim, "repo" | "issue" | "paths">): string => `${[...(issue === undefined ? [] : [`issue ${issue}`]), ...paths.map(path => (path === "." ? "the whole repository" : `\`${path}\``))].join(", ")} in ${repo}`;
+
+/** What the `mesh` tool answers to a claim. `seen`: the relay has a connection to tell others over. */
+export function claimedText(claims: readonly Pick<Claim, "repo" | "issue" | "paths">[], met: readonly { meeting: Meeting; known: Known }[], seen: boolean): string {
+	return [
+		`Claimed: ${claims.map(claimText).join("; ")}.`,
+		seen ? "Your person's other agents see it." : "Nobody sees it yet, and who else is at work on it is not known: the relay is not connected, or does not count this machine as your person's yet. They see it once that has changed.",
+		met.length === 0
+			? (seen ? "Nobody else is at work on it, as far as the relay knows." : "")
+			: `Also at work on it: ${met.map(({ meeting, known }) => `\`${meeting.address}\` ${workText(meeting.item, known)}${idleText(meeting.idle_s)}`).join("; ")}. Before you start, ${askText([...new Set(met.map(({ meeting }) => meeting.address))])}.`,
+		"It ends when you release it or this conversation is closed, whether or not the work is merged.",
+	].filter(Boolean).join(" ");
+}
+
+export function releasedText(released: readonly Claim[], ran: readonly string[]): string {
+	if (released.length === 0) return "You had no such claim. Read agent://peers for the claims you have.";
+	return `Released: ${released.map(claimText).join("; ")}.${ran.length === 0 ? "" : ` ${ran.map(address => `\`${address}\``).join(", ")} worked on the same meanwhile: write to them if they should know.`}`;
+}
+
+export const TOO_MANY_CLAIMS = "Not claimed: this conversation has as many claims as it can have. Release what is done first.";
+export const LEFT_MEANWHILE = "Nothing was changed: the conversation was left meanwhile.";
+export const NO_RELAY_HERE = "Nothing was done: this conversation is on no relay, so no other agent sees what it claims.";
+export const CLAIM_WHAT = "Nothing was done: say what, an `issue` or `paths`.";
+/** `file`: as the agent wrote it. */
+export const notOursText = (file: string): string => `Nothing was done: \`${file}\` is in no repository of this conversation's projects.`;
+export const MAIN_CLAIMS = "Only the main agent claims and releases. Tell it what you are at work on; the files you change are shown to the others by themselves.";
+
+export const MESH_TOOL = [
+	"Tell your person's other agents, on their other machines too, what you are going to work on, so that none does it twice. Call it before you start on an issue, or on a change of more than a few edits.",
+	"`claim` an `issue`, or `paths`: a file, a folder with everything in it, or a checkout's folder for all of it; they need not exist yet. The answer says who else is at work on them. A claim is advice: it blocks nobody.",
+	"`release` it when the work is merged or given up; without an issue or paths, all of it. The answer says who worked on the same meanwhile.",
+	"The files you change with `edit` or `write` are shown to the others without a claim. Read agent://peers for what everybody has.",
+].join("\n");
+
 /** What is read in place of a teammate's `agent://` or `history://`, which omp would show as an idle agent that said nothing. */
 export const remoteReadText = (address: string, main: boolean): string =>
 	`\`${address}\` is a conversation on another machine. Its text and history are not available here, so this says nothing about what it has done or knows. ${
@@ -255,8 +327,8 @@ function typedText(ago_s: number | undefined): string {
 	return ago_s < 60 ? "its person typed less than a minute ago" : `its person typed ${Math.floor(ago_s / 60)} min ago`;
 }
 
-/** What is added to `read agent://peers`. */
-export function rosterText(roster: Roster): string {
+/** What is added to `read agent://peers`. `own`: what this conversation has; `known`: which paths of an entry exist here. */
+export function rosterText(roster: Roster, own: readonly WorkItem[] = [], known: (item: WorkItem) => Known = () => ({ paths: [] })): string {
 	const lines = [
 		`# Teammates' agents (omp-mesh)`,
 		"",
@@ -273,10 +345,12 @@ export function rosterText(roster: Roster): string {
 				...(one.issue ? [`issue ${one.issue.number}`] : []),
 				typedText(one.typed_ago_s),
 			];
-			lines.push(`  - \`${one.address}\`: ${facts.join(", ")}`);
+			lines.push(`  - \`${one.address}\`: ${facts.join(", ")}${idleText(one.idle_s)}`);
+			for (const item of one.work ?? []) lines.push(`    - ${workText(item, known(item))}`);
 		}
 	}
 	lines.push(...others(roster));
+	if (own.length > 0) lines.push("", "What the others see of your work:", ...own.map(item => `- ${workText(item, { ...known(item), paths: item.paths })}`));
 	return lines.join("\n");
 }
 
@@ -348,9 +422,6 @@ export function framed(body: string, { from, project, member, asked, note, sentT
 		...(ageMs >= LATE_MS ? [`Sent ${agoText(ageMs)}, and only read now: check what it says against how things are.`] : []),
 	].join("\n");
 }
-
-/** What the person reads once a message has entered: omp takes its card off their screen again. */
-export const arrivedText = (from: string): string => `omp-mesh: a message from ${from} came into this conversation (omp takes its card off the screen after a few seconds).`;
 
 /** The issue a branch is about, by the usual ways of naming one: `issue-3-login`, `fix/3`, `gh-3`, `3-login`. */
 export function issueOf(branch: string, repo: string): Issue | undefined {

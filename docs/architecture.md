@@ -166,7 +166,7 @@ Delivering into a busy session also pushes a running shell command into the back
 
 Heartbeat every 15 s, lease of 45 s, then 60 s of grace before an agent shows as offline. States: idle, busy, away, reconnecting, offline, and **unknown**, which is what the console shows when its own connection or the relay has just restarted. Presence is in memory; only connects and disconnects are stored.
 
-Published by default: member, device label, handle, status, project, joined thread, what the member accepts. Never published: paths, hostnames, session files, prompts, transcripts, tool arguments, subagents. A repository that matches no project publishes nothing.
+Published by default: member, device label, handle, status, project, joined thread, what the member accepts. To the same person's other conversations also the files it changed and what it claimed (D57). Never published to anyone else: paths. Never at all: hostnames, session files, prompts, transcripts, tool arguments, subagents. A repository that matches no project publishes nothing.
 
 Full state machine, failure matrix, frames, schema and capacity arithmetic: [relay research](research/04-relay-architecture.md).
 
@@ -195,6 +195,7 @@ Threat model, token lifetimes, key format and authorization matrix: [security re
 - **Overlap.** Two members on one issue is a notice to both people and a typed fact for both agents. It never starts a model.
 - **Verbs.** Plain conversation is `write agent://…`. A single `mesh` tool covers the rest: `ask`, `inform`, `review`, `decide`, `claim` and `release`. `inform` includes "I already fixed this, here is the commit".
 - **GitHub stays the record** for code, reviews, approvals and decisions. The thread links to the issue; nothing is mirrored automatically.
+- **Between one person's own agents claims are built** (D57): the files each changes show by themselves, and the `mesh` tool has `claim` and `release`. The rest of this section is for later.
 - **Claims are advisory.** If the holder of a shared resource disappears, waiters are told but nobody is granted it automatically.
 - **Approval is a GitHub review by that person.** A review proves which credential was used, not that a person acted, so branch protection is the real boundary.
 

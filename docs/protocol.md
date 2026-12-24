@@ -84,7 +84,7 @@ A field with `?` may be left out or be `null`.
 | `take` | `delivery`, `attempt`, `run` | `grant`, or `gone`. `run`: you would start a model run for it; over the limits it is held instead |
 | `take_held` | `max_bytes` | a `grant` for each message a prompt here [brings in](#what-a-prompt-brings-in); nothing when there is none |
 | `ack` | `delivery`, `attempt`, `state`, `reason?` | none; one that no longer applies is ignored |
-| `status` | `state`, `branch?`, `issue?`, `typed_ago_s?`, `private?` | `pong`. `private`: the conversation is held because it read something private; nothing of it is counted |
+| `status` | `state`, `branch?`, `issue?`, `typed_ago_s?`, `private?`, `work?` | `pong`. `private`: the conversation is held because it read something private; nothing of it is counted. `work`: what it works on, whole in every `status`; without it nothing |
 | `usage` | `instance`, `seq`, `age_s`, `projects`, `omp?`, `plugin?`, `system?`, `prompts`, `runs`, `run_s`, `started`, `joined`, `secrets`, `gated`, `tools`, `agents`, `models` | `usage_ok`; see [numbers](#numbers) |
 | `projects` | `names` | `welcome` and `presence`, for the projects this conversation now serves |
 | `invite` | none | `code`, a join code of your own |
@@ -128,7 +128,8 @@ A field with `?` may be left out or be `null`.
 | `cert` | `by`, `sig` | `certs`: the key that signed a `device` statement, and the signature |
 | `vouch` | `code`, `mac` | `vouch`: the join code and the vouching MAC, until that code's maker has checked it |
 | `peer` | `member`, `conversations` | `presence.peers` |
-| `conversation` | `address`, `state`, `branch?`, `issue?`, `typed_ago_s?` | `conversations` |
+| `conversation` | `address`, `state`, `branch?`, `issue?`, `typed_ago_s?`, `work?`, `idle_s?` | `conversations`. The last two only for conversations of the same person as the one they are sent to |
+| `work` | `repo`, `claimed`, `since_s`, `issue?`, `paths` | `work`, at most 20, for repositories of the project. `claimed`: its agent said that it will work on this; otherwise the files it has changed. `paths`: at most 50, from the top of the repository, a folder with all under it, `.` for all of it |
 | `issue` | `repo`, `number` | `issue` |
 | `item` | `delivery`, `from`, `by`, `sent_ago_s`, `outcome` | `landed.items` |
 | `waiting item` | `delivery`, `from`, `age_s`, `why` | `waiting.items`, oldest first |
