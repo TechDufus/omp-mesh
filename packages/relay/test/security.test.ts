@@ -610,17 +610,19 @@ describe("what one member may have under way", () => {
 				 INSERT INTO ${table}(${key}, ${rest}) SELECT 'copy-' || n.i, ${rest} FROM ${table}, n WHERE ${key} = ?`,
 			).run(id);
 		}
-		db.close();
-		mesh.relay.tick();
-		const times = Array.from({ length: 9 }, () => {
+		const bodies = db.query("SELECT * FROM envelopes");
+		const took = (run: () => void) => {
 			const started = performance.now();
-			mesh.relay.tick();
+			run();
 			return performance.now() - started;
-		}).sort((a, b) => a - b);
-		// The median, with room for a loaded machine: loading the bodies alone would take far longer.
-		expect(times[4]).toBeLessThan(60);
+		};
+		// In turns, and the fastest of each, so that a slow or busy machine slows both: a tick must not load the bodies.
+		const times = Array.from({ length: 9 }, () => [took(() => mesh.relay.tick()), took(() => bodies.all())]);
+		db.close();
+		const [tick, load] = [0, 1].map(which => Math.min(...times.map(pair => pair[which])));
+		expect(tick).toBeLessThan(load / 2);
 		expect(await bob.drain("offer")).toEqual([]);
-		process.stdout.write(`tick with 5000 pending: ${times[4].toFixed(1)} ms\n`);
+		process.stdout.write(`tick with 5000 pending: ${tick.toFixed(1)} ms, loading them ${load.toFixed(1)} ms\n`);
 	}, 30_000);
 });
 
