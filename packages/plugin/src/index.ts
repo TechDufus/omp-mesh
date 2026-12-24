@@ -139,15 +139,15 @@ function guard(pi: ExtensionAPI, mesh: Mesh): void {
 		}
 		const files = event.toolName === "edit" ? editTargets(input) : event.toolName === "write" && typeof input.path === "string" ? [input.path] : [];
 		if (files.length === 0) return undefined;
-		const said = mesh.changing(event.toolCallId, files, ctx.cwd, ctx.agent.kind === "main");
-		const note = await within(said, NOTE_MS);
-		if (note === LATE) void said.then(() => mesh.unsaid(event.toolCallId));
+		const note = await within(mesh.changing(event.toolCallId, files, ctx.cwd, ctx.agent.kind === "main"), NOTE_MS);
+		if (note === LATE) mesh.unsaid(event.toolCallId);
 		return note === LATE || note === undefined ? undefined : { additionalContext: note };
 	});
 
-	// Also for a call that was denied, which has no result.
-	pi.on("tool_execution_end", event => mesh.changeOver(event.toolCallId, event.isError));
+	// A call that was denied has no result, and one made from `eval` has only that.
+	pi.on("tool_execution_end", event => mesh.changeOver(event.toolCallId, true, false));
 	pi.on("tool_result", (event, ctx) => {
+		mesh.changeOver(event.toolCallId, event.isError, !event.isError || inPart(event.details));
 		let facts: string | undefined;
 		if (ctx.agent.kind === "main") {
 			mesh.toolEnded(event.toolCallId);
@@ -158,6 +158,9 @@ function guard(pi: ExtensionAPI, mesh: Mesh): void {
 		return result || facts ? { ...result, ...(facts ? { additionalContext: facts } : {}) } : undefined;
 	});
 }
+
+/** Whether an `edit` that failed was applied to some of its files: omp gives the diff of what it did. */
+const inPart = (details: unknown): boolean => typeof details === "object" && details !== null && "diff" in details && typeof details.diff === "string" && details.diff !== "";
 
 /** `work`, or {@link LATE} when it is not done within `ms`. */
 async function within<T>(work: Promise<T>, ms: number): Promise<T | typeof LATE> {

@@ -56,6 +56,17 @@ test("a file changed in another checkout is seen without a claim, and whoever ch
 	await file(laptop, join(code("laptop", "changes"), "notes.md"));
 	expect(await peers(laptop)).toContain("`lib/only-there.ts`");
 
+	// omp calls an edit failed that it applied in part.
+	await laptop.tool("bash", { command: "echo one > half.md && echo two > none.md" });
+	const edit = (path: string, ...olds: string[]) => laptop.tool("edit", { input: `@@:open ${path}\n${olds.map(old => `@@:find\n${old}\n@@:rep\nchanged\n`).join("")}` });
+	const failed = [await edit("none.md", "not in there"), await edit("half.md", "one", "not in there")];
+	expect([failed.map(({ isError }) => isError), await readFile(join(code("laptop", "changes"), "half.md"), "utf8")]).toEqual([[true, true], "changed\n"]);
+	await shows(desktop, "half.md");
+	// It tells of a call that is made from `eval` in fewer events than of others.
+	await laptop.tool("eval", { language: "js", code: 'await Promise.all(["one", "two"].map(name => tool.write({ path: `nested/${name}.md`, content: "x" })))' });
+	for (const name of ["one", "two"]) await shows(desktop, `nested/${name}.md`);
+	expect(await command(desktop, "/mesh")).not.toContain("none.md");
+
 	const before = laptop.requests.length;
 	const task = `do it\nSCRIPT:${JSON.stringify([["write", { path: here, content: "theirs\n" }]])}`;
 	await laptop.turn([["task", { context: "probe", i: "x", tasks: [{ name: "Probe", solutionSpace: "one", task }] }], ["wait", {}]]).done(60_000);
@@ -139,4 +150,17 @@ test("a claim is seen until omp closes, outlives a restart of the relay, is back
 	expect(released.text).toContain("Released: issue 12, `src` in github.com/acme/claims.");
 	expect(released.text).toContain(`\`${desk}\` worked on the same meanwhile`);
 	await shows(desktop, "claimed #12: src", false);
+
+	// Neither has the file yet: the name is the agent's own word.
+	await laptop.tool("mesh", { op: "claim", paths: ["later/plan.md", "later/secret.md"] });
+	await shows(desktop, "later/plan.md");
+	const plan = (await desktop.tool("mesh", { op: "claim", paths: ["later/plan.md"] })).text;
+	expect(plan).toContain(`Also at work on it: \`${lap}\` claimed \`later/plan.md\` (less than a minute ago). Before you start`);
+	expect(plan).not.toContain("secret");
+
+	// The branch says it as well as a claim does.
+	await laptop.tool("bash", { command: "git switch -q -c issue-14" });
+	await laptop.turn([], "go on\n").done();
+	await until("the laptop is seen on the issue", async () => ((await desktop.tool("read", { path: "agent://peers" })).text.includes("issue 14") ? true : undefined), 40_000);
+	expect((await desktop.tool("mesh", { op: "claim", issue: 14 })).text).toContain(`Also at work on it: \`${lap}\` is on a branch for issue 14. Before you start, ask them with \`write\` to \`agent://${lap}\``);
 }, 180_000);

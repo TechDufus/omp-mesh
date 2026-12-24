@@ -24,6 +24,7 @@ export interface Claim {
 /** Another conversation of the same person, as the relay lists it. */
 export interface Other {
 	address: string;
+	/** With one that is not claimed and has an issue for the branch it is on: since when is not known. */
 	work: readonly WorkItem[];
 	idle_s?: number;
 }
@@ -58,13 +59,15 @@ const named = ({ repo, issue, paths }: About, address = ""): string => JSON.stri
  * Files changed about as long ago are told together, by how long before the latest that was: up to 10 minutes, 30, 70 and
  * so on. So the time beside a file is about its own, and five entries hold all of a repository.
  */
-const period = (before: number): number => Math.floor(Math.log2(before / (10 * MINUTE) + 1));
+const period = (before: number): number => Math.floor(Math.log2(Math.max(0, before) / (10 * MINUTE) + 1));
 
 export class Work {
-	/** The files changed here, the latest last. `root`: the checkout each is in. */
-	readonly #changed = new Map<string, { repo: string; path: string; root: string; at: number }>();
+	/** The files changed here, the latest last. `root`: the checkout each is in. `since`: when it was changed first. */
+	readonly #changed = new Map<string, { repo: string; path: string; root: string; since: number; at: number }>();
 	#claims: Claim[] = [];
 	#others: readonly Other[] = [];
+	/** Repositories in which the agent was told that it can claim. */
+	readonly #hinted = new Set<string>();
 	/** Files and folders of others that were said to be theirs already, in the run going on. */
 	readonly #noted = new Set<string>();
 	/** What others claimed and was told, by who has it. */
@@ -81,53 +84,49 @@ export class Work {
 		this.#claims = [...claims];
 	}
 
-	/** Whether this is the first claim-less change in a repository somebody else is at work in. */
-	unannounced(repo: string): boolean {
-		return !this.#claims.some(claim => claim.repo === repo) && ![...this.#changed.values()].some(file => file.repo === repo) && this.#others.some(({ work }) => work.some(item => item.repo === repo));
-	}
-
 	/** The checkouts of a repository in which files were changed. */
 	roots(repo: string): string[] {
 		return [...new Set([...this.#changed.values()].filter(file => file.repo === repo).map(({ root }) => root))];
 	}
 
 	/**
-	 * A file is about to be changed here. `met`: who else is at work on it, once a run for each file, and for each folder
-	 * they claimed. `unsaid` takes back that they were named, for a note that never reached the agent; `undo` also that the
-	 * file was changed.
+	 * An agent is about to change a file. `met`: who else is at work on it, once a run for each file, and for each folder
+	 * they claimed. `hint`: whether to tell it, the `main` one, that it can claim: once, where somebody else is at work and
+	 * nothing is claimed here. `unsaid` takes all of that back, for a note that never reached the agent.
 	 */
-	changing(repo: string, path: string, root: string): { met: Meeting[]; unsaid: () => void; undo: () => void } {
-		// The same file of a repository may be changed in two checkouts.
-		const key = `${root}/${path}`;
-		const before = this.#changed.get(key);
-		const change = { repo, path, root, at: Date.now() };
-		this.#changed.delete(key);
-		this.#changed.set(key, change);
-		const met: Meeting[] = [];
-		const said: string[] = [];
-		for (const other of this.#others) {
-			const [one] = this.#meetings(other, { repo, paths: [path] });
-			const fresh = one?.item.paths.map(theirs => named({ repo, paths: [theirs] }, one.address)).filter(name => !this.#noted.has(name)) ?? [];
-			if (fresh.length === 0) continue;
-			met.push(one);
-			said.push(...fresh);
-			// The note says it: the same claim is no news after that.
-			if (one.item.claimed) for (const part of parts(one.item)) this.#told.add(named(part, one.address));
-		}
-		for (const name of said) this.#noted.add(name);
-		const unsaid = () => {
-			for (const name of said) this.#noted.delete(name);
+	changing(repo: string, path: string, main: boolean): { met: Meeting[]; hint: boolean; unsaid: () => void } {
+		const undo: (() => void)[] = [];
+		const add = (names: Set<string>, name: string): boolean => {
+			if (names.has(name)) return false;
+			names.add(name);
+			undo.push(() => names.delete(name));
+			return true;
 		};
+		const met: Meeting[] = [];
+		for (const { address, item, idle_s } of this.#others.flatMap(other => this.#meetings(other, { repo, paths: [path] }))) {
+			const paths = item.paths.filter(theirs => add(this.#noted, named({ repo, paths: [theirs] }, address)));
+			if (paths.length === 0) continue;
+			met.push({ address, item: { ...item, paths }, idle_s });
+			// The note says it: the same claim is no news after that.
+			if (item.claimed) for (const part of parts(item)) add(this.#told, named(part, address));
+		}
+		const hint = main && !this.#claims.some(claim => claim.repo === repo) && this.#others.some(({ work }) => work.some(item => item.repo === repo)) && add(this.#hinted, repo);
 		return {
 			met,
-			unsaid,
-			undo: () => {
-				unsaid();
-				if (this.#changed.get(key) !== change) return;
-				if (before) this.#changed.set(key, before);
-				else this.#changed.delete(key);
+			hint,
+			unsaid: () => {
+				for (const back of undo.splice(0)) back();
 			},
 		};
+	}
+
+	/** A file was changed here. The same file of a repository may be changed in two checkouts. */
+	changed(repo: string, path: string, root: string): void {
+		const key = `${root}/${path}`;
+		const at = Date.now();
+		const since = this.#changed.get(key)?.since ?? at;
+		this.#changed.delete(key);
+		this.#changed.set(key, { repo, path, root, since, at });
 	}
 
 	runStarted(): void {
@@ -184,8 +183,7 @@ export class Work {
 	/** What the relay is told of this conversation, claims first, then the latest changes; what does not fit is left out from the end. */
 	items(): WorkItem[] {
 		const ago = (at: number) => Math.max(0, Math.floor((Date.now() - at) / 1000));
-		// One whose last try failed stands behind later ones, with the time of its change before.
-		const files = [...this.#changed.values()].reverse().sort((a, b) => b.at - a.at);
+		const files = [...this.#changed.values()].reverse();
 		const changed = new Map<string, { repo: string; paths: string[]; at: number }>();
 		const listed = new Set<string>();
 		for (const { repo, path, at } of files) {
@@ -216,11 +214,20 @@ export class Work {
 	 */
 	learn(others: readonly Other[], issue: Issue | undefined, self = ""): (Meeting & { later: boolean })[] {
 		this.#others = others;
-		for (const part of this.#claims.flatMap(parts)) {
-			const met = others.filter(({ work }) => work.some(item => meets(item, part))).map(({ address }) => address);
-			if (met.length > 0) this.#ran.set(named(part), new Set([...(this.#ran.get(named(part)) ?? []), ...met]));
+		for (const claim of this.#claims) {
+			// A change from before the claim says nothing of what was done meanwhile.
+			const meanwhile = ({ claimed, since_s }: WorkItem) => claimed || since_s * 1000 <= Date.now() - claim.at;
+			for (const part of parts(claim)) {
+				const met = others.filter(({ work }) => work.some(item => meets(item, part) && meanwhile(item))).map(({ address }) => address);
+				if (met.length > 0) this.#ran.set(named(part), new Set([...(this.#ran.get(named(part)) ?? []), ...met]));
+			}
 		}
-		const own: (About & { since_s?: number })[] = [...this.items(), ...(issue ? [{ repo: issue.repo, issue: issue.number, paths: [] }] : [])];
+		const own: (About & { since: number })[] = [
+			...this.#claims.map(claim => ({ ...claim, since: claim.at })),
+			...[...this.#changed.values()].map(({ repo, path, since }) => ({ repo, paths: [path], since })),
+			// Since when it is on an issue by its branch is not known: longer than a claim that is only seen now.
+			...(issue ? [{ repo: issue.repo, issue: issue.number, paths: [], since: Number.NEGATIVE_INFINITY }] : []),
+		];
 		const there = new Set<string>();
 		const news = others.flatMap(({ address, work, idle_s }) =>
 			work.flatMap(theirs => {
@@ -231,8 +238,7 @@ export class Work {
 				const names = parts(item).map(part => named(part, address));
 				if (mine.length === 0 || names.every(name => this.#told.has(name))) return [];
 				for (const name of names) this.#told.add(name);
-				// Since when it is on an issue by its branch is not known: longer than a claim that is only seen now.
-				const before = Math.max(...mine.map(one => one.since_s ?? Number.POSITIVE_INFINITY)) - item.since_s;
+				const before = (Date.now() - Math.min(...mine.map(({ since }) => since))) / 1000 - item.since_s;
 				return [{ address, item, idle_s, later: Math.abs(before) <= SAME_MOMENT_S ? self < address : before > 0 }];
 			}),
 		);

@@ -206,6 +206,7 @@ export interface Known {
 
 /** What somebody else's conversation works on, for a model. Paths that are not known here are free text of theirs, and only counted. */
 function workText({ claimed, issue, paths, since_s }: WorkItem, known: Known): string {
+	if (!claimed && issue !== undefined) return `is on a branch for issue ${issue}${known.repo ? ` in ${known.repo}` : ""}`;
 	const rest = paths.length - known.paths.length;
 	const more = known.paths.length - MAX_NAMES;
 	const files = [...known.paths.slice(0, MAX_NAMES).map(path => (path === "." ? "the whole repository" : `\`${path}\``)), ...(more > 0 ? [`${more} more`] : []), ...(rest > 0 ? [`${count(rest, "path")} not in your checkout`] : [])];
@@ -217,11 +218,11 @@ const idleText = (idle_s: number | undefined): string => (idle_s === undefined |
 
 const askText = (addresses: readonly string[]): string => `ask them with \`write\` to ${addresses.map(address => `\`agent://${address}\``).join(", ")}`;
 
-/** What of a claim holds `path`: a folder above it is the agent's own word as well. The others in it are not named again. */
+/** What of a claim holds `path`, the most of it, since nothing in there is named again. A folder above `path` is the agent's own word as well. */
 function holding(path: string, paths: readonly string[]): string {
-	const folder = paths.find(one => path.startsWith(`${one}/`));
-	if (paths.includes(path) || (!folder && !paths.includes("."))) return "it";
-	return folder ? `the folder \`${folder}\`` : "the whole repository";
+	if (paths.includes(".")) return "the whole repository";
+	const [folder] = paths.filter(one => path.startsWith(`${one}/`)).sort((a, b) => a.length - b.length);
+	return folder === undefined ? "it" : `the folder \`${folder}\``;
 }
 
 /**
@@ -231,7 +232,7 @@ function holding(path: string, paths: readonly string[]): string {
 export function changingText(path: string, met: readonly Meeting[], main: boolean): string {
 	const who = met.map(({ address, item, idle_s }) => `\`${address}\` ${item.claimed ? "claimed" : "changed"} ${holding(path, item.paths)} ${agoText(item.since_s * 1000)}${item.issue === undefined ? "" : `, for issue ${item.issue}`}${idleText(idle_s)}`);
 	const unless = met.some(({ item }) => item.claimed) ? "Before you go on with it" : "If their change is not in your branch yet, then before you go on";
-	const ask = main ? askText(met.map(({ address }) => address)) : "tell your main agent, which can ask them";
+	const ask = main ? askText([...new Set(met.map(({ address }) => address))]) : "tell your main agent, which can ask them";
 	return `omp-mesh: \`${path}\` is not only yours. Another of your person's agents: ${who.join("; ")}. Your change is made all the same. ${unless}, ${ask}.`;
 }
 
@@ -272,7 +273,7 @@ export const notOursText = (file: string): string => `Nothing was done: \`${file
 export const MESH_TOOL = [
 	"Tell your person's other agents, on their other machines too, what you are going to work on, so that none does it twice. Call it before you start on an issue, or on a change of more than a few edits.",
 	"`claim` an `issue`, or `paths`: a file, a folder with everything in it, or a checkout's folder for all of it; they need not exist yet. The answer says who else is at work on them. A claim is advice: it blocks nobody.",
-	"`release` it when the work is merged or given up: an `issue` with the paths claimed beside it, only the `paths` you name, or without either all of it. The answer says who worked on the same meanwhile.",
+	"`release` it when the work is merged or given up: an `issue` with the paths claimed beside it in its repository, only the `paths` you name, or without either all of it. The answer says who worked on the same meanwhile.",
 	"The files you change with `edit` or `write` are shown to the others without a claim. Read agent://peers for what everybody has.",
 ].join("\n");
 

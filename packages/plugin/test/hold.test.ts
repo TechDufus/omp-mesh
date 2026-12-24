@@ -268,6 +268,7 @@ describe("the hooks around a tool call", () => {
 
 	test("a write to a teammate is told and drawn in the plugin's words, not omp's", () => {
 		const { result } = guarded({
+			changeOver: () => {},
 			toolEnded: () => {},
 			takeFacts: () => undefined,
 			remoteRead: () => undefined,
