@@ -210,6 +210,7 @@ One row per finding of the [security review](research/07-review-security.md). Te
 | 8 | The list of projects names hidden ones, or is forged | relay `routing`; plugin `devices`, `binding` |
 | 9 | Mentions, omp URLs or old conversations get past the hold | plugin `hold`, `binding`, `sessions` |
 | 10 | A stolen key takes a person's messages unseen | relay `security`, revocation; e2e "a progress note wakes nobody" |
+| 11 | A relay keeps a signed request back, or repeats one, to have it carried out later | plugin `inbound` "presented as new starts nothing", "granted or offered again is not read again". Signed more than a day ago it starts nothing; ids are remembered for 30 days. Kept back for less than a day it is carried out, with its age beside it: an accepted risk (D54) |
 
 Open by design: an unpacked archive whose only planted remote is a project repository connects like a real checkout.
 
