@@ -24,7 +24,7 @@ One row per choice. "Overrides" names a research document whose recommendation l
 | D16 | The project page is an issue board, not a graph | A missing conversation is invisible in a graph (05) | |
 | D17 | A2A is not the wire format. An edge gateway is possible later | It connects opaque services; it has no presence, consent or console (02) | |
 | D18 | ~~No per-person metrics or rankings~~ Replaced by D45 | Would turn a coordination tool into surveillance (05) | |
-| D19 | Limits: 6 model runs per member per 10 minutes, 30 an hour in total, 4 agent hops, 10-minute staleness | The documents proposed different numbers; these take the stricter side. Revisit with pilot data | 03, 04, 06 |
+| D19 | Limits: 6 model runs per member per 10 minutes, 30 an hour in total, 4 agent hops, 10-minute staleness. Between one person's own machines a rate only delays, and age does not hold a message (D54) | The documents proposed different numbers; these take the stricter side. Revisit with pilot data | 03, 04, 06 |
 | D20 | Bun 1.4.4 or later | omp 19.8.9 requires it (`packages/coding-agent/package.json`) (04) | |
 | D21 | Remote agents are registered `parked` with `sessionFile: null` | Probed: the only status where direct writes work and `agent://all` does not reach teammates | |
 | D22 | The mesh is for sharing information and coordinating. There is no way to run commands on another person's machine | Owner's call | |
