@@ -27,10 +27,11 @@ async function build(): Promise<void> {
 }
 
 async function make(version: string): Promise<void> {
-	const manifest = await Bun.file(MANIFEST).json();
+	const manifest = await Bun.file(MANIFEST).text();
+	const last: string = JSON.parse(manifest).version;
 	// The same one again is for a branch that was brought up to date.
-	if (!/^\d+\.\d+\.\d+$/.test(version) || Bun.semver.order(version, manifest.version) < 0) fail(`usage: bun run release <version>, ${manifest.version} or later`);
-	await Bun.write(MANIFEST, `${JSON.stringify({ ...manifest, version }, null, "\t")}\n`);
+	if (!/^\d+\.\d+\.\d+$/.test(version) || Bun.semver.order(version, last) < 0) fail(`usage: bun run release <version>, ${last} or later`);
+	await Bun.write(MANIFEST, manifest.replace(/("version":\s*")[^"]*/, `$1${version}`));
 	await build();
 	await rm(RELEASE, { recursive: true, force: true });
 	await cp(DIST, RELEASE, { recursive: true });
