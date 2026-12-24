@@ -408,6 +408,18 @@ describe("a message that waits for the person", () => {
 		expect([handed.length, inbound.waiting]).toEqual([1, 0]);
 	});
 
+	test("is no longer drawn as waiting once omp shows it after all", async () => {
+		const message = envelope();
+		drops = true;
+		await deliver(message);
+		setSystemTime(Date.now() + 10_000);
+		await inbound.settle();
+		const before = redrawn;
+		recorded.add(message.id);
+		await inbound.settle();
+		expect([inbound.waiting, redrawn - before]).toEqual([0, 1]);
+	});
+
 	test("is no longer listed once it has entered the conversation", async () => {
 		const message = old();
 		await deliver(message);
