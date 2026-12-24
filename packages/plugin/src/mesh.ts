@@ -65,8 +65,8 @@ const ACCEPT_MS = 5_000;
 const ENTRY = "omp-mesh";
 /** The person's own name in an address, as the agent may write it: `me@web-app`, `me@laptop.1`. */
 const OWN = "me@";
-/** Such an address inside the arguments of a tool call: a path, a command or code. */
-const OWN_IN_CALL = /\b(?:agent|history):\/\/(me@[a-z0-9-]+(?:\.[0-9]+)?)/g;
+/** An address inside the arguments of a tool call: a path, a command or code. */
+const ADDRESS_IN_CALL = /\b(?:agent|history):\/\/([a-z0-9-]+@[a-z0-9-]+(?:\.[0-9]+)?)/g;
 /** An address of a teammate in a `read`. */
 const REMOTE_READ = /^\s*(?:agent|history):\/\/([^/?#:\s]+@[^/?#:\s]+)/;
 
@@ -859,16 +859,22 @@ export class Mesh {
 	}
 
 	/**
-	 * Gives omp an agent for each `me@…` address a tool call is about to write to or read, so that every way of writing to
-	 * an address reaches it.
+	 * Gives omp an agent for each address a tool call is about to write to or read that it has none for, so that every way
+	 * of writing to it reaches the relay: `me@…`, and a conversation of the person's that is not listed now, because it is
+	 * closed or was cut off. Whether there ever was such a conversation only the relay knows; it refuses one that never was.
 	 */
 	alias(input: Record<string, unknown>): void {
 		const member = this.#store?.settings.member;
 		if (!member) return;
 		for (const text of [input.path, input.command, input.code]) {
 			if (typeof text !== "string") continue;
-			for (const [, written] of text.matchAll(OWN_IN_CALL)) {
-				if (!this.#standIns.has(this.#real(written))) continue;
+			for (const [, written] of text.matchAll(ADDRESS_IN_CALL)) {
+				const real = this.#real(written);
+				if (!this.#standIns.has(real)) {
+					if (parseAddress(real)?.kind !== "conversation" || !reachable(real, member) || real === this.#address) continue;
+					this.#standIns.add(real);
+				}
+				if (written === real) continue;
 				this.#aliases.add(written);
 				this.#standIns.add(written);
 			}

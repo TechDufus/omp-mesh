@@ -77,6 +77,22 @@ describe("delivery", () => {
 		await second.close();
 	}, 90_000);
 
+	test("a closed conversation's own address takes mail from somebody who never wrote to it; one that never was is refused", async () => {
+		const { desktop, laptop, lap } = await pair(world, "unlisted");
+		await laptop.turn([], "something to resume\n").done();
+		await laptop.close();
+		await until("it is no longer listed", async () => ((await command(desktop, "/mesh")).split("\n").some(line => line.startsWith(`    ${lap}`)) ? undefined : true));
+		for (const [address, mark] of [[lap, "BY-NAME"], [lap.replace(/^alice@/, "me@"), "BY-ME"]]) {
+			const sent = await desktop.tool("write", { path: `agent://${address}`, content: `JUST-NEWS ${mark}` });
+			expect(sent).toMatchObject({ isError: false, text: expect.stringContaining("Stored for") });
+		}
+		const never = await desktop.tool("write", { path: `agent://${lap.replace(/\d+$/, "99")}`, content: "JUST-NEWS to nobody" });
+		expect(never.text).not.toMatch(/Sent to|Stored for/);
+		const resumed = await world.omp("laptop", join(world.root, "laptop/code/unlisted"), { args: ["--continue"] });
+		await until("both", () => (["BY-NAME", "BY-ME"].every(mark => heard(resumed).includes(mark)) ? true : undefined));
+		await resumed.close();
+	}, 90_000);
+
 	test("a recent message for a closed laptop wakes the next conversation there, resumed or new", async () => {
 		const { desktop, laptop, lap } = await pair(world, "reopened");
 		const dir = await world.checkout("laptop", "reopened-again", "git@github.com:acme/reopened.git");
