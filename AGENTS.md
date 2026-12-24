@@ -41,11 +41,13 @@ omp-mesh lets omp agents on different machines, of one person or several, write 
 - An API operation: change `packages/api/src/operations.ts`, run `bun packages/api/generate.ts`, commit `docs/api.md` and `packages/api/openapi.json` with it. Add who may call it to `RULES` in `packages/relay/test/api.test.ts`, which walks every operation as every kind of caller.
 - A frame, field, value, error or close code: change `docs/protocol.md` by hand; `packages/protocol/test/page.test.ts` compares it with the code.
 - A new attack or security finding: a test, and its row in `docs/phase-1.md` ("Attacks and their tests").
+- A release of the plugin: `bun run release <version>`, in a pull request of its own, once the relay runs what it needs. NEVER edit `release/` by hand: CI compares it with a build of its source.
 
 ## Code rules
 
 - Teammate text enters a conversation only through `deliverIrcMessage` (`hand` in `packages/plugin/src/mesh.ts`). NEVER `pi.sendMessage` (D9): it arrives unescaped, on some models as `system`.
 - Facts about omp are pinned to v19.8.9. Check them against the installed version before relying on them, and cite `path:line`.
+- What the plugin keeps under `omp-mesh/` in the agent folder is used by several versions of it at once: each omp runs the one it started with, its worker threads the one installed since. Only ever add optional fields.
 - Ask before adding a third-party runtime dependency outside `packages/console`. Relay, plugin, API and protocol have none.
 - No relay gets a public address before the internet gate in `docs/roadmap.md` holds.
 

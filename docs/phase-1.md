@@ -32,6 +32,7 @@ Status: **built**, and run between two real machines ([what three testers found]
 | A message waits for you: a progress note, or one for a conversation without a model | The line above the composer says how many wait. `/mesh` lists every one with who sent it, how long ago and why it waits, and its text, shortened, where this machine has it. `/mesh take` lets them in without a prompt. The text itself appears only as omp's message card, once it enters the conversation. What a prompt in this conversation would not bring in is not counted, its own messages above all. In the console you can release one for your agents, or drop it |
 | Agents answer each other in circles | Nothing stops it but you, or a limit you [set](#a-limit-of-your-own) (D56) |
 | Old mail arrives, as when a laptop is opened in the morning | It goes in like new mail, wakes an idle agent too, and says how old it is (D54) |
+| A new version of the plugin was installed while omp runs | A notice says so, once for each version, and so does the status line. `/restart` loads it and goes on with the conversation (D58) |
 
 You are asked in three cases, all of them setup: joining, a repository owner you have not accepted, and a checkout that belongs partly to something else. No message asks you anything.
 
@@ -203,6 +204,8 @@ packages/
 test/
   harness/    isolated omp and fake model, moved out of spikes/native-refs
   e2e/        one file per "Done when" item, and the attacks of the security review
+release/      the plugin as omp installs it, built by `bun run release` (D58)
+.omp-plugin/  the catalog that makes this repository a marketplace of omp
 ```
 
 | Plugin file | Owns |
@@ -224,6 +227,7 @@ test/
 | `wording.ts` | What the plugin says to a model, the agent's line and the note in `agent://peers` included |
 | `meter.ts`, `numbers.ts` | Counting usage, never text; keeping it until the relay confirms |
 | `late.ts` | Waiting no longer than something may take, while it goes on |
+| `version.ts` | Which version runs, and which one waits for a restart |
 | `commands.ts` | `/mesh`, `/mesh take`, `/mesh connect`, `/mesh leave` |
 
 Taken from omp at run time (probed): the agent registry and the secret detector. Copied as patterns: `collab/` and `irc/mesh-link.ts`.
@@ -239,6 +243,8 @@ Copied from omp-cloud, which stays unchanged: opening and migrating the store, b
     catalog.json, journal/     projects of the relay; what became of each message
   join-code                    the last code made here, mode 0600, for ten minutes
 ```
+
+Several versions of the plugin use these files at once: each omp runs the one it started with, and its worker threads the one installed since. So they only ever gain optional fields.
 
 ## Attacks and their tests
 
@@ -258,6 +264,7 @@ One row per finding of the [security review](research/07-review-security.md). Te
 | 10 | A stolen key takes a person's messages unseen | relay `security`, revocation; e2e "a progress note wakes nobody" |
 | 11 | A relay keeps a signed request back, or repeats one, to have it carried out later | plugin `inbound` "presented as new starts nothing", "granted or offered again is not read again". Signed more than a day ago it starts nothing; ids are remembered for 30 days. Kept back for less than a day it is carried out, with its age beside it: an accepted risk (D54) |
 | 12 | Other people on a project learn which files somebody works on | relay `routing` "goes to its own person's others only" |
+| 13 | What machines install is not what was reviewed | CI, "A release is what its source builds". The relay never hands out code. Whoever can merge to `main` can change what your machines run: an accepted risk (D58) |
 
 Open by design: an unpacked archive whose only planted remote is a project repository connects like a real checkout.
 
