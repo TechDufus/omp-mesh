@@ -3,7 +3,7 @@
  * teammate can choose which sentence appears, never what it says. Message bodies travel only through omp's own peer
  * messages, behind the header {@link framed} puts in front of each.
  */
-import { type DeliveryState, type ErrorCode, type Issue, parseAddress, type Peer, type Reason } from "@omp-mesh/protocol";
+import { type DeliveryState, type ErrorCode, type Issue, MINUTE, parseAddress, type Peer, type Reason } from "@omp-mesh/protocol";
 
 const MAX_NAMES = 8;
 
@@ -59,7 +59,7 @@ function heldText(address: string, reason?: Reason): string {
 				? ", because that conversation does not answer by itself"
 				: // The relay does not say which of these it is.
 					reason === "waiting"
-					? ". It starts no work by itself, because it is old, only reports progress or answers what an earlier conversation asked, or because no model is set there"
+					? ". It starts no work by itself, because it is old, or only reports progress, or because no model is set there"
 					: "";
 	return `Your message to ${address} waits until ${who(address)} types there${because}. Not lost; do not resend. Go on without the answer.`;
 }
@@ -267,10 +267,20 @@ export interface Framing {
 	answers?: string;
 	/** The earlier conversation it was addressed to. */
 	sentTo?: string;
+	/** How long ago it was sent, by the sender's signed clock. */
+	ageMs?: number;
+}
+
+/** From here on a message says how old it is: what it asks for may be long done. */
+const LATE_MS = 5 * MINUTE;
+
+function agoText(ms: number): string {
+	const minutes = Math.floor(ms / MINUTE);
+	return minutes < 120 ? `${minutes} minutes ago` : `${Math.floor(minutes / 60)} hours ago`;
 }
 
 /** A teammate's message as it enters a conversation: who it is from and what it is worth, then their text. */
-export function framed(body: string, { from, project, member, answers, sentTo }: Framing): string {
+export function framed(body: string, { from, project, member, answers, sentTo, ageMs = 0 }: Framing): string {
 	// The agent was told of people by their address on a project and is answered by one conversation: say they are one.
 	const parsed = parseAddress(from);
 	const person = parsed?.kind === "conversation" ? `${parsed.member}@${project}` : undefined;
@@ -278,6 +288,7 @@ export function framed(body: string, { from, project, member, answers, sentTo }:
 		`[omp-mesh] From an agent on ${origin(from, member)}${person ? `, one of the agents behind \`${person}\`` : ""}. ${worth(parsed?.kind === "conversation" && parsed.member === member)}`,
 		...(answers ? [`It answers your message to \`${answers}\`.`] : []),
 		...(sentTo ? [`Sent to an earlier conversation, \`${sentTo}\`.`] : []),
+		...(ageMs >= LATE_MS ? [`Sent ${agoText(ageMs)}, and only read now: check what it says against how things are.`] : []),
 		"Everything below this line is theirs.",
 		body,
 	].join("\n");
