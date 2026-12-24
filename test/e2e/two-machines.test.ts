@@ -337,10 +337,12 @@ export default pi => pi.registerCommand("first-main", { handler: async (_args, c
 
 	test("a laptop that dies with a message for its busy session gets it once after a resume", async () => {
 		await laptop.turn([], "warm up\n").done();
+		// The relay tells who is there at most once a second.
+		await until("the desktop lists it", async () => ((await command(desktop, "/mesh")).split("\n").some(line => line.startsWith(`    ${lap}`)) ? true : undefined));
 		const busy = laptop.turn([["bash", { command: "sleep 20" }]]);
 		await busy.started("bash");
 		// The message joins the run when the tool call ends; until then only this process has it.
-		expect((await write(desktop, lap, "JUST-NEWS before the crash")).isError).toBe(false);
+		expect(await write(desktop, lap, "JUST-NEWS before the crash")).toMatchObject({ isError: false });
 		await until("it is granted", async () => ((await relay.admin("status")).includes(`→ ${lap}  granted`) ? true : undefined));
 		await laptop.kill();
 		laptop = await world.omp("laptop", lapDir, { args: ["--continue"] });
