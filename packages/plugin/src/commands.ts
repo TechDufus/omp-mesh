@@ -4,7 +4,7 @@ import { hostname } from "node:os";
 import path from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
 import { copyToClipboard } from "@oh-my-pi/pi-coding-agent/utils/clipboard";
-import { type EnrollCode, isMemberName, MINUTE, parseCode, relayUrl, type WaitWhy } from "@omp-mesh/protocol";
+import { type EnrollCode, isMemberName, MINUTE, parseCode, relayUrl, type WaitWhy, type WorkItem } from "@omp-mesh/protocol";
 import { catchUp, type Confirm, currentEnv, whyNot } from "./binding";
 import { RelayStore, writePrivate } from "./config";
 import { join, leaveRelay } from "./link";
@@ -259,6 +259,13 @@ function waitingLines(mesh: Mesh): string[] {
 	];
 }
 
+/** One entry of what a conversation works on, for the person, who may read every name. */
+function workLine({ claimed, issue, paths, since_s }: WorkItem): string {
+	const files = paths.slice(0, 10).map(file => (file === "." ? "the whole repository" : file));
+	const what = [...(issue === undefined ? [] : [`#${issue}`]), ...(files.length > 0 ? [files.join(", ") + (paths.length > files.length ? ` and ${paths.length - files.length} more` : "")] : [])];
+	return `${claimed ? "claimed" : "changed"} ${what.join(": ")}, ${claimed ? "" : "last "}${since_s < 3600 ? `${Math.floor(since_s / 60)} min` : `${Math.floor(since_s / 3600)} h`} ago`;
+}
+
 function describe(mesh: Mesh, store: RelayStore): string {
 	const { record, linkState = "connecting" } = mesh;
 	const { member, deviceName } = store.settings;
@@ -270,6 +277,8 @@ function describe(mesh: Mesh, store: RelayStore): string {
 	if (record.held) lines.push(`This conversation read ${record.held.what}, which is outside this relay: others see no branch or issue of it, and nothing of it is counted.`);
 	if (store.maxRunsPerHour !== undefined) lines.push(`Messages may start or join at most ${store.maxRunsPerHour} run(s) an hour in a conversation here, as you set in ${path.join(store.dir, "relay.json")}; more wait until there is room.`);
 	lines.push(...waitingLines(mesh));
+	const own = mesh.work();
+	if (own.length > 0) lines.push("Your other agents see of this conversation:", ...own.map(item => `  ${workLine(item)}`));
 	const numbers = mesh.numbers();
 	if (numbers) lines.push(numbers);
 	const roster = mesh.roster();
@@ -277,7 +286,10 @@ function describe(mesh: Mesh, store: RelayStore): string {
 		lines.push("", peers.length ? project : `${project}: nobody else here yet`);
 		for (const peer of peers) {
 			lines.push(`  ${peer.member}${peer.conversations.length ? "" : "  not there"}`);
-			for (const { address, state, branch, issue } of peer.conversations) lines.push(`    ${address}  ${state}${branch ? `  ${branch}` : ""}${issue ? `  #${issue.number}` : ""}`);
+			for (const { address, state, branch, issue, work = [] } of peer.conversations) {
+				lines.push(`    ${address}  ${state}${branch ? `  ${branch}` : ""}${issue ? `  #${issue.number}` : ""}`);
+				lines.push(...work.map(item => `      ${workLine(item)}`));
+			}
 		}
 	}
 	const landed = mesh.landed().slice(0, 5);

@@ -1,0 +1,80 @@
+/** What each agent works on, as the person's others see it: files by themselves, claims when it says so. */
+import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { type Omp, until } from "../harness/omp";
+import { command, connected, heard, pair, World } from "./world";
+
+let world: World;
+
+beforeAll(async () => {
+	world = await World.create();
+});
+afterEach(() => world.clear());
+afterAll(() => world?.close());
+
+const file = (omp: Omp, path: string, content = "x\n") => omp.tool("write", { path, content });
+const peers = async (omp: Omp) => (await omp.tool("read", { path: "agent://peers" })).text;
+const shows = (omp: Omp, what: string, there = true) => until(`${what} ${there ? "shown" : "gone"}`, async () => ((await command(omp, "/mesh")).includes(what) === there ? true : undefined), 30_000);
+const code = (machine: string, project: string) => join(world.root, machine, "code", project);
+
+test("a file changed in another checkout is seen without a claim, and whoever changes it too is told, a subagent as well", async () => {
+	const { desktop, laptop, desk } = await pair(world, "changes");
+	const copy = await world.checkout("desktop", "changes-copy", "git@github.com:acme/changes.git");
+	await file(desktop, join(copy, "src/api.ts"));
+	await shows(laptop, "src/api.ts");
+	// A name the laptop's checkout does not have is text of somebody else's, so its model is not shown it.
+	expect(await peers(laptop)).toContain("changed 1 path not in your checkout");
+
+	const here = join(code("laptop", "changes"), "src/api.ts");
+	const from = laptop.requests.length;
+	await file(laptop, join(code("laptop", "changes"), "src/other.ts"));
+	expect(heard(laptop, from)).not.toContain("somebody else is at work on");
+	expect(heard(laptop, from)).toContain("another agent of your person is at work in this repository");
+	expect((await file(laptop, here, "mine\n")).isError).toBe(false);
+	expect(heard(laptop, from)).toContain(`somebody else is at work on \`src/api.ts\`: \`${desk}\` changed it`);
+	expect(await readFile(here, "utf8")).toBe("mine\n");
+	expect(await peers(laptop)).toContain("changed `src/api.ts`");
+
+	const before = laptop.requests.length;
+	const task = `do it\nSCRIPT:${JSON.stringify([["write", { path: here, content: "theirs\n" }]])}`;
+	await laptop.turn([["task", { context: "probe", i: "x", tasks: [{ name: "Probe", solutionSpace: "one", task }] }], ["wait", {}]]).done(60_000);
+	await until("the subagent's note", () => (heard(laptop, before).includes("Tell your main agent") ? true : undefined));
+	expect(await readFile(here, "utf8")).toBe("theirs\n");
+}, 120_000);
+
+test("a claim is seen until omp closes, outlives a restart of the relay, is back on a resume, and its release names who ran into it", async () => {
+	const { relay, desktop, laptop: first, desk, lap } = await pair(world, "claims");
+	const claimed = await first.tool("mesh", { op: "claim", issue: 12, paths: ["src"] });
+	expect(claimed.text).toContain("Claimed: issue 12, `src` in github.com/acme/claims. Your person's other agents see it. Nobody else is at work on it");
+	// Only the laptop's names the folder: the desktop claims the issue as well.
+	await shows(desktop, "claimed #12: src");
+	const from = desktop.requests.length;
+	await file(desktop, join(code("desktop", "claims"), "src/new.ts"));
+	expect(heard(desktop, from)).toContain(`somebody else is at work on \`src/new.ts\`: \`${lap}\` claimed it`);
+	expect(heard(desktop, from)).toContain("for issue 12");
+	expect((await desktop.tool("mesh", { op: "claim", issue: 12 })).text).toContain(`Also at work on it: \`${lap}\` claimed issue 12`);
+	await until("the laptop's agent is told", async () => {
+		await first.turn([], "go on\n").done();
+		return heard(first).includes(`\`${desk}\` claimed issue 12`) ? true : undefined;
+	});
+
+	await relay.stop();
+	await Bun.sleep(500);
+	await relay.start();
+	await connected(desktop);
+	await shows(desktop, "claimed #12: src");
+
+	await first.close();
+	relay.ahead += 2 * 60_000;
+	await shows(desktop, "claimed #12: src", false);
+	const laptop = await world.omp("laptop", code("laptop", "claims"), { args: ["--continue"] });
+	expect(await connected(laptop)).toBe(lap);
+	await shows(desktop, "claimed #12: src");
+	expect(await peers(laptop)).toContain("What the others see of your work:\n- claimed issue 12, `src`");
+	await until("both see each other again", async () => ((await command(laptop, "/mesh")).includes(desk) ? true : undefined));
+	const released = await laptop.tool("mesh", { op: "release" });
+	expect(released.text).toContain("Released: issue 12, `src` in github.com/acme/claims.");
+	expect(released.text).toContain(`\`${desk}\` worked on the same meanwhile`);
+	await shows(desktop, "claimed #12: src", false);
+}, 180_000);

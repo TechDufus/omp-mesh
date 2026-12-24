@@ -223,6 +223,9 @@ describe("git push", () => {
 	});
 });
 
+/** Stands for omp's schema builder: every call on it gives it back. */
+const anySchema: object = new Proxy(() => {}, { get: () => anySchema, apply: () => anySchema });
+
 describe("the hooks around a tool call", () => {
 	const LOADED = Symbol.for("omp-mesh.loaded");
 	const shared = globalThis as { [LOADED]?: object };
@@ -241,6 +244,7 @@ describe("the hooks around a tool call", () => {
 			meter: { tool: () => {} },
 			alias: () => {},
 			worksOn: () => {},
+			changing: async () => undefined,
 			toolStarted: () => {},
 			holdScope: () => undefined,
 			hold: (reason: HoldReason) => held.push(reason),
@@ -254,6 +258,8 @@ describe("the hooks around a tool call", () => {
 				if (name === "tool_call" || name === "tool_result") hooks[name] = handler;
 			},
 			registerCommand: () => {},
+			registerTool: () => {},
+			zod: anySchema,
 		} as unknown as ExtensionAPI);
 		const ctx = { cwd: own, agent: { kind: "main" } };
 		const call = async (toolName: string, input: Record<string, unknown>) => hooks.tool_call({ toolName, input, toolCallId: "1" }, ctx);
