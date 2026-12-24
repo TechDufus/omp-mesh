@@ -268,7 +268,7 @@ describe("a write no `write` result shows", () => {
 
 describe("a write that reaches nobody says which form would", () => {
 	test("for anyone@ where only the person is, words that are no address, and the own address", () => {
-		expect(mesh.writeRefusal("anyone@web")).toContain("only your person is on it. Write to alice@web");
+		expect(mesh.writeRefusal("anyone@web")).toContain("Write to alice@web to reach your person's other agents there");
 		for (const address of ["alice", "laptop", "desktop.1", "web", "me", "me@laptop"]) expect(mesh.writeRefusal(address)).toContain("is not an address of a teammate. Write to alice@web");
 		expect(mesh.writeRefusal(SELF)).toContain("is this conversation's own address");
 	});

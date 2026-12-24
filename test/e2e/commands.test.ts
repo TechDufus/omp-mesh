@@ -27,7 +27,10 @@ test("/mesh lists what waits with sender and age, and /mesh take lets it in with
 	await until("it is listed", async () => (new RegExp(`from ${desk}, \\d+ min ago`).test(await command(laptop, "/mesh")) ? true : undefined));
 	expect(await command(laptop, "/mesh")).toContain("1 message(s) wait for your next prompt");
 	const from = laptop.requests.length;
-	expect(await command(laptop, "/mesh take")).toContain("on their way into this conversation");
+	const mark = laptop.frames.length;
+	await command(laptop, "/mesh take");
+	// The notice that the message came in may be shown first.
+	await laptop.frame("the answer", mark, frame => frame.type === "extension_ui_request" && String(frame.message).includes("on their way into this conversation"));
 	await until("the agent to read it", () => (heard(laptop, from).includes("take me") ? true : undefined));
 	await until("nothing waits", async () => ((await command(laptop, "/mesh")).includes("message(s) wait") ? undefined : true));
 });

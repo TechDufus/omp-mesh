@@ -148,9 +148,9 @@ export function ownAddressText(address: string, projects: string[]): string {
 	return `\`${address}\` is this conversation's own address. Read agent://peers for the others, or write to ${projects.join(" or ")} to reach another of your person's agents.`;
 }
 
-/** `anyone@` a project that has nobody but the person on it. `own`: the person's address there. */
-export function nobodyElseText(address: string, own: string): string {
-	return `\`${address}\` asks for somebody else on that project, and only your person is on it. Write to ${own} to reach your person's other agents there.`;
+/** `anyone@` a project the conversation is on. `own`: the person's address there. */
+export function somebodyElseText(address: string, own: string): string {
+	return `\`${address}\` asks for somebody other than your person, and ${SWITCHED_OFF}. Write to ${own} to reach your person's other agents there.`;
 }
 
 /** Why nothing was sent; thrown, so omp reports the write as failed. */

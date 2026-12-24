@@ -48,7 +48,7 @@ import {
 	goneText,
 	issueOf,
 	noAddressText,
-	nobodyElseText,
+	somebodyElseText,
 	ownAddressText,
 	NOT_CONNECTED,
 	neverAnsweredText,
@@ -978,8 +978,8 @@ export class Mesh {
 		const own = this.#joined.map(project => `${member}@${project}`);
 		const refused = (why: string) => `omp-mesh: not sent: ${why}`;
 		if (parsed && !reachable(real, member)) {
-			const alone = parsed.kind === "anyone" && this.#joined.includes(parsed.project) && !this.#peers.get(parsed.project)?.some(peer => peer.member !== member);
-			return refused(alone ? nobodyElseText(written, `${member}@${parsed.project}`) : `${SWITCHED_OFF}. Read agent://peers for the addresses you can write to.`);
+			const there = parsed.kind === "anyone" && this.#joined.includes(parsed.project);
+			return refused(there ? somebodyElseText(written, `${member}@${parsed.project}`) : `${SWITCHED_OFF}. Read agent://peers for the addresses you can write to.`);
 		}
 		// Without a connection yet, or on a worker thread, nothing was ever listed: that says nothing about an address.
 		if (this.#joined.length === 0) return undefined;
