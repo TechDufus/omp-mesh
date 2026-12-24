@@ -21,8 +21,8 @@ const item = (change: Partial<WorkItem> = {}): WorkItem => ({ repo: REPO, claime
 const other = (...items: WorkItem[]): Other => ({ address: LAPTOP, work: items, idle_s: 5 });
 const addresses = (met: { address: string }[] | undefined) => met?.map(({ address }) => address);
 const pathsOf = (met: { item: WorkItem }[]) => met.map(({ item }) => item.paths);
-/** Who else is at work on a file that is about to be changed, by what of theirs it meets. */
-const noted = (path: string, repo = REPO) => pathsOf(work.changing(repo, path, true).met);
+/** Who else is at work on a file that was changed, by what of theirs it meets. */
+const noted = (path: string, repo = REPO) => pathsOf(work.note(repo, path, true).met);
 
 test("two paths meet when one is the other, holds it, or is the whole repository", () => {
 	for (const [a, b] of [["src/a.ts", "src/a.ts"], ["src", "src/a.ts"], [".", "src/a.ts"], ["src/api", "src"]]) expect([overlap(a, b), overlap(b, a)]).toEqual([true, true]);
@@ -35,7 +35,7 @@ describe("the note beside a change", () => {
 		for (const run of ["first", "second"]) {
 			expect([run, noted("src/other.ts"), noted("src/api.ts", API)]).toEqual([run, [], []]);
 			expect([noted("src/api.ts"), noted("src/app.ts"), noted("README.md")]).toEqual([[["src/api.ts"]], [["src/app.ts"]], [["README.md"]]]);
-			expect(work.changing(REPO, "docs/index.md", true).met).toEqual([{ address: LAPTOP, item: item({ claimed: true, issue: 12, paths: ["docs"] }), idle_s: 5 }]);
+			expect(work.note(REPO, "docs/index.md", true).met).toEqual([{ address: LAPTOP, item: item({ claimed: true, issue: 12, paths: ["docs"] }), idle_s: 5 }]);
 			for (const again of ["src/api.ts", "src/app.ts", "docs/index.md", "docs/more.md", "README.md"]) expect(noted(again)).toEqual([]);
 			work.runStarted();
 		}
@@ -51,34 +51,22 @@ describe("the note beside a change", () => {
 	test("makes the claim it named no news afterwards", () => {
 		const theirs = other(item({ claimed: true, paths: ["src"] }));
 		work.learn([theirs], undefined);
-		work.changing(REPO, "src/api.ts", true);
+		work.note(REPO, "src/api.ts", true);
 		work.changed(REPO, "src/api.ts", "/a");
 		expect(work.learn([theirs], undefined)).toEqual([]);
 	});
 
-	test("that never reached the agent is said again: who it is, as news too, and that it can claim", () => {
-		const theirs = other(item({ claimed: true }));
-		work.learn([theirs], undefined);
-		const said = () => work.changing(REPO, "src/api.ts", true);
-		for (const time of ["first", "second"]) {
-			const { met, hint, unsaid } = said();
-			expect([time, addresses(met), hint]).toEqual([time, [LAPTOP], true]);
-			const { met: again, hint: twice } = said();
-			expect([again, twice]).toEqual([[], false]);
-			unsaid();
-		}
-		work.changed(REPO, "src/api.ts", "/a");
-		expect(addresses(work.learn([theirs], undefined))).toEqual([LAPTOP]);
-	});
-
 	test("says once that one can claim, to the main agent, where somebody else is at work and nothing is claimed", () => {
-		const hint = (main = true, repo = REPO) => work.changing(repo, "src/x.ts", main).hint;
+		const hint = (main = true, repo = REPO) => work.note(repo, "src/x.ts", main).hint;
+		work.learn([other(item({ repo: API }))], undefined);
 		expect(hint()).toBe(false);
 		// Somebody else may come when this conversation has long been at work.
 		work.changed(REPO, "src/x.ts", "/a");
 		work.learn([other(item(), item({ repo: API }))], undefined);
 		work.claim({ repo: API, paths: ["docs"] });
 		expect([hint(false), hint(true, API), hint(), hint()]).toEqual([false, false, true, false]);
+		work.runStarted();
+		expect(hint()).toBe(false);
 	});
 });
 
@@ -86,6 +74,12 @@ describe("a changed file", () => {
 	test("is shown without a claim, the latest first, until it is long ago or its checkout is gone", () => {
 		for (let n = 0; n <= MAX_WORK_PATHS + 1; n++) work.changed(REPO, `src/${n}.ts`, "/a");
 		later(2 * HOUR);
+		work.changed(REPO, "src/0.ts", "/b");
+		work.changed(REPO, "src/3.ts", "/b");
+		work.changed(REPO, "src/0.ts", "/b");
+		expect(work.items()[0].paths).toEqual(["src/0.ts", "src/3.ts"]);
+		work.forget(root => root === "/b");
+		expect(work.items()[0].paths[0]).toBe(`src/${MAX_WORK_PATHS + 1}.ts`);
 		work.changed(REPO, "src/0.ts", "/b");
 		const [last, before, ...more] = work.items();
 		expect([last, before.since_s, before.paths.length, before.paths[0], more]).toEqual([item({ since_s: 0, paths: ["src/0.ts"] }), 7200, MAX_WORK_PATHS, `src/${MAX_WORK_PATHS + 1}.ts`, []]);
@@ -146,7 +140,7 @@ describe("a claim", () => {
 		later(HOUR);
 		expect(work.fits([{ repo: REPO, issue: 12, paths: [] }])).toBe(true);
 		work.claim({ repo: REPO, issue: 12, paths: [] });
-		expect([work.claims.length, work.items()[0].since_s]).toEqual([MAX_CLAIMS, 3600]);
+		expect([work.claims.length, work.items().map(({ since_s }) => since_s)]).toEqual([MAX_CLAIMS, Array(MAX_CLAIMS).fill(3600)]);
 	});
 
 	test("is told of what meets it and nothing else, a change as well as a claim, which is no news afterwards", () => {
@@ -226,10 +220,14 @@ describe("a claim", () => {
 		expect(work.learn([other(item({ claimed: true, since_s: 0, paths: ["src/new.ts"] }))], undefined, TOWER)[0].later).toBe(false);
 	});
 
-	test("of the issue this conversation is seen on is told, as theirs to ask about; a mere change of theirs is not", () => {
-		const issue = { repo: REPO, number: 7 };
+	test("of the issue this conversation is seen on is told, as the later one's to ask about; a mere change of theirs is not", () => {
+		const issue = { repo: REPO, number: 7, since: Date.now() };
+		later(10 * MINUTE);
 		expect(work.learn([other(item())], issue)).toEqual([]);
-		expect(work.learn([other(item({ claimed: true, issue: 7, paths: [] }))], issue, TOWER)).toMatchObject([{ address: LAPTOP, later: true }]);
+		for (const [since_s, theirs] of [[60, true], [3600, false]] as const) {
+			work = new Work();
+			expect(work.learn([other(item({ claimed: true, issue: 7, paths: [], since_s }))], issue, TOWER)).toMatchObject([{ address: LAPTOP, later: theirs }]);
+		}
 	});
 
 	test("names on its release who worked on the same meanwhile, though they are done by then, and not who did before", () => {
@@ -243,6 +241,12 @@ describe("a claim", () => {
 		expect(work.release({ repo: REPO, issue: 3, paths: [] }).ran).toEqual([]);
 		const { released, ran } = work.release();
 		expect([released.map(({ paths }) => paths), ran, work.claims]).toEqual([[["src"]], [LAPTOP], []]);
+		work.claim({ repo: REPO, paths: ["src"] });
+		expect(work.release().ran).toEqual([]);
+		// Whoever had claimed it before still had meanwhile.
+		work.claim({ repo: REPO, paths: ["src"] });
+		work.learn([other(item({ claimed: true, since_s: 900 }))], undefined);
+		expect(work.release().ran).toEqual([LAPTOP]);
 	});
 
 	test("comes back as it was, with its age", () => {

@@ -61,6 +61,9 @@ const named = ({ repo, issue, paths }: About, address = ""): string => JSON.stri
  */
 const period = (before: number): number => Math.floor(Math.log2(Math.max(0, before) / (10 * MINUTE) + 1));
 
+/** Adds a name; whether it was not in there. */
+const add = (names: Set<string>, name: string): boolean => names.size < names.add(name).size;
+
 export class Work {
 	/** The files changed here, the latest last. `root`: the checkout each is in. `since`: when it was changed first. */
 	readonly #changed = new Map<string, { repo: string; path: string; root: string; since: number; at: number }>();
@@ -90,34 +93,21 @@ export class Work {
 	}
 
 	/**
-	 * An agent is about to change a file. `met`: who else is at work on it, once a run for each file, and for each folder
-	 * they claimed. `hint`: whether to tell it, the `main` one, that it can claim: once, where somebody else is at work and
-	 * nothing is claimed here. `unsaid` takes all of that back, for a note that never reached the agent.
+	 * What to say to an agent that changed a file. `met`: who else is at work on it, once a run for each file, and for each
+	 * folder they claimed. `hint`: whether to tell it, the `main` one, that it can claim: once, where somebody else is at
+	 * work and nothing is claimed here.
 	 */
-	changing(repo: string, path: string, main: boolean): { met: Meeting[]; hint: boolean; unsaid: () => void } {
-		const undo: (() => void)[] = [];
-		const add = (names: Set<string>, name: string): boolean => {
-			if (names.has(name)) return false;
-			names.add(name);
-			undo.push(() => names.delete(name));
-			return true;
-		};
+	note(repo: string, path: string, main: boolean): { met: Meeting[]; hint: boolean } {
 		const met: Meeting[] = [];
 		for (const { address, item, idle_s } of this.#others.flatMap(other => this.#meetings(other, { repo, paths: [path] }))) {
 			const paths = item.paths.filter(theirs => add(this.#noted, named({ repo, paths: [theirs] }, address)));
 			if (paths.length === 0) continue;
 			met.push({ address, item: { ...item, paths }, idle_s });
 			// The note says it: the same claim is no news after that.
-			if (item.claimed) for (const part of parts(item)) add(this.#told, named(part, address));
+			if (item.claimed) for (const part of parts(item)) this.#told.add(named(part, address));
 		}
 		const hint = main && !this.#claims.some(claim => claim.repo === repo) && this.#others.some(({ work }) => work.some(item => item.repo === repo)) && add(this.#hinted, repo);
-		return {
-			met,
-			hint,
-			unsaid: () => {
-				for (const back of undo.splice(0)) back();
-			},
-		};
+		return { met, hint };
 	}
 
 	/** A file was changed here. The same file of a repository may be changed in two checkouts. */
@@ -209,10 +199,10 @@ export class Work {
 
 	/**
 	 * What the others work on now. Returns claims new to this conversation that meet its own work, and whether theirs came
-	 * `later`: one of the two is to ask, and both have to see it the same way. `issue` is the one it is seen on, `self` its
-	 * address.
+	 * `later`: one of the two is to ask, and both have to see it the same way. `issue` is the one it is seen on, `since` as
+	 * long as is known here, `self` its address.
 	 */
-	learn(others: readonly Other[], issue: Issue | undefined, self = ""): (Meeting & { later: boolean })[] {
+	learn(others: readonly Other[], issue: (Issue & { since: number }) | undefined, self = ""): (Meeting & { later: boolean })[] {
 		this.#others = others;
 		for (const claim of this.#claims) {
 			// A change from before the claim says nothing of what was done meanwhile.
@@ -225,8 +215,7 @@ export class Work {
 		const own: (About & { since: number })[] = [
 			...this.#claims.map(claim => ({ ...claim, since: claim.at })),
 			...[...this.#changed.values()].map(({ repo, path, since }) => ({ repo, paths: [path], since })),
-			// Since when it is on an issue by its branch is not known: longer than a claim that is only seen now.
-			...(issue ? [{ repo: issue.repo, issue: issue.number, paths: [], since: Number.NEGATIVE_INFINITY }] : []),
+			...(issue ? [{ repo: issue.repo, issue: issue.number, paths: [], since: issue.since }] : []),
 		];
 		const there = new Set<string>();
 		const news = others.flatMap(({ address, work, idle_s }) =>

@@ -62,9 +62,13 @@ test("a file changed in another checkout is seen without a claim, and whoever ch
 	const failed = [await edit("none.md", "not in there"), await edit("half.md", "one", "not in there")];
 	expect([failed.map(({ isError }) => isError), await readFile(join(code("laptop", "changes"), "half.md"), "utf8")]).toEqual([[true, true], "changed\n"]);
 	await shows(desktop, "half.md");
-	// It tells of a call that is made from `eval` in fewer events than of others.
+	// It drops what is said beside a call that is made from `eval`: the result of the cell has to say it.
+	await file(desktop, join(copy, "nested/one.md"));
+	await shows(laptop, "nested/one.md");
+	const nested = laptop.requests.length;
 	await laptop.tool("eval", { language: "js", code: 'await Promise.all(["one", "two"].map(name => tool.write({ path: `nested/${name}.md`, content: "x" })))' });
-	for (const name of ["one", "two"]) await shows(desktop, `nested/${name}.md`);
+	expect(heard(laptop, nested)).toContain(`\`nested/one.md\` is not only yours. Another of your person's agents: \`${desk}\` changed it`);
+	await shows(desktop, "nested/two.md");
 	expect(await command(desktop, "/mesh")).not.toContain("none.md");
 
 	const before = laptop.requests.length;
@@ -126,7 +130,7 @@ test("a claim is seen until omp closes, outlives a restart of the relay, is back
 		await first.turn([], "go on\n").done();
 		return heard(first).includes(`\`${desk}\` claimed issue 12`) ? true : undefined;
 	});
-	expect(heard(first)).toContain("They came after you and are told to ask you: go on unless you hear from them.");
+	expect(heard(first)).toContain("They came after you: go on unless you hear from them.");
 	expect((await first.tool("mesh", { op: "claim", paths: ["src", "/etc/hosts"] })).text).toBe("Nothing was done: `/etc/hosts` is in no repository of this conversation's projects.");
 	// As the first note says: a conversation that was not offered the tool yet calls it there.
 	expect((await first.tool("eval", { language: "js", code: 'console.log((await tool.mesh({"op": "claim", "paths": ["docs"]})).text)' })).text).toContain("Claimed: `docs` in github.com/acme/claims.");
@@ -163,4 +167,16 @@ test("a claim is seen until omp closes, outlives a restart of the relay, is back
 	await laptop.turn([], "go on\n").done();
 	await until("the laptop is seen on the issue", async () => ((await desktop.tool("read", { path: "agent://peers" })).text.includes("issue 14") ? true : undefined), 40_000);
 	expect((await desktop.tool("mesh", { op: "claim", issue: 14 })).text).toContain(`Also at work on it: \`${lap}\` is on a branch for issue 14. Before you start, ask them with \`write\` to \`agent://${lap}\``);
+
+	// Whoever comes onto an issue by a branch after it was claimed is the one to ask.
+	await desktop.tool("mesh", { op: "claim", issue: 15 });
+	await shows(laptop, "claimed #15");
+	relay.ahead += 60_000;
+	await Bun.sleep(6000);
+	await laptop.tool("bash", { command: "git switch -q -c issue-15" });
+	await until("the laptop's agent is told", async () => {
+		await laptop.turn([], "go on\n").done();
+		return heard(laptop).includes(`\`${desk}\` claimed issue 15`) ? true : undefined;
+	}, 40_000);
+	expect(heard(laptop)).toMatch(/claimed issue 15 [^\n]*They were there first: before you go on, ask them/);
 }, 180_000);

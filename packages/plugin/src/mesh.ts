@@ -39,6 +39,7 @@ import { RelayStore } from "./config";
 import type { HoldScope } from "./hold";
 import { Inbound, type InboundHost, Owed, type Pending } from "./inbound";
 import { Journal } from "./journal";
+import { LATE, within } from "./late";
 import { Link, type LinkState } from "./link";
 import { type LocalSession, LocalSessions } from "./local";
 import { Meter, type Target } from "./meter";
@@ -87,6 +88,8 @@ import { type Claim, type Other, Work } from "./work";
 
 /** How long a send waits for the relay to say that it stored the message, and `/mesh take` for what it fetches. */
 const ACCEPT_MS = 5_000;
+/** An agent does not wait longer than this for the result of an edit to hear who else is at work on the file. */
+const NOTE_MS = 2_000;
 const ENTRY = "omp-mesh";
 /** The person's own name in an address, as the agent may write it: `me@web-app`, `me@laptop.1`. */
 const OWN = "me@";
@@ -109,14 +112,6 @@ interface Place {
 	repo: string;
 	path: string;
 	root: string;
-}
-
-/** What a call is about to change, and what is to be said beside it. */
-interface Change {
-	places: Place[];
-	note?: string;
-	/** Takes back that it was said. */
-	unsaid?: () => void;
 }
 
 interface Sending {
@@ -165,12 +160,12 @@ export class Mesh {
 	#offered: ExtensionAPI | undefined;
 	/** What this conversation and the person's others change and have claimed. */
 	#doing = new Work();
-	/** What running calls are about to change, by call. */
-	readonly #changes = new Map<string, Promise<Change>>();
 	/** When the list of who is on a project last came: ages in it are of then. */
 	readonly #peersAt = new Map<string, number>();
 	/** The issue others see this conversation on, and the conversations it was said of that they are on it too. */
 	#issue: Issue | undefined;
+	/** Since when the issue is seen here: it may have been worked on for longer. */
+	#issueSince = 0;
 	readonly #sameIssue = new Set<string>();
 	#store: RelayStore | undefined;
 	#link: Link | undefined;
@@ -437,7 +432,6 @@ export class Mesh {
 		this.#issue = undefined;
 		this.#sameIssue.clear();
 		this.#doing = new Work();
-		this.#changes.clear();
 		this.#link = undefined;
 		this.#inbound = undefined;
 		this.#store = undefined;
@@ -816,7 +810,7 @@ export class Mesh {
 				if (address === this.#address) continue;
 				const other: Seen = others.get(address) ?? { work: new Map() };
 				for (const item of work) other.work.set(JSON.stringify([item.repo, item.claimed, item.issue, item.paths]), item);
-				if (issue && !work.some(item => item.claimed && item.repo === issue.repo && item.issue === issue.number)) other.work.set(`${issue.repo} ${issue.number}`, { repo: issue.repo, claimed: false, issue: issue.number, since_s: 0, paths: [] });
+				if (issue && !this.#onThisMachine(address) && !work.some(item => item.claimed && item.repo === issue.repo && item.issue === issue.number)) other.work.set(`${issue.repo} ${issue.number}`, { repo: issue.repo, claimed: false, issue: issue.number, since_s: 0, paths: [] });
 				if (idle_s !== undefined) other.idle_s = idle_s;
 				others.set(address, other);
 			}
@@ -841,7 +835,7 @@ export class Mesh {
 
 	/** Tells of a claim somebody else made on what this conversation is at work on. It starts no run. */
 	#compareWork(): void {
-		for (const meeting of this.#doing.learn(this.#others(), this.#issue, this.#address)) {
+		for (const meeting of this.#doing.learn(this.#others(), this.#issue && { ...this.#issue, since: this.#issueSince }, this.#address)) {
 			const text = claimMetText(meeting, this.known(meeting.item));
 			this.#tell(text);
 			this.notice(`omp-mesh: ${text}`);
@@ -878,44 +872,34 @@ export class Mesh {
 		return repo !== undefined && isRepoPath(path) ? { repo, path, root: checkout.root } : undefined;
 	}
 
-	/** An agent of this conversation is about to change these files with this call. Returns what it should know of who else is at work on them. */
-	async changing(callId: string, files: readonly string[], cwd: string, main: boolean): Promise<string | undefined> {
+	/**
+	 * An agent of this conversation has changed these files. Returns what a subagent should know of who else is at work on
+	 * them; the main one is told as of anything else. When it takes too long to find out where they are, the next change
+	 * says it.
+	 */
+	async changedFiles(files: readonly string[], cwd: string, main: boolean): Promise<string | undefined> {
 		if (!this.#store) return undefined;
-		const change = this.#change(files, cwd, main);
-		// The call may be over before it is known where its files are.
-		this.#changes.set(callId, change);
-		return (await change).note;
-	}
-
-	async #change(files: readonly string[], cwd: string, main: boolean): Promise<Change> {
 		const turn = this.#turn;
-		const places = (await Promise.all(files.map(file => this.#place(file, cwd)))).filter(place => place !== undefined);
-		if (turn !== this.#turn) return { places: [] };
+		const record = (places: readonly (Place | undefined)[]) => {
+			const known = places.filter(place => place !== undefined);
+			if (turn !== this.#turn || known.length === 0) return;
+			for (const { repo, path, root } of known) this.#doing.changed(repo, path, root);
+			this.#publishStatus();
+		};
+		const found = Promise.all(files.map(file => this.#place(file, cwd)));
+		const places = await within(found, NOTE_MS);
+		if (places === LATE) this.#later(found.then(record));
+		if (places === LATE || turn !== this.#turn) return undefined;
 		this.#compareWork();
-		const changes = places.map(({ repo, path }) => ({ path, ...this.#doing.changing(repo, path, main) }));
-		const notes = changes.flatMap(({ path, met, hint }) => [...(hint ? [claimFirstText] : []), ...(met.length > 0 ? [changingText(path, met, main)] : [])]);
-		return { places, note: notes.join("\n") || undefined, unsaid: () => changes.forEach(({ unsaid }) => unsaid()) };
-	}
-
-	/** The note on this call came too late to go beside it: the next change says it. */
-	unsaid(callId: string): void {
-		this.#later(this.#changes.get(callId)?.then(({ unsaid }) => unsaid?.()));
-	}
-
-	/** A call is over, or was denied. omp drops the note beside one that `failed`; `landed`: files were changed all the same. */
-	changeOver(callId: string, failed: boolean, landed: boolean): void {
-		const change = this.#changes.get(callId);
-		this.#changes.delete(callId);
-		const turn = this.#turn;
-		this.#later(
-			change?.then(({ places, unsaid }) => {
-				if (turn !== this.#turn) return;
-				if (failed) unsaid?.();
-				if (!landed || places.length === 0) return;
-				for (const { repo, path, root } of places) this.#doing.changed(repo, path, root);
-				this.#publishStatus();
-			}),
-		);
+		const notes = places.flatMap(place => {
+			if (!place) return [];
+			const { met, hint } = this.#doing.note(place.repo, place.path, main);
+			return [...(hint ? [claimFirstText] : []), ...(met.length > 0 ? [changingText(place.path, met, main)] : [])];
+		});
+		record(places);
+		if (!main) return notes.join("\n") || undefined;
+		for (const note of notes) this.#tell(note);
+		return undefined;
 	}
 
 	/** The `mesh` tool. An issue belongs to the repository of the paths beside it, else to the one the agent works in. */
@@ -1027,9 +1011,19 @@ export class Mesh {
 		this.#doing.forget(root => !existsSync(root));
 		const doing = this.work();
 		if (this.#link?.send({ t: "status", state, typed_ago_s, ...(this.#record.held ? { private: true } : {}), ...work, ...(doing.length > 0 ? { work: doing } : {}) })) this.#inbound?.statusSent();
-		if (work.issue?.repo !== this.#issue?.repo || work.issue?.number !== this.#issue?.number) this.#sameIssue.clear();
+		if (work.issue?.repo !== this.#issue?.repo || work.issue?.number !== this.#issue?.number) {
+			this.#sameIssue.clear();
+			this.#issueSince = Date.now();
+		}
 		this.#issue = work.issue;
 		this.#compareIssues();
+	}
+
+	/** Two omps open in one folder are on the same branch, whatever each of them does. */
+	#onThisMachine(address: string): boolean {
+		const { member, deviceName } = this.#store?.settings ?? {};
+		const parsed = parseAddress(address);
+		return parsed?.kind === "conversation" && parsed.member === member && parsed.device === deviceName;
 	}
 
 	/**
@@ -1038,7 +1032,7 @@ export class Mesh {
 	 */
 	#compareIssues(): void {
 		const own = this.#issue;
-		const { member, deviceName } = this.#store?.settings ?? {};
+		const member = this.#store?.settings.member;
 		if (!own || member === undefined) return;
 		const there = [...this.#peers.values()].flatMap(peers => peers.flatMap(peer => peer.conversations));
 		// A project that does not have the repository shows the conversation without its issue, and so does the relay for a
@@ -1046,8 +1040,7 @@ export class Mesh {
 		const same = new Set(there.filter(({ issue }) => issue?.repo === own.repo && issue.number === own.number).map(({ address }) => address));
 		for (const { address, branch, issue } of there) if ((branch || issue) && !same.has(address)) this.#sameIssue.delete(address);
 		for (const address of same) {
-			const parsed = parseAddress(address);
-			if (parsed?.kind !== "conversation" || (parsed.member === member && parsed.device === deviceName) || this.#sameIssue.has(address)) continue;
+			if (parseAddress(address)?.kind !== "conversation" || this.#onThisMachine(address) || this.#sameIssue.has(address)) continue;
 			this.#sameIssue.add(address);
 			const text = sameIssueText(address, member, own);
 			this.#tell(text);
