@@ -105,7 +105,10 @@ export function receiptText(address: string, state: DeliveryState, reason?: Reas
 		case "expired":
 			return `Your message to ${written(address, nth)} expired: nobody took it within 24 hours.`;
 		case "refused":
-			return `Your message to ${written(address, nth)} was not delivered: ${reason ? REASONS[reason] : "it was refused"}.`;
+			// Only what a person drops in the console has no reason. It is no answer of the other agent, so it says who did it.
+			return reason
+				? `Your message to ${written(address, nth)} was not delivered: ${REASONS[reason]}.`
+				: `Your message to ${written(address, nth)} was dropped by a person before anyone read it. Do not send it again unless your person asks for it; go on without an answer.`;
 		case "unconfirmed":
 			return `Your message to ${written(address, nth)} may or may not have been read: the connection to that machine did not come back.`;
 		case "unknown":

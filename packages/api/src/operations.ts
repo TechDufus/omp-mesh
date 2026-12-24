@@ -256,7 +256,7 @@ export const operations = {
 		method: "DELETE",
 		path: "/me/deliveries/{delivery}",
 		role: "member",
-		about: "Drops a message to or from your agents that nobody has taken yet. Its sender is told that it was refused.",
+		about: "Drops a message to or from your agents that nobody has taken yet. Its sender is told that a person dropped it.",
 		input: object({ delivery: t.id }),
 		output: done,
 	}),

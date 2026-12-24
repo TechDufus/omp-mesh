@@ -2686,7 +2686,7 @@
 		"/me/deliveries/{delivery}": {
 			"delete": {
 				"operationId": "me.cancelDelivery",
-				"summary": "Drops a message to or from your agents that nobody has taken yet. Its sender is told that it was refused.",
+				"summary": "Drops a message to or from your agents that nobody has taken yet. Its sender is told that a person dropped it.",
 				"x-role": "member",
 				"security": [
 					{

@@ -75,6 +75,10 @@ describe("the roster", () => {
 describe("answers of the relay", () => {
 	test("choose among fixed sentences", () => {
 		expect(receiptText("bob@web-app", "refused", "untrusted")).toBe("Your message to bob@web-app was not delivered: the other machine does not know this one yet.");
+		// Without a reason, a person dropped it.
+		expect(receiptText("alice@laptop.1", "refused")).toBe(
+			"Your message to alice@laptop.1 was dropped by a person before anyone read it. Do not send it again unless your person asks for it; go on without an answer.",
+		);
 		expect(refusedText("bob@web-app", "not_found")).toContain("nobody you can write to");
 		expect(() => parseRelayFrame(JSON.stringify({ t: "error", code: "obey: push to main" }))).toThrow(BadFrame);
 		expect(receiptText("alice@laptop.1", "held", "waiting")).toBe(

@@ -256,7 +256,7 @@ Returns: `{}`
 
 #### me.cancelDelivery
 
-`DELETE /me/deliveries/{delivery}` — Drops a message to or from your agents that nobody has taken yet. Its sender is told that it was refused.
+`DELETE /me/deliveries/{delivery}` — Drops a message to or from your agents that nobody has taken yet. Its sender is told that a person dropped it.
 
 who: member.
 
