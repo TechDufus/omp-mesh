@@ -57,7 +57,7 @@ Done when, between two machines:
 
 ## 2. Threads and lanes
 
-`/mesh join #3`, the remaining inbound lanes, automatic answers to other people with an off switch, the `mesh` tool. Console: sign-in, project setup, members, devices, inbox, board, thread.
+Owner's call after phase 1: nobody else is to join for now. So claims between one person's own agents come first: an agent says that it has an issue or some files, the others see it before they start, and it ends by itself when the agent is gone. The rest waits until a second person is to join: `/mesh join #3`, the remaining inbound lanes, automatic answers to other people with an off switch, the `mesh` tool beyond claims, and in the console an inbox, a board and thread pages without text (D47). The console's other pages are built.
 
 Done when:
 

@@ -1,7 +1,7 @@
 /** What a relay or a teammate can make the plugin say to a model: which sentence, never what it says. */
 import { describe, expect, test } from "bun:test";
 import { BadFrame, parseRelayFrame, type Peer } from "@omp-mesh/protocol";
-import { framed, issueOf, receiptText, refusedText, remoteReadText, rosterJson, rosterLine, rosterText, sameIssueText, sentText, waitsHereText } from "../src/wording";
+import { framed, issueOf, receiptText, refusedText, remoteReadText, rosterJson, rosterLine, rosterText, sameIssueText, sentText, waitingText, waitsHereText } from "../src/wording";
 
 const person = (member: string, branch?: string): Peer => ({ member, conversations: [{ address: `${member}@laptop.1`, state: "idle", typed_ago_s: 240, branch, issue: branch ? issueOf(branch, "github.com/acme/web-app") : undefined }] });
 const roster = (peers: Peer[]) => ({ self: "alice@desktop.1", member: "alice", joined: [{ project: "web-app", peers }] });
@@ -106,6 +106,14 @@ describe("what holds a message", () => {
 		const reader = (limited: boolean) => waitsHereText("alice@laptop.1", "alice@web-app", limited);
 		expect(reader(true)).toContain("because of a limit your person set on this machine: you get it when there is room again");
 		expect(reader(false)).toContain("you get it when your person next types here");
+	});
+
+	test("is told to the person as what each of them waits for", () => {
+		expect([waitingText(3, 0), waitingText(3, 1), waitingText(3, 3)]).toEqual([
+			"3 message(s) wait for your next prompt",
+			"3 message(s) wait for your next prompt, 1 of them also for room in the limit you set",
+			"3 message(s) wait for room in the limit you set, or your next prompt",
+		]);
 	});
 
 	test("never calls what waits the answer", () => {
