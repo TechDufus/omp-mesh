@@ -346,9 +346,6 @@ export function framed(body: string, { from, project, member, asked, note, sentT
 	].join("\n");
 }
 
-/** What the person reads once a message has entered: omp takes its card off their screen again. */
-export const arrivedText = (from: string): string => `omp-mesh: a message from ${from} came into this conversation (omp takes its card off the screen after a few seconds).`;
-
 /** The issue a branch is about, by the usual ways of naming one: `issue-3-login`, `fix/3`, `gh-3`, `3-login`. */
 export function issueOf(branch: string, repo: string): Issue | undefined {
 	const match = /(?:^|\/)(?:(?:issue|gh|fix|feat|bug)[-_]?)?#?([1-9][0-9]{0,6})(?=$|[-_/])/i.exec(branch) ?? /(?:^|[-_/])(?:issue|gh)[-_]?([1-9][0-9]{0,6})(?=$|[-_/])/i.exec(branch);

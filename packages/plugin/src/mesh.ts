@@ -45,7 +45,6 @@ import { PublicRepos } from "./public";
 import { type Checkout, checkoutOf, expandHome } from "./repos";
 import { type HoldReason, type SessionRecord, Sessions } from "./sessions";
 import {
-	arrivedText,
 	goneText,
 	issueOf,
 	noAddressText,
@@ -1374,7 +1373,6 @@ export class Mesh {
 				});
 			},
 			entered: envelope => {
-				this.notice(arrivedText(envelope.sender.address));
 				this.#retract(envelope.id);
 				// After the hand-over: a `wait` ends on the message, not on an agent that seems to have finished.
 				if (envelope.kind !== "message") return;
