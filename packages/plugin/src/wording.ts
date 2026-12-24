@@ -259,7 +259,6 @@ export const NO_RELAY_HERE = "Nothing was done: this conversation is on no relay
 export const CLAIM_WHAT = "Nothing was done: say what, an `issue` or `paths`.";
 /** `file`: as the agent wrote it. */
 export const notOursText = (file: string): string => `Nothing was done: \`${file}\` is in no repository of this conversation's projects.`;
-export const MAIN_CLAIMS = "Only the main agent claims and releases. Tell it what you are at work on; the files you change are shown to the others by themselves.";
 
 export const MESH_TOOL = [
 	"Tell your person's other agents, on their other machines too, what you are going to work on, so that none does it twice. Call it before you start on an issue, or on a change of more than a few edits.",

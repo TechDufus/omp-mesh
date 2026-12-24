@@ -6,7 +6,6 @@ import { editTargets, mentionReason, readReason, readsNothing, recalls } from ".
 import { localTargets } from "./local";
 import { Mesh } from "./mesh";
 import { BATCH_MS } from "./numbers";
-import { registerTool } from "./tool";
 import { rosterJson, rosterText } from "./wording";
 
 const LOADED = Symbol.for("omp-mesh.loaded");
@@ -26,7 +25,6 @@ export default function ompMesh(pi: ExtensionAPI): void {
 	numbers(pi, mesh);
 	guard(pi, mesh);
 	registerCommands(pi, mesh);
-	registerTool(pi, mesh);
 
 	const main = (handler: (ctx: ExtensionContext) => void | Promise<void>) => async (_event: unknown, ctx: ExtensionContext) => {
 		if (ctx.agent.kind === "main") await handler(ctx);
