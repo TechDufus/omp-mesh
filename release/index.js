@@ -1916,7 +1916,7 @@ function changingText(path, met, main) {
   return `omp-mesh: \`${path}\` is not only yours. Another of your person's agents: ${who.join("; ")}. Your change is made all the same. ${unless}, ${ask}.`;
 }
 var claimFirstText = 'omp-mesh: another of your person\'s agents is at work in this repository; agent://peers says on what. Claim what you are going to work on with the `mesh` tool, so that it is not done twice. If it is not among your tools yet, call it in `eval`: `await tool.mesh({"op": "claim", "issue": 12})`, or with `"paths": ["\u2026"]`. The files you change are shown to them by themselves.';
-var claimMetText = ({ address, item, later }, known) => `\`${address}\` ${workText(item, known)}, which this conversation is at work on too. ${later ? "They came after you: go on unless you hear from them." : `They were there first: before you go on, ${askText([address])}.`}`;
+var claimMetText = ({ address, item, later }, known) => `\`${address}\` ${workText(item, known)}, which this conversation is at work on too. ${later ? "They came after you: go on unless you hear from them." : `Before you go on, ${askText([address])}.`}`;
 var claimText = ({ repo, issue, paths }) => `${[...issue === undefined ? [] : [`issue ${issue}`], ...paths.map((path) => path === "." ? "the whole repository" : `\`${path}\``)].join(", ")} in ${repo}`;
 function claimedText(claims, met, seen) {
   return [
@@ -4294,8 +4294,14 @@ class Work {
   get claims() {
     return this.#claims;
   }
-  restore(claims) {
+  get changes() {
+    return [...this.#changed.values()].map(({ repo, path, root, at }) => ({ repo, path, root, at }));
+  }
+  restore(claims, changes = []) {
     this.#claims = [...claims];
+    const since = Date.now() + (SAME_MOMENT_S + 1) * 1000;
+    for (const change of changes)
+      this.#changed.set(`${change.root}/${change.path}`, { ...change, since });
   }
   roots(repo) {
     return [...new Set([...this.#changed.values()].filter((file) => file.repo === repo).map(({ root }) => root))];
@@ -4501,6 +4507,7 @@ class Mesh {
   #work;
   #offered;
   #doing = new Work;
+  #changesNoted = "[]";
   #update;
   #announced;
   #peersAt = new Map;
@@ -4591,6 +4598,8 @@ class Mesh {
     return this.#link?.problem;
   }
   bind(pi, ctx, { left = "bye", unused = false } = {}) {
+    if (ctx.sessionManager.getSessionId() === this.#sessionId)
+      this.noteChanges();
     this.#leave(left);
     this.#pi = pi;
     const turn = ++this.#turn;
@@ -4712,13 +4721,24 @@ class Mesh {
     this.#issue = undefined;
     this.#sameIssue.clear();
     this.#doing = new Work;
+    this.#changesNoted = "[]";
     this.#link = undefined;
     this.#inbound = undefined;
     this.#store = undefined;
     this.#record = { relay: null };
     this.#showWaiting();
   }
+  noteChanges() {
+    this.#doing.forget((root) => !existsSync2(root));
+    const { changes } = this.#doing;
+    const noted = JSON.stringify(changes);
+    if (noted === this.#changesNoted)
+      return;
+    this.#changesNoted = noted;
+    this.#note({ changed: changes, by: this.#sessionId });
+  }
   close(farewell) {
+    this.noteChanges();
     this.#turn++;
     this.#leave(farewell);
     this.locals.withdraw();
@@ -4744,9 +4764,11 @@ class Mesh {
         this.#asked.set(note.asked, note.to);
       if ("answered" in note)
         this.#asked.delete(note.answered);
-      if ("claims" in note && note.by === this.#sessionId)
-        this.#doing.restore(note.claims);
     }
+    const mine = notes.filter((note) => ("by" in note) && note.by === this.#sessionId);
+    const changed = mine.findLast((note) => ("changed" in note))?.changed ?? [];
+    this.#doing.restore(mine.findLast((note) => ("claims" in note))?.claims ?? [], changed);
+    this.#changesNoted = JSON.stringify(changed);
     const stores = RelayStore.all(this.#root, (key) => this.notice(`omp-mesh: the settings of relay ${key.slice(0, 8)} are damaged; join it again with /mesh connect.`, "warning"));
     const cwd = sessionManager.getCwd();
     const checkout = await checkoutOf(cwd);
@@ -5115,7 +5137,8 @@ Connect it to ${relay.label}? What this conversation knows can then be asked abo
     }));
   }
   #compareWork() {
-    for (const meeting of this.#doing.learn(this.#others(), this.#issue && { ...this.#issue, since: this.#issueSince }, this.#address)) {
+    const since = this.#record.held ? Number.POSITIVE_INFINITY : this.#issueSince;
+    for (const meeting of this.#doing.learn(this.#others(), this.#issue && { ...this.#issue, since }, this.#address)) {
       const text = claimMetText(meeting, this.known(meeting.item));
       this.#tell(text);
       this.notice(`omp-mesh: ${text}`);
@@ -5238,7 +5261,7 @@ Connect it to ${relay.label}? What this conversation knows can then be asked abo
   }
   #issueElsewhere() {
     const work = this.#work;
-    if (!work?.branch || work.root === this.#checkout?.root || this.#record.held)
+    if (!work?.branch || work.root === this.#checkout?.root)
       return;
     const repo = work.repos.find((one) => Object.hasOwn(this.#store?.scope().repos ?? {}, one));
     return repo === undefined ? undefined : issueOf(work.branch, repo);
@@ -5273,12 +5296,12 @@ Connect it to ${relay.label}? What this conversation knows can then be asked abo
     const typed_ago_s = this.#typedAt === undefined ? undefined : Math.max(0, Math.floor((Date.now() - this.#typedAt) / 1000));
     const branch = this.#checkout?.branch;
     const repo = this.#checkout?.repos.find((one) => Object.hasOwn(this.#store?.scope().repos ?? {}, one));
-    const shown = branch && repo && !this.#record.held && isBranch(branch) && (!this.#work || this.#work.root === this.#checkout?.root);
+    const here = branch && repo && isBranch(branch) && (!this.#work || this.#work.root === this.#checkout?.root);
     const elsewhere = this.#issueElsewhere();
-    const work = elsewhere ? { issue: elsewhere } : shown ? { branch, issue: issueOf(branch, repo) } : {};
+    const work = elsewhere ? { issue: elsewhere } : here ? { branch, issue: issueOf(branch, repo) } : {};
     this.#doing.forget((root) => !existsSync2(root));
     const doing = this.work();
-    if (this.#link?.send({ t: "status", state, typed_ago_s, ...this.#record.held ? { private: true } : {}, ...work, ...doing.length > 0 ? { work: doing } : {} }))
+    if (this.#link?.send({ t: "status", state, typed_ago_s, ...this.#record.held ? { private: true } : work, ...doing.length > 0 ? { work: doing } : {} }))
       this.#inbound?.statusSent();
     if (work.issue?.repo !== this.#issue?.repo || work.issue?.number !== this.#issue?.number) {
       this.#sameIssue.clear();
@@ -5933,6 +5956,11 @@ function ompMesh(pi) {
     mesh.bind(pi, ctx);
     ctx.setInterval(() => mesh.heartbeat(), HEARTBEAT_MS);
   }));
+  pi.on("session_before_switch", main(() => mesh.noteChanges()));
+  pi.on("session_before_branch", async (event, ctx) => {
+    if (ctx.agent.kind === "main" && event.reason !== "btw")
+      mesh.noteChanges();
+  });
   pi.on("session_switch", async (event, ctx) => {
     if (ctx.agent.kind === "main")
       mesh.bind(pi, ctx, { left: event.reason === "new" ? "retire" : "bye" });
@@ -6031,14 +6059,17 @@ function guard(pi, mesh) {
     }
     return;
   });
+  const replies = new Set;
+  pi.on("tool_execution_start", (event) => void replies.add(event.toolCallId));
+  pi.on("tool_execution_end", (event) => void replies.delete(event.toolCallId));
   pi.on("tool_result", async (event, ctx) => {
     const main = ctx.agent.kind === "main";
-    const nested = event.parentToolCallId !== undefined;
-    const files = event.isError && !inPart(event.details) ? [] : filesOf(event.toolName, event.input);
-    let facts = files.length > 0 ? await mesh.changedFiles(files, ctx.cwd, main || nested) : undefined;
+    const heard = replies.has(event.toolCallId);
+    const files = changedBy(event);
+    let facts = files.length > 0 ? await mesh.changedFiles(files, ctx.cwd, main || !heard) : undefined;
     if (main) {
       mesh.toolEnded(event.toolCallId);
-      if (!nested)
+      if (heard)
         facts = mesh.takeFacts();
     }
     const result = replaced(mesh, event, main);
@@ -6050,7 +6081,12 @@ function filesOf(toolName, input) {
     return editTargets(input);
   return toolName === "write" && typeof input.path === "string" ? [input.path] : [];
 }
-var inPart = (details) => typeof details === "object" && details !== null && ("diff" in details) && typeof details.diff === "string" && details.diff !== "";
+function changedBy(event) {
+  const { diff, perFileResults } = event.toolName === "edit" && typeof event.details === "object" ? event.details ?? {} : {};
+  if (!Array.isArray(perFileResults))
+    return event.isError && !diff ? [] : filesOf(event.toolName, event.input);
+  return perFileResults.filter((file) => file.diff || !(event.isError || file.isError)).flatMap(({ path, sourcePath }) => sourcePath ? [sourcePath, path] : [path]);
+}
 async function check(mesh, toolName, input, cwd, ready) {
   const address = writtenTo(toolName, input);
   const refused = localRefusal(mesh, toolName, input) ?? (address === undefined ? undefined : mesh.writeRefusal(address));
