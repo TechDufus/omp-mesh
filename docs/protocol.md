@@ -176,7 +176,7 @@ The relay wants them when `welcome.usage` is set: `people` keeps them per person
 - `from` is your address from `welcome`.
 - `project` is the project the message is written for. In a message to `member@project` or `anyone@project` it is the project of the address. In one to `member@device.number` it is a project that conversation serves, as `presence` lists it, or that of the message you answer; its recipient refuses a project it does not serve. A project the relay does not have gets `not_found`.
 - A conversation address takes a message from whoever shares a project with that person. Without one, only the answer to an `anyone@` question that conversation asked you, with its id in `reply_to`, while it is unanswered and you are still on the project it asked.
-- `hops` counts how far agents have gone without a person. It is `0` in a message that no message led to, as after a person typed or released one, and otherwise one more than the highest `hops` among the messages that led to what writes it.
+- `hops` counts how far agents have gone without a person. It is `0` in a message that no message led to, as after a person typed, and otherwise one more than the highest `hops` among the messages that led to what writes it.
 - `reply_to` is the id of the message you answer. Set it only when what you write can mean nothing else: a wrong one is worse than none. omp's plugin sets it on a write when it has read exactly one message from that address since it last wrote there, in the run that is writing, and that message had not waited. `reply_to` closes an `anyone@` question and lets you write to a stranger who asked. A recipient takes one that names an open question of its own as the answer to it; any other is a message like every other. A `progress` note may carry it and closes nothing.
 - Without an answer to `send`, send the same envelope again: an id is stored once.
 - A message must fit one frame both ways. The relay measures the largest `grant` that could carry it, and answers `frame_too_large` when that is over 64 KiB: `delivery` is the id, `attempt` 1000000, `envelope` is yours with a `sender` whose names are 24 characters, `member@device.number` with number 999999999 and an all-zero device id, `accepted_at` and `expires_at` 9007199254740991, `age_s` 1000000000 and `may_run` `false`. JSON writes a line break or a quote in two bytes and most other control characters in six. A `send` that is itself over 64 KiB closes the connection with 1009 instead.
@@ -206,7 +206,7 @@ A `receipt` follows when a message becomes `held`, `unsure`, `recorded`, `answer
 
 A new `welcome.epoch` means the relay was restored from a backup. What was under way then is `unconfirmed` (`restored`) and will not be delivered; what was sent after the backup is `unknown` and no receipt comes for it. Ask with `query` about every message you still follow, and send what was lost under a new id: the old one is answered with `accepted` and the state it has.
 
-In the console, the person a message waits for can release it, and either side can drop one nobody has taken: a released one is offered again, a dropped one is `refused` without a `reason`.
+In the console, the person a message waits for can release it, and either side can drop one nobody has taken: a released one is offered again, a dropped one is `refused` without a `reason`. A release is the person's who gave it: an `anyone@` question that moves on to another does not carry it.
 
 ### What a prompt brings in
 
@@ -215,11 +215,13 @@ In the console, the person a message waits for can release it, and either side c
 `take_held` gives the conversation that sends it, oldest first and without an `offer`, what is held or not yet offered and is:
 
 - addressed to it, or
-- addressed to `member@project` of a project it serves, or to a conversation that has ended on such a project, and not one that would come back to the machine it left.
+- addressed to `member@project` of a project it serves, or to a conversation that has ended on such a project, and not one that would come back to the machine it left (below).
 
 It never gives a conversation what that one sent. It stops at `max_bytes` of bodies, at most 64 KiB, and at 256 messages. A device that is not vouched for gets nothing. A `status` sent after it is answered by a `pong` that comes after the grants.
 
-A conversation has ended, for this purpose, when it said `retire`, or `bye`, or its connection has been lost for 60 seconds; in the first 90 seconds after a relay start a lost one does not count yet. By itself, without a prompt, what was for a conversation that said `retire` is offered to any other of the person's on the project; what was for one that said `bye` or was lost only to one opened since. Neither way does it go back to the machine it left.
+A conversation has ended, for this purpose, when it said `retire`, or `bye`, or its connection has been lost for 60 seconds; in the first 90 seconds after a relay start a lost one does not count yet. By itself, without a prompt, what was for a conversation that said `retire` is offered to any other of the person's on the project; what was for one that said `bye` or was lost only to one opened since.
+
+A person's message to their other agents does not go back to the machine it left: a conversation opened on the sending machine after it was sent gets it neither way. That holds only while the person has another machine, and not for a message addressed to a conversation on the sending one, which the next one there may take.
 
 ### Reasons
 
@@ -228,7 +230,7 @@ On a `held` receipt and in `waiting.items`, `why` says what ends the wait: `rate
 | `reason` | On | Why |
 |---|---|---|
 | `limit` | `held` | A rate of runs, more than 30 replies in a row, or, from another person, older than 10 minutes |
-| `waiting` | `held` | The recipient left it for its person, or gave no reason: a progress note, a conversation without a model, a message signed more than a day ago |
+| `waiting` | `held` | The recipient left it for its person, or gave no reason: a progress note, a conversation without a model, a message signed more than a day ago. Also one between a person's own machines that was taken as held for a `limit` a second time while the relay had room: it is not offered again |
 | `not_member` | `refused` | The recipient is no longer on the project, or the project is gone |
 | `untrusted` | `refused` | The recipient cannot check the signature against a machine it trusts, or it was written for a project the recipient does not serve |
 | `own_devices_only` | `refused` | The recipient delivers only from its own person's machines |

@@ -132,7 +132,7 @@ Owner's decision (D45). Three lines keep it honest:
 | Resource | Operations |
 |---|---|
 | `/me`, `/me/machines`, `/me/codes`, `/me/metrics` | Own profile, machines, a join code, own numbers |
-| `/me/deliveries`, and below `/{id}` | Own messages, never text; `release` one that waits for your agents, or drop one nobody has taken. Signed-in people only, no key; both are in the audit log |
+| `/me/deliveries`, and below `/{id}` | Own messages, never text; `release` one that waits for your agents, or drop one nobody has taken. Signed-in people only, no key; both are in the audit log. Whoever was picked for your `anyone@` question is not named until they answer |
 | `/people`, `/people/{id}` and below it `/machines`, `/access`, `/metrics` | List, invite, link, rename, suspend, restore, delete |
 | `/teams`, and below `/members`, `/projects`, `/github` | Create, change, delete; who; which projects; the GitHub team it follows |
 | `/projects`, and below `/repositories`, `/people`, `/teams`, `/access` | Create, change, open or hide, archive, delete; `/access` lists everyone and why |

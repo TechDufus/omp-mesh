@@ -68,4 +68,15 @@ describe.skipIf(!chrome)("messages that wait", () => {
 		expect(await second.next("receipt", frame => frame.id === other && frame.state === "refused")).toMatchObject({ state: "refused" });
 		expect(browser.errors).toEqual([]);
 	}, 30_000);
+
+	test("My mesh reaches every message of one's own that is under way, not only the newest page", async () => {
+		// The one released above is still under way, and older than a full page of these.
+		for (let i = 0; i < 100; i++) await first.say({ to: desk.address, project: "web-app" });
+		const rows = `document.querySelectorAll('table[aria-label="My messages under way"] tbody tr').length`;
+		await browser.go("#/me");
+		await browser.until(`${rows} === 100`, "a full page of messages");
+		await browser.click("Show older messages");
+		await browser.until(`${rows} === 101`, "the oldest message too");
+		expect(browser.errors).toEqual([]);
+	}, 30_000);
 });

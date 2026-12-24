@@ -44,8 +44,10 @@ const REASONS: Readonly<Record<string, string>> = {
 
 /** What holds a message that waits at the relay, and what ends that. */
 function holds({ rule, for: whom }: NonNullable<Delivery["waiting"]>): string {
-	if (rule === "rate") return `Over a limit: it goes in to ${whom} by itself once there is room`;
-	const prompt = whom.includes("@") ? `a prompt in ${whom}` : `a prompt from ${whom}`;
+	// The sender of an unanswered question to anyone is told only what they wrote to.
+	const picked = whom.startsWith("anyone@");
+	if (rule === "rate") return `Over a limit: it goes in ${picked ? "" : `to ${whom} `}by itself once there is room`;
+	const prompt = picked ? "a prompt from whoever was picked" : whom.includes("@") ? `a prompt in ${whom}` : `a prompt from ${whom}`;
 	return `${rule === "replies" ? "Too many replies in a row: waits" : "Waits"} for ${prompt}, or a release`;
 }
 
@@ -68,7 +70,7 @@ const columns = (me: Me): Column<Delivery>[] => {
 			header: "To",
 			cell: delivery => (
 				<>
-					{delivery.recipient ? person(delivery.recipient) : <span className="muted">Nobody chosen yet</span>}
+					{delivery.recipient ? person(delivery.recipient) : <span className="muted">{delivery.state === "pending" ? "Nobody chosen yet" : "Not named"}</span>}
 					<span className="cell-sub mono">{delivery.to}</span>
 				</>
 			),

@@ -6,6 +6,7 @@ import { Empty, Failed } from "../kit/states";
 import { type Column, Table } from "../kit/Table";
 import { type Access } from "../app/effects";
 import { moment } from "../app/format";
+import { usePaged } from "../app/paged";
 import { useLoad } from "../app/query";
 import { api, changed, explain, useStore } from "../app/store";
 import { Check, PageHead, Read, Reasons, Section, Secret } from "../app/ui";
@@ -47,11 +48,32 @@ function Recorded() {
 
 /** What is still under way to and from your agents, to release or drop. */
 function MyMessages({ me }: { me: Me }) {
-	const messages = useLoad("me:messages", () => api("me.deliveries", { state: "open", limit: 100 }), 5000);
+	const messages = usePaged(
+		"me:messages",
+		(before?: string) => api("me.deliveries", { state: "open", limit: 100, ...(before !== undefined ? { before } : {}) }),
+		delivery => delivery.id,
+		5000,
+	);
 	return (
 		<Section title="My messages under way" note="Newest first, never the text">
 			<Read from={messages} rows={2}>
-				{({ items }) => (items.length === 0 ? <Empty title="Nothing of yours is under way" /> : <Deliveries me={me} label="My messages under way" rows={items} />)}
+				{({ items, next }) =>
+					items.length === 0 ? (
+						<Empty title="Nothing of yours is under way" />
+					) : (
+						<>
+							<Deliveries me={me} label="My messages under way" rows={items} />
+							{messages.problem && <Failed message={messages.problem} />}
+							{next !== undefined && (
+								<div className="actions">
+									<button type="button" className="btn" onClick={messages.older} aria-disabled={messages.busy || undefined}>
+										Show older messages
+									</button>
+								</div>
+							)}
+						</>
+					)
+				}
 			</Read>
 		</Section>
 	);

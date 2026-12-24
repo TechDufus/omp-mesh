@@ -60,7 +60,7 @@ Deterministic: decided by code from typed values, where the act happens, failing
 | 3. Who may talk | collab's write token | The relay checks device, member and project on every frame; the recipient checks again |
 | 4. Where it leaves | URL writes are refused inside the URL layer | The stand-in session is the only door out: right relay, no secret, sent by the main agent. Subagents ask their main agent, as omp already does for broadcasts |
 | 5. What it may start | omp's approval settings | Only a message signed by a machine of yours enters a conversation at all. It wakes an idle agent, or joins the run of a working one, and the agent decides what to do (D53). What it may do is up to omp's approval settings there. Messages of other people are refused until the [team gate](roadmap.md#team-gate) |
-| 6. What it may cost | the local mesh's wake budget | D19, counted by the relay per person across all their machines, and again by the plugin; the stricter wins |
+| 6. What it may cost | the local mesh's wake budget | D19, counted by the relay per person across all their machines, and again by the plugin; the stricter wins. That a message was released is the relay's unsigned word: the plugin lets in at most 30 such messages past its own count of replies until you type or `/mesh take` there |
 | 7. When in doubt | a crashed or slow `tool_call` handler blocks the call | No mesh, or nothing shown to others |
 | 8. The wall | `--profile` | Optional pin per relay (D35) |
 | 9. Seatbelt | restricted folders | Exact targets for file tools and omp URLs, a text scan for `bash` and `eval`. It only decides what others see and what is counted |
@@ -153,7 +153,7 @@ stateDiagram-v2
 - Removing a machine gives back to its person everything it took in the last day, whatever it said about it. It goes to their other conversations within the limits below; the rest waits. The person may read something twice then; that is the one exception to "once".
 - Handles are never reused. A database restored from backup starts a new epoch: everything open becomes `unconfirmed` and is not sent again. Its sender is told when it connects; its recipient hears nothing.
 
-What the asking agent reads: a `write` answers "Sent" or "Stored for alice, who is not there now. Do not resend." only after the relay accepted the message, and otherwise that the relay has not answered yet. After a write from `eval` or the shell, omp shows only "Delivered", and the plugin tells the real state as a fact when that tool ends. When a message is held, the asking agent is told whether a rate or the count of replies holds it, and which message it is when several are open, and its `wait` ends; the notice is dropped if the message is read after all. A progress note still waiting is dropped once a later message of the same agent is read, and its sender sees it as read. omp's card for a `write` says sent, stored, held or unconfirmed.
+What the asking agent reads: a `write` answers "Sent" or "Stored for alice, who is not there now. Do not resend." only after the relay accepted the message, and otherwise that the relay has not answered yet. After a write from `eval` or the shell, omp shows only "Delivered", and the plugin tells the real state as a fact when that tool ends. When a message is held, the asking agent is told whether a rate or the count of replies holds it, and which message it is when several are open, and its `wait` ends; the notice is dropped if the message is read after all. A progress note still waiting is dropped once a later message of the same agent is read, and its sender sees it as read. omp's card for a `write` says sent, stored, held or unconfirmed. A message back that is not marked as an answer closes the oldest question open to that agent; others it had read stay open until your agent's run ends. If one message answered several, a `wait` for one of the others can say that no reply came.
 
 What the reading agent gets is the teammate's text, every line marked `> `, and then that it is from an agent on your own machine `laptop`, that this agent works for the same person, and that the reader should judge a request itself, since the other can be wrong or pass on what it read elsewhere. The plugin never claims that one message answers another: at most it says that the agent there had read yours when it wrote. That mark is set only when the writer had read exactly one message from there since it last wrote there, in the run going on, and that message had not waited.
 
@@ -163,14 +163,14 @@ What the reading agent gets is the teammate's text, every line marked `> `, and 
 |---|---|---|
 | Model runs caused by one person | 6 per 10 minutes | held until there is room |
 | Model runs caused by the mesh, per person | 30 per hour | held until there is room |
-| Replies between agents without a person | 30 | held until you type or release it |
+| Replies between agents without a person | 30 | held until you type, `/mesh take` or release it in the console |
 | Age of a message that may start a run, by the signed time | a day | held until you type |
 
 These are for one person's own machines. A message of somebody else would be held until its recipient types in all of these cases, and after ten minutes already; none is delivered yet.
 
-Joining a run that is going counts like starting one, and an answer like a question. Your own prompt starts the count of replies again, and so does a message you released. At these rates 30 replies in a row take most of an hour at least.
+Joining a run that is going counts like starting one, and an answer like a question. Your own prompt starts the count of replies again. A release lets that one message in and does not start the count again. At these rates 30 replies in a row take most of an hour at least.
 
-A message that waits counts against the 500 messages and 8 MiB a person may have under way, for up to 24 hours. What a rate holds drains by itself; what is past 30 replies, a progress note and another person's message wait for a prompt or expire, and dropping one makes room. None of these limits is a setting.
+A message that waits counts against the 500 messages and 8 MiB a person may have under way, for up to 24 hours. What a rate holds drains by itself; what is past 30 replies, a progress note and another person's message wait for a prompt or `/mesh take`, or for their recipient to release them in the console, or else expire; dropping one makes room. None of these limits is a setting.
 
 A message holds 32 KiB of text and, encoded as JSON with what the relay adds, at most 64 KiB: a newline or a quote takes two bytes there and most other control characters six, so text full of them fits less.
 
