@@ -141,10 +141,14 @@ function guard(pi: ExtensionAPI, mesh: Mesh): void {
 		}
 		const files = event.toolName === "edit" ? editTargets(input) : event.toolName === "write" && typeof input.path === "string" ? [input.path] : [];
 		if (files.length === 0) return undefined;
-		const note = await within(mesh.changing(files, ctx.cwd, ctx.agent.kind === "main"), NOTE_MS);
+		const said = mesh.changing(event.toolCallId, files, ctx.cwd, ctx.agent.kind === "main");
+		const note = await within(said, NOTE_MS);
+		if (note === LATE) void said.then(() => mesh.unsaid(event.toolCallId));
 		return note === LATE || note === undefined ? undefined : { additionalContext: note };
 	});
 
+	// Also for a call that was denied, which has no result.
+	pi.on("tool_execution_end", event => mesh.changeOver(event.toolCallId, event.isError));
 	pi.on("tool_result", (event, ctx) => {
 		let facts: string | undefined;
 		if (ctx.agent.kind === "main") {
@@ -201,7 +205,7 @@ function replaced(mesh: Mesh, event: ToolResultEvent, main: boolean): Pick<ToolR
 	}
 	const roster = event.toolName === "read" && /^agent:\/\/peers(?=$|[?:])/.test(path) ? mesh.roster() : undefined;
 	if (!roster) return undefined;
-	const text = path.includes("json") ? withJson(part.text, rosterJson(roster)) : `${part.text}\n\n${rosterText(roster, mesh.work(), item => mesh.knownPaths(item))}`;
+	const text = path.includes("json") ? withJson(part.text, rosterJson(roster)) : `${part.text}\n\n${rosterText(roster, mesh.work(), item => mesh.known(item))}`;
 	return text === undefined ? undefined : reworded(text);
 }
 

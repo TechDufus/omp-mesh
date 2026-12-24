@@ -188,11 +188,18 @@ export function sameIssueText(address: string, member: string, { repo, number }:
 	return `${other} works on issue ${number} of ${repo} too, as this conversation does.`;
 }
 
-/** What somebody else's conversation works on, for a model: paths only as far as they are `known` here, since the rest are free text of theirs. */
-function workText({ claimed, issue, paths, since_s }: WorkItem, known: readonly string[]): string {
-	const rest = paths.length - known.length;
-	const files = [...known.slice(0, MAX_NAMES).map(path => (path === "." ? "the whole repository" : `\`${path}\``)), ...(known.length > MAX_NAMES ? [`${known.length - MAX_NAMES} more`] : []), ...(rest > 0 ? [`${count(rest, "path")} not in your checkout`] : [])];
-	const what = [...(issue === undefined ? [] : [`issue ${issue}`]), ...files].join(", ");
+/** What of somebody else's work a model may read: paths that exist here, and the repository when there are several. */
+export interface Known {
+	paths: readonly string[];
+	repo?: string;
+}
+
+/** What somebody else's conversation works on, for a model. Paths that are not known here are free text of theirs, and only counted. */
+function workText({ claimed, issue, paths, since_s }: WorkItem, known: Known): string {
+	const rest = paths.length - known.paths.length;
+	const more = known.paths.length - MAX_NAMES;
+	const files = [...known.paths.slice(0, MAX_NAMES).map(path => (path === "." ? "the whole repository" : `\`${path}\``)), ...(more > 0 ? [`${more} more`] : []), ...(rest > 0 ? [`${count(rest, "path")} not in your checkout`] : [])];
+	const what = [...(issue === undefined ? [] : [`issue ${issue}`]), ...files].join(", ") + (known.repo ? ` in ${known.repo}` : "");
 	return `${claimed ? "claimed" : "changed"} ${what} (${claimed ? "" : "last "}${agoText(since_s * 1000)})`;
 }
 
@@ -207,20 +214,20 @@ export function changingText(path: string, met: readonly Meeting[], main: boolea
 export const claimFirstText = "omp-mesh: another agent of your person is at work in this repository. Say what you are going to work on with the `mesh` tool, so that it is not done twice; what you change is shown to them by itself.";
 
 /** When somebody claims what this conversation is at work on. */
-export const claimMetText = ({ address, item }: Meeting, known: readonly string[]): string => `\`${address}\` ${workText(item, known)}, which this conversation is at work on too. Agree with them on who does what.`;
+export const claimMetText = ({ address, item }: Meeting, known: Known): string => `\`${address}\` ${workText(item, known)}, which this conversation is at work on too. Agree with them on who does what.`;
 
 const claimText = ({ repo, issue, paths }: Pick<Claim, "repo" | "issue" | "paths">): string => `${[...(issue === undefined ? [] : [`issue ${issue}`]), ...paths.map(path => (path === "." ? "the whole repository" : `\`${path}\``))].join(", ")} in ${repo}`;
 
 /** What the `mesh` tool answers to a claim. `seen`: the relay has a connection to tell others over. */
-export function claimedText(claims: readonly Pick<Claim, "repo" | "issue" | "paths">[], met: readonly { meeting: Meeting; known: string[] }[], seen: boolean): string {
+export function claimedText(claims: readonly Pick<Claim, "repo" | "issue" | "paths">[], met: readonly { meeting: Meeting; known: Known }[], seen: boolean): string {
 	return [
 		`Claimed: ${claims.map(claimText).join("; ")}.`,
-		seen ? "Your person's other agents see it." : "Nobody sees it yet: this conversation has no connection to the relay. It is shown as soon as there is one.",
+		seen ? "Your person's other agents see it." : "Nobody sees it yet, and who else is at work on it is not known: the relay is not connected, or does not count this machine as your person's yet. It is shown as soon as that is so.",
 		met.length === 0
-			? "Nobody else is at work on it, as far as the relay knows."
+			? (seen ? "Nobody else is at work on it, as far as the relay knows." : "")
 			: `Also at work on it: ${met.map(({ meeting, known }) => `\`${meeting.address}\` ${workText(meeting.item, known)}${idleText(meeting.idle_s)}`).join("; ")}. Ask them before you start.`,
 		"It ends when you release it or this conversation is closed, whether or not the work is merged.",
-	].join(" ");
+	].filter(Boolean).join(" ");
 }
 
 export function releasedText(released: readonly Claim[], ran: readonly string[]): string {
@@ -229,6 +236,7 @@ export function releasedText(released: readonly Claim[], ran: readonly string[])
 }
 
 export const TOO_MANY_CLAIMS = "Not claimed: this conversation has as many claims as it can have. Release what is done first.";
+export const LEFT_MEANWHILE = "Nothing was changed: the conversation was left meanwhile.";
 export const NO_CLAIMS_HERE = "Not claimed: this conversation is on no relay, so nobody would see it.";
 export const CLAIM_WHAT = "Say what: an `issue`, or `paths` of a repository that belongs to this conversation's project. Not claimed.";
 export const MAIN_CLAIMS = "Only the main agent claims and releases. Tell it what you are at work on; the files you change are shown to the others by themselves.";
@@ -300,7 +308,7 @@ function typedText(ago_s: number | undefined): string {
 }
 
 /** What is added to `read agent://peers`. `own`: what this conversation has; `known`: which paths of an entry exist here. */
-export function rosterText(roster: Roster, own: readonly WorkItem[] = [], known: (item: WorkItem) => string[] = () => []): string {
+export function rosterText(roster: Roster, own: readonly WorkItem[] = [], known: (item: WorkItem) => Known = () => ({ paths: [] })): string {
 	const lines = [
 		`# Teammates' agents (omp-mesh)`,
 		"",
@@ -322,7 +330,7 @@ export function rosterText(roster: Roster, own: readonly WorkItem[] = [], known:
 		}
 	}
 	lines.push(...others(roster));
-	if (own.length > 0) lines.push("", "What the others see of your work:", ...own.map(item => `- ${workText(item, item.paths)}`));
+	if (own.length > 0) lines.push("", "What the others see of your work:", ...own.map(item => `- ${workText(item, { ...known(item), paths: item.paths })}`));
 	return lines.join("\n");
 }
 

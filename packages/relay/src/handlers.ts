@@ -341,8 +341,8 @@ function status(hub: Hub, conversation: Conversation, frame: ClientFrameOf<"stat
 	const changed =
 		conversation.state !== frame.state ||
 		conversation.branch !== frame.branch ||
-		(conversation.issue && issueText(conversation.issue)) !== (issue && issueText(issue)) ||
-		named(conversation.work) !== named(work);
+		(conversation.issue && issueText(conversation.issue)) !== (issue && issueText(issue));
+	const worked = named(conversation.work) !== named(work);
 	if (conversation.state !== frame.state) conversation.stateSince = now;
 	conversation.work = work;
 	conversation.state = frame.state;
@@ -351,6 +351,7 @@ function status(hub: Hub, conversation: Conversation, frame: ClientFrameOf<"stat
 	if (frame.typed_ago_s !== undefined) conversation.typedAt = now - frame.typed_ago_s * 1000;
 	conversation.activeAt = now;
 	if (changed) hub.markPresence(hub.joined(conversation));
+	else if (worked) hub.markPresence(hub.joined(conversation), conversation.memberId);
 	conversation.private = frame.private === true;
 	if (conversation.private || !conversation.vouched) return;
 	hub.meter.heartbeat(conversation, frame.state === "busy", frame.typed_ago_s);

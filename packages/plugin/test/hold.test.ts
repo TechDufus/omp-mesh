@@ -226,6 +226,10 @@ describe("git push", () => {
 /** Stands for omp's schema builder: every call on it gives it back. */
 const anySchema: object = new Proxy(() => {}, { get: () => anySchema, apply: () => anySchema });
 
+test("saying what is to be worked on reads nothing, whatever lies there", async () => {
+	for (const paths of [["."], ["../elsewhere/secret"], ["/etc"]]) expect(await readReason("mesh", { op: "claim", paths }, scope())).toBeUndefined();
+});
+
 describe("the hooks around a tool call", () => {
 	const LOADED = Symbol.for("omp-mesh.loaded");
 	const shared = globalThis as { [LOADED]?: object };

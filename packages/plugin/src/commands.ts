@@ -260,10 +260,12 @@ function waitingLines(mesh: Mesh): string[] {
 }
 
 /** One entry of what a conversation works on, for the person, who may read every name. */
-function workLine({ claimed, issue, paths, since_s }: WorkItem): string {
+function workLine(mesh: Mesh, item: WorkItem): string {
+	const { claimed, issue, paths, since_s } = item;
+	const { repo } = mesh.known({ repo: item.repo, paths: [] });
 	const files = paths.slice(0, 10).map(file => (file === "." ? "the whole repository" : file));
 	const what = [...(issue === undefined ? [] : [`#${issue}`]), ...(files.length > 0 ? [files.join(", ") + (paths.length > files.length ? ` and ${paths.length - files.length} more` : "")] : [])];
-	return `${claimed ? "claimed" : "changed"} ${what.join(": ")}, ${claimed ? "" : "last "}${since_s < 3600 ? `${Math.floor(since_s / 60)} min` : `${Math.floor(since_s / 3600)} h`} ago`;
+	return `${claimed ? "claimed" : "changed"} ${what.join(": ")}${repo ? ` in ${repo}` : ""}, ${claimed ? "" : "last "}${since_s < 3600 ? `${Math.floor(since_s / 60)} min` : `${Math.floor(since_s / 3600)} h`} ago`;
 }
 
 function describe(mesh: Mesh, store: RelayStore): string {
@@ -278,7 +280,7 @@ function describe(mesh: Mesh, store: RelayStore): string {
 	if (store.maxRunsPerHour !== undefined) lines.push(`Messages may start or join at most ${store.maxRunsPerHour} run(s) an hour in a conversation here, as you set in ${path.join(store.dir, "relay.json")}; more wait until there is room.`);
 	lines.push(...waitingLines(mesh));
 	const own = mesh.work();
-	if (own.length > 0) lines.push("Your other agents see of this conversation:", ...own.map(item => `  ${workLine(item)}`));
+	if (own.length > 0) lines.push("Your other agents see of this conversation:", ...own.map(item => `  ${workLine(mesh, item)}`));
 	const numbers = mesh.numbers();
 	if (numbers) lines.push(numbers);
 	const roster = mesh.roster();
@@ -288,7 +290,7 @@ function describe(mesh: Mesh, store: RelayStore): string {
 			lines.push(`  ${peer.member}${peer.conversations.length ? "" : "  not there"}`);
 			for (const { address, state, branch, issue, work = [] } of peer.conversations) {
 				lines.push(`    ${address}  ${state}${branch ? `  ${branch}` : ""}${issue ? `  #${issue.number}` : ""}`);
-				lines.push(...work.map(item => `      ${workLine(item)}`));
+				lines.push(...work.map(item => `      ${workLine(mesh, item)}`));
 			}
 		}
 	}

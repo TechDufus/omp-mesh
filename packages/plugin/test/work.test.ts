@@ -25,12 +25,43 @@ test("two paths meet when one is the other, holds it, or is the whole repository
 describe("changing a file", () => {
 	test("names who else changed or claimed it, once a run, and says nothing about other files or repositories", () => {
 		work.learn([other(item(), item({ claimed: true, paths: ["docs"] }))], undefined);
-		expect(work.changing(REPO, "src/other.ts", "/a")).toEqual([]);
-		expect(work.changing("github.com/acme/api", "src/api.ts", "/a")).toEqual([]);
-		expect(addresses(work.changing(REPO, "src/api.ts", "/a"))).toEqual([LAPTOP]);
-		expect(work.changing(REPO, "docs/index.md", "/a")).toEqual([]);
+		expect(work.changing(REPO, "src/other.ts", "/a").met).toEqual([]);
+		expect(work.changing("github.com/acme/api", "src/api.ts", "/a").met).toEqual([]);
+		expect(addresses(work.changing(REPO, "src/api.ts", "/a").met)).toEqual([LAPTOP]);
+		expect(work.changing(REPO, "docs/index.md", "/a").met).toEqual([]);
 		work.runStarted();
-		expect(work.changing(REPO, "docs/index.md", "/a")).toEqual([{ address: LAPTOP, item: item({ claimed: true, paths: ["docs"] }), idle_s: 5 }]);
+		expect(work.changing(REPO, "docs/index.md", "/a").met).toEqual([{ address: LAPTOP, item: item({ claimed: true, paths: ["docs"] }), idle_s: 5 }]);
+	});
+
+	test("that failed is not shown as changed, and the next try says again who else is at work on it", () => {
+		work.learn([other(item())], undefined);
+		work.changing(REPO, "src/api.ts", "/a").undo();
+		expect(work.items()).toEqual([]);
+		work.changing(REPO, "src/other.ts", "/a");
+		setSystemTime(Date.now() + HOUR);
+		// One that was changed before stays changed when a later try fails.
+		work.changing(REPO, "src/other.ts", "/a").undo();
+		expect(work.items()).toEqual([item({ since_s: 3600, paths: ["src/other.ts"] })]);
+		const second = work.changing(REPO, "src/api.ts", "/a");
+		expect(addresses(second.met)).toEqual([LAPTOP]);
+		second.unsaid();
+		expect(addresses(work.changing(REPO, "src/api.ts", "/a").met)).toEqual([LAPTOP]);
+	});
+
+	test("beside a claim that the note named makes that claim no news afterwards", () => {
+		const theirs = other(item({ claimed: true, paths: ["src"] }));
+		work.learn([theirs], undefined);
+		work.changing(REPO, "src/api.ts", "/a");
+		expect(work.learn([theirs], undefined)).toEqual([]);
+	});
+
+	test("in very long paths is cut to what a status can hold, claims last", () => {
+		const long = (n: number) => `${"d".repeat(190)}/${n}`;
+		for (let n = 0; n < MAX_CLAIMS; n++) work.claim({ repo: REPO, paths: Array.from({ length: 20 }, (_, i) => long(n * 100 + i)) });
+		for (let n = 0; n < MAX_WORK_PATHS; n++) work.changing(REPO, long(5000 + n), "/a");
+		const items = work.items();
+		expect(Buffer.byteLength(JSON.stringify(items))).toBeLessThan(17 * 1024);
+		expect(items[0].paths).toHaveLength(20);
 	});
 
 	test("is shown without a claim, the latest first, until it is long ago or its checkout is gone", () => {
@@ -62,7 +93,16 @@ describe("a claim", () => {
 		expect(addresses(work.claim({ repo: REPO, paths: ["src"] }))).toEqual([LAPTOP]);
 		expect(work.claim({ repo: REPO, issue: 13, paths: ["docs"] })).toEqual([]);
 		for (let n = work.claims.length; n < MAX_CLAIMS; n++) work.claim({ repo: REPO, paths: [`more/${n}`] });
-		expect(work.claim({ repo: REPO, paths: ["one/too/many"] })).toBeUndefined();
+		expect(work.fits([{ repo: REPO, paths: ["one/too/many"] }])).toBe(false);
+		// The same again, as after a compaction, takes no more room.
+		expect(work.fits([{ repo: REPO, issue: 12, paths: [] }])).toBe(true);
+		work.claim({ repo: REPO, issue: 12, paths: [] });
+		expect(work.claims).toHaveLength(MAX_CLAIMS);
+	});
+
+	test("of an issue is released by its number alone, whatever repository it is in", () => {
+		work.claim({ repo: "github.com/acme/api", issue: 12, paths: [] });
+		expect(work.release({ issue: 12, paths: [] }).released).toHaveLength(1);
 	});
 
 	test("of somebody else is told once when it meets work here, also when both claim at the same moment", () => {
@@ -70,8 +110,11 @@ describe("a claim", () => {
 		const theirs = other(item({ claimed: true }));
 		expect(addresses(work.learn([theirs], undefined))).toEqual([LAPTOP]);
 		expect(work.learn([{ ...theirs, work: [item({ claimed: true, since_s: 900 })] }], undefined)).toEqual([]);
-		// Given up, and made again.
-		work.learn([other()], undefined);
+		// After a restart of the relay the other is first not there, then there with nothing.
+		for (const others of [[], [other()]]) work.learn(others, undefined);
+		expect(work.learn([theirs], undefined)).toEqual([]);
+		// Given up while at work on something else, and made again.
+		work.learn([other(item({ paths: ["docs"] }))], undefined);
 		expect(addresses(work.learn([theirs], undefined))).toEqual([LAPTOP]);
 	});
 

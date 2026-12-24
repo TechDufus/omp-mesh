@@ -51,6 +51,8 @@ import {
 	arrivedText,
 	changingText,
 	CLAIM_WHAT,
+	type Known,
+	LEFT_MEANWHILE,
 	claimedText,
 	claimFirstText,
 	claimMetText,
@@ -79,7 +81,7 @@ import {
 	UNVOUCHED,
 	waitsHereText,
 } from "./wording";
-import { type Claim, MAX_CLAIMS, type Other, Work } from "./work";
+import { type Claim, type Other, Work } from "./work";
 
 /** How long a send waits for the relay to say that it stored the message, and `/mesh take` for what it fetches. */
 const ACCEPT_MS = 5_000;
@@ -144,6 +146,8 @@ export class Mesh {
 	#work: Checkout | undefined;
 	/** What this conversation and the person's others change and have claimed. */
 	#doing = new Work();
+	/** How to take back what running calls were noted to change, should they fail, by call. */
+	readonly #changes = new Map<string, ReturnType<Work["changing"]>[]>();
 	/** When the list of who is on a project last came: ages in it are of then. */
 	readonly #peersAt = new Map<string, number>();
 	/** The issue others see this conversation on, and the conversations it was said of that they are on it too. */
@@ -408,6 +412,7 @@ export class Mesh {
 		this.#issue = undefined;
 		this.#sameIssue.clear();
 		this.#doing = new Work();
+		this.#changes.clear();
 		this.#link = undefined;
 		this.#inbound = undefined;
 		this.#store = undefined;
@@ -769,32 +774,51 @@ export class Mesh {
 	#others(): Other[] {
 		type Seen = { work: Map<string, WorkItem>; idle_s?: number };
 		const others = new Map<string, Seen>();
-		for (const [project, peers] of this.#peers) {
-			const later = Math.floor((Date.now() - (this.#peersAt.get(project) ?? Date.now())) / 1000);
-			for (const { address, work = [], idle_s } of peers.find(peer => peer.member === this.#store?.settings.member)?.conversations ?? []) {
-				if (address === this.#address || work.length === 0) continue;
+		// Only the projects it is on now: of one it left, no list comes any more.
+		for (const project of this.#joined) {
+			for (const { address, work = [], idle_s } of this.#peersNow(project).find(peer => peer.member === this.#store?.settings.member)?.conversations ?? []) {
+				if (address === this.#address) continue;
 				const other: Seen = others.get(address) ?? { work: new Map() };
-				for (const item of work) other.work.set(JSON.stringify([item.repo, item.claimed, item.issue, item.paths]), { ...item, since_s: item.since_s + later });
-				if (idle_s !== undefined) other.idle_s = idle_s + later;
+				for (const item of work) other.work.set(JSON.stringify([item.repo, item.claimed, item.issue, item.paths]), item);
+				if (idle_s !== undefined) other.idle_s = idle_s;
 				others.set(address, other);
 			}
 		}
 		return [...others].map(([address, { work, idle_s }]) => ({ address, work: [...work.values()], idle_s }));
 	}
 
+	/** Who is on a project, with the time since the relay said so added to every age: it sends a list only when something changes. */
+	#peersNow(project: string): Peer[] {
+		const later = Math.floor((Date.now() - (this.#peersAt.get(project) ?? Date.now())) / 1000);
+		const age = (seconds: number | undefined) => (seconds === undefined ? undefined : seconds + later);
+		return (this.#peers.get(project) ?? []).map(peer => ({
+			...peer,
+			conversations: peer.conversations.map(one => ({
+				...one,
+				typed_ago_s: age(one.typed_ago_s),
+				idle_s: age(one.idle_s),
+				work: one.work?.map(item => ({ ...item, since_s: item.since_s + later })),
+			})),
+		}));
+	}
+
 	/** Tells of a claim somebody else made on what this conversation is at work on. It starts no run. */
 	#compareWork(): void {
 		for (const meeting of this.#doing.learn(this.#others(), this.#issue)) {
-			const text = claimMetText(meeting, this.knownPaths(meeting.item));
+			const text = claimMetText(meeting, this.known(meeting.item));
 			this.#tell(text);
 			this.notice(`omp-mesh: ${text}`);
 		}
 	}
 
-	/** Those of its paths that exist in a checkout of the repository here: names somebody else made up would be text of theirs. */
-	knownPaths({ repo, paths }: WorkItem): string[] {
+	/**
+	 * What a model may read of an entry: those of its paths that exist in a checkout of the repository here, since names
+	 * somebody else made up would be text of theirs, and the repository where there is more than one, from the signed list.
+	 */
+	known({ repo, paths }: Pick<WorkItem, "repo" | "paths">): Known {
 		const roots = [this.#work, this.#checkout].filter(checkout => checkout?.repos.includes(repo)).map(checkout => checkout?.root ?? "");
-		return paths.filter(path => path === "." || roots.some(root => existsSync(join(root, path))));
+		const listed = Object.keys(this.#store?.scope().repos ?? {});
+		return { paths: paths.filter(path => path === "." || roots.some(root => existsSync(join(root, path)))), ...(listed.length > 1 && listed.includes(repo) ? { repo } : {}) };
 	}
 
 	/** What the others see of this conversation's work. */
@@ -814,43 +838,66 @@ export class Mesh {
 		return repo !== undefined && isRepoPath(path) ? { repo, path, root: checkout.root } : undefined;
 	}
 
-	/** An agent of this conversation is about to change these files. Returns what it should know of who else is at work on them. */
-	async changing(files: readonly string[], cwd: string, main: boolean): Promise<string | undefined> {
+	/** An agent of this conversation is about to change these files with this call. Returns what it should know of who else is at work on them. */
+	async changing(callId: string, files: readonly string[], cwd: string, main: boolean): Promise<string | undefined> {
 		if (!this.#store) return undefined;
 		const turn = this.#turn;
 		const places = await Promise.all(files.map(file => this.#place(file, cwd)));
 		if (turn !== this.#turn) return undefined;
 		this.#compareWork();
 		const notes: string[] = [];
+		const changes: ReturnType<Work["changing"]>[] = [];
 		for (const place of places) {
 			if (!place) continue;
 			if (main && this.#doing.unannounced(place.repo)) notes.push(claimFirstText);
-			const met = this.#doing.changing(place.repo, place.path, place.root);
-			if (met.length > 0) notes.push(changingText(place.path, met, main));
+			const change = this.#doing.changing(place.repo, place.path, place.root);
+			changes.push(change);
+			if (change.met.length > 0) notes.push(changingText(place.path, change.met, main));
 		}
-		if (places.some(place => place !== undefined)) this.#publishStatus();
+		if (changes.length > 0) {
+			this.#changes.set(callId, changes);
+			this.#publishStatus();
+		}
 		return notes.length > 0 ? notes.join("\n") : undefined;
+	}
+
+	/** The note on this call came too late to go beside it: the next change says it. */
+	unsaid(callId: string): void {
+		for (const { unsaid } of this.#changes.get(callId) ?? []) unsaid();
+	}
+
+	/** A call is over. One that failed or was denied changed nothing, and omp dropped the note beside it. */
+	changeOver(callId: string, failed: boolean): void {
+		const changes = this.#changes.get(callId);
+		this.#changes.delete(callId);
+		if (!changes || !failed) return;
+		for (const { undo } of changes.reverse()) undo();
+		this.#publishStatus();
 	}
 
 	/** The `mesh` tool. An issue belongs to the repository of the paths beside it, else to the one the agent works in. */
 	async claim(issue: number | undefined, files: readonly string[], cwd: string): Promise<string> {
+		const turn = this.#turn;
 		if (!this.#store) return NO_CLAIMS_HERE;
 		const claims = await this.#named(issue, files, cwd);
+		if (turn !== this.#turn) return LEFT_MEANWHILE;
 		if (!claims) return CLAIM_WHAT;
-		if (this.#doing.claims.length + claims.length > MAX_CLAIMS) return TOO_MANY_CLAIMS;
+		if (!this.#doing.fits(claims)) return TOO_MANY_CLAIMS;
 		this.#compareWork();
-		const met = claims.flatMap(claim => this.#doing.claim(claim) ?? []);
+		const met = claims.flatMap(claim => this.#doing.claim(claim));
 		this.#keepClaims();
-		return claimedText(claims, met.map(meeting => ({ meeting, known: this.knownPaths(meeting.item) })), this.linkState === "up");
+		return claimedText(claims, met.map(meeting => ({ meeting, known: this.known(meeting.item) })), this.linkState === "up" && this.#vouched);
 	}
 
 	async release(issue: number | undefined, files: readonly string[], cwd: string): Promise<string> {
+		const turn = this.#turn;
 		if (!this.#store) return NO_CLAIMS_HERE;
-		const all = issue === undefined && files.length === 0;
-		const claims = all ? [] : await this.#named(issue, files, cwd);
+		// A number alone is that issue in any repository: the agent may be at work in another one by now.
+		const claims = files.length === 0 ? [issue === undefined ? undefined : { issue, paths: [] }] : await this.#named(issue, files, cwd);
+		if (turn !== this.#turn) return LEFT_MEANWHILE;
 		if (!claims) return CLAIM_WHAT;
 		this.#compareWork();
-		const done = all ? [this.#doing.release()] : claims.map(claim => this.#doing.release(claim));
+		const done = claims.map(claim => this.#doing.release(claim));
 		this.#keepClaims();
 		return releasedText(done.flatMap(({ released }) => released), [...new Set(done.flatMap(({ ran }) => ran))]);
 	}
@@ -970,7 +1017,7 @@ export class Mesh {
 		const { member } = this.#store.settings;
 		const joined = this.#joined.map(project => ({
 			project,
-			peers: (this.#peers.get(project) ?? [])
+			peers: this.#peersNow(project)
 				.map(peer => ({ ...peer, conversations: peer.conversations.filter(one => one.address !== this.#address) }))
 				.filter(peer => peer.member !== member || peer.conversations.length > 0),
 		}));

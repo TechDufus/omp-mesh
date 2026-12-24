@@ -6,6 +6,8 @@ import { HOUR, type Issue, MAX_WORK, MAX_WORK_PATHS, type WorkItem } from "@omp-
 
 /** A change this old no longer says that somebody is at work on the file. */
 const CHANGED_MS = 4 * HOUR;
+/** Most of a status, as JSON, that says what is worked on: the whole frame has to fit the relay's limit. */
+const WORK_BYTES = 16 * 1024;
 export const MAX_CLAIMS = 10;
 export const MAX_CLAIM_PATHS = 20;
 
@@ -65,36 +67,64 @@ export class Work {
 		return !this.#claims.some(claim => claim.repo === repo) && ![...this.#changed.values()].some(file => file.repo === repo) && this.#others.some(({ work }) => work.some(item => item.repo === repo));
 	}
 
-	/** A file is about to be changed here. Returns who else is at work on it, each once a run. */
-	changing(repo: string, path: string, root: string): Meeting[] {
+	/**
+	 * A file is about to be changed here. `met`: who else is at work on it, each once a run. `unsaid` takes back that they
+	 * were named, for a note that never reached the agent; `undo` also that the file was changed.
+	 */
+	changing(repo: string, path: string, root: string): { met: Meeting[]; unsaid: () => void; undo: () => void } {
 		const key = `${repo} ${path}`;
+		const before = this.#changed.get(key);
+		const change = { repo, path, root, at: Date.now() };
 		this.#changed.delete(key);
-		this.#changed.set(key, { repo, path, root, at: Date.now() });
-		return this.#meeting({ repo, paths: [path] }).filter(({ address }) => {
-			if (this.#noted.has(address)) return false;
+		this.#changed.set(key, change);
+		const met = this.#meeting({ repo, paths: [path] }).filter(({ address }) => !this.#noted.has(address));
+		for (const { address, item } of met) {
 			this.#noted.add(address);
-			return true;
-		});
+			// The note says it: the same claim is no news after that.
+			if (item.claimed) this.#told.add(named(address, item));
+		}
+		const unsaid = () => {
+			for (const { address } of met) this.#noted.delete(address);
+		};
+		return {
+			met,
+			unsaid,
+			undo: () => {
+				unsaid();
+				if (this.#changed.get(key) !== change) return;
+				if (before) this.#changed.set(key, before);
+				else this.#changed.delete(key);
+			},
+		};
 	}
 
 	runStarted(): void {
 		this.#noted.clear();
 	}
 
-	/** Adds a claim and says who else is at work on the same; undefined when there are too many. */
-	claim(claim: Omit<Claim, "at">): Meeting[] | undefined {
-		if (this.#claims.length >= MAX_CLAIMS) return undefined;
-		this.#claims.push({ ...claim, at: Date.now() });
+	/** Whether these fit beside the claims there are; one made again takes no more room. */
+	fits(claims: readonly Omit<Claim, "at">[]): boolean {
+		return this.#claims.length + claims.filter(claim => !this.#claims.some(one => same(one, claim))).length <= MAX_CLAIMS;
+	}
+
+	/** Adds a claim, unless it is there already, and says who else is at work on the same. */
+	claim(claim: Omit<Claim, "at">): Meeting[] {
+		if (!this.#claims.some(one => same(one, claim))) this.#claims.push({ ...claim, at: Date.now() });
 		const met = this.#meeting(claim);
 		// The answer names them: no need to tell the same again.
 		for (const { address, item } of met) this.#told.add(named(address, item));
 		return met;
 	}
 
-	/** Takes back the claims that name this issue or one of these paths, or all of them, and says who worked on the same meanwhile. */
-	release(which?: Pick<Claim, "repo" | "issue" | "paths">): { released: Claim[]; ran: string[] } {
+	/**
+	 * Takes back the claims that name this issue or one of these paths, or all of them, and says who worked on the same
+	 * meanwhile. An issue without a repository is that number in any: the agent may be at work in another one by now.
+	 */
+	release(which?: { repo?: string; issue?: number; paths: readonly string[] }): { released: Claim[]; ran: string[] } {
 		const released = this.#claims.filter(
-			claim => which === undefined || (claim.repo === which.repo && ((which.issue !== undefined && claim.issue === which.issue) || which.paths.some(path => claim.paths.includes(path)))),
+			claim =>
+				which === undefined ||
+				((which.repo === undefined || claim.repo === which.repo) && ((which.issue !== undefined && claim.issue === which.issue) || which.paths.some(path => claim.paths.includes(path)))),
 		);
 		this.#claims = this.#claims.filter(claim => !released.includes(claim));
 		const ran = new Set(released.flatMap(claim => [...(this.#ran.get(claim) ?? [])]));
@@ -111,7 +141,7 @@ export class Work {
 		}
 	}
 
-	/** What the relay is told of this conversation, claims first. */
+	/** What the relay is told of this conversation, claims first; what does not fit is left out from the end. */
 	items(): WorkItem[] {
 		const ago = (at: number) => Math.max(0, Math.floor((Date.now() - at) / 1000));
 		const changed = new Map<string, { paths: string[]; at: number }>();
@@ -120,10 +150,16 @@ export class Work {
 			if (files.paths.length < MAX_WORK_PATHS) files.paths.push(path);
 			changed.set(repo, files);
 		}
-		return [
+		const items: WorkItem[] = [
 			...this.#claims.map(({ repo, issue, paths, at }) => ({ repo, claimed: true, since_s: ago(at), ...(issue === undefined ? {} : { issue }), paths })),
 			...[...changed].map(([repo, { paths, at }]) => ({ repo, claimed: false, since_s: ago(at), paths })),
 		].slice(0, MAX_WORK);
+		let left = WORK_BYTES;
+		return items.flatMap(item => {
+			left -= Buffer.byteLength(JSON.stringify({ ...item, paths: [] }));
+			const paths = item.paths.filter(path => left > 0 && (left -= Buffer.byteLength(JSON.stringify(path)) + 1) > 0);
+			return left > 0 || paths.length > 0 ? [{ ...item, paths }] : [];
+		});
 	}
 
 	/**
@@ -148,8 +184,10 @@ export class Work {
 				return [{ address, item, idle_s }];
 			}),
 		);
-		// One that was given up and is made again is news again.
-		for (const name of this.#told) if (!there.has(name)) this.#told.delete(name);
+		// One that was given up and is made again is news again. Somebody who is not listed, or with nothing, may just be
+		// coming back after the relay or their connection was gone.
+		const shown = new Set(others.filter(({ work }) => work.length > 0).map(({ address }) => address));
+		for (const name of this.#told) if (!there.has(name) && shown.has(JSON.parse(name)[0])) this.#told.delete(name);
 		return news;
 	}
 
@@ -161,5 +199,7 @@ export class Work {
 		});
 	}
 }
+
+const same = (a: Omit<Claim, "at">, b: Omit<Claim, "at">): boolean => a.repo === b.repo && a.issue === b.issue && a.paths.join("\n") === b.paths.join("\n");
 
 const named = (address: string, { repo, claimed, issue, paths }: WorkItem): string => JSON.stringify([address, repo, claimed, issue, paths]);

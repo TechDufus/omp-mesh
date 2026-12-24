@@ -31,7 +31,13 @@ test("a file changed in another checkout is seen without a claim, and whoever ch
 	await file(laptop, join(code("laptop", "changes"), "src/other.ts"));
 	expect(heard(laptop, from)).not.toContain("somebody else is at work on");
 	expect(heard(laptop, from)).toContain("another agent of your person is at work in this repository");
-	expect((await file(laptop, here, "mine\n")).isError).toBe(false);
+	// omp drops the note beside a call that fails: it has to come with the one that works, in the same run.
+	const both = laptop.turn([
+		["edit", { path: here, input: `@@:open ${here}\n@@:find\nnot in there\n@@:rep\ny\n` }],
+		["write", { path: here, content: "mine\n" }],
+	]);
+	await both.done();
+	expect(both.outcomes().map(({ isError }) => isError)).toEqual([true, false]);
 	expect(heard(laptop, from)).toContain(`somebody else is at work on \`src/api.ts\`: \`${desk}\` changed it`);
 	expect(await readFile(here, "utf8")).toBe("mine\n");
 	expect(await peers(laptop)).toContain("changed `src/api.ts`");
