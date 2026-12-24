@@ -335,8 +335,12 @@ export default pi => pi.registerCommand("first-main", { handler: async (_args, c
 		await relay.start();
 		lap = await connected(laptop);
 		await until("it waits", async () => ((await command(laptop, "/mesh")).includes("wait for your next prompt") ? true : undefined));
-		await laptop.turn([], "relay is back\n").done();
-		expect(heard(laptop)).toContain("accepted before the outage");
+		// A prompt waits only a moment for what the relay holds; on a slow machine that comes with the next one.
+		await until("what was accepted", async () => {
+			await laptop.turn([], "relay is back\n").done();
+			return heard(laptop).includes("accepted before the outage") ? true : undefined;
+		});
+		expect(peerMessages(laptop, "accepted before the outage")).toBe(1);
 		await connected(desktop);
 	}, REAL_OUTAGE ? 15 * MINUTE : 2 * MINUTE);
 
@@ -447,8 +451,15 @@ describe("two relays", () => {
 		const from = desktop.requests.length;
 		const crossed = await garden.tool("write", { path: `agent://${desktop.pid}`, content: "CROSSED" });
 		expect(crossed.text).toContain("does not belong to the same relay");
+		// Nor does an address of the other relay lead there, a project's or a conversation's.
+		const fromLaptop = laptop.requests.length;
+		for (const address of ["alice@web-app", "me@web-app", lap]) {
+			expect(await garden.tool("write", { path: `agent://${address}`, content: "CROSSED" })).toMatchObject({ isError: true });
+		}
 		await Bun.sleep(1000);
 		expect(heard(desktop, from)).not.toContain("CROSSED");
+		expect(heard(laptop, fromLaptop)).not.toContain("CROSSED");
+		for (const host of [relay, other]) expect(await host.admin("status")).toContain("open deliveries: 0");
 		expect(gardenAddress).toContain("alice@");
 		await garden.close();
 		await plain.close();

@@ -31,9 +31,22 @@ jobs:
           curl -fsSLo "$RUNNER_TEMP/chrome.deb" https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
           sudo apt-get update -q
           sudo apt-get install -qy "$RUNNER_TEMP/chrome.deb"
-      # Not the end-to-end tests: they need an installed omp.
       - name: Test
         run: bun test packages
         env:
           # Named, so that a runner without Chrome fails instead of skipping the console's browser tests.
           BUN_CHROME_PATH: /usr/bin/google-chrome
+  e2e:
+    runs-on: ${{ github.event.repository.private && 'vmon' || 'ubuntu-latest' }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      # With the omp the types come from, the version facts about omp are pinned to. A newer one is tried by hand.
+      - name: End to end
+        run: bun run test:e2e
+        env:
+          OMP_BIN: ${{ github.workspace }}/node_modules/.bin/omp

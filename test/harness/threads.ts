@@ -6,6 +6,6 @@ export default function threads(pi: ExtensionAPI): void {
 	const file = process.env.THREAD_LOG;
 	if (!file) return;
 	pi.on("tool_call", (event, ctx) => {
-		if (ctx.agent.kind === "sub") appendFileSync(file, `${JSON.stringify({ worker: !Bun.isMainThread, tool: event.toolName })}\n`);
+		if (ctx.agent.kind === "sub") appendFileSync(file, `${JSON.stringify({ agent: ctx.agent.id, worker: !Bun.isMainThread, tool: event.toolName })}\n`);
 	});
 }

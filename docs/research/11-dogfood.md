@@ -39,6 +39,14 @@ Relay memory stayed near 60 MiB, and near 90 MiB with 200 connections or 10,000 
 - The push gate recognises text; encodings and scripts get past it. (Removed since: D52.)
 - A machine is named after its host unless told otherwise.
 
+## Since messages wake an agent (D53)
+
+2026-12-23, two real Linux computers, a real model on both ends, the two agents building omp-mesh itself. An observation of one evening, not a measurement.
+
+- **Held:** idle agents carried out what the other one asked, with tools, nobody typing or approving there: checking an installed build, auditing phase 1, tracing two bugs to their causes. The answers came back by themselves.
+- **Did not hold:** over a limit of D19 a message waited until somebody typed, also long after the limit was over, and one that was read late made the next one wait too (#40).
+- **A computer out of memory** dropped off the relay again and again while omp stalled, up to 27 seconds at a time. No message was seen to be lost.
+
 ## Not tested
 
 macOS, a lid closed for hours, clocks that are off on a real machine, two relays at once between two machines, frames that trickle in.
