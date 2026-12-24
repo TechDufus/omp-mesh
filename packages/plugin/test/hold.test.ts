@@ -256,15 +256,54 @@ describe("the hooks around a tool call", () => {
 		ompMesh({
 			// Those registered last are the guard's.
 			on: (name: string, handler: (event: object, ctx: object) => unknown) => {
-				if (name === "tool_call" || name === "tool_result") hooks[name] = handler;
+				if (name.startsWith("tool_")) hooks[name] = handler;
 			},
 			registerCommand: () => {},
 		} as unknown as ExtensionAPI);
 		const ctx = { cwd: own, agent: { kind: "main" } };
 		const call = async (toolName: string, input: Record<string, unknown>) => hooks.tool_call({ toolName, input, toolCallId: "1" }, ctx);
-		const result = (event: object) => hooks.tool_result({ toolCallId: "1", isError: false, ...event }, ctx);
+		/** omp tells of the start and the end of a call only when it is one of a reply. */
+		const result = async (event: object, { reply = true, kind = "main" } = {}) => {
+			if (reply) hooks.tool_execution_start({ toolCallId: "1" }, ctx);
+			const said = await hooks.tool_result({ toolCallId: "1", isError: false, input: {}, content: [], ...event }, { ...ctx, agent: { kind } });
+			if (reply) hooks.tool_execution_end({ toolCallId: "1" }, ctx);
+			return said;
+		};
 		return { call, result, held };
 	}
+
+	test("what waits for the agent goes with the result of a call in its reply, not with one made in a cell", async () => {
+		const notes: [string, boolean][] = [];
+		const { result } = guarded({
+			toolEnded: () => {},
+			takeFacts: () => "a fact",
+			remoteRead: () => undefined,
+			// To whom the note goes: the main agent hears it as a fact.
+			changedFiles: async ([file]: string[], _cwd: string, toMain: boolean) => (notes.push([file, toMain]), toMain ? undefined : "a note"),
+		});
+		const write = (path: string) => ({ toolName: "write", input: { path } });
+		expect(await result(write("a.md"))).toEqual({ additionalContext: "a fact" });
+		expect(await result(write("b.md"), { reply: false })).toBeUndefined();
+		expect(await result(write("c.md"), { kind: "sub" })).toEqual({ additionalContext: "a note" });
+		expect(await result(write("d.md"), { kind: "sub", reply: false })).toBeUndefined();
+		expect(notes).toEqual([["a.md", true], ["b.md", true], ["c.md", false], ["d.md", true]]);
+	});
+
+	test("only files that a call really changed count as changed", async () => {
+		const seen: string[][] = [];
+		const { result } = guarded({ toolEnded: () => {}, takeFacts: () => undefined, remoteRead: () => undefined, changedFiles: async (files: string[]) => void seen.push(files) });
+		const input = { input: "@@:open a.md\n@@:find\nx\n@@:rep\ny\n@@:open b.md\n@@:find\nx\n@@:rep\ny\n" };
+		const files = (...perFileResults: object[]) => ({ diff: "+y", perFileResults });
+		await result({ toolName: "edit", input, details: { diff: "+y" } });
+		await result({ toolName: "edit", input, isError: true, details: files({ path: "a.md", diff: "+y" }, { path: "b.md", diff: "" }) });
+		// One of omp's modes does not call the whole failed.
+		await result({ toolName: "edit", input, details: files({ path: "a.md", diff: "", isError: true }, { path: "b.md", diff: "+y" }) });
+		await result({ toolName: "edit", input, details: files({ path: "new.md", sourcePath: "old.md", diff: "" }) });
+		for (const details of [undefined, "failed", { diff: "" }]) await result({ toolName: "edit", input, isError: true, details });
+		await result({ toolName: "write", input: { path: "c.md" }, isError: true, details: { diff: "+y" } });
+		await result({ toolName: "write", input: { path: "c.md" } });
+		expect(seen).toEqual([["a.md", "b.md"], ["a.md"], ["b.md"], ["old.md", "new.md"], ["c.md"]]);
+	});
 
 	test("a write to a teammate is told and drawn in the plugin's words, not omp's", async () => {
 		const { result } = guarded({

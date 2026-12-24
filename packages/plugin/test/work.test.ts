@@ -258,12 +258,30 @@ describe("a claim", () => {
 		expect(work.release().ran).toEqual([LAPTOP]);
 	});
 
-	test("comes back as it was, with its age", () => {
+	test("comes back as it was, with its age, and so do the changed files, for as long as they say something", () => {
 		work.claim({ repo: REPO, issue: 3, paths: ["src"] });
-		const kept = JSON.parse(JSON.stringify(work.claims));
+		for (const [path, root] of [["a.ts", "/a"], ["b.ts", "/b"], ["a.ts", "/a"]]) work.changed(REPO, path, root);
+		const kept = JSON.parse(JSON.stringify([work.claims, work.changes]));
 		later(HOUR);
 		const resumed = new Work();
-		resumed.restore(kept);
-		expect(resumed.items()).toEqual([item({ claimed: true, issue: 3, paths: ["src"], since_s: 3600 })]);
+		resumed.restore(kept[0], kept[1]);
+		expect(resumed.items()).toEqual([item({ claimed: true, issue: 3, paths: ["src"], since_s: 3600 }), item({ since_s: 3600, paths: ["a.ts", "b.ts"] })]);
+		resumed.forget(root => root === "/b");
+		expect(resumed.items()[1].paths).toEqual(["a.ts"]);
+		later(4 * HOUR);
+		resumed.forget(() => false);
+		expect(resumed.items()).toHaveLength(1);
+	});
+
+	test("made while the one who changed the file was closed is for that one to ask about, as nobody else knows of the other", () => {
+		work.changed(REPO, "src/api.ts", "/a");
+		later(HOUR);
+		// Also when it was claimed just now, and whichever address comes first.
+		for (const [since_s, self] of [[600, TOWER], [0, TOWER], [0, "alice@desk.1"]] as const) {
+			const resumed = new Work();
+			resumed.restore([], work.changes);
+			expect(resumed.learn([other(item({ claimed: true, since_s }))], undefined, self)[0].later).toBe(false);
+			expect(addresses(resumed.note(REPO, "src/api.ts", true).met)).toEqual([LAPTOP]);
+		}
 	});
 });

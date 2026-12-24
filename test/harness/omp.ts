@@ -174,7 +174,8 @@ export async function startOmp(
 		return (response.data ?? {}) as Record<string, unknown>;
 	};
 
-	await frame("ready", 0, f => f.type === "ready");
+	// Several start at once on a busy machine, and none of the tests is about how long that takes.
+	await frame("ready", 0, f => f.type === "ready", 90_000);
 	const port = control ? await until("extension port", async () => (existsSync(portFile) ? await readFile(portFile, "utf8") : undefined)) : "";
 	await rpc("get_state");
 
