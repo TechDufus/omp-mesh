@@ -10,6 +10,7 @@ import { useLoad } from "../app/query";
 import { api, changed, explain, useStore } from "../app/store";
 import { Check, PageHead, Read, Reasons, Section, Secret } from "../app/ui";
 import { MyGithub, MySessions } from "./account";
+import { Deliveries } from "./deliveries";
 import { MyPasskeys } from "./passkeys";
 import { FullReport, useReport, Withheld } from "./numbers";
 import { Machines, ProjectLink, RoleTag } from "./parts";
@@ -41,6 +42,18 @@ function Recorded() {
 				{data => (data === null ? <Withheld /> : <FullReport scope={{ kind: "me" }} report={data} />)}
 			</Read>
 		</>
+	);
+}
+
+/** What is still under way to and from your agents, to release or drop. */
+function MyMessages({ me }: { me: Me }) {
+	const messages = useLoad("me:messages", () => api("me.deliveries", { state: "open", limit: 100 }), 5000);
+	return (
+		<Section title="My messages under way" note="Newest first, never the text">
+			<Read from={messages} rows={2}>
+				{({ items }) => (items.length === 0 ? <Empty title="Nothing of yours is under way" /> : <Deliveries me={me} label="My messages under way" rows={items} />)}
+			</Read>
+		</Section>
 	);
 }
 
@@ -107,6 +120,7 @@ export function MePage({ me }: { me: Me }) {
 									</>
 								)}
 							</Section>
+							<MyMessages me={me} />
 							<Section title="My projects" count={access.length}>
 								{access.length === 0 ? (
 									<Empty title="You are on no project">Ask an admin to add you, or to add you to a team that has one.</Empty>
