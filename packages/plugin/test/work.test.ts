@@ -272,4 +272,16 @@ describe("a claim", () => {
 		resumed.forget(() => false);
 		expect(resumed.items()).toHaveLength(1);
 	});
+
+	test("made while the one who changed the file was closed is for that one to ask about, as nobody else knows of the other", () => {
+		work.changed(REPO, "src/api.ts", "/a");
+		later(HOUR);
+		// Also when it was claimed just now, and whichever address comes first.
+		for (const [since_s, self] of [[600, TOWER], [0, TOWER], [0, "alice@desk.1"]] as const) {
+			const resumed = new Work();
+			resumed.restore([], work.changes);
+			expect(resumed.learn([other(item({ claimed: true, since_s }))], undefined, self)[0].later).toBe(false);
+			expect(addresses(resumed.note(REPO, "src/api.ts", true).met)).toEqual([LAPTOP]);
+		}
+	});
 });

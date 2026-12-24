@@ -159,8 +159,9 @@ export class Mesh {
 	#work: Checkout | undefined;
 	/** The omp session that was given the `mesh` tool. */
 	#offered: ExtensionAPI | undefined;
-	/** What this conversation and the person's others change and have claimed. */
+	/** What this conversation and the person's others change and have claimed, and the changed files as they were noted last. */
 	#doing = new Work();
+	#changesNoted = "[]";
 	/** The version of the plugin that waits for a restart, and the one the person was told of. */
 	#update: string | undefined;
 	#announced: string | undefined;
@@ -298,6 +299,8 @@ export class Mesh {
 	 * one yet, so what was decided about it before does not count.
 	 */
 	bind(pi: ExtensionAPI, ctx: ExtensionContext, { left = "bye", unused = false }: { left?: "bye" | "retire"; unused?: boolean } = {}): void {
+		// The same conversation joins a relay once more.
+		if (ctx.sessionManager.getSessionId() === this.#sessionId) this.noteChanges();
 		this.#leave(left);
 		this.#pi = pi;
 		const turn = ++this.#turn;
@@ -436,6 +439,7 @@ export class Mesh {
 		this.#issue = undefined;
 		this.#sameIssue.clear();
 		this.#doing = new Work();
+		this.#changesNoted = "[]";
 		this.#link = undefined;
 		this.#inbound = undefined;
 		this.#store = undefined;
@@ -445,7 +449,12 @@ export class Mesh {
 
 	/** The files it changed are noted when it is left, for the time it is resumed, and not with every edit. */
 	noteChanges(): void {
-		if (this.#doing.changes.length > 0) this.#note({ changed: this.#doing.changes, by: this.#sessionId });
+		this.#doing.forget(root => !existsSync(root));
+		const { changes } = this.#doing;
+		const noted = JSON.stringify(changes);
+		if (noted === this.#changesNoted) return;
+		this.#changesNoted = noted;
+		this.#note({ changed: changes, by: this.#sessionId });
 	}
 
 	close(farewell: "bye" | "retire"): void {
@@ -480,10 +489,9 @@ export class Mesh {
 		}
 		// Nor does a copy have what the original claimed and changed.
 		const mine = notes.filter(note => "by" in note && note.by === this.#sessionId);
-		this.#doing.restore(
-			mine.findLast((note): note is Extract<Note, { claims: unknown }> => "claims" in note)?.claims ?? [],
-			mine.findLast((note): note is Extract<Note, { changed: unknown }> => "changed" in note)?.changed,
-		);
+		const changed = mine.findLast((note): note is Extract<Note, { changed: unknown }> => "changed" in note)?.changed ?? [];
+		this.#doing.restore(mine.findLast((note): note is Extract<Note, { claims: unknown }> => "claims" in note)?.claims ?? [], changed);
+		this.#changesNoted = JSON.stringify(changed);
 		const stores = RelayStore.all(this.#root, key => this.notice(`omp-mesh: the settings of relay ${key.slice(0, 8)} are damaged; join it again with /mesh connect.`, "warning"));
 		const cwd = sessionManager.getCwd();
 		const checkout = await checkoutOf(cwd);

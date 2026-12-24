@@ -36,6 +36,10 @@ export default function ompMesh(pi: ExtensionAPI): void {
 		}),
 	);
 	pi.on("session_before_switch", main(() => mesh.noteChanges()));
+	pi.on("session_before_branch", async (event, ctx) => {
+		// omp gives up on a `/btw` when something is written to the session meanwhile.
+		if (ctx.agent.kind === "main" && event.reason !== "btw") mesh.noteChanges();
+	});
 	pi.on("session_switch", async (event, ctx) => {
 		if (ctx.agent.kind === "main") mesh.bind(pi, ctx, { left: event.reason === "new" ? "retire" : "bye" });
 	});
@@ -139,17 +143,19 @@ function guard(pi: ExtensionAPI, mesh: Mesh): void {
 		return undefined;
 	});
 
+	/** The calls of this agent's own replies that run. omp drops what is said beside any other: one made in a cell, by the agent or its person. */
+	const replies = new Set<string>();
+	pi.on("tool_execution_start", event => void replies.add(event.toolCallId));
+	pi.on("tool_execution_end", event => void replies.delete(event.toolCallId));
 	pi.on("tool_result", async (event, ctx) => {
 		const main = ctx.agent.kind === "main";
-		// omp drops what is said beside a call made from `eval`: a result of the main agent's own says it.
-		const nested = event.parentToolCallId !== undefined;
+		const heard = replies.has(event.toolCallId);
 		const files = changedBy(event);
-		let facts = files.length > 0 ? await mesh.changedFiles(files, ctx.cwd, main || nested) : undefined;
+		let facts = files.length > 0 ? await mesh.changedFiles(files, ctx.cwd, main || !heard) : undefined;
 		if (main) {
 			mesh.toolEnded(event.toolCallId);
-			// What became of a message reaches the run that waits for it at its next step. A call without a run is from a cell
-			// the person runs, and its result reaches no agent.
-			if (!nested && !ctx.isIdle()) facts = mesh.takeFacts();
+			// What became of a message reaches the run that waits for it at its next step.
+			if (heard) facts = mesh.takeFacts();
 		}
 		const result = replaced(mesh, event, main);
 		return result || facts ? { ...result, ...(facts ? { additionalContext: facts } : {}) } : undefined;
@@ -162,13 +168,12 @@ function filesOf(toolName: string, input: Record<string, unknown>): string[] {
 	return toolName === "write" && typeof input.path === "string" ? [input.path] : [];
 }
 
-/** The files a call changed. omp calls an `edit` failed that it applied in part, and gives the diff of what it did to each file. */
+/** The files a call changed. omp may apply an `edit` in part, says so of each file, and calls the whole failed in some of its modes only. */
 function changedBy(event: ToolResultEvent): string[] {
-	if (!event.isError) return filesOf(event.toolName, event.input);
 	// Another extension may bring an `edit` of its own, with other details or none.
 	const { diff, perFileResults }: Partial<EditToolDetails> = event.toolName === "edit" && typeof event.details === "object" ? (event.details ?? {}) : {};
-	if (!diff) return [];
-	return Array.isArray(perFileResults) ? perFileResults.filter(file => file.diff).map(file => file.path) : filesOf(event.toolName, event.input);
+	if (!Array.isArray(perFileResults)) return event.isError && !diff ? [] : filesOf(event.toolName, event.input);
+	return perFileResults.filter(file => file.diff || !(event.isError || file.isError)).flatMap(({ path, sourcePath }) => (sourcePath ? [sourcePath, path] : [path]));
 }
 
 /** Why the call may not be made. Marks the conversation that made it when it reads something outside the relay. */

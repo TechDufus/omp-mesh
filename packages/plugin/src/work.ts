@@ -21,12 +21,11 @@ export interface Claim {
 	at: number;
 }
 
-/** A file that was changed here, in the checkout at `root`. `since`: when it was changed first. */
+/** A file that was changed here, in the checkout at `root`, last at that time. */
 export interface Change {
 	repo: string;
 	path: string;
 	root: string;
-	since: number;
 	at: number;
 }
 
@@ -74,8 +73,8 @@ const period = (before: number): number => Math.floor(Math.log2(Math.max(0, befo
 const add = (names: Set<string>, name: string): boolean => names.size < names.add(name).size;
 
 export class Work {
-	/** The files changed here, the latest last. */
-	readonly #changed = new Map<string, Change>();
+	/** The files changed here, the latest last. `since`: when it was changed first, while others could see it. */
+	readonly #changed = new Map<string, Change & { since: number }>();
 	#claims: Claim[] = [];
 	#others: readonly Other[] = [];
 	/** Repositories in which the agent was told that it can claim. */
@@ -92,13 +91,18 @@ export class Work {
 	}
 
 	get changes(): readonly Change[] {
-		return [...this.#changed.values()];
+		return [...this.#changed.values()].map(({ repo, path, root, at }) => ({ repo, path, root, at }));
 	}
 
-	/** What was claimed and changed before omp was closed. */
+	/**
+	 * What was claimed and changed before omp was closed. Whoever claimed one of the files meanwhile was told that nobody is
+	 * at work on it, and hears of claims only. So this conversation is the one to ask: the files count as changed later than
+	 * any claim there is by now, one of the same moment included.
+	 */
 	restore(claims: readonly Claim[], changes: readonly Change[] = []): void {
 		this.#claims = [...claims];
-		for (const change of changes) this.#changed.set(`${change.root}/${change.path}`, change);
+		const since = Date.now() + (SAME_MOMENT_S + 1) * 1000;
+		for (const change of changes) this.#changed.set(`${change.root}/${change.path}`, { ...change, since });
 	}
 
 	/** The checkouts of a repository in which files were changed. */

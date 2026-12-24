@@ -119,6 +119,21 @@ test("the tool is offered only where it works: on a relay from the first prompt 
 	expect(offered(tower.requests.findLast(withTools))).toContain("mesh");
 }, 180_000);
 
+test("the files a conversation changed come back with it, and a copy of it does not have them", async () => {
+	const { desktop, laptop } = await pair(world, "switches");
+	const { sessionFile } = await laptop.rpc("get_state");
+	await file(laptop, "docs/one.md");
+	await shows(desktop, "docs/one.md");
+	await laptop.rpc("new_session");
+	await shows(desktop, "docs/one.md", false);
+	await laptop.rpc("switch_session", { sessionPath: sessionFile });
+	await shows(desktop, "docs/one.md");
+	expect(await peers(laptop)).toContain("What the others see of your work:\n- changed `docs/one.md`");
+	await laptop.rpc("fork");
+	await connected(laptop);
+	expect(await peers(laptop)).not.toContain("What the others see of your work");
+}, 120_000);
+
 test("a claim is seen until omp closes, outlives a restart of the relay, is back on a resume, and its release names who ran into it", async () => {
 	const { relay, desktop, laptop: first, desk, lap } = await pair(world, "claims");
 	const claimed = await first.tool("mesh", { op: "claim", issue: 12, paths: ["src"] });
@@ -151,9 +166,17 @@ test("a claim is seen until omp closes, outlives a restart of the relay, is back
 	await first.close();
 	relay.ahead += 2 * 60_000;
 	for (const what of ["claimed #12: src", "docs/mine.md"]) await shows(desktop, what, false);
+	expect((await desktop.tool("mesh", { op: "claim", paths: ["docs/mine.md"] })).text).toContain("Nobody else is at work on it");
 	const laptop = await world.omp("laptop", code("laptop", "claims"), { args: ["--continue"] });
 	expect(await connected(laptop)).toBe(lap);
 	for (const what of ["claimed #12: src", "docs/mine.md"]) await shows(desktop, what);
+	// The desktop knows of nobody to ask.
+	await until("the laptop's agent is told", async () => {
+		await laptop.turn([], "go on\n").done();
+		return heard(laptop).includes(`\`${desk}\` claimed \`docs/mine.md\``) ? true : undefined;
+	}, 40_000);
+	expect(heard(laptop)).toMatch(/claimed `docs\/mine.md` [^\n]*Before you go on, ask them/);
+	await desktop.tool("mesh", { op: "release", paths: ["docs/mine.md"] });
 	expect(await peers(laptop)).toContain("What the others see of your work:\n- claimed issue 12, `src`");
 	await until("both see each other again", async () => ((await command(laptop, "/mesh")).includes(desk) ? true : undefined));
 	const released = await laptop.tool("mesh", { op: "release" });
@@ -190,7 +213,11 @@ test("a claim is seen until omp closes, outlives a restart of the relay, is back
 	const foreign = await world.checkout("laptop", "client", "git@github.com:other/client.git");
 	await laptop.tool("read", { path: join(foreign, "README.md") });
 	await laptop.tool("bash", { command: "git switch -q -c issue-16" });
-	await laptop.turn([], "go on\n").done();
+	// A change in a folder it has not been in has it look at the branch; the second one is sent after that.
+	for (const what of ["held/one.md", "held-too/two.md"]) {
+		await file(laptop, what);
+		await shows(desktop, what);
+	}
 	expect((await desktop.tool("mesh", { op: "claim", issue: 16 })).text).toContain("Nobody else is at work on it");
 	await until("the held one is told", async () => {
 		await laptop.turn([], "go on\n").done();
