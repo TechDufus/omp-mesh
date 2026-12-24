@@ -21,6 +21,7 @@ import {
 	vouchMac,
 } from "@omp-mesh/protocol";
 import { RelayStore, writePrivate } from "./config";
+import { UPDATE } from "./version";
 
 const HANDSHAKE_MS = 10_000;
 const MAX_BACKOFF_MS = 30_000;
@@ -52,7 +53,7 @@ function wrongVersion(host: string, proto?: number): LinkError {
 		proto === undefined || proto === PROTO
 			? "speak different versions. Update the older of the two"
 			: proto > PROTO
-				? `speak different versions (${proto} and ${PROTO}): the plugin on this machine is too old. Update omp-mesh here`
+				? `speak different versions (${proto} and ${PROTO}): the plugin on this machine is too old. Update it: ${UPDATE}`
 				: `speak different versions (${proto} and ${PROTO}): the relay is too old. Have whoever runs it update it`;
 	return new LinkError(`the relay at ${host} and this plugin ${which}`, "version");
 }

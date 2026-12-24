@@ -8,6 +8,7 @@
 		"test": "bun test packages",
 		"test:e2e": "bun run build:plugin && bun test test/e2e --timeout 120000",
 		"build:plugin": "bun packages/plugin/build.ts",
+		"release": "bun packages/plugin/release.ts",
 		"build:relay": "bun build packages/relay/src/main.ts packages/relay/src/backup-worker.ts packages/relay/src/report-worker.ts --compile --outfile dist/omp-mesh-relay"
 	},
 	"devDependencies": {

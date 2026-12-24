@@ -17,6 +17,9 @@ jobs:
     runs-on: ${{ github.event.repository.private && 'vmon' || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          # With what was there before, to see whether this makes a release.
+          fetch-depth: 2
       - uses: oven-sh/setup-bun@v2
         with:
           # The version the Dockerfile builds the relay with.
@@ -24,6 +27,9 @@ jobs:
       - run: bun install --frozen-lockfile
       - name: Typecheck
         run: bun run check
+      # Every machine runs that file, and nobody reads it.
+      - name: A release is what its source builds
+        run: git diff --quiet HEAD^1 -- release || { bun run build:plugin && diff -r packages/plugin/dist release; }
       # GitHub's runners have it, ours do not.
       - name: Install Chrome where it is missing
         run: |
