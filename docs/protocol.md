@@ -6,6 +6,7 @@ Enough to write a client. The checks in [`packages/protocol/src`](../packages/pr
 
 - WebSocket at `<relay url>/v1/connect`. `wss://`, or `ws://` on loopback.
 - One JSON object per text message, with its type in `t`, at most 64 KiB of JSON. Unknown fields are dropped.
+- A message's `body` is well-formed Unicode. The relay refuses one with half of a surrogate pair as `bad_frame`, so make text well-formed (`toWellFormed()`) before you sign it: cutting a string by characters makes such halves.
 - The upgrade is answered with 421 by a relay behind a proxy that does not pass the public `Host` and `X-Forwarded-For` on; the answer says which is wrong.
 - The upgrade is answered with 429 while too many connections have not yet said who they are: 512 from one address, 4096 in all. Try again after a pause.
 - Send `hi` within 5 seconds and the next frame within 30, or within ten minutes when `hi` named an open join code, since a person is being asked.
@@ -16,18 +17,20 @@ Enough to write a client. The checks in [`packages/protocol/src`](../packages/pr
 
 Ed25519. Keys, nonces and secrets are 32 bytes, signatures 64, all base64url without padding. A signature covers the UTF-8 bytes of a JSON array that starts with `"omp-mesh/1"` and the label:
 
-| Label | Then, in this order |
-|---|---|
-| `challenge` | relay key, client nonce, relay nonce, owners, member or `""` |
-| `enroll` | relay key, client nonce, relay nonce, code id, secret, device key, name |
-| `catalog-get`, `leave` | relay key, client nonce, relay nonce, device id |
-| `hello` | relay key, client nonce, relay nonce, device id, instance, agent key, projects, opened |
-| `catalog` | relay key, payload |
-| `device` | relay key, member, device key |
-| `message` | relay key, id, kind, from, to, project, body, `reply_to` or `""`, hops, `sent_at` |
+| Label | Then, in this order | Signed with |
+|---|---|---|
+| `challenge` | relay key, client nonce, relay nonce, owners, member or `""` | the relay's key |
+| `enroll` | relay key, client nonce, relay nonce, code id, secret, device key, name | the key that is joining |
+| `catalog-get`, `leave` | relay key, client nonce, relay nonce, device id | the device's key |
+| `hello` | relay key, client nonce, relay nonce, device id, instance, agent key, projects, opened | the device's key |
+| `catalog` | relay key, payload | the relay's key |
+| `device` | relay key, member, device key | the key of the device that vouches |
+| `message` | relay key, id, kind, from, to, project, body, `reply_to` or `""`, hops, `sent_at` | the sending device's key |
 
-- **Agent key**, which names a conversation without telling the relay its session id: SHA-256 of `["omp-mesh/1", "agent", relay key, session id]` as JSON.
-- **Vouching MAC**: HMAC-SHA-256 with the vouch secret over `["omp-mesh/1", "vouch", relay key, device key]` as JSON.
+The array is written as `JSON.stringify` writes it: no spaces; `owners` and `projects` are arrays inside it, in the order of the frame; `hops` and `sent_at` are numbers and `opened` is `true` or `false`; in a string only `"`, `\` and the characters below U+0020 are escaped (`\b`, `\t`, `\n`, `\f`, `\r`, any other as `\u00xx`), everything else stands as it is.
+
+- **Agent key**, which names a conversation without telling the relay its session id: the SHA-256 of `["omp-mesh/1", "agent", relay key, session id]` as JSON, base64url without padding.
+- **Vouching MAC**: HMAC-SHA-256 over `["omp-mesh/1", "vouch", relay key, device key]` as JSON. Its key is the 32 bytes the vouch secret decodes to, not the secret's text, and the MAC is base64url without padding.
 
 ## Connecting
 
@@ -56,6 +59,7 @@ sequenceDiagram
 
 - A join code reads `ompm1:<id>:<secret>:<relay key>[:<device key>:<vouch secret>]@<url>`. The last two are there when a machine made it. Send the vouching MAC in `enroll`; never send the vouch secret.
 - A `hi` naming a code that is unknown, expired or of a removed member gets `error` `unauthorized` and close 4001 instead of a challenge. `owners` and `member` are filled only for a code that can still be used: ask the person to join as `member`.
+- A code works once. When `enrolled` does not arrive, connect again and send `enroll` with **the same** device key while the code is alive: you get the same device. `enroll` with a used code and another key, within the code's 10 minutes, removes the device that joined with it, since one of the two is somebody else: both get `code_reused` and close 4003.
 - `enrolled.name` is the name the relay gave: one that was ever used gets a number.
 - A device that joins while its person has other active devices waits for one of them to `certify` it. Until then `welcome.vouched` is false: no `offer`, `presence`, `landed` or `waiting`, `take_held` gives nothing, `send` and `invite` give `unvouched`, and nobody else sees it. A device that joined with a code another one made is certified as soon as that one is connected. When it happens, or when no other device is left, a new `welcome` says so and the rest follows, without reconnecting. `certify` by a device that is itself waiting counts once it is vouched for.
 - `instance` is a new UUID per process. When a second process connects with the same `agent_key`, the older one is closed with 4009.
@@ -78,15 +82,15 @@ A field with `?` may be left out or be `null`.
 | `send` | `envelope`, `auto?` | `accepted` or `error`, both with the envelope's `id`. `auto`: written without the person having typed since the message it answers arrived |
 | `query` | `ids` | a `receipt` for each, up to 100; `unknown` for what you did not send |
 | `take` | `delivery`, `attempt`, `run` | `grant`, or `gone`. `run`: you would start a model run for it; over the limits it is held instead |
-| `take_held` | `max_bytes` | a `grant` for each message that waits, with no `offer` before it, up to 64 KiB of bodies; nothing when nothing waits |
+| `take_held` | `max_bytes` | a `grant` for each message a prompt here [brings in](#what-a-prompt-brings-in); nothing when there is none |
 | `ack` | `delivery`, `attempt`, `state`, `reason?` | none; one that no longer applies is ignored |
 | `status` | `state`, `branch?`, `issue?`, `typed_ago_s?`, `private?` | `pong`. `private`: the conversation is held because it read something private; nothing of it is counted |
 | `usage` | `instance`, `seq`, `age_s`, `projects`, `omp?`, `plugin?`, `system?`, `prompts`, `runs`, `run_s`, `started`, `joined`, `secrets`, `gated`, `tools`, `agents`, `models` | `usage_ok`; see [numbers](#numbers) |
 | `projects` | `names` | `welcome` and `presence`, for the projects this conversation now serves |
 | `invite` | none | `code`, a join code of your own |
 | `certify` | `about`, `sig` | none. `about` is the public key of another device of yours, `sig` your `device` statement about it |
-| `retire` | none | close 1000; the conversation has ended, so its mail may go to another |
-| `bye` | none | close 1000 |
+| `retire` | none | close 1000; the conversation has ended for good, so its mail may go to any other of yours on the project |
+| `bye` | none | close 1000; the connection is given up without a grace period, so its mail may [go on](#what-a-prompt-brings-in) at once |
 
 ### Relay to client
 
@@ -102,11 +106,11 @@ A field with `?` may be left out or be `null`.
 | `presence` | `project`, `peers` | who is on a project and there now, at most once a second |
 | `accepted` | `id`, `state` | the message is stored |
 | `error` | `id?`, `code`, `retry_after_ms?`, `proto?` | see [errors](#errors) |
-| `receipt` | `id`, `state`, `reason?` | a message you sent changed, or you asked |
-| `offer` | `delivery`, `attempt`, `kind`, `sender`, `to`, `reply_to?`, `hops`, `age_s` | a message you may take within 10 seconds |
+| `receipt` | `id`, `state`, `reason?`, `why?` | a message you sent changed, or you asked. `why` comes with `held`: see [reasons](#reasons) |
+| `offer` | `delivery`, `attempt`, `kind`, `sender`, `to`, `reply_to?`, `hops`, `age_s`, `released?` | a message you may take within 10 seconds. `released`: its person let it in past the count of replies in a row, and, from somebody else, past its age, so do not hold it for either |
 | `grant` | `delivery`, `attempt`, `envelope`, `age_s`, `may_run` | the message is yours. `may_run` repeats `take.run`, and is false after `take_held` |
 | `gone` | `delivery` | the offer is no longer yours |
-| `waiting` | `count` | how many held messages a prompt in this conversation would bring in |
+| `waiting` | `count`, `items?` | how many held messages a prompt in this conversation would bring in, and the oldest 20 of them; sent on connecting and when they change, ages as of then |
 | `landed` | `items` | messages to you in the last day and which of your conversations took them |
 | `code` | `id`, `secret` | answers `invite` |
 | `drain` | `retry_after_ms` | the relay is about to restart |
@@ -127,6 +131,7 @@ A field with `?` may be left out or be `null`.
 | `conversation` | `address`, `state`, `branch?`, `issue?`, `typed_ago_s?` | `conversations` |
 | `issue` | `repo`, `number` | `issue` |
 | `item` | `delivery`, `from`, `by`, `sent_ago_s`, `outcome` | `landed.items` |
+| `waiting item` | `delivery`, `from`, `age_s`, `why` | `waiting.items`, oldest first |
 | `catalog` | `version`, `projects` | the JSON in `catalog.payload` |
 | `project` | `name`, `remotes` | the catalog's `projects` |
 | `tool` | `kind`, `n` | `usage.tools`: calls of one kind of tool |
@@ -147,6 +152,7 @@ A field with `?` may be left out or be `null`.
 | `delivery state` | `pending`, `offered`, `held`, `granted`, `unsure`, `recorded`, `answered`, `refused`, `expired`, `unconfirmed`, `unknown` |
 | `ack state` | `held`, `recorded`, `answered`, `side_answered`, `released`, `queued`, `refused` |
 | `reason` | `not_member`, `untrusted`, `own_devices_only`, `held_conversation`, `limit`, `waiting`, `restored`, `revoked`, `unsupported` |
+| `why` | `rate`, `replies`, `other` |
 | `outcome` | `read`, `answered`, `refused`, `unknown` |
 | `usage mode` | `people`, `groups` |
 | `tool kind` | `read`, `search`, `edit`, `shell`, `eval`, `task`, `web`, `code`, `forge`, `session`, `memory`, `mcp`, `other` |
@@ -165,11 +171,22 @@ The relay wants them when `welcome.usage` is set: `people` keeps them per person
 
 ## Messages
 
-- `from` is your address from `welcome`. `project` must be the one in a `name@project` address.
+### Sending
+
+- `from` is your address from `welcome`.
+- `project` is the project the message is written for. In a message to `member@project` or `anyone@project` it is the project of the address. In one to `member@device.number` it is a project that conversation serves, as `presence` lists it, or that of the message you answer; its recipient refuses a project it does not serve. A project the relay does not have gets `not_found`.
 - A conversation address takes a message from whoever shares a project with that person. Without one, only the answer to an `anyone@` question that conversation asked you, with its id in `reply_to`, while it is unanswered and you are still on the project it asked.
+- `hops` counts how far agents have gone without a person. It is `0` in a message that no message led to, as after a person typed or released one, and otherwise one more than the highest `hops` among the messages that led to what writes it.
+- `reply_to` is the id of the message you answer. Set it only when what you write can mean nothing else: a wrong one is worse than none. omp's plugin sets it on a write when it has read exactly one message from that address since it last wrote there, in the run that is writing, and that message had not waited. `reply_to` closes an `anyone@` question and lets you write to a stranger who asked. A recipient takes one that names an open question of its own as the answer to it; any other is a message like every other. A `progress` note may carry it and closes nothing.
 - Without an answer to `send`, send the same envelope again: an id is stored once.
-- `held` means that nothing happens until the recipient's person types. Between one person's own machines, what was held for a rate (`limit`) is offered again by itself once there is room, at the soonest a minute after it was held; its sender is not told of a further `held` for that reason.
+- A message must fit one frame both ways. The relay measures the largest `grant` that could carry it, and answers `frame_too_large` when that is over 64 KiB: `delivery` is the id, `attempt` 1000000, `envelope` is yours with a `sender` whose names are 24 characters, `member@device.number` with number 999999999 and an all-zero device id, `accepted_at` and `expires_at` 9007199254740991, `age_s` 1000000000 and `may_run` `false`. JSON writes a line break or a quote in two bytes and most other control characters in six. A `send` that is itself over 64 KiB closes the connection with 1009 instead.
+
+### Receiving
+
 - Receiving is `offer`, `take`, `grant`, `ack`; every step repeats `delivery` and `attempt`. Check the signature, the sender's device key, the address and the project yourself, since a relay can lie.
+- An offer not taken within 10 seconds is withdrawn (`gone`) and made again with `attempt` one higher: at once to another conversation that can have it, else to the same one 10 seconds later. It repeats so for as long as the message lives, without backing off.
+- `run` in `take` is a promise: say `true` whenever you will start or join a model run for the message. The limits on runs, replies and age are applied to nothing else, so a client that says `false` and runs all the same has no brake but the send limit.
+- A `progress` note starts no run by itself: omp's plugin takes it with `run: false`.
 
 | `ack.state` | Meaning |
 |---|---|
@@ -178,10 +195,47 @@ The relay wants them when `welcome.usage` is set: `people` keeps them per person
 | `side_answered` | Answered automatically; the text has not entered the conversation. The grant stays open |
 | `recorded` | It is in the conversation |
 | `answered` | Finished by an automatic answer |
-| `released` | Certainly not read; give it to another conversation |
+| `released` | Certainly not read. It is offered again: to another conversation of yours if one can have it, else to the same one, no sooner than 10 seconds later |
 | `refused` | With a `reason` |
 
 A device trusts the devices it knows and those they vouch for. When a listed device has a `vouch` for a code you made, check its MAC and answer with `certify`.
+
+### What the sender hears
+
+A `receipt` follows when a message becomes `held`, `unsure`, `recorded`, `answered`, `refused`, `expired` or `unconfirmed`. None says `pending`, `offered` or `granted`, so `queued` and `side_answered` reach no sender, and a message held again for a rate is not reported twice. For anything else, `query`. After `welcome` come the receipts of your sends that are still under way, and of those a restore gave up on, for 24 hours from sending.
+
+A new `welcome.epoch` means the relay was restored from a backup. What was under way then is `unconfirmed` (`restored`) and will not be delivered; what was sent after the backup is `unknown` and no receipt comes for it. Ask with `query` about every message you still follow, and send what was lost under a new id: the old one is answered with `accepted` and the state it has.
+
+In the console, the person a message waits for can release it, and either side can drop one nobody has taken: a released one is offered again, a dropped one is `refused` without a `reason`.
+
+### What a prompt brings in
+
+`held` means that nothing happens by itself. Between one person's own machines, what was held for a rate is offered again once there is room, at the soonest a minute after it was held, oldest first and no more than fits. Everything else waits for `take_held`, or expires 24 hours after it was sent.
+
+`take_held` gives the conversation that sends it, oldest first and without an `offer`, what is held or not yet offered and is:
+
+- addressed to it, or
+- addressed to `member@project` of a project it serves, or to a conversation that has ended on such a project, and not one that would come back to the machine it left.
+
+It never gives a conversation what that one sent. It stops at `max_bytes` of bodies, at most 64 KiB, and at 256 messages. A device that is not vouched for gets nothing. A `status` sent after it is answered by a `pong` that comes after the grants.
+
+A conversation has ended, for this purpose, when it said `retire`, or `bye`, or its connection has been lost for 60 seconds; in the first 90 seconds after a relay start a lost one does not count yet. By itself, without a prompt, what was for a conversation that said `retire` is offered to any other of the person's on the project; what was for one that said `bye` or was lost only to one opened since. Neither way does it go back to the machine it left.
+
+### Reasons
+
+On a `held` receipt and in `waiting.items`, `why` says what ends the wait: `rate`, it is offered again by itself once there is room; `replies`, it is past the count of replies in a row; `other`, it waits for the person. Either of the last two ends with a prompt, or when the person releases it in the console.
+
+| `reason` | On | Why |
+|---|---|---|
+| `limit` | `held` | A rate of runs, more than 30 replies in a row, or, from another person, older than 10 minutes |
+| `waiting` | `held` | The recipient left it for its person, or gave no reason: a progress note, a conversation without a model, a message signed more than a day ago |
+| `not_member` | `refused` | The recipient is no longer on the project, or the project is gone |
+| `untrusted` | `refused` | The recipient cannot check the signature against a machine it trusts, or it was written for a project the recipient does not serve |
+| `own_devices_only` | `refused` | The recipient delivers only from its own person's machines |
+| `held_conversation` | `refused`, `held` | From older plugins, about a conversation that read something private; current ones do not say it (D53) |
+| `revoked` | `refused`, `unconfirmed` | The sending machine or person was removed or suspended |
+| `restored` | `unconfirmed` | The relay was restored from a backup |
+| `unsupported` | `refused` | The recipient does not know this kind of message |
 
 ## Errors
 
@@ -200,7 +254,7 @@ A refused `hi`, `enroll`, `catalog_get`, `leave` or `hello` closes after the `er
 | `forbidden` | Not yours to do: another `from`, `certify` of a key that is not yours, a 17th device |
 | `not_found` | No such address, or one you may not know about |
 | `too_large` | The body is over 32 KiB |
-| `frame_too_large` | The body is not, but the `grant` that carries it would be over 64 KiB, because JSON escapes line breaks, quotes and control characters. `fitsFrame` computes it |
+| `frame_too_large` | The body is not, but the `grant` that carries it [would be over 64 KiB](#sending), because JSON escapes line breaks, quotes and control characters |
 | `id_conflict` | The message id was used for something else; or the key in `enroll` is already joined |
 | `rate_limited` | Wait `retry_after_ms` |
 | `too_many_open` | Too much of your mail is still under way |
@@ -209,7 +263,7 @@ A refused `hi`, `enroll`, `catalog_get`, `leave` or `hello` closes after the `er
 | `unavailable` | The relay failed, or you are here as a member of a GitHub organization that could not be asked for 7 days; the connection closes with 1011 |
 | `unsupported` | Another protocol version (`proto` is the relay's), or an unknown `kind` |
 | `removed` | This device was removed |
-| `code_reused` | It was removed because its join code was used twice |
+| `code_reused` | It was removed because its join code was used a second time, with another key; the second attempt gets the same |
 | `unvouched` | No device of yours has vouched for this one yet |
 | `suspended` | You are suspended: by an admin, because you left the organization, or because your invitation ended. The connection closes with 4011 and your devices stay known |
 
@@ -239,4 +293,10 @@ A refused `hi`, `enroll`, `catalog_get`, `leave` or `hello` closes after the `er
 | Devices per member; unused join codes | 16; 10 |
 | Failed joins from one address | 10 a minute |
 | Lifetime of a message | 24 hours |
-| Automatic runs, hops, age | [phase 1](phase-1.md#limits-d19) |
+| Runs one person's messages start or join at a recipient | 6 in 10 minutes |
+| Runs a person's conversations take from all messages | 30 an hour |
+| Replies in a row (`hops`) | 30 |
+| Age at which a message of another person no longer starts a run | 10 minutes |
+| Offers one conversation has not answered | 32 |
+
+The limits on runs, replies and age apply to `take` with `run: true`, and are counted per person, over all their machines. A message that is under way counts against its sender, held ones included, until it is read, refused or expires ([why they are held](phase-1.md#limits-d19)).

@@ -137,10 +137,10 @@ The recipient pays for the tokens their agent uses, so the recipient's plugin en
 |---|---|
 | Model runs caused by one sending member | 6 per 10 minutes |
 | Model runs caused by the mesh, total per recipient | 30 per hour |
-| Agent-to-agent replies without a human | 4 hops, then held |
+| Agent-to-agent replies without a human | 30 hops, then held (D55) |
 | Agent messages in a thread without a human | 50, then the relay pauses the thread |
 | Oldest message that may start a model run | 10 minutes; between one person's own machines a day (D54) |
-| Body size | 32 KiB |
+| Body size | 32 KiB, and 64 KiB once encoded |
 
 ## Delivery
 

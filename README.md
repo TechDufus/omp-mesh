@@ -9,7 +9,7 @@ A self-hosted relay and [omp](https://github.com/can1357/oh-my-pi) plugin that l
 
 omp agents on one machine can already message each other through `agent://`. omp-mesh extends that to teammates: if you and Bob are both on issue 3, you both find out, and your agent can ask his a question with `write agent://bob@api`.
 
-**Status: phase 1.** The relay and the plugin work between your own machines. Messages between different people are built and tested in the relay but switched off in the plugin until the [team gate](docs/roadmap.md) passes. Tested on omp 19.8.0, 19.8.6 and 19.8.8 to 19.8.11, on Linux, in Tern and in a plain terminal. omp 19.4.1 and older cannot load the plugin; they say so and work without it.
+**Status: phase 1.** The relay and the plugin work between your own machines. Messages between different people are built and tested in the relay but switched off in the plugin until the [team gate](docs/roadmap.md) passes. Tested on omp 19.8.0, 19.8.6 and 19.8.8 to 19.8.12, on Linux, in Tern and in a plain terminal. omp 19.4.1 and older cannot load the plugin; they say so and work without it.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-dark.svg">
@@ -58,7 +58,9 @@ On each of your machines:
 1. Copy the plugin folder there and run `omp plugin install <folder>`. omp links the folder, so keep it.
 2. Open omp in a project repository and paste `/mesh connect <code>`. It asks "Join as alice?"; say No to a code that is not your own. The first machine uses the code from `invite`. For every other one, run `/mesh connect` on a machine that is already in: only then do the two trust each other.
 
-That is all. omp connects by itself in the repositories the relay lists. `/mesh` shows who is here, what waits for you, and why a folder is not connected.
+That is all. omp connects by itself in the repositories the relay lists. `/mesh` shows who is here, what waits for you and why, and why a folder is not connected; `/mesh take` lets in what waits without a prompt. The join line is three lines long, so `/mesh connect` also writes it to `omp-mesh/join-code` in the omp agent folder, readable by you alone, to fetch over SSH instead of selecting it.
+
+Your agents write to your other machines under your own name, which they may also spell `me`: `me@web-app` reaches whichever of your other conversations on that project the relay picks, `me@laptop.1` one conversation (`agent://peers` lists them). A message holds 32 KiB of text and at most 64 KiB once encoded for sending, where a newline or a quote takes two bytes and most other control characters six, so text full of them fits less.
 
 A machine is called after its host name, and the people you work with see it. `/mesh connect <code> as <name>` gives it another.
 
@@ -68,7 +70,7 @@ A machine is called after its host name, and the people you work with see it. `/
 omp-mesh-relay console alice     # prints a link that works once, within a minute; the first time it makes alice the owner
 ```
 
-Open it on the relay's machine (behind a proxy it is the public address) and press "Sign in". It shows people, teams, projects and who has access to what and why, machines, deliveries without their text, audit log, service keys, health and settings, and [metrics](docs/console.md#metrics) per person, team and project: activity, runs, tokens, estimated cost, models, tools, and where something got stuck. Never text, only from conversations of the relay's projects, and everybody sees their own. `serve --time-zone Europe/Berlin` sets what a day is; one setting turns numbers per person off for good. Behind a proxy start the relay with `--public-url https://mesh.example.org`. Everything it does goes through the [API](docs/api.md).
+Open it on the relay's machine (behind a proxy it is the public address) and press "Sign in". It shows people, teams, projects and who has access to what and why, machines, deliveries without their text (why one waits, and your own to release or drop), audit log, service keys, health and settings, and [metrics](docs/console.md#metrics) per person, team and project: activity, runs, tokens, estimated cost, models, tools, and where something got stuck. Never text, only from conversations of the relay's projects, and everybody sees their own. `serve --time-zone Europe/Berlin` sets what a day is; one setting turns numbers per person off for good. Behind a proxy start the relay with `--public-url https://mesh.example.org`. Everything it does goes through the [API](docs/api.md).
 
 Others sign in with GitHub, as members of your organization or as accounts you invite, once an owner has set it up under Settings in the console: see [signing in](docs/console.md#signing-in). `omp-mesh-relay invite --github <login>` invites from the command line.
 
@@ -85,6 +87,8 @@ Message text is erased 24 hours after sending. A new project is visible only to 
 **Backup:** `omp-mesh-relay backup <file>` writes one file, without message text. It contains the relay's private key, so store it like one. After a restore, service keys and browser sessions are void. **Restore:** stop the relay, move `relay.db`, `relay.db-wal` and `relay.db-shm` away, leave `revoked.json`, run `omp-mesh-relay restore <file>`, start it again.
 
 > A machine you removed after the backup was made stays removed only if `revoked.json` is still there. When you restore onto an empty disk, remove it again.
+
+> Restoring loses the messages that were on their way: a backup has no text. Their senders are told when they connect, so that they can send again; the recipients hear nothing.
 
 **As a service**, with its own user that owns the folder:
 
@@ -117,12 +121,13 @@ docker exec omp-mesh omp-mesh-relay console alice
 
 Inside the container the commands find the relay by themselves (`docker exec`, `kubectl exec`); it keeps its files in `/data/relay`. Leave that `--dir` alone when you mount a volume: the relay must own its directory, and the root of a volume often belongs to root. There is no health check in the image; have whatever runs it ask `GET /healthz`. A backup written to `/data` is on the same disk as the relay, and there is nothing in the image to copy it out with, so mount the volume from elsewhere to take it away.
 
-**Upgrade:** back up, stop, replace the file, start. The database is brought up to date by itself, and an older relay then refuses it: to go back, restore that backup with the old file.
+**Upgrade:** back up, stop, replace the file, start. The database is brought up to date by itself, and an older relay then refuses it: to go back, restore that backup with the old file. Update the plugin on your machines too: an older one holds again a message you released in the console.
 
 | When something is wrong | |
 |---|---|
 | A machine is lost or stolen | `omp-mesh-relay revoke alice <device>` closes its connection at once and gives you back the messages it took in the last day. It also removes machines that were added through it; `--keep-added` spares them |
 | You want to know where your messages were read | `/mesh` shows the last ones, the machine that took each, and whether it read, answered or refused it |
+| A message waits | `/mesh` says why. `/mesh take`, or a prompt, lets it in where it is for; in the console you can release it or drop it |
 | "This machine was removed: its code was used twice" | Someone pasted the code on a second machine. Neither is in now; join each with a code of its own |
 | "Not vouched for" | The machine joined with a code from the relay although you have others. Run `/mesh connect` on one of those and use that code |
 | Somebody comes back | `omp-mesh-relay member restore <name>`, then projects and a code as for a new person. A name is never given to anybody else |
@@ -175,6 +180,7 @@ The relay serves its own admin console ([design](docs/console.md)): who is conne
 | [05 Console](docs/research/05-console.md) | Pages, administration, visualization, metrics |
 | [06 Collaboration](docs/research/06-collaboration.md) | How two agents on one issue actually work together |
 | 07 to 10 | Reviews of the phase 1 design: [security](docs/research/07-review-security.md), [native fit](docs/research/08-review-native-fit.md), [delivery](docs/research/09-review-delivery.md), [cross-team](docs/research/10-review-cross-team.md) |
+| 11 and 12 | What testers found: [between two machines](docs/research/11-dogfood.md), [two agents for an hour](docs/research/12-dogfood-two-agents.md) |
 
 ## Tests
 
