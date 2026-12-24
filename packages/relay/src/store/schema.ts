@@ -463,4 +463,11 @@ CREATE TABLE passkey_codes(
 	expires_at INTEGER NOT NULL
 ) STRICT;
 `,
+	`
+-- Since when a message has waited at the relay, whether its person let it in past the count of replies, and whether
+-- a plugin has turned it down for a rate since.
+ALTER TABLE deliveries ADD COLUMN held_at INTEGER;
+ALTER TABLE deliveries ADD COLUMN released INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE deliveries ADD COLUMN turned_down INTEGER NOT NULL DEFAULT 0;
+`,
 ];

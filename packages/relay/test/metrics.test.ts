@@ -103,7 +103,7 @@ function browser(name: string) {
 	db.query("INSERT INTO sessions(hash, member_id, created_at, seen_at) VALUES(?, ?, ?, ?)").run(sha256(token), idOf(name), mesh.time, mesh.time);
 	db.close();
 	const base = mesh.relay.url.replace(/^ws/, "http");
-	const headers = { cookie: `mesh_session=${token}`, origin: base };
+	const headers = { cookie: `${mesh.sessionCookie}=${token}`, origin: base };
 	return { call: createClient({ base, headers }), base, headers };
 }
 

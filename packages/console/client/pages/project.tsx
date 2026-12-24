@@ -62,7 +62,6 @@ export function ProjectPage({ id, me }: { id: string; me: Me }) {
 								{ label: "Repositories", value: detail.repositories.length },
 							]}
 						/>
-						{admin && <NumbersSection scope={{ kind: "project", id: detail.id }} />}
 						<People project={detail} access={access} people={people} me={me} />
 						{admin && <Teams project={detail} teams={teams} />}
 						<Repositories project={detail} admin={admin} />
@@ -82,6 +81,8 @@ export function ProjectPage({ id, me }: { id: string; me: Me }) {
 								</ul>
 							)}
 						</Section>
+						{/* Last: the numbers arrive later and grow, and would push what is below from under a press. */}
+						{admin && <NumbersSection scope={{ kind: "project", id: detail.id }} />}
 					</>
 				)}
 			</Read>

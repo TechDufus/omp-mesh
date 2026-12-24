@@ -4,11 +4,12 @@
  */
 import type { Database } from "bun:sqlite";
 import { LINK_FRAGMENT, OPERATION_IDS, type Input, type OperationId, type Output, type Role, ROLES } from "@omp-mesh/api";
-import { formatCode, isMemberName, isName, newSecret, parseRepo, relayUrl, repoOf, sha256 } from "@omp-mesh/protocol";
+import { formatCode, isMemberName, isName, newSecret, parseRepo, relayUrl, repoOf, sha256, type WaitWhy } from "@omp-mesh/protocol";
 import type { Env } from "./api/context";
 import { dispatch } from "./api/dispatch";
 import { LINK_MS } from "./api/session";
 import { fileReason } from "./store/backup";
+import { deliveryById, waitsFor, whyWaits } from "./store/deliveries";
 import {
 	activeDevices,
 	anyProjectByName,
@@ -56,7 +57,8 @@ export interface RelayStatus {
 	}[];
 	projects: { name: string; hidden: boolean; archived: boolean; remotes: string[] }[];
 	teams: { name: string; members: string[]; projects: string[] }[];
-	open: { id: string; from: string; to: string; state: string; age_s: number }[];
+	/** `waiting`: for one that waits at the relay, the rule that holds it, for how long, and for whom. */
+	open: { id: string; from: string; to: string; state: string; age_s: number; waiting?: { rule: WaitWhy; for_s: number; for: string } }[];
 }
 
 export type AdminReply = { ok: true; code?: string; status?: RelayStatus; message?: string; warning?: string } | { ok: false; error: string };
@@ -123,7 +125,11 @@ export function statusOf(db: Database, now: number, online: ReadonlyMap<string, 
 				 WHERE d.state IN ('pending','offered','held','granted','unsure') ORDER BY e.accepted_at`,
 			)
 			.all()
-			.map(({ accepted_at, ...row }) => ({ ...row, age_s: Math.floor((now - accepted_at) / 1000) })),
+			.map(({ accepted_at, ...row }) => {
+				const held = row.state === "held" ? deliveryById(db, row.id) : undefined;
+				const waiting = held && { rule: whyWaits(held), for_s: Math.floor((now - (held.held_at ?? accepted_at)) / 1000), for: waitsFor(db, held, now) };
+				return { ...row, age_s: Math.floor((now - accepted_at) / 1000), waiting };
+			}),
 	};
 }
 

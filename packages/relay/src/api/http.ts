@@ -190,6 +190,10 @@ export function createWeb({ env, tls, log }: WebOptions): (request: Request, sou
 	const publicSecure = publicOrigin?.startsWith("https://") ?? false;
 	const publicHost = publicOrigin ? new URL(publicOrigin).host : undefined;
 	const always = { ...SECURITY_HEADERS, ...(publicSecure && { "strict-transport-security": "max-age=31536000" }) };
+	// Cookies are not kept apart by port, so relays that share a host name each need their own names.
+	const mark = hub.key.publicKey.slice(0, 8);
+	const sessionCookie = `${SESSION_COOKIE}_${mark}`;
+	const flowCookie = `${FLOW_COOKIE}_${mark}`;
 
 	/**
 	 * The configured address. This machine's own name too, by which the browser came, only while there is no https
@@ -222,7 +226,8 @@ export function createWeb({ env, tls, log }: WebOptions): (request: Request, sou
 	};
 
 	const sessionIn = (request: Request): SessionRow | undefined => {
-		const token = cookie(request, SESSION_COOKIE);
+		// A session from before the names were the relay's own has the plain one, until it ends.
+		const token = cookie(request, sessionCookie) ?? cookie(request, SESSION_COOKIE);
 		return token === undefined ? undefined : sessionOf({ db, hub }, token);
 	};
 
@@ -291,7 +296,7 @@ export function createWeb({ env, tls, log }: WebOptions): (request: Request, sou
 			const account = caller.kind === "key" ? caller.id : caller.kind === "person" ? caller.member.id : undefined;
 			if (account !== undefined && !Object.hasOwn(SIGNING_OUT, route.id) && !accounts.take(account, now)) throw new ApiError("rate_limited", "too many requests; wait a minute");
 			const input = await inputOf(request, url, route);
-			const browser: Browser = { origin: changes ? (origin ?? undefined) : undefined, userAgent: request.headers.get("user-agent") ?? undefined, visit: cookie(request, FLOW_COOKIE) };
+			const browser: Browser = { origin: changes ? (origin ?? undefined) : undefined, userAgent: request.headers.get("user-agent") ?? undefined, visit: cookie(request, flowCookie) };
 			let answer: Answer<OperationId>;
 			try {
 				answer = await dispatch(env, caller, route.id, input, browser);
@@ -303,8 +308,8 @@ export function createWeb({ env, tls, log }: WebOptions): (request: Request, sou
 				throw error;
 			}
 			const secure = tls || isPublic(request);
-			if (answer.cookie !== undefined) setCookie(headers, SESSION_COOKIE, answer.cookie, SESSION_MS / 1000, secure);
-			if (answer.flow !== undefined) setCookie(headers, FLOW_COOKIE, answer.flow, FLOW_COOKIE_SECONDS, secure);
+			if (answer.cookie !== undefined) setCookie(headers, sessionCookie, answer.cookie, SESSION_MS / 1000, secure);
+			if (answer.flow !== undefined) setCookie(headers, flowCookie, answer.flow, FLOW_COOKIE_SECONDS, secure);
 			const { output } = answer;
 			if (route.op.lines) {
 				headers.set("content-type", "application/x-ndjson");
@@ -333,14 +338,14 @@ export function createWeb({ env, tls, log }: WebOptions): (request: Request, sou
 		const headers = new Headers(always);
 		headers.set("cache-control", "no-store");
 		const state = url.searchParams.get("state");
-		const flow = cookie(request, FLOW_COOKIE);
+		const flow = cookie(request, flowCookie);
 		const now = hub.store.now();
 		// Somebody on the way back with what they left with is not turned away for what strangers do.
 		const returning = github.expects(state, flow);
 		if (!returning && !admit(request, address)) return new Response("too many requests; wait a minute\n", { status: 429, headers });
 		const go = (finished: Finished): Response => {
 			const secure = tls || isPublic(request);
-			if (finished.session !== undefined) setCookie(headers, SESSION_COOKIE, finished.session, SESSION_MS / 1000, secure);
+			if (finished.session !== undefined) setCookie(headers, sessionCookie, finished.session, SESSION_MS / 1000, secure);
 			// What happened is told to this browser when its page asks, never written into the address.
 			if (finished.outcome !== undefined && flow !== undefined) github.keep(flow, finished.outcome, finished.login);
 			headers.set("location", finished.location);

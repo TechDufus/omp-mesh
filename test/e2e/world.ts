@@ -191,7 +191,14 @@ export async function command(omp: Omp, text: string, yes = true): Promise<strin
 
 /** Waits until `/mesh` reports a connection and returns the conversation's address. */
 export async function connected(omp: Omp): Promise<string> {
-	return until("a connection", async () => /connected as (\S+@\S+\.\d+)/.exec(await command(omp, "/mesh"))?.[1], 20_000);
+	let said = "";
+	const address = async () => {
+		said = await command(omp, "/mesh");
+		return /connected as (\S+@\S+\.\d+)/.exec(said)?.[1];
+	};
+	return until("a connection", address, 20_000).catch(error => {
+		throw new Error(`${error.message}; /mesh said: ${said || "nothing"}`);
+	});
 }
 
 /** Every message of every model request since `from`, as one text. */

@@ -175,7 +175,7 @@ function Page({ route, me }: { route: Route; me: Me }) {
 		case "machines":
 			return <MachinesPage me={me} />;
 		case "deliveries":
-			return <DeliveriesPage />;
+			return <DeliveriesPage me={me} query={query} />;
 		case "audit":
 			return <AuditPage query={query} />;
 		case "keys":

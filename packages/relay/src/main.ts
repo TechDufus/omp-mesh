@@ -298,7 +298,13 @@ function describeTeams(status: RelayStatus): string[] {
 }
 
 function describeOpen(status: RelayStatus): string[] {
-	return [`open deliveries: ${status.open.length}`, ...status.open.map(open => `  ${open.id}  ${open.from} → ${open.to}  ${open.state}  ${open.age_s}s`)];
+	return [
+		`open deliveries: ${status.open.length}`,
+		...status.open.map(({ id, from, to, state, age_s, waiting }) => {
+			const held = waiting ? ` (${waiting.rule}, for ${waiting.for_s}s, waits for ${waiting.for})` : "";
+			return `  ${id}  ${from} → ${to}  ${state}${held}  ${age_s}s`;
+		}),
+	];
 }
 
 function pem(option: string, path: string): string {

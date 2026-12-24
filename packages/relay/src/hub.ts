@@ -8,6 +8,7 @@ import {
 	type Issue,
 	type KeyPair,
 	MAX_FRAME_BYTES,
+	MAX_WAITING_ITEMS,
 	MINUTE,
 	RELAY_WARMUP_MS,
 	type RelayFrame,
@@ -45,8 +46,9 @@ import {
 	sweep,
 	unsettled,
 	comesWithPrompt,
-	heldByPlace,
+	heldMessages,
 	returnsHome,
+	whyWaits,
 } from "./store/deliveries";
 import {
 	labelOf,
@@ -121,8 +123,8 @@ export interface Conversation {
 	catalog: string;
 	/** The projects its last `welcome` listed. */
 	welcomed: string;
-	/** The number of the last `waiting` it was sent; -1 before the first. */
-	waiting: number;
+	/** What the last `waiting` it was sent said, but for ages; empty before the first. */
+	waiting: string;
 	/** When a send of it was last logged as over the rate limit. */
 	limitLoggedAt: number;
 	/** Whether its device counts as the person's own yet; until then nothing of theirs or anyone's reaches it. */
@@ -143,6 +145,8 @@ interface AgentRow {
 	member_id: string;
 	retired_at: number | null;
 	offline_at: number | null;
+	/** For one that is offline: since when its connection is gone. */
+	last_seen_at: number;
 }
 
 export const issueText = (issue: Issue): string => `${issue.repo}#${issue.number}`;
@@ -471,6 +475,10 @@ export class Hub {
 			const frame: RelayFrame = { t: "landed", items: landed(this.store.db, memberId, this.store.now()) };
 			for (const conversation of this.live.values()) if (conversation.memberId === memberId && conversation.conn && conversation.vouched) this.send(conversation.conn, frame);
 		}
+		for (const id of fx.waits) {
+			const row = deliveryById(this.store.db, id);
+			if (row) this.log(`a message from ${row.from_address} to ${row.to_text} waits (${whyWaits(row)}): ${id}`);
+		}
 		this.syncWaiting();
 	}
 
@@ -484,19 +492,30 @@ export class Hub {
 		);
 	}
 
-	/** Tells every conversation in which a prompt would bring in another number of held messages than it was last told. */
+	/** Tells every conversation in which a prompt would bring in other held messages than it was last told. */
 	syncWaiting(): void {
-		if (this.live.size === 0) return;
+		const listening = [...this.live.values()].filter(c => c.conn && c.vouched);
+		if (listening.length === 0) return;
 		const now = this.store.now();
-		const held = heldByPlace(this.store.db, now);
-		for (const conversation of this.live.values()) {
-			if (!conversation.conn || !conversation.vouched) continue;
-			const mine = held.filter(place => place.to_member === conversation.memberId);
+		const held = Map.groupBy(heldMessages(this.store.db, [...new Set(listening.map(c => c.memberId))], now), row => row.to_member);
+		// Many messages wait for few conversations: each is looked up once.
+		const asked = new Map<string, boolean>();
+		const ended = (agentId: string): boolean => {
+			let known = asked.get(agentId);
+			if (known === undefined) asked.set(agentId, (known = this.ended(agentId, now)));
+			return known;
+		};
+		for (const conversation of listening) {
+			if (!conversation.conn) continue;
+			const mine = held.get(conversation.memberId) ?? [];
 			const projects = mine.length > 0 ? this.declaredIds(conversation) : new Set<string>();
-			const count = mine.reduce((sum, place) => sum + (comesWithPrompt(place, conversation, projects, id => this.ended(id, now)) ? place.n : 0), 0);
-			if (count === conversation.waiting) continue;
-			conversation.waiting = count;
-			this.send(conversation.conn, { t: "waiting", count });
+			const here = mine.filter(row => comesWithPrompt(row, conversation, projects, ended));
+			const oldest = here.slice(0, MAX_WAITING_ITEMS).map(row => ({ row, why: whyWaits(row) }));
+			const told = `${here.length} ${oldest.map(({ row, why }) => `${row.envelope_id} ${why}`).join()}`;
+			if (told === conversation.waiting) continue;
+			conversation.waiting = told;
+			const items = oldest.map(({ row, why }) => ({ delivery: row.envelope_id, from: row.from_address, age_s: Math.floor((now - row.accepted_at) / 1000), why }));
+			this.send(conversation.conn, { t: "waiting", count: here.length, items });
 		}
 	}
 
@@ -708,7 +727,7 @@ export class Hub {
 	}
 
 	#agent(id: string): AgentRow | undefined {
-		return this.store.db.query<AgentRow, [string]>("SELECT id, member_id, retired_at, offline_at FROM agents WHERE id = ?").get(id) ?? undefined;
+		return this.store.db.query<AgentRow, [string]>("SELECT id, member_id, retired_at, offline_at, last_seen_at FROM agents WHERE id = ?").get(id) ?? undefined;
 	}
 
 	/** Whether mail for exactly this conversation may go to another one of the same person. */
@@ -725,25 +744,33 @@ export class Hub {
 		return (a, b) => same(b) - same(a) || (b.typedAt ?? -1) - (a.typedAt ?? -1) || b.activeAt - a.activeAt;
 	}
 
-	/** The connected conversations a pending delivery could be offered to now. */
-	#pool(row: Candidate, project: string, offers: ReadonlyMap<string, number>, now: number): Conversation[] {
-		const connected = [...this.live.values()].filter(c => c.conn && !c.conn.closed && c.vouched && c.agentId !== row.from_agent && (offers.get(c.agentId) ?? 0) < MAX_OPEN_OFFERS);
-		let pool: Conversation[];
+	/**
+	 * The connected conversations of whom a delivery's destination means: the same for every message with that
+	 * destination, so it is asked once for them all.
+	 */
+	#reach(row: Candidate, project: string, now: number): Conversation[] {
+		const connected = [...this.live.values()].filter(c => c.conn && !c.conn.closed && c.vouched && c.agentId !== row.from_agent);
 		if (row.want_agent) {
 			const wanted = this.live.get(row.want_agent);
-			if (wanted?.conn && !wanted.conn.closed) pool = connected.includes(wanted) ? [wanted] : [];
-			else {
-				const agent = this.#agent(row.want_agent);
-				if (!agent || !this.ended(agent.id, now)) return [];
-				// Retired: any conversation of that person there. Offline: only one opened since.
-				pool = connected.filter(c => c.memberId === agent.member_id && c.declared.includes(project) && (agent.retired_at !== null || c.openedAt >= (agent.offline_at ?? 0)) && !returnsHome(row, c));
-			}
-		} else if (row.anyone) {
-			const others = projectMembers(this.store.db, row.project_id).some(m => m.id !== row.from_member);
-			pool = connected.filter(c => c.declared.includes(project) && (!others || c.memberId !== row.from_member) && isOnProject(this.store.db, c.memberId, row.project_id));
-		} else {
-			pool = connected.filter(c => c.memberId === row.to_member && c.declared.includes(project) && isOnProject(this.store.db, c.memberId, row.project_id) && !returnsHome(row, c));
+			if (wanted?.conn && !wanted.conn.closed) return connected.includes(wanted) ? [wanted] : [];
+			const agent = this.#agent(row.want_agent);
+			if (!agent || !this.ended(agent.id, now)) return [];
+			// Retired: any conversation of that person there. Offline: only one opened since the connection was lost, so
+			// that whoever reopens within the grace period gets it when that ends.
+			return connected.filter(c => c.memberId === agent.member_id && c.declared.includes(project) && (agent.retired_at !== null || c.openedAt >= agent.last_seen_at));
 		}
+		// A question for anyone that a person released keeps its person.
+		if (row.anyone && !row.to_member) {
+			const others = projectMembers(this.store.db, row.project_id).some(m => m.id !== row.from_member);
+			return connected.filter(c => c.declared.includes(project) && (!others || c.memberId !== row.from_member) && isOnProject(this.store.db, c.memberId, row.project_id));
+		}
+		return connected.filter(c => c.memberId === row.to_member && c.declared.includes(project) && isOnProject(this.store.db, c.memberId, row.project_id));
+	}
+
+	/** Those of them this message could be offered to now. */
+	#pool(row: Candidate, reach: readonly Conversation[], offers: ReadonlyMap<string, number>, now: number): Conversation[] {
+		// The conversation a message names is never a way back to where it came from.
+		let pool = reach.filter(c => (offers.get(c.agentId) ?? 0) < MAX_OPEN_OFFERS && (c.agentId === row.want_agent || !returnsHome(row, c)));
 		if (row.passed_agent) {
 			const rest = pool.filter(c => c.agentId !== row.passed_agent);
 			if (rest.length > 0 || (row.deadline ?? 0) > now) pool = rest;
@@ -771,23 +798,21 @@ export class Hub {
 
 	/**
 	 * Offers what can be offered, in one transaction; the returned call sends the offers, so an `accepted` can go
-	 * first. Rows that share a destination and find nobody are asked about once, which keeps a long queue cheap.
+	 * first. Who a destination means is looked up once, which keeps a long queue cheap.
 	 */
 	offerPending(rows: readonly Candidate[]): () => void {
 		const db = this.store.db;
 		const now = this.store.now();
 		const offers = openOffers(db);
-		const nobody = new Set<string>();
+		const reached = new Map<string, Conversation[]>();
 		const projects = new Map(db.query<{ id: string; name: string }, []>("SELECT id, name FROM projects").all().map(p => [p.id, p.name]));
 		const chosen: { row: DeliveryRow; holder: Conversation }[] = [];
 		for (const c of rows) {
-			const key = `${c.to_member}|${c.project_id}|${c.want_agent}|${c.from_agent}|${c.anyone}|${c.passed_agent}|${c.deadline}|${c.own_at}`;
-			if (nobody.has(key)) continue;
-			const pool = this.#pool(c, projects.get(c.project_id) ?? "", offers, now);
-			if (pool.length === 0) {
-				nobody.add(key);
-				continue;
-			}
+			const key = `${c.to_member}|${c.project_id}|${c.want_agent}|${c.from_agent}|${c.anyone}`;
+			let reach = reached.get(key);
+			if (!reach) reached.set(key, (reach = this.#reach(c, projects.get(c.project_id) ?? "", now)));
+			const pool = this.#pool(c, reach, offers, now);
+			if (pool.length === 0) continue;
 			const row = deliveryById(db, c.envelope_id);
 			const holder = row && this.#best(row, pool, now);
 			if (!row || !holder) continue;
@@ -801,6 +826,7 @@ export class Hub {
 				if (attempt === undefined) continue;
 				this.sendTo(holder.agentId, {
 					t: "offer",
+					released: row.released === 1 || undefined,
 					delivery: row.envelope_id,
 					attempt,
 					kind: row.kind,

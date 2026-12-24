@@ -30,7 +30,7 @@ test("the built folder installs with omp's own command, and /mesh is there after
 		omp.kill(9);
 		const answer = seen.split("\n").find(line => line.includes('"id":"commands"'));
 		if (!answer) throw new Error(`omp ended without an answer: ${(await new Response(omp.stderr).text()).slice(-600)} ${seen.slice(-600)}`);
-		expect(answer).toContain("Teammates' agents: who is here, connect, leave");
+		expect(answer).toContain("Teammates' agents: who is here, what waits, connect, leave");
 	} finally {
 		for (const { pid } of await leftovers(root)) process.kill(pid, "SIGKILL");
 		await rm(root, { recursive: true, force: true });

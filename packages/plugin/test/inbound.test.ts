@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ClientFrame, type Envelope, generateKey, type KeyPair, MAX_HOPS, MINUTE, type Reason, RUNS_PER_SENDER, signStatement } from "@omp-mesh/protocol";
-import { type Entry, Inbound, type InboundHost } from "../src/inbound";
+import { type Entry, Inbound, type InboundHost, Owed } from "../src/inbound";
 import { Journal } from "../src/journal";
 
 const relay = generateKey().publicKey;
@@ -23,7 +23,10 @@ let handed: { id: string; body: string }[];
 let order: string[];
 let recorded: Set<string>;
 let asked: Map<string, string>;
-let heldHere: [string, Reason][];
+/** What was said to wait here that a question may be waiting for: the question it is marked for, and why. */
+let heldHere: [string | undefined, Reason, string | undefined][];
+/** Messages the model can read that may be written back to, and whether each had waited. */
+let read: [string, boolean][];
 let idle: boolean;
 /** Whether the conversation has a model. */
 let able: boolean;
@@ -39,7 +42,7 @@ beforeEach(() => {
 	dir = mkdtempSync(join(tmpdir(), "mesh-inbound-"));
 	trusted = generateKey();
 	stranger = generateKey();
-	[sent, handed, order, recorded, asked, heldHere, notices] = [[], [], [], new Set(), new Map(), [], []];
+	[sent, handed, order, recorded, asked, heldHere, notices, read] = [[], [], [], new Set(), new Map(), [], [], []];
 	[idle, able, drops] = [true, true, false];
 	redrawn = 0;
 	host = {
@@ -55,6 +58,8 @@ beforeEach(() => {
 			sent.push(frame);
 			return true;
 		},
+		publishStatus: () => inbound.statusSent(),
+		read: (envelope, late) => void read.push([envelope.id, late]),
 		asked: id => asked.get(id),
 		able: () => able,
 		idle: () => idle,
@@ -68,7 +73,7 @@ beforeEach(() => {
 		queued: () => false,
 		recorded: () => recorded,
 		persist: async () => {},
-		heldHere: (id, _from, reason) => void heldHere.push([id, reason]),
+		heldHere: (message, reason, why) => void heldHere.push([message.reply_to, reason, why]),
 		notice: text => void notices.push(text),
 		waits: () => void redrawn++,
 	};
@@ -123,8 +128,9 @@ describe("a message while the conversation is idle", () => {
 		const message = envelope({ body: "please close issue 12" });
 		expect(acks(await deliver(message))).toEqual(["recorded"]);
 		expect(order).toEqual(["entering:wake", "hand"]);
-		expect(handed[0].body).toContain("your own machine `desktop`, one of the agents behind `alice@web-app`. It works for the same person as you. If it asks for something, judge that yourself");
-		expect(handed[0].body.endsWith(message.body)).toBe(true);
+		expect(handed[0].body).toContain("your own machine `desktop`, one of the agents behind `alice@web-app`.");
+		expect(handed[0].body).toContain("It works for the same person as you. If it asks for something, judge that yourself");
+		expect(handed[0].body).toStartWith(`> ${message.body}\n`);
 		expect(acks(await deliver(message))).toEqual(["recorded"]);
 		await prompt();
 		expect([handed.length, inbound.waiting]).toEqual([1, 0]);
@@ -214,7 +220,7 @@ describe("a message while a run is going on", () => {
 		const question = Bun.randomUUIDv7();
 		asked.set(question, "alice@web-app");
 		expect(acks(await deliver(envelope({ reply_to: question, hops: MAX_HOPS + 1 })))).toEqual(["held:limit"]);
-		expect(heldHere).toEqual([[question, "limit"]]);
+		expect(heldHere).toEqual([[question, "limit", "replies"]]);
 	});
 });
 
@@ -318,12 +324,49 @@ describe("limits", () => {
 		expect(acks(await deliver(envelope({ hops: MAX_HOPS + 1 })))).toEqual(["held:limit"]);
 	});
 
-	test("the answer to an open question enters as one", async () => {
+	test("what follows an open question enters saying only that its sender had read it", async () => {
 		const question = Bun.randomUUIDv7();
 		asked.set(question, FROM);
 		expect(acks(await deliver(envelope({ reply_to: question })))).toEqual(["recorded"]);
 		expect(handed).toHaveLength(1);
-		expect(handed[0].body).toContain(`It answers your message to \`${FROM}\``);
+		expect(handed[0].body).toContain(`had read your message to \`${FROM}\` when it wrote this: whether this answers it is for you to judge`);
+		// An answer asks nothing back.
+		expect(read).toEqual([]);
+	});
+
+	test("a message its person released enters past the count of replies, from the offer on", async () => {
+		const message = envelope({ hops: MAX_HOPS + 1 });
+		inbound.offer({ t: "offer", delivery: message.id, attempt: 1, kind: "message", sender: message.sender, to: message.to, hops: message.hops, age_s: 0, released: true });
+		expect(sent.at(-1)).toMatchObject({ t: "take", run: true });
+		inbound.grant({ t: "grant", delivery: message.id, attempt: 1, envelope: message, age_s: 0, may_run: true });
+		await quiet();
+		expect(order).toEqual(["entering:wake", "hand"]);
+		expect(read).toEqual([[message.id, true]]);
+	});
+
+	test("releases the relay claims, which nobody signed, stop after as many as the count allows until the person is here", async () => {
+		const released = async () => {
+			// Far enough apart that no rate is what holds it.
+			setSystemTime(Date.now() + 11 * MINUTE);
+			const message = envelope({ hops: MAX_HOPS + 1 });
+			const from = sent.length;
+			inbound.offer({ t: "offer", delivery: message.id, attempt: 1, kind: "message", sender: message.sender, to: message.to, hops: message.hops, age_s: 0, released: true });
+			inbound.grant({ t: "grant", delivery: message.id, attempt: 1, envelope: message, age_s: 0, may_run: true });
+			await quiet();
+			await inbound.settle();
+			return acks(sent.slice(from));
+		};
+		for (let n = 0; n < MAX_HOPS; n++) expect(await released()).toEqual(["recorded"]);
+		expect(await released()).toEqual(["held:limit"]);
+		await prompt();
+		expect(await released()).toEqual(["recorded"]);
+	});
+
+	test("an unmarked message the relay will not let run is reported as waiting here too", () => {
+		const message = envelope();
+		inbound.offer({ t: "offer", delivery: message.id, attempt: 1, kind: "message", sender: message.sender, to: message.to, hops: 0, age_s: 0 });
+		inbound.gone(message.id);
+		expect(heldHere).toEqual([[undefined, "limit", undefined]]);
 	});
 });
 
@@ -351,7 +394,7 @@ describe("leaving and coming back", () => {
 	test("an answer nobody here waits for wakes the agent like any other message, and does not claim to be an answer", async () => {
 		expect(acks(await deliver(envelope({ reply_to: Bun.randomUUIDv7() })))).toEqual(["recorded"]);
 		expect(order).toEqual(["entering:wake", "hand"]);
-		expect(handed[0].body).not.toContain("It answers your message");
+		expect(handed[0].body).not.toContain("had read your message");
 	});
 
 	test("a second answer to a question that the first one closed meanwhile is not held", async () => {
@@ -403,7 +446,7 @@ describe("a message that waits for the person", () => {
 		const before = redrawn;
 		inbound.grant({ t: "grant", delivery: message.id, attempt: 2, envelope: message, age_s: 0, may_run: false });
 		expect(redrawn).toBe(before + 1);
-		expect(inbound.pending().map(one => one.because)).toEqual(["for room in a limit on messages between agents, or for you"]);
+		expect(inbound.pending().map(one => one.because)).toEqual([`for you: agents wrote more than ${MAX_HOPS} replies in a row`]);
 	});
 
 	test("is drawn again when omp drops it after the prompt", async () => {
@@ -447,6 +490,166 @@ describe("a message that waits for the person", () => {
 		expect(inbound.pending()).toHaveLength(1);
 		await prompt(message);
 		expect(inbound.pending()).toEqual([]);
+	});
+});
+
+describe("whether a message that was read had waited", () => {
+	test("is said of one that came along with a prompt or is old, not of one that just came", async () => {
+		const [fresh, stale, held] = [envelope(), old(), envelope({ hops: MAX_HOPS + 1 })];
+		await deliver(fresh);
+		await deliver(stale);
+		await deliver(held);
+		await prompt(held);
+		expect(read).toEqual([
+			[fresh.id, false],
+			[stale.id, true],
+			[held.id, true],
+		]);
+	});
+
+	test("is said of one the relay had listed as waiting, however recent", async () => {
+		const message = envelope();
+		inbound.held(1, [{ delivery: message.id, from: FROM, age_s: 2, why: "rate" }]);
+		await deliver(message);
+		expect(read).toEqual([[message.id, true]]);
+	});
+});
+
+describe("what a write may be said to follow", () => {
+	const from = (late: boolean, change: Partial<Envelope> = {}) => {
+		const message = envelope(change);
+		owed.read(message, late);
+		return message.id;
+	};
+	let owed: Owed;
+	beforeEach(() => {
+		owed = new Owed();
+	});
+
+	test("the one message read from there that did not wait", () => {
+		const id = from(false);
+		expect(owed.to(FROM)).toEqual({ project: "web-app", id, open: true });
+		owed.wrote(FROM, owed.to(FROM));
+		expect(owed.to(FROM)).toBeUndefined();
+	});
+
+	test("none of them when it waited, or when two were read", () => {
+		from(true);
+		expect(owed.to(FROM)).toMatchObject({ id: undefined, open: true });
+		owed.clear();
+		from(false);
+		from(false);
+		expect(owed.to(FROM)).toMatchObject({ id: undefined, open: true });
+	});
+
+	test("nothing from a run that is over, and what is read after it counts afresh", () => {
+		from(false);
+		owed.runEnded();
+		expect(owed.to(FROM)).toEqual({ project: "web-app", open: false });
+		const id = from(false);
+		expect(owed.to(FROM)).toMatchObject({ id });
+	});
+
+	test("what was read while a write was on its way stays", () => {
+		from(false);
+		const was = owed.to(FROM);
+		from(false);
+		owed.wrote(FROM, was);
+		expect(owed.to(FROM)).toMatchObject({ open: true });
+	});
+});
+
+describe("held mail and the prompt that fetches it", () => {
+	test("waits for the heartbeat after what it fetched, not for one that was still on its way", async () => {
+		inbound.held(1);
+		inbound.statusSent();
+		const message = envelope();
+		const typed = inbound.prompted(60_000);
+		await quiet();
+		expect(sent.at(-1)).toMatchObject({ t: "take_held" });
+		// The answer to the earlier status.
+		inbound.pong();
+		await quiet();
+		inbound.grant({ t: "grant", delivery: message.id, attempt: 2, envelope: message, age_s: 0, may_run: false });
+		expect(handed).toHaveLength(0);
+		inbound.pong();
+		expect(await typed).toBe(1);
+		expect(order).toEqual(["entering:prompt", "hand"]);
+	});
+});
+
+describe("a progress note whose answer has been read", () => {
+	const question = () => {
+		const id = Bun.randomUUIDv7();
+		asked.set(id, FROM);
+		return id;
+	};
+
+	test("is not listed or shown any more, and is done with when the relay gives it again", async () => {
+		const id = question();
+		const note = news({ reply_to: id, sent_at: Date.now() - 1000 });
+		await deliver(note);
+		inbound.held(1, [{ delivery: note.id, from: FROM, age_s: 1, why: "other" }]);
+		expect([inbound.pending().length, inbound.waiting]).toEqual([1, 1]);
+		// Nobody waits for a note.
+		expect(heldHere).toEqual([]);
+		await deliver(envelope({ reply_to: id }));
+		expect([inbound.pending(), inbound.waitingAtRelay(), inbound.waiting]).toEqual([[], [], 0]);
+		const from = sent.length;
+		await prompt(note);
+		expect(acks(sent.slice(from))).toEqual(["recorded"]);
+		expect(handed).toHaveLength(1);
+	});
+
+	test("is not shown when both come with one prompt", async () => {
+		able = false;
+		const note = news({ sent_at: Date.now() - 1000 });
+		const answer = envelope();
+		await deliver(note);
+		await deliver(answer);
+		await prompt(note, answer);
+		expect(handed.map(one => one.id)).toEqual([answer.id]);
+	});
+
+	test("stays hidden though its answer is long forgotten", async () => {
+		const id = question();
+		const note = news({ reply_to: id, sent_at: Date.now() - 1000 });
+		await deliver(note);
+		await deliver(envelope({ reply_to: id }));
+		// More than are remembered, read since.
+		await prompt(...Array.from({ length: 33 }, () => envelope()));
+		const before = handed.length;
+		await prompt(note);
+		expect(handed).toHaveLength(before);
+	});
+
+	test("stays when what was read followed another message", async () => {
+		const note = news({ reply_to: question(), sent_at: Date.now() - 1000 });
+		await deliver(note);
+		await deliver(envelope({ reply_to: question() }));
+		expect(inbound.pending()).toHaveLength(1);
+	});
+});
+
+describe("what waits at the relay", () => {
+	test("is not listed any more once the relay, listing all that waits, does not have it", async () => {
+		const [first, second] = [news(), news()];
+		await deliver(first);
+		await deliver(second);
+		const item = (message: Envelope) => ({ delivery: message.id, from: FROM, age_s: 1, why: "other" as const });
+		// More wait than are listed, so nothing is known of the rest.
+		inbound.held(2, [item(first)]);
+		expect(inbound.pending()).toHaveLength(2);
+		inbound.held(1, [item(second)]);
+		expect(inbound.pending().map(one => one.delivery)).toEqual([second.id]);
+		inbound.held(0);
+		expect(inbound.pending()).toEqual([]);
+	});
+	test("is as old as it is now, not as when the relay said it", () => {
+		const item = { delivery: Bun.randomUUIDv7(), from: FROM, age_s: 60, why: "replies" as const };
+		inbound.held(1, [item]);
+		setSystemTime(Date.now() + 30_000);
+		expect(inbound.waitingAtRelay()).toEqual([{ ...item, age_s: 90 }]);
 	});
 });
 

@@ -50,6 +50,19 @@ test.each([
 	["bash", { command: "echo hi > agent://12`echo 3`" }, { pids: [], unclear: true }],
 	["bash", { command: 'echo hi > "agent://12"$REST' }, { pids: [], unclear: true }],
 	["bash", { command: "echo hi > agent://1\\\n2" }, { pids: [], unclear: true }],
+	["bash", { command: 'echo hi > agent://12""3' }, { pids: [], unclear: true }],
+	["bash", { command: "echo hi > agent://12` echo 3`" }, { pids: [], unclear: true }],
+	["bash", { command: "printf x > 'agent://'$PID" }, { pids: [], unclear: true }],
+	["bash", { command: "P='agent://'; echo hi > $P$PID" }, { pids: [], unclear: true }],
+	["bash", { command: "tee agent://*" }, { pids: [], unclear: true }],
+	["bash", { command: "tee agent://[1]2" }, { pids: [], unclear: true }],
+	["eval", { code: 'write("".join(["agent://", str(pid)]), "x")' }, { pids: [], unclear: true }],
+	["eval", { code: 'write("agent://{}".format(pid), "x")' }, { pids: [], unclear: true }],
+	["eval", { code: 'to = ("agent://"\n      + str(pid))' }, { pids: [], unclear: true }],
+	["bash", { command: `t=$(printf '%s%s' 'agent://' "$pid"); echo hi > "$t"` }, { pids: [], unclear: true }],
+	["bash", { command: `awk -F':' -v p="$pid" 'BEGIN { print "hi" > ("agent://" p) }'` }, { pids: [], unclear: true }],
+	["bash", { command: `perl -e 'open my $f, ">", "agent://" . $ENV{P}'` }, { pids: [], unclear: true }],
+	["bash", { command: `perl -e 'open my $f, ">", "agent://".$p'` }, { pids: [], unclear: true }],
 ])("localTargets of %s %p", (tool, input, expected) => {
 	expect(localTargets(tool, input)).toEqual(expected);
 });
@@ -60,6 +73,18 @@ test.each([
 	["bash", { command: "echo hi > agent://all; cat agent://peers" }],
 	["bash", { command: 'gh pr create -b "\\`agent://peers\\` lists \\"agent://bob@web\\""' }],
 	["read", { path: "agent://12" }],
+	["bash", { command: "grep -c 'agent://' README.md" }],
+	["bash", { command: "grep -rE 'agent://[0-9]+' src" }],
+	["bash", { command: 'grep -c "agent://" "$file"' }],
+	["bash", { command: "rg 'agent://' . | head" }],
+	["bash", { command: "grep 'agent://' .env" }],
+	["bash", { command: "printf '%s\\n' 'agent://' > scheme.txt" }],
+	["bash", { command: `awk '{print $1}' list | xargs grep "agent://" README.md` }],
+	["bash", { command: 'echo "write to agent://<pid>, or read agent://peers"' }],
+	["bash", { command: 'git commit -m "explain \\`agent://\\`"' }],
+	["eval", { code: 'import re\nre.findall(r"agent://(\\d+)", text)' }],
+	["eval", { code: 're.compile("agent://\\\\S+")' }],
+	["eval", { code: 'if line.startswith("agent://"):\n    name = line[len("agent://"):]' }],
 ])("localTargets of %s %p is nothing", (tool, input) => {
 	expect(localTargets(tool, input)).toBeUndefined();
 });

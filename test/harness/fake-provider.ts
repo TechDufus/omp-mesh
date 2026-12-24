@@ -41,7 +41,8 @@ export function textOf(content: unknown): string {
 	return content.map(part => (typeof part?.text === "string" ? part.text : "")).join("\n");
 }
 
-const SCRIPT = /^SCRIPT:(\[.*\])$/m;
+/** Also in a teammate's message, whose lines the plugin quotes. */
+const SCRIPT = /^(?:> )?SCRIPT:(\[.*\])$/m;
 /** Who sent a peer message, in omp's words around it. */
 const SENDER = /Incoming IRC message from agent `([^`]+)`/;
 

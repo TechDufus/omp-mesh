@@ -29,6 +29,8 @@ export const ACTIONS: Readonly<Record<string, readonly [done: string, tried: str
 	"github.disconnect": ["Turned GitHub sign-in off", "Tried to turn GitHub sign-in off"],
 	"me.createCode": ["Made a join code in the console", "Tried to make a join code in the console"],
 	"me.removeMachine": ["Removed own machine", "Tried to remove own machine"],
+	"me.releaseDelivery": ["Released a waiting message", "Tried to release a waiting message"],
+	"me.cancelDelivery": ["Dropped a message", "Tried to drop a message"],
 	"people.create": ["Added a person", "Tried to add a person"],
 	"people.rename": ["Renamed a person", "Tried to rename a person"],
 	"people.setRole": ["Changed a role", "Tried to change a role"],

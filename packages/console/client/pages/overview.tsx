@@ -101,7 +101,7 @@ function attention(health: Health, people: readonly Person[], machines: readonly
 			tone: "bad",
 			text: (
 				<>
-					{counted(failed_24h, "message")} could not be delivered in the last 24 hours. <a href="#/deliveries">See deliveries</a>
+					{counted(failed_24h, "message")} could not be delivered in the last 24 hours. <a href="#/deliveries?state=failed">See deliveries</a>
 				</>
 			),
 		});
@@ -112,7 +112,7 @@ function attention(health: Health, people: readonly Person[], machines: readonly
 			tone: "warn",
 			text: (
 				<>
-					{counted(held, "message")} {held === 1 ? "is" : "are"} held until the recipient types in that project. <a href="#/deliveries">See deliveries</a>
+					{counted(held, "message")} {held === 1 ? "waits" : "wait"} at the relay, for a limit to have room or for the recipient. <a href="#/deliveries?state=held">See deliveries</a>
 				</>
 			),
 		});

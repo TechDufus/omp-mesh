@@ -60,7 +60,7 @@ The app's **secrets** (client secret, private key) are in `github.json` in the d
 
 The browser may be at the public address, or on a plain loopback relay at `http://127.0.0.1:<port>`. `serve --github-url https://github.example.org` uses a GitHub Enterprise Server.
 
-**Sessions:** a random cookie (`__Host-` and `Secure` behind https, `HttpOnly`, `SameSite=Lax`), new at each sign-in, stored as a hash, 12 idle hours or 7 days, checked against the person's state on every request. Everybody sees their signed-in browsers and can end one or all others; an owner can end everybody's. Giving somebody more rights, making a key or a join code needs a sign-in younger than 15 minutes. Taking rights away never does. The connection for machines ignores cookies.
+**Sessions:** a random cookie (`__Host-` and `Secure` behind https, `HttpOnly`, `SameSite=Lax`, named after the relay's key, so that two relays on one host do not sign each other out), new at each sign-in, stored as a hash, 12 idle hours or 7 days, checked against the person's state on every request. Everybody sees their signed-in browsers and can end one or all others; an owner can end everybody's. Giving somebody more rights, making a key or a join code needs a sign-in younger than 15 minutes. Taking rights away never does. The connection for machines ignores cookies.
 
 ### Passkeys
 
@@ -132,12 +132,13 @@ Owner's decision (D45). Three lines keep it honest:
 | Resource | Operations |
 |---|---|
 | `/me`, `/me/machines`, `/me/codes`, `/me/metrics` | Own profile, machines, a join code, own numbers |
+| `/me/deliveries`, and below `/{id}` | Own messages, never text; `release` one that waits for your agents, or drop one nobody has taken. Signed-in people only, no key; both are in the audit log. Whoever was picked for your `anyone@` question is not named until they answer |
 | `/people`, `/people/{id}` and below it `/machines`, `/access`, `/metrics` | List, invite, link, rename, suspend, restore, delete |
 | `/teams`, and below `/members`, `/projects`, `/github` | Create, change, delete; who; which projects; the GitHub team it follows |
 | `/projects`, and below `/repositories`, `/people`, `/teams`, `/access` | Create, change, open or hide, archive, delete; `/access` lists everyone and why |
 | `/access-requests` | Ask, approve, decline |
 | `/machines/{id}` | See, remove |
-| `/deliveries` | Who, when, state; never text |
+| `/deliveries` | Who, when, state, and for one that waits: which rule holds it, since when, for whom; never text |
 | `/metrics/people`, `/teams`, `/projects`, `/relay` | `from`, `to`, `group_by`, `format=csv` |
 | `/keys` | Create, list, rotate, revoke |
 | `/audit` | List with filters, export as JSON lines |
@@ -162,8 +163,9 @@ Owner's decision (D45). Three lines keep it honest:
 | Teams, team | admin | Members, projects, the GitHub team behind it, numbers |
 | Projects, project | admin, its members | Repositories, people, who is on which issue now; numbers for admins |
 | Metrics | admin | Everything, compared and exported |
+| Deliveries | admin | What became of each message and why one waits; your own can be released or dropped there |
 | Machines, audit, keys, health, settings | admin, owner | |
-| **My mesh** | everybody | My machines, connect one, my projects, ask for access, everything recorded about me |
+| **My mesh** | everybody | My machines, connect one, my messages under way (release or drop), my projects, ask for access, everything recorded about me |
 
 Part of the relay's one file. It looks and handles like omp's own `/stats` (MIT, parts taken from there), with darker small text and chart colors where omp's miss WCAG AA; `g` and a letter jumps to a page. Keyboard, phone, light and dark, WCAG AA; state is never shown by color alone.
 

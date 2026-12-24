@@ -75,7 +75,7 @@ export function openapi(): object {
 		paths,
 		components: {
 			securitySchemes: {
-				session: { type: "apiKey", in: "cookie", name: "__Host-mesh_session" },
+				session: { type: "apiKey", in: "cookie", name: "__Host-mesh_session_{relay}", description: "`{relay}` is the first eight characters of the relay's key." },
 				key: { type: "http", scheme: "bearer", description: "A service key, `ompm_sk_…`." },
 			},
 			responses: {

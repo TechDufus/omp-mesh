@@ -2,13 +2,17 @@ import type { ExtensionAPI, ExtensionContext, ToolResultEvent } from "@oh-my-pi/
 import { getAgentDir } from "@oh-my-pi/pi-utils";
 import { HEARTBEAT_MS } from "@omp-mesh/protocol";
 import { registerCommands } from "./commands";
-import { editTargets, mentionReason, readReason } from "./hold";
+import { editTargets, mentionReason, readReason, readsNothing, recalls } from "./hold";
 import { localTargets } from "./local";
 import { Mesh } from "./mesh";
 import { BATCH_MS } from "./numbers";
 import { rosterJson, rosterText } from "./wording";
 
 const LOADED = Symbol.for("omp-mesh.loaded");
+/** omp blocks a call whose `tool_call` hook takes 30 s, whatever the call is: the checks give up on their own before that. */
+const CHECK_MS = 20_000;
+const LATE = Symbol("late");
+const NOT_CHECKED = "omp-mesh: it could not be told in time which relay this conversation belongs to, so nothing is written to another agent. Answer what omp-mesh asks on the screen, or try again.";
 
 export default function ompMesh(pi: ExtensionAPI): void {
 	// omp loads an extension once per agent, and again on a reload; the mesh belongs to the process.
@@ -106,17 +110,25 @@ function numbers(pi: ExtensionAPI, mesh: Mesh): void {
 function guard(pi: ExtensionAPI, mesh: Mesh): void {
 	pi.on("tool_call", async (event, ctx) => {
 		if (!Bun.isMainThread) mesh.follow();
-		await mesh.ready;
+		const { toolName } = event;
 		const input: Record<string, unknown> = { ...event.input };
-		const refused = localRefusal(mesh, event.toolName, input) ?? writeRefusal(mesh, event.toolName, input);
-		if (refused) return { block: true, reason: refused };
-		mesh.alias(input);
-		const scope = mesh.holdScope(ctx.cwd);
-		if (scope) {
-			const reason = await readReason(event.toolName, input, { ...scope, memoryIsLocal: await mesh.memoryIsLocal() });
-			if (reason) mesh.hold(reason);
+		const sends = writtenTo(toolName, input) !== undefined || localTargets(toolName, input) !== undefined;
+		// What neither writes to another agent nor reads anything has nothing to wait for.
+		if (sends || !readsNothing(toolName)) {
+			const ready = mesh.ready;
+			// Not cancelled when it takes too long: what it finds later still marks the conversation.
+			const refused = await within(
+				ready.then(() => check(mesh, toolName, input, ctx.cwd, ready)),
+				CHECK_MS,
+			);
+			if (refused === LATE) {
+				if (sends) return { block: true, reason: NOT_CHECKED };
+				// Too long to tell counts as outside the relay, as too much to look through does.
+				mesh.hold({ kind: "unknown", what: `it took too long to tell what a ${toolName} call reads` });
+			} else if (refused) return { block: true, reason: refused };
 		}
-		mesh.meter.tool(event.toolName);
+		mesh.alias(input);
+		mesh.meter.tool(toolName);
 		if (ctx.agent.kind === "main") {
 			// Subagents may be in several checkouts at once: where the main agent works is what the conversation works on.
 			if (event.toolName === "edit") mesh.worksOn(editTargets(input), ctx.cwd);
@@ -138,6 +150,31 @@ function guard(pi: ExtensionAPI, mesh: Mesh): void {
 	});
 }
 
+/** `work`, or {@link LATE} when it is not done within `ms`. */
+async function within<T>(work: Promise<T>, ms: number): Promise<T | typeof LATE> {
+	const late = Promise.withResolvers<typeof LATE>();
+	const timer = setTimeout(late.resolve, ms, LATE);
+	try {
+		return await Promise.race([work, late.promise]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+/** Why the call may not be made. Marks the conversation that made it when it reads something outside the relay. */
+async function check(mesh: Mesh, toolName: string, input: Record<string, unknown>, cwd: string, ready: Promise<void>): Promise<string | undefined> {
+	const address = writtenTo(toolName, input);
+	const refused = localRefusal(mesh, toolName, input) ?? (address === undefined ? undefined : mesh.writeRefusal(address));
+	if (refused) return refused;
+	const scope = mesh.holdScope(cwd);
+	// A hold of an unknown kind already says all that a further one could.
+	if (!scope || mesh.record.held?.kind === "unknown") return undefined;
+	const reason = await readReason(toolName, input, { ...scope, memoryIsLocal: recalls(toolName) && (await mesh.memoryIsLocal()) });
+	// A conversation opened meanwhile did not make this call.
+	if (reason && mesh.ready === ready) mesh.hold(reason);
+	return undefined;
+}
+
 /** A result that omp words for its own agents, saying of a teammate what it cannot know. */
 function replaced(mesh: Mesh, event: ToolResultEvent, main: boolean): Pick<ToolResultEvent, "content"> & { details?: object } | undefined {
 	const path = typeof event.input.path === "string" ? event.input.path : "";
@@ -148,21 +185,23 @@ function replaced(mesh: Mesh, event: ToolResultEvent, main: boolean): Pick<ToolR
 	// The person's card draws `details.displayContent` where there is one, so omp's details go too.
 	if (remote) return { content: [{ type: "text", text: remote }], details: {} };
 	if (event.isError || !path.startsWith("agent://")) return undefined;
-	let text: string | undefined;
+	const reworded = (text: string) => ({ content: event.content.map((one, at) => (at === last ? { ...part, text } : one)) });
 	if (event.toolName === "write") {
 		const address = path.slice("agent://".length).split("?", 1)[0];
-		// omp can only say "Delivered"; whether it is stored, waits or was sent is what the agent needs to go on.
-		if (part.text.includes(`Delivered to ${address}.`)) text = mesh.takeSentText(address);
-	} else if (event.toolName === "read" && /^agent:\/\/peers(?=$|[?:])/.test(path)) {
-		const roster = mesh.roster();
-		if (roster) text = path.includes("json") ? withJson(part.text, rosterJson(roster)) : `${part.text}\n\n${rosterText(roster)}`;
+		// omp can only say "Delivered", and its card "woken"; whether it is stored, waits or was sent is what the agent needs to go on.
+		const sent = part.text.includes(`Delivered to ${address}.`) ? mesh.takeSent(address) : undefined;
+		return sent && { ...reworded(sent.text), details: { ...(event.details as object), receipts: [{ to: address, outcome: sent.outcome }] } };
 	}
-	return text === undefined ? undefined : { content: event.content.map((one, at) => (at === last ? { ...part, text } : one)) };
+	const roster = event.toolName === "read" && /^agent:\/\/peers(?=$|[?:])/.test(path) ? mesh.roster() : undefined;
+	if (!roster) return undefined;
+	const text = path.includes("json") ? withJson(part.text, rosterJson(roster)) : `${part.text}\n\n${rosterText(roster)}`;
+	return text === undefined ? undefined : reworded(text);
 }
 
-function writeRefusal(mesh: Mesh, toolName: string, input: Record<string, unknown>): string | undefined {
+/** The address a `write` sends to. */
+function writtenTo(toolName: string, input: Record<string, unknown>): string | undefined {
 	const path = toolName === "write" && typeof input.path === "string" ? input.path : "";
-	return path.startsWith("agent://") ? mesh.writeRefusal(path.slice("agent://".length).split("?", 1)[0]) : undefined;
+	return path.startsWith("agent://") ? path.slice("agent://".length).split("?", 1)[0] : undefined;
 }
 
 function withJson(text: string, more: object[]): string | undefined {

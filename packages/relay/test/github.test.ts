@@ -214,9 +214,9 @@ describe("signing in", () => {
 		const { browser } = await signIn("alice");
 		mesh.time += 16 * MINUTE;
 		await expect(browser.call("keys.create", { id: id(), name: "late", scopes: ["people:read"] })).rejects.toMatchObject({ code: "fresh_sign_in", message: expect.stringContaining("GitHub") });
-		const before = browser.cookies.get("mesh_session");
+		const before = browser.cookies.get(mesh.sessionCookie);
 		expect(await browser.signIn(github, "alice", { back: "#/keys" })).toBe("/#/keys");
-		expect(browser.cookies.get("mesh_session")).not.toBe(before);
+		expect(browser.cookies.get(mesh.sessionCookie)).not.toBe(before);
 		await browser.call("keys.create", { id: id(), name: "now", scopes: ["people:read"] });
 		expect((await browser.call("me.sessions", {})).items.find(each => each.current)).toMatchObject({ via: "github", browser: "Firefox" });
 	});

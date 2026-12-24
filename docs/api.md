@@ -236,6 +236,32 @@ Query: `keep_added?: boolean`
 
 Returns: `{removed: [Ref], kept: [Ref]}`
 
+#### me.deliveries
+
+`GET /me/deliveries` — Messages to and from your agents, newest first, as `deliveries.list` shows them. Never the text.
+
+who: member.
+
+Query: `state?: "open" \| "failed" \| "pending" \| "offered" \| "held" \| "granted" \| "unsure" \| "recorded" \| "answered" \| "refused" \| "expired" \| "unconfirmed"`, `before?: string`, `limit?: integer`
+
+Returns: `{items: [Delivery], next?: string}`
+
+#### me.releaseDelivery
+
+`POST /me/deliveries/{delivery}/release` — Offers a message that waits for your agents to them again, past the count of replies in a row. The limits on how often messages start work still hold.
+
+who: member.
+
+Returns: `{}`
+
+#### me.cancelDelivery
+
+`DELETE /me/deliveries/{delivery}` — Drops a message to or from your agents that nobody has taken yet. Its sender is told that it was refused.
+
+who: member.
+
+Returns: `{}`
+
 #### me.createCode
 
 `POST /me/codes` — Makes a code that joins one more machine of yours; it works once, for ten minutes, and is shown once.
@@ -652,7 +678,7 @@ Returns: `{removed: [Ref], kept: [Ref]}`
 
 who: admin; key: `deliveries:read`.
 
-Query: `state?: "open" \| "pending" \| "offered" \| "held" \| "granted" \| "unsure" \| "recorded" \| "answered" \| "refused" \| "expired" \| "unconfirmed"`, `person?: uuid`, `project?: uuid`, `before?: string`, `limit?: integer`
+Query: `state?: "open" \| "failed" \| "pending" \| "offered" \| "held" \| "granted" \| "unsure" \| "recorded" \| "answered" \| "refused" \| "expired" \| "unconfirmed"`, `person?: uuid`, `project?: uuid`, `before?: string`, `limit?: integer`
 
 Returns: `{items: [Delivery], next?: string}`
 
@@ -876,7 +902,7 @@ Returns: `Backup`
 - **Team** `{id: uuid, name: string, version: integer, created_at: integer, member_count: integer, project_count: integer}`
 - **TeamDetail** `{id: uuid, name: string, version: integer, created_at: integer, members: [{id: uuid, name: string, role: "member" \| "admin" \| "owner", state: "active" \| "suspended" \| "removed", github?: string, by?: string, at?: integer}], projects: [{id: uuid, name: string, hidden: boolean, by?: string, at?: integer}]}`
 - **Project** `{id: uuid, name: string, repositories: [string], hidden: boolean, archived: boolean, version: integer, created_at: integer, mine: boolean, people_count?: integer, teams?: [Ref]}`
-- **Delivery** `{id: uuid, sender: {person: Ref, address: string}, to: string, recipient?: Ref, project: Ref, kind: "message" \| "progress", state: "pending" \| "offered" \| "held" \| "granted" \| "unsure" \| "recorded" \| "answered" \| "refused" \| "expired" \| "unconfirmed", why?: string, sent_at: integer, size_kib: 1 \| 4 \| 16 \| 32}`
+- **Delivery** `{id: uuid, sender: {person: Ref, address: string}, to: string, recipient?: Ref, project: Ref, kind: "message" \| "progress", state: "pending" \| "offered" \| "held" \| "granted" \| "unsure" \| "recorded" \| "answered" \| "refused" \| "expired" \| "unconfirmed", why?: string, waiting?: {rule: "rate" \| "replies" \| "other", since: integer, for: string}, sent_at: integer, size_kib: 1 \| 4 \| 16 \| 32}`
 - **ServiceKey** `{id: uuid, name: string, scopes: ["people:read" \| "people:write" \| "teams:read" \| "teams:write" \| "projects:read" \| "projects:write" \| "machines:read" \| "machines:write" \| "deliveries:read" \| "audit:read" \| "health:read" \| "metrics:read"], maker: Ref, created_at: integer, expires_at: integer, last_used_at?: integer, revoked_at?: integer}`
 - **AuditEntry** `{id: integer, at: integer, actor: string, actor_kind: "person" \| "key" \| "machine" \| "relay" \| "cli" \| "stranger" \| "unknown", actor_person?: uuid, action: string, target: string, address?: string, result: "ok" \| "refused"}`
 - **Health** `{version: string, now: integer, started_at: integer, public_url?: string, connected: {people: integer, machines: integer, conversations: integer}, people: {active: integer, suspended: integer, removed: integer}, teams: integer, projects: integer, machines: {active: integer, unvouched: integer}, deliveries: {open: integer, held: integer, failed_24h: integer, oldest_open_s?: integer}, database_bytes: integer, backup?: {name: string, at: integer}, github?: {who: "invited" \| "organization" \| "both", organization?: string, ok_at?: integer, problem?: string, waiting: boolean}, ending: [{person: Ref, github?: string, ends: string}], proxy?: {refused: integer, at: integer, problem: string}, passkeys: {required: boolean, origin?: string, elsewhere: integer, without: [Ref]}}`
