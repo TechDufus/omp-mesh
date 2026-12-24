@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { type ClientFrame, GRACE_MS, HOUR, MESSAGE_TTL_MS, type RelayFrameOf, RELAY_WARMUP_MS } from "@omp-mesh/protocol";
+import { type ClientFrame, GRACE_MS, HOUR, MESSAGE_TTL_MS, MINUTE, type RelayFrameOf, RELAY_WARMUP_MS } from "@omp-mesh/protocol";
 import { type Device, Mesh, type Peer } from "./harness";
 
 let mesh: Mesh;
@@ -370,6 +370,22 @@ describe("presence", () => {
 		await bob.close();
 		mesh.advance(GRACE_MS + PRESENCE_MS);
 		expect(await latest(own)).toBeUndefined();
+	});
+
+	test("a file that is changed again every minute is told again each time its age is five minutes off, and not in between", async () => {
+		const [bob, own] = [await mesh.open(devices.bob), await mesh.open(devices.desk)];
+		await own.drain("presence");
+		const told: number[] = [];
+		for (let minute = 0; minute <= 12; minute++) {
+			bob.write({ t: "status", state: "busy", work: [{ repo: "github.com/acme/web-app", claimed: false, since_s: 0, paths: ["src/api.ts"] }] } as ClientFrame);
+			await bob.sync();
+			mesh.advance(MINUTE);
+			const last = (await own.drain("presence")).filter(frame => frame.project === "web-app").at(-1);
+			if (!last) continue;
+			told.push(minute);
+			expect(bobs(last)[0].work![0].since_s).toBeLessThanOrEqual(60);
+		}
+		expect(told).toEqual([0, 5, 10]);
 	});
 
 	test("lists absent members empty, shows a lost connection as away for its grace period and drops a goodbye at once", async () => {
