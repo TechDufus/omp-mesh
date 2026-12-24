@@ -99,6 +99,26 @@ describe("a message to one's own other agents", () => {
 		expect((await reopened.drain("offer")).map(o => o.delivery)).toEqual([late.id]);
 	});
 
+	test("for a conversation on the same machine, it goes to the one opened there after that has ended", async () => {
+		const sender = await mesh.open(devices.bob);
+		const beside = await mesh.open(devices.bob);
+		beside.write({ t: "retire" });
+		await beside.closed;
+		const sent = await sender.say({ to: beside.address, project: "web-app" });
+		mesh.advance(1000);
+		const next = await mesh.open(devices.bob, { opened: true });
+		expect((await next.next("offer")).delivery).toBe(sent.id);
+	});
+
+	test("goes to a later conversation on the only machine there is", async () => {
+		const sender = await mesh.open(devices.alice);
+		const sent = await sender.say({ to: "alice@web-app", project: "web-app" });
+		sender.write({ t: "bye" });
+		await sender.closed;
+		mesh.advance(1000);
+		expect((await (await mesh.open(devices.alice, { opened: true })).next("offer")).delivery).toBe(sent.id);
+	});
+
 	test("may still go to a conversation that was already open beside the one that wrote it", async () => {
 		const sender = await mesh.open(devices.bob);
 		const beside = await mesh.open(devices.bob);

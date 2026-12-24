@@ -66,7 +66,7 @@ export interface DeliveryRow {
 	reply_to: string | null;
 	hops: number;
 	accepted_at: number;
-	/** When it was sent, for one a person wrote to their own agents; null for one between two people. */
+	/** When it was sent, for one that must not come back to the machine it left; else null. */
 	own_at: number | null;
 }
 
@@ -81,7 +81,7 @@ export interface Candidate {
 	want_agent: string | null;
 	deadline: number | null;
 	passed_agent: string | null;
-	/** Both null for one between two people, whose envelope routing does not read. */
+	/** Null for one between two people, whose envelope routing does not read. */
 	from_device: string | null;
 	own_at: number | null;
 }
@@ -146,11 +146,19 @@ const TOLD: Record<DeliveryState, boolean> = {
 	unknown: false,
 };
 
+/**
+ * When a message was sent that must not come back to the machine it left: one to a person's own agents, who have another
+ * machine, and not to a conversation on the sending one. Null for every other.
+ */
+const OWN_AT = `CASE WHEN d.anyone = 0 AND d.to_member = d.from_member
+	AND EXISTS(SELECT 1 FROM devices o WHERE o.member_id = d.from_member AND o.id <> e.from_device AND o.revoked_at IS NULL)
+	AND NOT EXISTS(SELECT 1 FROM agents a WHERE a.id = d.want_agent AND a.device_id = e.from_device) THEN e.accepted_at END AS own_at`;
+
 /** No body: whoever hands one over loads it by id. The fingerprint comes before it in the row and is erased with it. */
 const SELECT = `SELECT d.envelope_id, d.to_member, d.anyone, d.project_id, d.want_agent, d.agent_id, d.device_id, d.instance, d.attempt,
 	d.state, d.was_held, d.side_answered, e.fingerprint = '' AS erased, d.reason, d.deadline, d.passed_agent, d.expires_at, d.bytes, d.held_at, d.released, d.turned_down, d.from_member, d.from_agent, e.from_device, e.from_address,
 	e.from_project, e.on_project, e.issue, e.kind, e.to_text, e.project, e.reply_to, e.hops, e.accepted_at,
-	CASE WHEN d.to_member = d.from_member THEN e.accepted_at END AS own_at
+	${OWN_AT}
 	FROM deliveries d JOIN envelopes e ON e.id = d.envelope_id`;
 const OPEN_STATES = "'pending','offered','held','granted','unsure'";
 const OPEN = `d.state IN (${OPEN_STATES})`;
@@ -174,7 +182,7 @@ export function candidates(db: Database, members: readonly string[], now: number
 	return db
 		.query<Candidate, (string | number)[]>(
 			`SELECT d.envelope_id, d.from_member, d.from_agent, d.to_member, d.anyone, d.project_id, d.want_agent, d.deadline, d.passed_agent, e.from_device,
-			 e.accepted_at AS own_at FROM deliveries d LEFT JOIN envelopes e ON d.to_member = d.from_member AND e.id = d.envelope_id
+			 ${OWN_AT} FROM deliveries d LEFT JOIN envelopes e ON d.to_member = d.from_member AND e.id = d.envelope_id
 			 WHERE d.state = 'pending' AND d.expires_at > ? AND (d.to_member IS NULL OR d.to_member IN (${members.map(() => "?").join(",")})) ORDER BY d.rowid`,
 		)
 		.all(now, ...members);
@@ -249,8 +257,8 @@ export function sendsToTell(db: Database, memberId: string, agentId: string, now
 }
 
 /**
- * Whether a person's message to their other agents would come back to the machine it left: the conversation was opened
- * there afterwards, so it takes the place of the one that wrote it.
+ * Whether a message would come back to the machine it left: the conversation was opened there afterwards, so it takes the
+ * place of the one that wrote it.
  */
 export function returnsHome({ from_device, own_at }: Pick<Candidate, "from_device" | "own_at">, { deviceId, openedAt }: Pick<Holder, "deviceId" | "openedAt">): boolean {
 	return own_at !== null && deviceId === from_device && openedAt > own_at;
@@ -274,7 +282,7 @@ export function heldMessages(db: Database, members: readonly string[], now: numb
 	return db
 		.query<Held, (string | number)[]>(
 			`SELECT d.envelope_id, d.to_member, d.from_member, d.from_agent, e.from_device, e.from_address, e.accepted_at, e.hops, d.reason, d.side_answered, d.released,
-			 d.project_id, d.want_agent, CASE WHEN d.to_member = d.from_member THEN e.accepted_at END AS own_at
+			 d.project_id, d.want_agent, ${OWN_AT}
 			 FROM deliveries d JOIN envelopes e ON e.id = d.envelope_id
 			 WHERE d.state = 'held' AND d.to_member IN (${members.map(() => "?").join(",")}) AND d.expires_at > ? ORDER BY e.accepted_at, e.rowid`,
 		)

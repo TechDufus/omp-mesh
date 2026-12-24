@@ -235,6 +235,7 @@ describe("the hooks around a tool call", () => {
 	function guarded(change: object) {
 		const held: HoldReason[] = [];
 		shared[LOADED] = {
+			root: path.join(world.dir, "omp-mesh"),
 			ready: Promise.resolve(),
 			record: { relay: "r" },
 			meter: { tool: () => {} },
