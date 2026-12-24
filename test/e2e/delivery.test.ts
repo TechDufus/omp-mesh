@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test
 import { join } from "node:path";
 import { RUNS_PER_SENDER } from "../../packages/protocol/src/limits";
 import { type Omp, until } from "../harness/omp";
-import { command, heard, pair, peerMessages, World } from "./world";
+import { command, connected, heard, pair, peerMessages, World } from "./world";
 
 let world: World;
 
@@ -54,6 +54,49 @@ describe("delivery", () => {
 		await laptop.turn([], "and again\n").done();
 		expect(peerMessages(laptop, "staging port changed")).toBe(1);
 	}, 60_000);
+
+	test("me@ a project reaches one of two open conversations, the one its person typed in last; me@ a conversation reaches that one", async () => {
+		const { desktop, laptop, lap } = await pair(world, "choice");
+		const second = await world.omp("laptop", await world.checkout("laptop", "choice-again", "git@github.com:acme/choice.git"));
+		const own = (address: string) => address.replace(/^alice@/, "me@");
+		const [first, other] = [own(lap), own(await connected(second))];
+		for (const [mark, chosen, passed, address] of [["FOR-SECOND", second, laptop, first], ["FOR-FIRST", laptop, second, other]] as const) {
+			await chosen.turn([], "typed here\n").done();
+			await Bun.sleep(1500);
+			// The other one works later than that, but nobody types there: only its address leads to it.
+			await desktop.tool("write", { path: `agent://${address}`, content: `JUST-NEWS NOT-${mark}` });
+			await until("the message to that conversation", () => (heard(passed).includes(`NOT-${mark}`) ? true : undefined));
+			await Bun.sleep(1500);
+			expect(heard(chosen)).not.toContain(`NOT-${mark}`);
+			const sent = await desktop.tool("write", { path: "agent://me@choice", content: `JUST-NEWS ${mark}` });
+			expect(sent.text).toContain("Sent to");
+			await until(mark, () => (heard(chosen).includes(`JUST-NEWS ${mark}`) ? true : undefined));
+			await Bun.sleep(1500);
+			expect(heard(passed)).not.toContain(`JUST-NEWS ${mark}`);
+		}
+		await second.close();
+	}, 90_000);
+
+	test("a recent message for a closed laptop wakes the next conversation there, resumed or new", async () => {
+		const { desktop, laptop, lap } = await pair(world, "reopened");
+		const dir = await world.checkout("laptop", "reopened-again", "git@github.com:acme/reopened.git");
+		await laptop.close();
+		let open = await world.omp("laptop", dir);
+		await connected(open);
+		await open.turn([], "something to resume\n").done();
+		const device = lap.slice(0, lap.lastIndexOf(".") + 1);
+		for (const [how, args] of [["resumed", ["--continue"]], ["new", []]] as [string, string[]][]) {
+			await open.close();
+			await until("nobody is there", async () => ((await command(desktop, "/mesh")).split("\n").some(line => line.startsWith(`    ${device}`)) ? undefined : true));
+			const file = join(world.root, `woken-${how}`);
+			const sent = await desktop.tool("write", { path: "agent://alice@reopened", content: `please\nSCRIPT:${JSON.stringify([["bash", { command: `touch ${file}` }]])}` });
+			expect(sent.text).toContain("Stored for alice");
+			open = await world.omp("laptop", dir, { args });
+			await until(`a ${how} conversation to do it`, async () => ((await world.exists("laptop", file)) ? true : undefined));
+			expect(heard(open).includes("something to resume")).toBe(how === "resumed");
+		}
+		await open.close();
+	}, 120_000);
 
 	test("an agent nobody types at still answers new questions after one long exchange", async () => {
 		const { relay, desktop, laptop, lap } = await pair(world, "counts");
