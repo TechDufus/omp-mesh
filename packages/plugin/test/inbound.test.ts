@@ -25,6 +25,8 @@ let recorded: Set<string>;
 let asked: Map<string, string>;
 /** What was said to wait here that a question may be waiting for: the question it is marked for, and why. */
 let heldHere: [string | undefined, string][];
+/** Whether a message that waits may answer an open question, as the conversation sees it. */
+let mayAnswer: boolean;
 /** What the person set as the most runs an hour here; nothing unless a test does. */
 let limit: number | undefined;
 /** Messages the model can read that may be written back to, and whether each had waited. */
@@ -46,6 +48,7 @@ beforeEach(() => {
 	stranger = generateKey();
 	[sent, handed, order, recorded, asked, heldHere, notices, read] = [[], [], [], new Set(), new Map(), [], [], []];
 	limit = undefined;
+	mayAnswer = true;
 	[idle, able, drops] = [true, true, false];
 	redrawn = 0;
 	host = {
@@ -79,7 +82,10 @@ beforeEach(() => {
 		queued: () => false,
 		recorded: () => recorded,
 		persist: async () => {},
-		heldHere: (message, wait) => void heldHere.push([message.reply_to, wait]),
+		heldHere: (message, wait) => {
+			if (mayAnswer) heldHere.push([message.reply_to, wait]);
+			return mayAnswer;
+		},
 		notice: text => void notices.push(text),
 		waits: () => void redrawn++,
 	};
@@ -220,19 +226,59 @@ describe("a message while a run is going on", () => {
 		expect(acks(sent).filter(ack => ack === "held:limit")).toHaveLength(1);
 	});
 
-	test("the answer the run waits for is reported as waiting here, over a limit or too old, and once", async () => {
+	test("the answer the run waits for is reported as waiting here when it is too old", async () => {
 		const question = Bun.randomUUIDv7();
 		asked.set(question, "alice@web-app");
 		expect(acks(await deliver(expired({ reply_to: question })))).toEqual(["held:waiting"]);
-		limit = 1;
-		await deliver(envelope());
-		const answer = envelope({ reply_to: question });
-		// Offered again each minute until there is room.
-		for (let n = 0; n < 3; n++) expect(acks(await deliver(answer))).toEqual(["held:limit"]);
-		expect(heldHere).toEqual([
-			[question, "waiting"],
-			[question, "limit"],
-		]);
+		expect(heldHere).toEqual([[question, "waiting"]]);
+	});
+
+	describe("over a limit, which the relay tries again every minute", () => {
+		/** One more try, as the relay makes it: it says first that nothing waits any more, then offers, then lists it. */
+		const tryAgain = async (message: Envelope) => {
+			inbound.held(0, []);
+			const frames = await deliver(message);
+			inbound.held(1, [{ delivery: message.id, from: FROM, age_s: 60, why: "rate" }]);
+			return frames;
+		};
+		beforeEach(async () => {
+			idle = true;
+			limit = 1;
+			await deliver(envelope());
+		});
+
+		test("an answer is reported once and its text fetched once, and `/mesh` goes on showing it", async () => {
+			const question = Bun.randomUUIDv7();
+			asked.set(question, "alice@web-app");
+			const answer = envelope({ reply_to: question });
+			expect((await tryAgain(answer)).map(frame => frame.t)).toEqual(["take", "ack"]);
+			for (let n = 0; n < 3; n++) expect((await tryAgain(answer)).map(frame => frame.t)).toEqual(["ack"]);
+			expect(acks(sent).slice(1)).toEqual(Array(4).fill("held:limit"));
+			expect(heldHere).toEqual([[question, "limit"]]);
+			expect(inbound.pending()).toEqual([expect.objectContaining({ delivery: answer.id, limited: true })]);
+			limit = 2;
+			expect(acks(await tryAgain(answer))).toEqual(["recorded"]);
+			expect(inbound.pending()).toEqual([]);
+		});
+
+		test("an answer the relay already lists as waiting when omp comes back is reported all the same", async () => {
+			const question = Bun.randomUUIDv7();
+			asked.set(question, "alice@web-app");
+			const answer = envelope({ reply_to: question });
+			inbound.held(1, [{ delivery: answer.id, from: FROM, age_s: 60, why: "rate" }]);
+			await tryAgain(answer);
+			expect(heldHere).toEqual([[question, "limit"]]);
+		});
+
+		test("one that only later turns out to be what a question waits for is reported then", async () => {
+			mayAnswer = false;
+			const message = envelope();
+			await tryAgain(message);
+			mayAnswer = true;
+			await tryAgain(message);
+			await tryAgain(message);
+			expect(heldHere).toEqual([[undefined, "limit"]]);
+		});
 	});
 });
 

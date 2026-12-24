@@ -123,8 +123,8 @@ export interface InboundHost {
 	queued(from: string): boolean;
 	recorded(): ReadonlySet<string>;
 	persist(): Promise<void>;
-	/** A message that may be what a question from here waits for is here, and has to wait. */
-	heldHere(message: Pick<Envelope, "id" | "reply_to" | "sender" | "project">, wait: Wait): void;
+	/** A message is here and has to wait. True when it may be what a question from here waits for, and the agent was told. */
+	heldHere(message: Pick<Envelope, "id" | "reply_to" | "sender" | "project">, wait: Wait): boolean;
 	/** Tells the person. Never a message's text: omp keeps a notice for good, and shows the message itself once it enters. */
 	notice(text: string): void;
 	/** Something started or stopped to wait for the person. */
@@ -185,6 +185,11 @@ export class Inbound {
 	#left = false;
 	/** When messages started or joined a run here, in the last hour; kept only where a limit is set. */
 	readonly #runs: number[] = [];
+	/**
+	 * Fetched once and over the limit here: the relay offers them again every minute, which needs no text a second time.
+	 * `told`: the agent knows of it.
+	 */
+	readonly #over = new Map<string, { item: Item; told: boolean }>();
 	/** The newest messages the model has read. */
 	readonly #read: Origin[] = [];
 	/** Messages that wait for this person at the relay, as it last said, and the oldest of them. */
@@ -252,6 +257,8 @@ export class Inbound {
 		if (entry?.done) return this.#ack(delivery, attempt, entry.done);
 		if (this.#tracked(delivery)) return this.#ack(delivery, attempt, "queued");
 		const lane = this.#lane({ kind: offer.kind, reply_to: offer.reply_to, offMs: 0 });
+		const over = this.#over.get(delivery);
+		if (lane === "limit" && over) return this.#park({ ...over.item, attempt }, "limit");
 		this.#taking.set(delivery, { lane, at: Date.now(), offer });
 		// One that may not act is fetched all the same, without a run: the person is shown what waits for them.
 		this.#host.send({ t: "take", delivery, attempt, run: isLane(lane) && offer.kind === "message" });
@@ -298,11 +305,12 @@ export class Inbound {
 		this.#journal.set(delivery, this.#entry(attempt, false));
 		const { kind, reply_to, sent_at } = envelope;
 		const now = Date.now();
-		const waited = taking?.offer.released === true || parked !== undefined || this.#wasHeld.has(delivery);
+		const waited = taking?.offer.released === true || parked !== undefined || this.#over.has(delivery) || this.#wasHeld.has(delivery);
 		const item: Item = { envelope, attempt, since: Math.min(now - age_s * 1000, sent_at), waited };
 		if (!taking) {
 			// What a prompt asked for, or text nobody asked for: either way it is read only with a prompt.
 			this.#waiting.set(delivery, { ...item, wait: parked?.wait });
+			this.#over.delete(delivery);
 			if (this.#fetching) this.#prompted.add(delivery);
 			this.#host.waits();
 			return;
@@ -314,6 +322,7 @@ export class Inbound {
 		// What was offered as the answer to a question has to be signed as that. The question may have closed meanwhile.
 		if (taking.offer.reply_to !== reply_to || !this.#mayRun(envelope, may_run)) return this.#park(item, "waiting");
 		if (kind === "message" && this.#host.maxRunsPerHour !== undefined) this.#runs.push(now);
+		this.#over.delete(delivery);
 		if (lane === "aside") {
 			this.#ready.set(delivery, item);
 			// A `wait` in progress ends for it, as for a local agent's message; any other tool finishes first.
@@ -395,8 +404,12 @@ export class Inbound {
 	#park(item: Item, wait: Wait): void {
 		const { envelope, attempt } = item;
 		this.#ready.delete(envelope.id);
-		// A progress note is not what anyone waits for, and a further try is no news.
-		if (envelope.kind === "message" && !item.waited) this.#host.heldHere(envelope, wait);
+		// A progress note is not what anyone waits for, and a further try is no news once the agent knows.
+		const told = this.#over.get(envelope.id)?.told || (envelope.kind === "message" && this.#host.heldHere(envelope, wait));
+		if (wait === "limit") {
+			for (const [id, { item: old }] of this.#over) if (old.envelope.expires_at < Date.now()) this.#over.delete(id);
+			this.#over.set(envelope.id, { item: { ...item, waited: true }, told });
+		} else this.#over.delete(envelope.id);
 		// Without a connection to say so, it stays here.
 		if (this.#host.send({ t: "ack", delivery: envelope.id, attempt, state: "held", reason: wait })) {
 			this.#journal.delete(envelope.id);

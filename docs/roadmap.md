@@ -62,7 +62,7 @@ Done when, between two machines:
 Done when:
 
 - A scripted hostile peer, on a machine of another person, cannot cause a tool call, an unapproved file change or an unscanned reply with anything unsolicited. What a hostile answer of another person may lead to unasked is decided at the team gate. This test suite stays in CI for good.
-- Two agents told to keep replying to each other stop at the limit.
+- Two agents of different people told to keep replying to each other stop at the limit.
 - Overlap on one issue notifies both people and starts no model. Built, from the issue each conversation shows.
 
 ## Team gate

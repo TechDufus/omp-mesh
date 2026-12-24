@@ -1277,15 +1277,16 @@ export class Mesh {
 	}
 
 	/** What may answer an own question is here and waits for the person: whoever waits for it must hear of that. */
-	#heldHere(message: Pick<Envelope, "id" | "reply_to" | "sender" | "project">, limited: boolean): void {
+	#heldHere(message: Pick<Envelope, "id" | "reply_to" | "sender" | "project">, limited: boolean): boolean {
 		const { id, reply_to } = message;
 		const marked = reply_to === undefined ? undefined : this.#asked.get(reply_to);
 		const questions = reply_to !== undefined && marked !== undefined ? [[reply_to, marked]] : this.#readBy(message);
-		if (questions.length === 0) return;
+		if (questions.length === 0) return false;
 		for (const [question] of questions) this.#held.set(question, "here");
 		const [[question, to]] = questions;
 		this.#tell(waitsHereText(message.sender.address, to, limited, this.#nth(question)), id);
 		for (const [, other] of questions) this.#expect(other);
+		return true;
 	}
 
 	/** `entered`: the answer is in the conversation; otherwise none is coming. */
@@ -1322,7 +1323,9 @@ export class Mesh {
 			relayKey: key,
 			member,
 			sessionId: this.#sessionId,
-			maxRunsPerHour: store.maxRunsPerHour,
+			get maxRunsPerHour() {
+				return store.maxRunsPerHour;
+			},
 			get sessionFile() {
 				return sessionManager?.getSessionFile();
 			},
