@@ -57,6 +57,13 @@ function written(address: string, nth: number | undefined): string {
 	return `${address} (the ${nth}${suffix} you wrote there)`;
 }
 
+/** What the person reads of the messages that wait here; `limited` of them go in by themselves, too. */
+export function waitingText(count: number, limited: number): string {
+	const some = `${count} message(s) wait for`;
+	if (limited === 0) return `${some} your next prompt`;
+	return limited < count ? `${some} your next prompt, ${limited} of them also for room in the limit you set` : `${some} room in the limit you set, or your next prompt`;
+}
+
 /** What the sender reads of a message the other side keeps for its person. `why`: which rule, where the relay says. */
 function heldText(address: string, reason?: Reason, why?: WaitWhy, nth?: number): string {
 	const message = `Your message to ${written(address, nth)} waits`;

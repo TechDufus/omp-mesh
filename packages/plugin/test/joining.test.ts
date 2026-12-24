@@ -308,13 +308,13 @@ describe("/mesh on a conversation of a relay", () => {
 
 	test("names the limit on runs only where the person set one, and takes only a whole number from 1 for one", async () => {
 		const ctx = await connected("limited");
-		expect(await command("", ctx)).not.toContain("run(s) an hour");
+		expect(await command("", ctx)).not.toMatch(/run\(s\) an hour|limit on runs/);
 		for (const [set, limit] of [[20, 20], [1, 1], [0, undefined], [-3, undefined], [2.5, undefined], ["20", undefined]] as const) {
 			mesh.store?.update({ maxRunsPerHour: set as number });
 			expect(mesh.store?.maxRunsPerHour).toBe(limit);
 			const said = await command("", ctx);
 			if (limit) expect(said).toContain(`at most ${limit} run(s) an hour in a conversation here, as you set in ${path.join(mesh.store?.dir ?? "", "relay.json")}`);
-			else expect(said).not.toContain("run(s) an hour");
+			else expect(said).toContain(`There is no limit on runs here: maxRunsPerHour is ${JSON.stringify(set)} in `);
 		}
 	});
 
@@ -329,7 +329,7 @@ describe("/mesh on a conversation of a relay", () => {
 		Object.defineProperty(mesh, "waiting", { get: () => 4 });
 		expect(await command("", ctx)).toContain(
 			[
-				"4 message(s) wait for your next prompt. /mesh take lets them in now.",
+				"4 message(s) wait for your next prompt, 2 of them also for room in the limit you set. /mesh take lets them in now.",
 				"  from alice@web-app.3, 2 h ago (waits for room in the limit you set), still at the relay",
 				"  from alice@web-app.2, 1 min ago (waits for room in the limit you set): ready?",
 				"  and 2 more at the relay",

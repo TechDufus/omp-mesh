@@ -105,6 +105,11 @@ export class RelayStore {
 		const limit = this.#settings.maxRunsPerHour;
 		return limit !== undefined && Number.isInteger(limit) && limit > 0 ? limit : undefined;
 	}
+	/** What stands there instead of such a number, as written. */
+	get ignoredLimit(): string | undefined {
+		const limit = this.#settings.maxRunsPerHour;
+		return limit === undefined || this.maxRunsPerHour !== undefined ? undefined : JSON.stringify(limit).slice(0, 40);
+	}
 	get deviceKey(): KeyPair {
 		return this.#key;
 	}

@@ -170,7 +170,7 @@ To have a limit on a machine, add this by hand to `relay.json` in the relay's fo
 ```
 
 - It is how many runs messages may start or join in an hour, in each conversation on that machine by itself. Joining a run that is going counts like starting one, and an answer like a question. Your own prompts do not count.
-- It is off unless you set it. Only a whole number from 1 sets it; `/mesh` shows the limit when there is one.
+- It is off unless you set it. Only a whole number from 1 sets it, without quotes; `/mesh` shows the limit when there is one, and says so when what is there sets none.
 - Only that machine counts and enforces it; the relay knows nothing of it. The other machines of yours have none unless you set it there too.
 - A message over it waits at the relay and is tried again every minute, so it goes in by itself once there is room. Its sender is told that it waits. A prompt or `/mesh take` lets it in at once. Those that wait go in oldest first, but one sent just when there is room again can get in before them.
 - Leaving the relay deletes the folder, and the limit with it.

@@ -253,7 +253,7 @@ function waitingLines(mesh: Mesh): string[] {
 	const count = listed.length + more;
 	if (count === 0) return [];
 	return [
-		`${count} message(s) wait for your next prompt. /mesh take lets them in now.`,
+		`${mesh.waitingLine(count)}. /mesh take lets them in now.`,
 		...listed.map(({ from, age_s, rest }) => `  from ${from}, ${age_s < 3600 ? `${Math.floor(age_s / 60)} min` : `${Math.floor(age_s / 3600)} h`} ago${rest}`),
 		...(more ? [`  and ${more} more at the relay`] : []),
 	];
@@ -268,7 +268,9 @@ function describe(mesh: Mesh, store: RelayStore): string {
 	if (problem) lines.push(`${problem.charAt(0).toUpperCase()}${problem.slice(1)}${problem.endsWith(".") ? "" : "."}`);
 	if (!mesh.vouched) lines.push(`Not vouched for: ${UNVOUCHED}.`);
 	if (record.held) lines.push(`This conversation read ${record.held.what}, which is outside this relay: others see no branch or issue of it, and nothing of it is counted.`);
-	if (store.maxRunsPerHour !== undefined) lines.push(`Messages may start or join at most ${store.maxRunsPerHour} run(s) an hour in a conversation here, as you set in ${path.join(store.dir, "relay.json")}; more wait until there is room.`);
+	const file = path.join(store.dir, "relay.json");
+	if (store.maxRunsPerHour !== undefined) lines.push(`Messages may start or join at most ${store.maxRunsPerHour} run(s) an hour in a conversation here, as you set in ${file}; more wait until there is room.`);
+	if (store.ignoredLimit !== undefined) lines.push(`There is no limit on runs here: maxRunsPerHour is ${store.ignoredLimit} in ${file}, and only a whole number from 1, without quotes, sets one.`);
 	lines.push(...waitingLines(mesh));
 	const numbers = mesh.numbers();
 	if (numbers) lines.push(numbers);
