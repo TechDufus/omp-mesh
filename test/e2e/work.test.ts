@@ -79,7 +79,10 @@ test("a file changed in another checkout is seen without a claim, and whoever ch
 }, 120_000);
 
 test("the tool is offered only where it works: on a relay from the first prompt on, after a resume as before, also when joined later, and to no subagent", async () => {
-	const { desktop } = await pair(world, "offer");
+	const { desktop, laptop, lap } = await pair(world, "offer");
+	// A run that a message starts passes none of the events that a prompt does.
+	await desktop.tool("write", { path: `agent://${lap}`, content: "JUST-NEWS the port changed" });
+	expect(offered(await until("the laptop wakes", () => laptop.requests.find(request => withTools(request) && heard({ requests: [request] }).includes("the port changed"))))).toContain("mesh");
 	const task = `do it\nSCRIPT:${JSON.stringify([["bash", { command: "true" }]])}`;
 	await desktop.turn([["task", { context: "probe", i: "x", tasks: [{ name: "Probe", solutionSpace: "one", task }] }], ["wait", {}]]).done(60_000);
 	// The main agent's own prompt holds the task too, but as JSON, without a line break.
