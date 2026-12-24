@@ -33,10 +33,10 @@ Smaller ones: wrong forms of an address are answered with the right one, the siz
 
 ## Left as it is
 
-- omp takes the card of an incoming message off the screen after 10 seconds. A line naming the sender stays; the message is in the session. To be reported upstream.
+- omp takes the card of an incoming message off the screen after 10 seconds. A line naming the sender stays; the message is in the session. omp means it so: its cards are notices that expire (`IRC_MESSAGE_VISIBLE_TTL_MS` in `modes/controllers/event-controller.ts`). Nothing is reported.
 - Messages that wait count against what their sender may have under way, for up to 24 hours. Dropping one frees its place.
 - Removing a machine hands its backlog to the others; the rates pace what starts work.
-- The limits are not settings.
+- The limits are not settings. Since D56 there are none between one's own agents, and one is a setting.
 - A teammate in plan mode can look to `wait` as having finished without answering.
 - A relay slower than 300 ms can still miss the prompt that fetches what waits.
 

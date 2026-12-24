@@ -79,6 +79,7 @@ import {
 	SWITCHED_OFF,
 	TOO_MANY_CLAIMS,
 	UNVOUCHED,
+	waitingText,
 	waitsHereText,
 } from "./wording";
 import { type Claim, type Other, Work } from "./work";
@@ -261,6 +262,12 @@ export class Mesh {
 	/** The oldest of what waits at the relay for this conversation's person, as the relay lists it. */
 	waitingAtRelay(): readonly WaitingItem[] {
 		return this.#inbound?.waitingAtRelay() ?? [];
+	}
+
+	/** What waits for the person's next prompt, in words. */
+	waitingLine(count: number): string {
+		const limited = [...this.pending().filter(one => one.limited), ...this.waitingAtRelay().filter(one => one.why === "rate")];
+		return waitingText(count, new Set(limited.map(one => one.delivery)).size);
 	}
 	get address(): string | undefined {
 		return this.#address;
@@ -1241,7 +1248,7 @@ export class Mesh {
 		// The relay counts for all of the person's conversations, and lists only the oldest.
 		const listed = new Set([...this.pending(), ...this.waitingAtRelay()].map(one => one.delivery));
 		const shows = listed.size >= waiting ? ". /mesh shows them" : "";
-		const text = waiting > 0 ? `mesh: ${waiting} message(s) wait for your next prompt${shows}` : undefined;
+		const text = waiting > 0 ? `mesh: ${this.waitingLine(waiting)}${shows}` : undefined;
 		if (text === this.#widget || !this.#ctx?.hasUI) return;
 		this.#widget = text;
 		this.#ctx.ui.setWidget(ENTRY, text === undefined ? undefined : [text]);
