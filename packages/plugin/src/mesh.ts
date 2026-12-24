@@ -147,7 +147,7 @@ export class Mesh {
 	readonly #followUps = new Set<string>();
 	/** Answers this conversation sent, to hear what became of them: message id to address. */
 	readonly #replies = new Map<string, string>();
-	/** `me@…` addresses the agent has used, each an agent of omp's for as long as the address it stands for is. */
+	/** Addresses as the agent has used them, `me@…` too, each an agent of omp's for as long as mail for it has a way. */
 	readonly #aliases = new Set<string>();
 	/** Messages in this conversation that expect an answer: sender to message id. */
 	readonly #owed = new Map<string, Envelope>();
@@ -810,7 +810,10 @@ export class Mesh {
 			}
 		}
 		if (this.#address) addresses.delete(this.#address);
-		for (const written of this.#aliases) if (addresses.has(this.#real(written))) addresses.add(written);
+		for (const written of this.#aliases) {
+			const real = this.#real(written);
+			if (addresses.has(real) || this.#seen.has(real)) addresses.add(written);
+		}
 		this.#standIns.keep(addresses);
 		for (const to of this.#followUps) this.#standIns.expect(to, this.#online(this.#real(to)) ? "soon" : "later");
 		for (const [id, to] of this.#asked) {
@@ -881,7 +884,7 @@ export class Mesh {
 					if (!this.#seen.has(real) || real === this.#address) continue;
 					this.#standIns.add(real);
 				}
-				if (written === real) continue;
+				// Kept also when the list changes before the call gets to its write.
 				this.#aliases.add(written);
 				this.#standIns.add(written);
 			}
