@@ -30,7 +30,7 @@ omp-mesh lets omp agents on different machines, of one person or several, write 
 | Typecheck | `bun run check` | 6 s |
 | Test what you changed | `bun test packages/<name>` | console 47 s, relay 18 s, others under 5 s |
 | Test all packages, as CI does | `bun test packages` | 70 s |
-| End to end: plugin, protocol or relay connections changed | `bun run test:e2e` (`OMP_BIN` names the omp) | 4 min |
+| End to end: plugin, protocol or relay connections changed | `bun run test:e2e --parallel` (`OMP_BIN` names the omp); without `--parallel` where cores are few, as in CI | 3 min; 10 to 24 |
 | Probe omp: after an omp update, or before relying on something new in it | `cd spikes/native-refs && bun install && bun run probe` | 9 min |
 
 - The console's browser tests skip without Chrome or Chromium; `BUN_CHROME_PATH` names one elsewhere. Skipped is not passed.

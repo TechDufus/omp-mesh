@@ -223,6 +223,7 @@ test/
 | `journal.ts` | What became of each message this machine took |
 | `wording.ts` | What the plugin says to a model, the agent's line and the note in `agent://peers` included |
 | `meter.ts`, `numbers.ts` | Counting usage, never text; keeping it until the relay confirms |
+| `late.ts` | Waiting no longer than something may take, while it goes on |
 | `commands.ts` | `/mesh`, `/mesh take`, `/mesh connect`, `/mesh leave` |
 
 Taken from omp at run time (probed): the agent registry and the secret detector. Copied as patterns: `collab/` and `irc/mesh-link.ts`.
