@@ -197,7 +197,7 @@ The relay wants them when `welcome.usage` is set: `people` keeps them per person
 | `recorded` | It is in the conversation |
 | `answered` | Finished by an automatic answer |
 | `released` | Certainly not read. It is offered again: to another conversation of yours if one can have it, else to the same one, no sooner than 10 seconds later |
-| `refused` | With a `reason` |
+| `refused` | With a `reason`. Without one, as when a plugin repeats a refusal whose acknowledgement was lost, the relay takes it for `untrusted` |
 
 A device trusts the devices it knows and those they vouch for. When a listed device has a `vouch` for a code you made, check its MAC and answer with `certify`.
 
