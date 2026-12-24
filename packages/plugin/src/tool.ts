@@ -1,7 +1,7 @@
-/** The `mesh` tool: what the agent tells the person's other agents that it is going to work on. */
+/** The `mesh` tool: what the main agent tells the person's other agents that it is going to work on. */
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
 import type { Mesh } from "./mesh";
-import { MAIN_CLAIMS, MESH_TOOL } from "./wording";
+import { MESH_TOOL } from "./wording";
 import { MAX_CLAIM_PATHS } from "./work";
 
 export function registerTool(pi: ExtensionAPI, mesh: Mesh): void {
@@ -20,8 +20,7 @@ export function registerTool(pi: ExtensionAPI, mesh: Mesh): void {
 			paths: z.array(z.string().min(1).max(1000)).max(MAX_CLAIM_PATHS).optional().describe("files or folders, relative to the working directory or absolute"),
 		}),
 		async execute(_id, { op, issue, paths = [] }: { op: "claim" | "release"; issue?: number; paths?: string[] }, _signal, _onUpdate, ctx) {
-			const text = ctx.agent.kind !== "main" ? MAIN_CLAIMS : await mesh[op](issue, paths, ctx.cwd);
-			return { content: [{ type: "text", text }], details: {} };
+			return { content: [{ type: "text", text: await mesh[op](issue, paths, ctx.cwd) }], details: {} };
 		},
 	});
 }

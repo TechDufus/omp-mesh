@@ -47,6 +47,7 @@ import { isTeammate, mainSession, StandIns } from "./peers";
 import { PublicRepos } from "./public";
 import { type Checkout, checkoutOf, expandHome, realish } from "./repos";
 import { type HoldReason, type SessionRecord, Sessions } from "./sessions";
+import { registerTool } from "./tool";
 import {
 	changingText,
 	CLAIM_WHAT,
@@ -145,6 +146,8 @@ export class Mesh {
 	/** Where the agent last changed a file, and the last checkout of this conversation's projects that it did so in. */
 	#edited: string | undefined;
 	#work: Checkout | undefined;
+	/** The omp session that was given the `mesh` tool. */
+	#offered: ExtensionAPI | undefined;
 	/** What this conversation and the person's others change and have claimed. */
 	#doing = new Work();
 	/** How to take back what running calls were noted to change, should they fail, by call. */
@@ -607,8 +610,19 @@ export class Mesh {
 		if (this.#ctx?.hasUI) this.#ctx.ui.notify(text, type);
 	}
 
+	/**
+	 * Gives the agent the `mesh` tool once the conversation is on a relay: anywhere else, and in a subagent, it could only
+	 * say that it does not work. omp has no way to take a tool back, so it stays after leaving.
+	 */
+	#offerTool(): void {
+		if (!this.#pi || this.#offered === this.#pi) return;
+		this.#offered = this.#pi;
+		registerTool(this.#pi, this);
+	}
+
 	async #connect(store: RelayStore, turn: number): Promise<void> {
 		this.#store = store;
+		this.#offerTool();
 		this.#projects = this.#listed(store);
 		const { settings } = store;
 		const journal = new Journal(store.dir);

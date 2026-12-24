@@ -9,6 +9,7 @@ import { joinArguments, registerCommands } from "../src/commands";
 import { RelayStore } from "../src/config";
 import { Mesh } from "../src/mesh";
 import { createWorld, type World } from "./git-fixture";
+import { ompApi } from "./omp-api";
 
 let world: World;
 beforeAll(() => {
@@ -121,7 +122,7 @@ const ui = {
 };
 /** Told whenever the plugin draws its status line, as it does when the connection changes. */
 let statusDrawn: (() => void) | undefined;
-const pi = { appendEntry: () => {} } as unknown as ExtensionAPI;
+const pi = ompApi();
 
 /** A conversation just opened in `cwd`. */
 function conversation(cwd: string): ExtensionCommandContext {
