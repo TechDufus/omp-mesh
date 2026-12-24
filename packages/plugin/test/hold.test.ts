@@ -2,6 +2,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, jest, test } from "bu
 import { mkdirSync, symlinkSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
+import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
+import type { AgentSessionHandle } from "@oh-my-pi/pi-coding-agent/session/agent-session-handle";
 import { decide } from "../src/binding";
 import { type HoldScope, mentionReason, readReason } from "../src/hold";
 import ompMesh from "../src/index";
@@ -256,17 +258,18 @@ describe("the hooks around a tool call", () => {
 		ompMesh({
 			// Those registered last are the guard's.
 			on: (name: string, handler: (event: object, ctx: object) => unknown) => {
-				if (name.startsWith("tool_")) hooks[name] = handler;
+				if (name === "tool_call" || name === "tool_result") hooks[name] = handler;
 			},
 			registerCommand: () => {},
 		} as unknown as ExtensionAPI);
 		const ctx = { cwd: own, agent: { kind: "main" } };
 		const call = async (toolName: string, input: Record<string, unknown>) => hooks.tool_call({ toolName, input, toolCallId: "1" }, ctx);
-		/** omp tells of the start and the end of a call only when it is one of a reply. */
+		/** While a call of a `reply` runs, omp lists it with the agent that made it. */
 		const result = async (event: object, { reply = true, kind = "main" } = {}) => {
-			if (reply) hooks.tool_execution_start({ toolCallId: "1" }, ctx);
-			const said = await hooks.tool_result({ toolCallId: "1", isError: false, input: {}, content: [], ...event }, { ...ctx, agent: { kind } });
-			if (reply) hooks.tool_execution_end({ toolCallId: "1" }, ctx);
+			const session = { agent: { state: { pendingToolCalls: new Set(reply ? ["1"] : []) } } } as unknown as AgentSessionHandle;
+			AgentRegistry.global().register({ id: "Caller", displayName: "Caller", kind: "sub", session, sessionFile: null, status: "running" });
+			const said = await hooks.tool_result({ toolCallId: "1", isError: false, input: {}, content: [], ...event }, { ...ctx, agent: { id: "Caller", kind } });
+			AgentRegistry.global().unregister("Caller");
 			return said;
 		};
 		return { call, result, held };

@@ -1,6 +1,6 @@
 // Signing in with GitHub: the signed-out page, and the sign-in again that a change asks for after 15 minutes.
 import type { Me, SignInOptions } from "@omp-mesh/api";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { Banner, Failed, Loading } from "../kit/states";
 import { Dialog } from "../kit/Dialog";
 import { back, GithubButton, outcomeText } from "./github";
@@ -126,8 +126,21 @@ function ConfirmAgain({ me }: { me: Me }) {
 	);
 }
 
+/**
+ * The buttons of a dialog that asks the relay first how one signs in here. They come all at once when that is `known`: one
+ * that came later would push the others aside, and be under the pointer in place of the one meant.
+ */
+function Foot({ known, children }: { known: boolean; children: ReactNode }) {
+	return (
+		<div className="dialog-foot" style={known ? undefined : { visibility: "hidden" }}>
+			{children}
+		</div>
+	);
+}
+
 function GithubAgain({ me }: { me: Me }) {
 	const options = useLoad("session-options", () => api("session.options", {}));
+	const known = options.data !== undefined || options.error !== undefined;
 	// With something typed, the sign-in happens in a new tab, and this one keeps it.
 	const [keep] = useState(typing);
 	const [opened, setOpened] = useState(false);
@@ -137,7 +150,7 @@ function GithubAgain({ me }: { me: Me }) {
 		<Dialog title="Sign in again" onClose={freshEnough}>
 			<div className="dialog-body">
 				<p>Giving more access than before needs a sign-in from the last 15 minutes. Nothing was changed.</p>
-				{!options.data && !options.error ? (
+				{!known ? (
 					<Loading rows={1} />
 				) : !github ? (
 					<>
@@ -150,7 +163,7 @@ function GithubAgain({ me }: { me: Me }) {
 					<p>{keep ? "GitHub opens in a new tab, so that what you typed stays here." : "You come back to this page; then do it again."}</p>
 				)}
 			</div>
-			<div className="dialog-foot">
+			<Foot known={known}>
 				<button type="button" className={opened ? "btn btn-primary" : "btn"} onClick={freshEnough}>
 					{opened ? "Done" : "Not now"}
 				</button>
@@ -159,7 +172,7 @@ function GithubAgain({ me }: { me: Me }) {
 						Sign in with GitHub
 					</GithubButton>
 				)}
-			</div>
+			</Foot>
 		</Dialog>
 	);
 }
@@ -197,7 +210,7 @@ export function SessionEnded({ me, ended: { why, other, passkey } }: { me: Me; e
 				{options.data && !options.data.github && <ConsoleCommand />}
 				{problem && <Banner tone="warn">{problem}</Banner>}
 			</div>
-			<div className="dialog-foot">
+			<Foot known={options.data !== undefined || options.error !== undefined}>
 				<button type="button" className="btn btn-ghost" onClick={() => (other ? goOnAs(other) : signedOut(why))}>
 					{other ? `Go on as ${other.name}` : "Leave without it"}
 				</button>
@@ -209,7 +222,7 @@ export function SessionEnded({ me, ended: { why, other, passkey } }: { me: Me; e
 						Sign in with GitHub
 					</GithubButton>
 				)}
-			</div>
+			</Foot>
 		</Dialog>
 	);
 }

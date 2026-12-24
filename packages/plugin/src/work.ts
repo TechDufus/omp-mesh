@@ -8,8 +8,8 @@ import { HOUR, type Issue, MAX_WORK, MAX_WORK_PATHS, MINUTE, type WorkItem } fro
 const CHANGED_MS = 4 * HOUR;
 /** Most of a status, as JSON, that says what is worked on: the whole frame has to fit the relay's limit. */
 const WORK_BYTES = 16 * 1024;
-/** Two that began this close together may each see the other as the later one: then their addresses decide. */
-const SAME_MOMENT_S = 5;
+/** Two that began this close together may each see the other as the later one. What is seen here also takes a moment to reach the others. */
+const SAME_MOMENT_MS = 5000;
 export const MAX_CLAIMS = 10;
 export const MAX_CLAIM_PATHS = 20;
 
@@ -73,8 +73,10 @@ const period = (before: number): number => Math.floor(Math.log2(Math.max(0, befo
 const add = (names: Set<string>, name: string): boolean => names.size < names.add(name).size;
 
 export class Work {
-	/** The files changed here, the latest last. `since`: when it was changed first, while others could see it. */
+	/** The files changed here, the latest last. `since`: when it was changed first. */
 	readonly #changed = new Map<string, Change & { since: number }>();
+	/** The times during which the others may not have seen this conversation. */
+	readonly #unseen: { from: number; to: number }[] = [];
 	#claims: Claim[] = [];
 	#others: readonly Other[] = [];
 	/** Repositories in which the agent was told that it can claim. */
@@ -94,15 +96,23 @@ export class Work {
 		return [...this.#changed.values()].map(({ repo, path, root, at }) => ({ repo, path, root, at }));
 	}
 
-	/**
-	 * What was claimed and changed before omp was closed. Whoever claimed one of the files meanwhile was told that nobody is
-	 * at work on it, and hears of claims only. So this conversation is the one to ask: the files count as changed later than
-	 * any claim there is by now, one of the same moment included.
-	 */
+	/** What was claimed and changed before omp was closed. */
 	restore(claims: readonly Claim[], changes: readonly Change[] = []): void {
 		this.#claims = [...claims];
-		const since = Date.now() + (SAME_MOMENT_S + 1) * 1000;
-		for (const change of changes) this.#changed.set(`${change.root}/${change.path}`, { ...change, since });
+		for (const change of changes) this.#changed.set(`${change.root}/${change.path}`, { ...change, since: change.at });
+	}
+
+	/** The others may not have seen this conversation between these times: it was closed or asleep, or there was no connection. */
+	unseen(from: number, to: number): void {
+		this.#unseen.push({ from, to });
+	}
+
+	/**
+	 * Whether somebody who claimed something at that time was told of what is here `since`. Only the claim's answer names
+	 * changed files and a branch, so where it did not, this conversation is the one to ask: nobody else knows of both.
+	 */
+	#shown(since: number, claimed: number): boolean {
+		return since + SAME_MOMENT_MS < claimed && !this.#unseen.some(({ from, to }) => from < claimed && claimed < to + SAME_MOMENT_MS);
 	}
 
 	/** The checkouts of a repository in which files were changed. */
@@ -119,8 +129,8 @@ export class Work {
 		const met: Meeting[] = [];
 		const first = Math.min(...[...this.#changed.values()].filter(file => file.repo === repo && file.path === path).map(({ since }) => since));
 		for (const { address, item, idle_s } of this.#others.flatMap(other => this.#meetings(other, { repo, paths: [path] }))) {
-			// Whoever claimed it after it was changed here is the one to ask, and `learn` says so.
-			if (item.claimed && first < Date.now() - item.since_s * 1000) continue;
+			// Whoever was told of the change when claiming it is the one to ask, and `learn` says so.
+			if (item.claimed && this.#shown(first, Date.now() - item.since_s * 1000)) continue;
 			const paths = item.paths.filter(theirs => add(this.#noted, named({ repo, paths: [theirs] }, address)));
 			if (paths.length === 0) continue;
 			met.push({ address, item: { ...item, paths }, idle_s });
@@ -233,8 +243,8 @@ export class Work {
 				if (met.length > 0) this.#ran.set(named(part), new Set([...(this.#ran.get(named(part)) ?? []), ...met]));
 			}
 		}
-		const own: (About & { since: number })[] = [
-			...this.#claims.map(claim => ({ ...claim, since: claim.at })),
+		const own: (About & { since: number; claimed?: boolean })[] = [
+			...this.#claims.map(claim => ({ ...claim, claimed: true, since: claim.at })),
 			...[...this.#changed.values()].map(({ repo, path, since }) => ({ repo, paths: [path], since })),
 			...(issue ? [{ repo: issue.repo, issue: issue.number, paths: [], since: issue.since }] : []),
 		];
@@ -248,8 +258,10 @@ export class Work {
 				const names = parts(item).map(part => named(part, address));
 				if (mine.length === 0 || names.every(name => this.#told.has(name))) return [];
 				for (const name of names) this.#told.add(name);
-				const before = (Date.now() - Math.min(...mine.map(({ since }) => since))) / 1000 - item.since_s;
-				return [{ address, item, idle_s, later: Math.abs(before) <= SAME_MOMENT_S ? self < address : before > 0 }];
+				const at = Date.now() - item.since_s * 1000;
+				// Of two claims both hear, whoever was away meanwhile: the older one goes on, or that of the first address.
+				const older = (since: number) => (Math.abs(at - since) <= SAME_MOMENT_MS ? self < address : since < at);
+				return [{ address, item, idle_s, later: mine.some(({ claimed, since }) => (claimed ? older(since) : this.#shown(since, at))) }];
 			}),
 		);
 		// One that was given up and is made again is news again. Somebody who is not listed, or with nothing, may just be

@@ -273,15 +273,30 @@ describe("a claim", () => {
 		expect(resumed.items()).toHaveLength(1);
 	});
 
-	test("made while the one who changed the file was closed is for that one to ask about, as nobody else knows of the other", () => {
+	test("is theirs to ask about only when it was made in sight of the change or the branch, whichever address comes first", () => {
+		const start = Date.now();
+		// The minute of the claim: at once, in sight, while nobody saw this conversation, just when it was back, and after that.
+		for (const [minute, theirs] of [[0, false], [1, true], [25, false], [30, false], [31, true]] as const) {
+			for (const self of [TOWER, "alice@desk.1"]) {
+				for (const about of [{ paths: ["src/api.ts"] }, { issue: 7, paths: [] }]) {
+					setSystemTime(start);
+					work = new Work();
+					work.changed(REPO, "src/api.ts", "/a");
+					work.unseen(start + 20 * MINUTE, start + 30 * MINUTE);
+					later(HOUR);
+					const [met] = work.learn([other(item({ claimed: true, since_s: 3600 - 60 * minute, ...about }))], { repo: REPO, number: 7, since: start }, self);
+					expect([minute, self, about, met.later]).toEqual([minute, self, about, theirs]);
+					if (about.issue === undefined) expect(noted("src/api.ts")).toEqual(theirs ? [] : [["src/api.ts"]]);
+				}
+			}
+		}
+	});
+
+	test("of two is the older one's to go on with, also when it was made while that one was out of sight", () => {
+		work.claim({ repo: REPO, paths: ["src"] });
 		work.changed(REPO, "src/api.ts", "/a");
 		later(HOUR);
-		// Also when it was claimed just now, and whichever address comes first.
-		for (const [since_s, self] of [[600, TOWER], [0, TOWER], [0, "alice@desk.1"]] as const) {
-			const resumed = new Work();
-			resumed.restore([], work.changes);
-			expect(resumed.learn([other(item({ claimed: true, since_s }))], undefined, self)[0].later).toBe(false);
-			expect(addresses(resumed.note(REPO, "src/api.ts", true).met)).toEqual([LAPTOP]);
-		}
+		work.unseen(0, Date.now());
+		expect(work.learn([other(item({ claimed: true, since_s: 600 }))], undefined, TOWER)[0].later).toBe(true);
 	});
 });

@@ -16,6 +16,7 @@ import {
 	isRepoPath,
 	isUuid,
 	type Issue,
+	LEASE_MS,
 	MAX_BODY_BYTES,
 	MOST_HOPS,
 	type MeshDevice,
@@ -167,6 +168,8 @@ export class Mesh {
 	#announced: string | undefined;
 	/** When the list of who is on a project last came: ages in it are of then. */
 	readonly #peersAt = new Map<string, number>();
+	/** When the relay last said something to this conversation. */
+	#heardAt = 0;
 	/** The issue its branch names, which others see unless it is held, and the conversations it was said of that they are on it too. */
 	#issue: Issue | undefined;
 	/** Since when the issue is seen here: it may have been worked on for longer. */
@@ -440,6 +443,7 @@ export class Mesh {
 		this.#sameIssue.clear();
 		this.#doing = new Work();
 		this.#changesNoted = "[]";
+		this.#heardAt = 0;
 		this.#link = undefined;
 		this.#inbound = undefined;
 		this.#store = undefined;
@@ -447,7 +451,7 @@ export class Mesh {
 		this.#showWaiting();
 	}
 
-	/** The files it changed are noted when it is left, for the time it is resumed, and not with every edit. */
+	/** The files it changed are noted at the end of a run and when it is left, for the time it is resumed, and not with every edit. */
 	noteChanges(): void {
 		this.#doing.forget(root => !existsSync(root));
 		const { changes } = this.#doing;
@@ -467,6 +471,7 @@ export class Mesh {
 
 	/** Forgets the relay. The conversation still holds what it heard there, so its guards stay as they were. */
 	leaveRelay(): void {
+		this.noteChanges();
 		const store = this.#store;
 		const record = this.#record;
 		this.#turn++;
@@ -700,6 +705,10 @@ export class Mesh {
 	}
 
 	#frame(frame: RelayFrame): void {
+		const now = Date.now();
+		// After a silence this long the relay may have given this conversation up, and one that restarted shows nobody until they are back.
+		if (frame.t === "welcome" || now - this.#heardAt > LEASE_MS) this.#doing.unseen(this.#heardAt, now);
+		this.#heardAt = now;
 		switch (frame.t) {
 			case "welcome": {
 				const left = this.#joined.filter(project => !frame.joined.includes(project));
@@ -1291,6 +1300,7 @@ export class Mesh {
 			this.#causeOver = true;
 			this.meter.tally.freeze();
 			this.#sendNumbers();
+			this.noteChanges();
 		}
 		this.#publishLocal();
 		// No `wait` asks about them any more.
