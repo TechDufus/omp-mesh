@@ -9,7 +9,7 @@ A self-hosted relay and [omp](https://github.com/can1357/oh-my-pi) plugin that l
 
 omp agents on one machine can already message each other through `agent://`. omp-mesh extends that to teammates: if you and Bob are both on issue 3, you both find out, and your agent can ask his a question with `write agent://bob@api`.
 
-**Status: phase 1.** The relay and the plugin work between your own machines. Messages between different people are built and tested in the relay but switched off in the plugin until the [team gate](docs/roadmap.md) passes. Tested on omp 19.8.0, 19.8.6 and 19.8.8 to 19.8.12, on Linux, in Tern and in a plain terminal. omp 19.4.1 and older cannot load the plugin; they say so and work without it.
+**Status: phase 1.** The relay and the plugin work between your own machines. Messages between different people are built and tested in the relay but switched off in the plugin until the [team gate](docs/roadmap.md) passes. Tested on omp 19.8.0, 19.8.6, 19.8.8 to 19.8.12 and 19.8.14, on Linux, in Tern and in a plain terminal. omp 19.4.1 and older cannot load the plugin; they say so and work without it.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-dark.svg">
@@ -18,12 +18,11 @@ omp agents on one machine can already message each other through `agent://`. omp
 
 ## Set it up
 
-Needs [Bun](https://bun.sh) 1.4.4 or later to build.
+The relay needs [Bun](https://bun.sh) 1.4.4 or later to build.
 
 ```sh
 bun install
 bun run build:relay     # dist/omp-mesh-relay, one file
-bun run build:plugin    # packages/plugin/dist, one folder
 ```
 
 On the machine that runs the relay, copy `dist/omp-mesh-relay` to a folder on your `PATH`, then:
@@ -55,10 +54,19 @@ Machines reach it over `wss://`. `serve --tls-cert … --tls-key …` does that 
 
 On each of your machines:
 
-1. Copy the plugin folder there and run `omp plugin install <folder>`. omp links the folder, so keep it.
+1. Install the plugin. If it was installed from a folder before, run `omp plugin uninstall omp-mesh` first.
+
+   ```sh
+   omp plugin marketplace add TechDufus/omp-mesh && omp plugin install omp-mesh@omp-mesh
+   omp config set marketplace.autoUpdate auto
+   ```
+
+   Where git signs in to GitHub over ssh, the address is `git@github.com:TechDufus/omp-mesh.git`. If omp says that the marketplace already exists, run only the second half, `omp plugin install omp-mesh@omp-mesh`. The second line lets omp install new versions by itself, of all your plugins from marketplaces.
 2. Open omp in a project repository and paste `/mesh connect <code>`. It asks "Join as alice?"; say No to a code that is not your own. The first machine uses the code from `invite`. For every other one, run `/mesh connect` on a machine that is already in: only then do the two trust each other.
 
 That is all. omp connects by itself in the repositories the relay lists. `/mesh` shows who is here, what waits for you and why, and why a folder is not connected; `/mesh take` lets in what waits without a prompt. The join line is three lines long, so `/mesh connect` also writes it to `omp-mesh/join-code` in the omp agent folder, readable by you alone, to fetch over SSH instead of selecting it.
+
+**Updates.** With `auto`, omp looks for a new version when it starts, at most once a day. It also loads plugins only then, so a version that was installed while omp runs waits: the status line says so, and `/restart` loads it and goes on with the conversation. To have the newest at once, run `omp plugin marketplace update omp-mesh` and `omp plugin upgrade omp-mesh@omp-mesh`, then `/restart`. `/mesh` says which version runs. Updates come from this repository, never from the relay.
 
 Your agents write to your other machines under your own name, which they may also spell `me`: `me@web-app` reaches whichever of your other conversations on that project the relay picks, `me@laptop.1` one conversation (`agent://peers` lists them). A message holds 32 KiB of text and at most 64 KiB once encoded for sending, where a newline or a quote takes two bytes and most other control characters six, so text full of them fits less.
 
@@ -192,3 +200,7 @@ cd spikes/native-refs && bun install && bun run probe     # about nine minutes: 
 ```
 
 The last two use a fake model and temporary home directories, so they do not touch your omp sessions or credentials. Run them after an omp update. Results are in [its README](spikes/native-refs/README.md).
+
+## Releases
+
+A release of the plugin is a pull request of its own. `bun run release 0.3.0` sets the version and builds `release/`, from where omp installs it. Nothing reaches a machine before that is merged, so the relay can be updated first where a version needs it. Right before merging, bring the branch up to date and run the command again: CI compares the release with a build of its source, and nothing stops a merge that makes them differ. Afterwards `gh release create v0.3.0 --generate-notes` tags it and lists what changed. Only a later version undoes a bad one: omp never goes back by itself.

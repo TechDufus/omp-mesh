@@ -49,6 +49,7 @@ import { PublicRepos } from "./public";
 import { type Checkout, checkoutOf, expandHome, realish } from "./repos";
 import { type HoldReason, type SessionRecord, Sessions } from "./sessions";
 import { registerTool } from "./tool";
+import { RUNNING, waitingVersion } from "./version";
 import {
 	changingText,
 	CLAIM_WHAT,
@@ -160,6 +161,9 @@ export class Mesh {
 	#offered: ExtensionAPI | undefined;
 	/** What this conversation and the person's others change and have claimed. */
 	#doing = new Work();
+	/** The version of the plugin that waits for a restart, and the one the person was told of. */
+	#update: string | undefined;
+	#announced: string | undefined;
 	/** When the list of who is on a project last came: ages in it are of then. */
 	readonly #peersAt = new Map<string, number>();
 	/** The issue others see this conversation on, and the conversations it was said of that they are on it too. */
@@ -779,6 +783,7 @@ export class Mesh {
 
 	/** Every fifteen seconds, and whenever something others can see changed. */
 	heartbeat(): void {
+		this.#noteUpdate();
 		this.#link?.check();
 		this.#giveUp();
 		// Titles, recaps and other calls between runs are journaled without an event.
@@ -788,6 +793,17 @@ export class Mesh {
 		this.#sendNumbers();
 		this.#later(this.#inbound?.settle());
 		this.#later(this.#look());
+	}
+
+	/** Tells the person once of a version that was installed while this omp runs. */
+	#noteUpdate(): void {
+		const waiting = this.#store && waitingVersion();
+		if (waiting === this.#update) return;
+		this.#update = waiting;
+		this.#showStatus();
+		if (!waiting || waiting === this.#announced) return;
+		this.#announced = waiting;
+		this.notice(`omp-mesh ${waiting} is installed, and this omp still runs ${RUNNING}. /restart loads it and goes on with this conversation.`);
 	}
 
 	/** The agent is about to change these files: the checkout they are in is the one it works in. */
@@ -1286,7 +1302,7 @@ export class Mesh {
 		const up = `${there} agent${there === 1 ? "" : "s"} here`;
 		const state = this.linkState === "up" ? (this.#vouched ? up : "not vouched for, see /mesh") : this.linkState === "replaced" ? "open elsewhere" : this.linkState === "revoked" ? "removed" : "reconnecting";
 		const project = this.#joined[0] ?? this.#projects[0] ?? "";
-		const extra = [...(this.#record.held ? ["branch hidden"] : []), ...(this.waiting ? [`${this.waiting} waiting`] : [])];
+		const extra = [...(this.#record.held ? ["branch hidden"] : []), ...(this.waiting ? [`${this.waiting} waiting`] : []), ...(this.#update ? [`/restart for ${this.#update}`] : [])];
 		this.#ctx.ui.setStatus(ENTRY, `mesh ${project} · ${[state, ...extra].join(" · ")}`);
 	}
 

@@ -1,0 +1,11 @@
+{
+	"name": "omp-mesh",
+	"owner": { "name": "TechDufus" },
+	"plugins": [
+		{
+			"name": "omp-mesh",
+			"source": "./release",
+			"description": "Your omp agents on different machines write to each other through a relay of your own"
+		}
+	]
+}

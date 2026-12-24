@@ -97,6 +97,7 @@ No relay gets a public address, not even for one person, until all of these hold
 - HTTPS only, with HSTS; scripts only from the relay itself, enforced with Trusted Types.
 - Two reviews that did not write the code, one of the relay and one of the console, tried the attacks in [management](console.md#what-an-attacker-gets), and every serious finding is fixed and has a test. Malformed input is generated against every public door.
 - Everything the program contains is listed and pinned, and an update can be verified.
+- The npm name `omp-mesh` is ours: omp looks there for `omp-mesh@omp-mesh` on a machine that does not know our marketplace.
 - There is a page for whoever runs it: address, proxy, updates, backups, and what to do after a break-in, which was rehearsed once.
 
 ## 3. Second person

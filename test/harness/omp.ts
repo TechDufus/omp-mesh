@@ -70,6 +70,8 @@ export interface StartOptions {
 	profile?: string;
 	/** False for an extension that opens no control port and writes no log. */
 	control?: boolean;
+	/** Load what was installed with `omp plugin`, and not the extension's file. */
+	installed?: boolean;
 	/** More arguments, such as `--continue`. */
 	args?: string[];
 	/** Further models of the fake provider: YAML list entries as they stand under `models:`. */
@@ -105,7 +107,7 @@ export async function startOmp(
 	extension: string,
 	api = "openai-completions",
 	compat = "supportsDeveloperRole: true",
-	{ project = join(root, "project"), config = "", env: extraEnv = {}, ui = false, profile, control = true, args = [], host, models }: StartOptions = {},
+	{ project = join(root, "project"), config = "", env: extraEnv = {}, ui = false, profile, control = true, installed = false, args = [], host, models }: StartOptions = {},
 ) {
 	const env: Record<string, string> = { ...isolatedEnv(root, path), ...extraEnv };
 	const agentDir = profile ? join(env.HOME, ".omp/profiles", profile, "agent") : env.PI_CODING_AGENT_DIR;
@@ -128,8 +130,8 @@ export async function startOmp(
 	const full = { ...env, PROBE_LOG: logFile, PROBE_PORT_FILE: portFile };
 	const argv = [
 		...command,
-		...["--mode", "rpc", ...(ui ? [] : ["--no-ui"]), "--auto-approve", "--no-extensions", "--no-skills", "--no-rules"],
-		...["--model", "fake/fake-model", "-e", extension],
+		...["--mode", "rpc", ...(ui ? [] : ["--no-ui"]), "--auto-approve", "--no-skills", "--no-rules"],
+		...["--model", "fake/fake-model", ...(installed ? [] : ["--no-extensions", "-e", extension])],
 		...args,
 	];
 	const proc = Bun.spawn(host ? host.argv(argv, project, full, pidFile) : argv, { ...(host ? {} : { cwd: project, env: full }), stdin: "pipe", stdout: "pipe", stderr: "pipe" });
