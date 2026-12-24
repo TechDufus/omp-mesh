@@ -30,9 +30,13 @@ interface DeliveryRow {
 	released: number;
 	side_answered: number;
 	hops: number;
+	anyone: number;
+	/** When the person picked for an `anyone@` question answered it. */
+	answered_at: number | null;
 }
 
-function deliveries(ctx: Ctx, filter: Input<"deliveries.list">): { items: Delivery[]; next?: string } {
+/** `member` is set where a person reads their own: they are told no more than their agents are. */
+function deliveries(ctx: Ctx, filter: Input<"deliveries.list">, member?: string): { items: Delivery[]; next?: string } {
 	const where: string[] = [];
 	const params: (string | number)[] = [];
 	const { state, person, project, before, limit = PAGE } = filter;
@@ -59,7 +63,8 @@ function deliveries(ctx: Ctx, filter: Input<"deliveries.list">): { items: Delive
 	const rows = ctx.db
 		.query<DeliveryRow, (string | number)[]>(
 			`SELECT e.id, e.rowid AS row, d.from_member, s.name AS sender, e.from_address, e.to_text, d.to_member, r.name AS recipient,
-				d.project_id, p.name AS project, e.kind, d.state, d.reason, e.accepted_at, d.bytes, d.want_agent, d.held_at, d.released, d.side_answered, e.hops
+				d.project_id, p.name AS project, e.kind, d.state, d.reason, e.accepted_at, d.bytes, d.want_agent, d.held_at, d.released, d.side_answered, e.hops,
+				d.anyone, e.answered_at
 			 FROM envelopes e JOIN deliveries d ON d.envelope_id = e.id
 			 JOIN members s ON s.id = d.from_member LEFT JOIN members r ON r.id = d.to_member JOIN projects p ON p.id = d.project_id
 			 ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY e.accepted_at DESC, e.rowid DESC LIMIT ?`,
@@ -68,20 +73,25 @@ function deliveries(ctx: Ctx, filter: Input<"deliveries.list">): { items: Delive
 	const last = rows.length > limit ? rows[limit - 1] : undefined;
 	const now = ctx.hub.store.now();
 	return {
-		items: rows.slice(0, limit).map(row => ({
-			id: row.id,
-			sender: { person: { id: row.from_member, name: row.sender }, address: row.from_address },
-			to: row.to_text,
-			recipient: row.to_member !== null && row.recipient !== null ? { id: row.to_member, name: row.recipient } : undefined,
-			project: { id: row.project_id, name: row.project },
-			kind: row.kind,
-			state: row.state,
-			why: row.reason ?? undefined,
-			waiting: row.state === "held" ? { rule: whyWaits(row), since: row.held_at ?? row.accepted_at, for: waitsFor(ctx.db, row, now) } : undefined,
-			sent_at: row.accepted_at,
-			// Coarse: an exact size beside a time tells short answers apart.
-			size_kib: row.bytes <= 1024 ? 1 : row.bytes <= 4096 ? 4 : row.bytes <= 16384 ? 16 : 32,
-		})),
+		items: rows.slice(0, limit).map(row => {
+			// Whom the relay picked for a question to anyone says who is on a project, which its sender may not be told. An
+			// answer says it itself.
+			const unnamed = row.anyone === 1 && row.from_member === member && row.to_member !== member && row.answered_at === null;
+			return {
+				id: row.id,
+				sender: { person: { id: row.from_member, name: row.sender }, address: row.from_address },
+				to: row.to_text,
+				recipient: !unnamed && row.to_member !== null && row.recipient !== null ? { id: row.to_member, name: row.recipient } : undefined,
+				project: { id: row.project_id, name: row.project },
+				kind: row.kind,
+				state: row.state,
+				why: row.reason ?? undefined,
+				waiting: row.state === "held" ? { rule: whyWaits(row), since: row.held_at ?? row.accepted_at, for: unnamed ? row.to_text : waitsFor(ctx.db, row, now) } : undefined,
+				sent_at: row.accepted_at,
+				// Coarse: an exact size beside a time tells short answers apart.
+				size_kib: row.bytes <= 1024 ? 1 : row.bytes <= 4096 ? 4 : row.bytes <= 16384 ? 16 : 32,
+			};
+		}),
 		next: last && `${last.accepted_at}:${last.row}`,
 	};
 }
@@ -131,9 +141,12 @@ function mine(ctx: Ctx, delivery: string, me: string): Stored {
 }
 
 export const records: Handlers<"deliveries.list" | "me.deliveries" | "me.releaseDelivery" | "me.cancelDelivery" | "audit.list" | "audit.export"> = {
-	"deliveries.list": deliveries,
+	"deliveries.list": (ctx, asked) => deliveries(ctx, asked),
 
-	"me.deliveries": (ctx, asked) => deliveries(ctx, { ...asked, person: signedIn(ctx).member.id }),
+	"me.deliveries": (ctx, asked) => {
+		const me = signedIn(ctx).member.id;
+		return deliveries(ctx, { ...asked, person: me }, me);
+	},
 
 	"me.releaseDelivery": (ctx, { delivery }) => {
 		const me = signedIn(ctx).member.id;

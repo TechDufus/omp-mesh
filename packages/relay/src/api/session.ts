@@ -84,6 +84,9 @@ export const session: Handlers<
 			const member = link && anyMember(ctx.db, link.member_id);
 			if (!member || member.role !== "owner" || member.removed_at !== null || member.suspended_at !== null || member.lapsed_at !== null) return undefined;
 			audit(ctx.db, now, member.id, ctx.operation, member.name, { person: member.id, address: ctx.caller.kind === "stranger" ? ctx.caller.address : undefined });
+			// The session this browser had is over: it may be under the plain cookie, and signing out of the new one must
+			// not fall back to it.
+			if (ctx.caller.kind === "person") ctx.db.query("DELETE FROM sessions WHERE hash = ?").run(ctx.caller.session.hash);
 			return { member: member.id, secret: openSession(ctx.db, member.id, now, "link", ctx.userAgent), now };
 		});
 		if (!opened) throw new ApiError("unauthorized", "this link was used, is older than a minute or is not an owner's; run `omp-mesh-relay console` for a new one");

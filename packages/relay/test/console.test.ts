@@ -26,6 +26,17 @@ const cookieOf = (response: Response) => response.headers.get("set-cookie")?.spl
 const me = (cookie: string) => fetch(`${base}/api/v1/me`, { headers: { cookie } });
 
 describe("the link of `console`", () => {
+	test("leaves no earlier session to fall back to, such as one under the plain cookie name", async () => {
+		const first = await open((await link("olga")).split("=")[1]);
+		// What a browser kept from before the relay gave its cookie a name of its own.
+		const old = cookieOf(first).replace(mesh.sessionCookie, "mesh_session");
+		expect((await me(old)).status).toBe(200);
+		const second = await open((await link()).split("=")[1], { origin: base, cookie: old });
+		const out = await fetch(`${base}/api/v1/session`, { method: "DELETE", headers: { origin: base, cookie: `${cookieOf(second)}; ${old}` } });
+		expect(out.status).toBe(200);
+		// Signing out cleared the new cookie only; the plain one is still in the browser.
+		expect((await me(old)).status).toBe(401);
+	});
 	test("makes the first owner only when told who, and names this machine", async () => {
 		await expect(mesh.admin({ cmd: "console" })).rejects.toThrow("there is no owner yet");
 		expect(await link("alice")).toStartWith(`${base}/#link=`);

@@ -87,6 +87,18 @@ describe("a message to one's own other agents", () => {
 		expect((await other.next("grant")).delivery).toBe(sent.id);
 	});
 
+	test("is judged for the way back one message at a time, though they share a destination", async () => {
+		const sender = await mesh.open(devices.bob);
+		await sender.say(toOwn);
+		mesh.advance(1000);
+		const reopened = await mesh.open(devices.bob, { opened: true, projects: [] });
+		mesh.advance(1000);
+		const late = await sender.say(toOwn);
+		// Both are looked at together now, the older one first.
+		reopened.write({ t: "projects", names: ["web-app"] });
+		expect((await reopened.drain("offer")).map(o => o.delivery)).toEqual([late.id]);
+	});
+
 	test("may still go to a conversation that was already open beside the one that wrote it", async () => {
 		const sender = await mesh.open(devices.bob);
 		const beside = await mesh.open(devices.bob);

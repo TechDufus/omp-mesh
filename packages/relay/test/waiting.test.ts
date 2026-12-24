@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { ApiError, createClient } from "@omp-mesh/api";
-import { DAY, MAX_HOPS, MAX_OPEN_BYTES, MAX_WAITING_ITEMS, MINUTE, newSecret, RUNS_PER_SENDER, RUNS_PER_SENDER_WINDOW_MS, sha256 } from "@omp-mesh/protocol";
+import { DAY, HOUR, MAX_HOPS, MAX_OPEN_BYTES, MAX_WAITING_ITEMS, MINUTE, newSecret, OFFER_MS, RUNS_PER_SENDER, RUNS_PER_SENDER_WINDOW_MS, sha256 } from "@omp-mesh/protocol";
 import { restoreBackup } from "../src/store/backup";
 import { type Device, Mesh, type Peer } from "./harness";
 
@@ -129,6 +129,19 @@ describe("which rule holds it", () => {
 		expect(await waits()).toBe("bob");
 	});
 
+	test("each person connected is told of what waits for them, and one who comes later is told then", async () => {
+		const alice = await mesh.open(await mesh.device("alice"));
+		for (const [from, to, at] of [[sender, "bob@web-app", bob], [bob, "alice@web-app", alice]] as const) {
+			const id = (await from.say({ to, project: "web-app" })).id;
+			await at.ack(id, (await at.next("offer", f => f.delivery === id)).attempt, "held", "waiting");
+		}
+		expect((await alice.drain("waiting")).at(-1)).toMatchObject({ count: 1, items: [{ from: bob.address }] });
+		expect((await bob.drain("waiting")).at(-1)).toMatchObject({ count: 1, items: [{ from: sender.address }] });
+		await bob.close();
+		const back = await mesh.reopen(bob);
+		expect((await back.drain("waiting")).at(-1)).toMatchObject({ count: 1, items: [{ from: sender.address }] });
+	});
+
 	test("waiting names the oldest and counts all", async () => {
 		const ids: string[] = [];
 		for (let i = 0; i <= MAX_WAITING_ITEMS; i++) {
@@ -140,6 +153,99 @@ describe("which rule holds it", () => {
 		const last = (await bob.drain("waiting")).at(-1);
 		expect(last?.count).toBe(MAX_WAITING_ITEMS + 1);
 		expect(last?.items?.map(item => item.delivery)).toEqual(ids.slice(0, MAX_WAITING_ITEMS));
+	});
+});
+
+test("a further try that is turned down for a rate while there is room waits for the person", async () => {
+	/** Fetched without a run and given back as over a limit, as a plugin does that finds no room by its own count. */
+	async function turnDown(id: string): Promise<void> {
+		const offer = await bob.next("offer", f => f.delivery === id);
+		bob.write({ t: "take", delivery: id, attempt: offer.attempt, run: false });
+		await bob.ack(id, (await bob.next("grant", f => f.delivery === id)).attempt, "held", "limit");
+	}
+	// An older plugin allows fewer replies in a row and calls that a limit, which no time ends.
+	const id = (await sender.say({ ...toBob, hops: 5 })).id;
+	await turnDown(id);
+	expect(await sender.next("receipt", r => r.id === id)).toMatchObject({ reason: "limit", why: "rate" });
+	mesh.advance(MINUTE);
+	await turnDown(id);
+	expect(await sender.next("receipt", r => r.id === id)).toMatchObject({ state: "held", reason: "waiting", why: "other" });
+	mesh.advance(HOUR);
+	expect(await bob.drain("offer")).toEqual([]);
+
+	// With no room left by the time of the answer, the rate it says is the relay's too: it is tried again.
+	const rated = (await sender.say(toBob)).id;
+	await turnDown(rated);
+	mesh.advance(MINUTE);
+	const again = await bob.next("offer", f => f.delivery === rated);
+	await spendRuns();
+	bob.write({ t: "take", delivery: rated, attempt: again.attempt, run: false });
+	await bob.ack(rated, (await bob.next("grant", f => f.delivery === rated)).attempt, "held", "limit");
+	mesh.advance(RUNS_PER_SENDER_WINDOW_MS + MINUTE);
+	expect((await bob.drain("offer")).map(offer => offer.delivery)).toEqual([rated]);
+});
+
+describe("a question for anyone", () => {
+	let asker: Peer;
+	const question = { to: "anyone@web-app", project: "web-app" };
+	const view = async (person: string) => (await browser(person)("me.deliveries", {})).items[0];
+	beforeEach(async () => {
+		// Not on web-app, so who is there is not hers to know. Bob has one conversation to be asked in.
+		asker = await mesh.open(await mesh.device("carol"));
+		sender.write({ t: "bye" });
+		await sender.closed;
+	});
+
+	test("does not tell its sender who was picked, until that person answers", async () => {
+		const held = (await asker.say(question)).id;
+		await bob.ack(held, (await bob.next("offer")).attempt, "held", "waiting");
+		expect(await view("carol")).toMatchObject({ state: "held", waiting: { for: "anyone@web-app" } });
+		expect((await view("carol")).recipient).toBeUndefined();
+		expect(await view("bob")).toMatchObject({ recipient: { name: "bob" }, waiting: { for: "bob" } });
+		await browser("carol")("me.cancelDelivery", { delivery: held });
+		expect((await view("carol")).recipient).toBeUndefined();
+
+		mesh.time += 1;
+		const refused = (await asker.say(question)).id;
+		await bob.ack(refused, (await bob.next("offer")).attempt, "refused", "own_devices_only");
+		expect(await view("carol")).toMatchObject({ id: refused, state: "refused" });
+		expect((await view("carol")).recipient).toBeUndefined();
+		const all = JSON.parse((await mesh.admin({ cmd: "api", operation: "deliveries.list", input: {} })).message ?? "");
+		expect(all.items[0]).toMatchObject({ id: refused, recipient: { name: "bob" } });
+
+		mesh.time += 1;
+		const answered = (await asker.say(question)).id;
+		const grant = await bob.accept(answered);
+		await bob.say({ to: asker.address, project: grant.envelope.sender.project, reply_to: answered });
+		expect((await browser("carol")("me.deliveries", {})).items.find(each => each.id === answered)?.recipient?.name).toBe("bob");
+	});
+});
+
+test("what one person released is not released for whoever a question for anyone goes to next", async () => {
+	const alice = await mesh.open(await mesh.device("alice"));
+	sender.write({ t: "bye" });
+	await sender.closed;
+	const id = (await alice.say({ to: "anyone@api", project: "api" })).id;
+	await bob.ack(id, (await bob.next("offer")).attempt, "held", "waiting");
+	await browser("bob")("me.releaseDelivery", { delivery: id });
+	expect((await bob.next("offer")).released).toBe(true);
+	const carol = await mesh.open(await mesh.device("carol"));
+	mesh.advance(OFFER_MS);
+	expect((await carol.next("offer")).released).toBeUndefined();
+});
+
+describe("what was dropped", () => {
+	test.each(["desk", "laptop, then desk"])("does not come back when the machine is removed: %s", async removed => {
+		const tower = await mesh.device("bob", "tower");
+		const id = (await sender.say(toBob)).id;
+		await bob.next("offer");
+		// Dropped by its person, or withdrawn with the machine that wrote it.
+		if (removed === "desk") await browser("bob")("me.cancelDelivery", { delivery: id });
+		else await mesh.admin({ cmd: "revoke", member: "bob", device: "laptop" });
+		const next = await mesh.open(tower);
+		expect((await next.drain("landed")).flatMap(frame => frame.items)).toEqual([]);
+		await mesh.admin({ cmd: "revoke", member: "bob", device: "desk" });
+		expect(await next.drain("offer")).toEqual([]);
 	});
 });
 
@@ -253,7 +359,9 @@ test("a body with half a surrogate pair is a bad frame, not a forged message", a
 	expect(await bob.drain("offer")).toEqual([]);
 });
 
-test("after a restore the sender is told what was given up on as soon as it connects", async () => {
+test("after a restore the sender is told what was given up on as soon as it connects, and nothing about what was over", async () => {
+	const read = (await sender.say(toBob)).id;
+	await bob.ack(read, (await bob.accept(read)).attempt, "recorded");
 	const id = (await sender.say(toBob)).id;
 	await bob.ack(id, (await bob.next("offer")).attempt, "held", "waiting");
 	const file = join(mesh.dir, "backup.db");
@@ -265,6 +373,7 @@ test("after a restore the sender is told what was given up on as soon as it conn
 
 	const back = await mesh.reopen(sender);
 	expect(await back.next("receipt", r => r.id === id)).toMatchObject({ state: "unconfirmed", reason: "restored" });
+	expect(await back.receipts(read)).toEqual([]);
 	const stranger = await mesh.open(laptop);
 	expect(await stranger.receipts(id)).toEqual([]);
 	// Past the time it could have arrived in, it is not news any more.
