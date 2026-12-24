@@ -508,6 +508,14 @@ main:focus {
 	gap: 20px;
 }
 
+/*
+ * What is below a part that is still loading is shown once that part is there, or it would move away under the pointer.
+ * Not so a dialog, which is in front of the page.
+ */
+.page > :is(.skeleton, :has(> .card-body > .skeleton)) ~ :not(dialog) {
+	visibility: hidden;
+}
+
 /* Facts and forms read as a document: narrower. */
 .page-narrow {
 	max-width: 900px;

@@ -264,39 +264,87 @@ describe.skipIf(!chrome)("the console under other people's hands", () => {
 		nothingWrong();
 	}, 20_000);
 
-	/** `what`: a link or button of the page, whose place is read before and after its numbers arrive. */
-	const staysPut = async (page: string, what: string) => {
+	/** Opens the page with the answers to `held` kept back until `window.release()`, and waits for the rest of it. */
+	const openWithout = async (held: string, page: string): Promise<void> => {
 		await browser.go("#/people");
 		await browser.see("Everyone");
-		// The numbers are held back until the link's place has been read.
 		await browser.view.evaluate(`(real => {
-			const held = new Promise(resolve => (window.release = resolve));
-			window.fetch = async (url, init) => (String(url).includes("/metrics") && (await held), real(url, init));
+			const { promise, resolve } = Promise.withResolvers();
+			let asked = false, others = 0, last = 0;
+			window.fetch = async (url, init) => {
+				if (String(url).includes(${JSON.stringify(held)})) return (asked = true), await promise, real(url, init);
+				others++;
+				return real(url, init).finally(() => (others--, (last = performance.now())));
+			};
+			window.release = () => ((window.fetch = real), resolve());
+			window.restIsThere = () => asked && others === 0 && performance.now() - last > 100;
+			// A card slides in as it appears: places are read once that is over.
+			window.place = async each => {
+				await Promise.all(document.getAnimations().filter(a => a.animationName === "rise").map(a => a.finished.catch(() => {})));
+				return each.getBoundingClientRect().top + scrollY;
+			};
 		})(window.fetch.bind(window))`);
 		await browser.go(page);
-		const find = `[...document.querySelectorAll("a, button")].find(each => each.textContent.trim() === ${JSON.stringify(what)} && each.checkVisibility())`;
-		await browser.until(`document.querySelector(".skeleton") && ${find}`, `“${what}” before the numbers`);
-		// A card slides in as it appears: its place is read once that is over.
-		const place = `(async () => {
-			await Promise.all(document.getAnimations().filter(a => a.animationName === "rise").map(a => a.finished.catch(() => {})));
-			return ${find}.getBoundingClientRect().top + scrollY;
-		})()`;
-		const before = await browser.view.evaluate<number>(place);
-		await browser.view.evaluate("window.release()");
-		await browser.until(`!document.querySelector(".skeleton")`, "the numbers");
-		expect(await browser.view.evaluate<number>(place)).toBe(before);
-		nothingWrong();
+		await browser.until("window.restIsThere()", `the rest of ${page}`);
 	};
 
-	test("what needs attention stays where it is when the numbers arrive", () => staysPut("#/overview", "Make one"), 20_000);
+	/** What can be pressed while the answers to `held` are late, which is returned, is in the same place once they are there. */
+	const staysPut = async (page: string, held: string): Promise<string[]> => {
+		await openWithout(held, page);
+		const before = await browser.view.evaluate<string[]>(`(async () => {
+			window.before = [];
+			for (const each of document.querySelectorAll("main :is(a, button, input)")) {
+				if (each.checkVisibility({ visibilityProperty: true })) window.before.push({ each, name: each.textContent.trim() || each.labels?.[0]?.textContent, at: await window.place(each) });
+			}
+			return window.before.map(({ name }) => name);
+		})()`);
+		await browser.view.evaluate("window.release()");
+		await browser.until(`!document.querySelector(".skeleton")`, `what was late on ${page}`);
+		const moved = await browser.view.evaluate<string[]>(`(async () => {
+			const moved = [];
+			for (const { each, name, at } of window.before) {
+				const now = await window.place(each);
+				if (each.isConnected && now !== at) moved.push(name + ": " + at + " to " + now);
+			}
+			return moved;
+		})()`);
+		expect(moved).toEqual([]);
+		nothingWrong();
+		return before;
+	};
+
+	test("what needs attention stays where it is when the numbers arrive", async () => {
+		expect(await staysPut("#/overview", "/metrics")).toContain("Make one");
+	}, 20_000);
 
 	test("what can be pressed on the page of a person, a project and a team stays where it is when the numbers arrive", async () => {
 		const project = (await beside.call("projects.list", {})).items[0].id;
 		const team = await beside.call("teams.create", { id: crypto.randomUUID(), name: "platform" });
-		await staysPut(`#/people/${await personId("erin")}`, "All of it in the audit log");
-		await staysPut(`#/projects/${project}`, "Add a person");
-		await staysPut(`#/teams/${team.id}`, "Add a person");
+		expect(await staysPut(`#/people/${await personId("erin")}`, "/metrics")).toContain("All of it in the audit log");
+		expect(await staysPut(`#/projects/${project}`, "/metrics")).toContain("Add a person");
+		expect(await staysPut(`#/teams/${team.id}`, "/metrics")).toContain("Add a person");
 	}, 40_000);
+
+	test.each([
+		["#/settings", "/api/v1/github", "Sign everybody out"],
+		["#/settings", "/api/v1/settings", "Sign everybody out"],
+		["#/settings", "/api/v1/health", "Sign everybody out"],
+		["#/me", "/api/v1/me/deliveries", "Sign out all the others"],
+		["#/me", "/api/v1/me/passkeys", "Sign out all the others"],
+	])("nothing on %s moves when the answer to %s is late", async (page, held, last) => {
+		await staysPut(page, held);
+		await browser.see(last);
+	}, 20_000);
+
+	test("a dialog does not wait for the parts of the page behind it", async () => {
+		await openWithout("/api/v1/me/deliveries", "#/me");
+		await browser.click("Connect a machine");
+		await browser.see("Your join code");
+		await browser.view.evaluate("window.release()");
+		await browser.click("Done");
+		await browser.closed();
+		nothingWrong();
+	}, 20_000);
 
 	test("Health says when the proxy in front is refused requests", async () => {
 		await browser.go("#/overview");
