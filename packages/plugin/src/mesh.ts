@@ -950,7 +950,7 @@ export class Mesh {
 		const waiting = this.waiting;
 		// The relay counts for all of the person's conversations; the text is known only of what this one fetched.
 		const shows = this.pending().length >= waiting ? ". /mesh shows them" : "";
-		const text = waiting > 0 ? `mesh: ${waiting} message(s) wait for your next prompt${shows}` : undefined;
+		const text = waiting > 0 ? `mesh: ${waiting} message(s) wait for your next prompt, or for room in a limit${shows}` : undefined;
 		if (text === this.#widget || !this.#ctx?.hasUI) return;
 		this.#widget = text;
 		this.#ctx.ui.setWidget(ENTRY, text === undefined ? undefined : [text]);

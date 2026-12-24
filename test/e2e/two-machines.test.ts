@@ -298,7 +298,7 @@ export default pi => pi.registerCommand("first-main", { handler: async (_args, c
 		expect(await localStaysOwn("LOCAL-SWITCHED-BACK")).toBe(first);
 	}, 60_000);
 
-	test("a message for a closed laptop arrives once in the next conversation there; an old one starts nothing", async () => {
+	test("an old message for a closed laptop wakes the next conversation there, once, and says how old it is", async () => {
 		await laptop.close();
 		await laptopGone();
 		const out = await write(desktop, "alice@web-app", "JUST-NEWS while you were away");
@@ -306,8 +306,8 @@ export default pi => pi.registerCommand("first-main", { handler: async (_args, c
 		relay.ahead += 11 * MINUTE;
 		laptop = await world.omp("laptop", lapDir);
 		lap = await connected(laptop);
-		await until("it waits", async () => ((await command(laptop, "/mesh")).includes("wait for your next prompt") ? true : undefined));
-		expect(laptop.requests).toHaveLength(0);
+		await until("it is read, with nobody typing", () => (heard(laptop).includes("while you were away") ? true : undefined));
+		expect(heard(laptop)).toContain("Sent 11 minutes ago, and only read now");
 		await laptop.turn([], "back\n").done();
 		await laptop.turn([], "again\n").done();
 		expect(peerMessages(laptop, "while you were away")).toBe(1);
@@ -334,12 +334,8 @@ export default pi => pi.registerCommand("first-main", { handler: async (_args, c
 		} else relay.ahead += 10 * MINUTE;
 		await relay.start();
 		lap = await connected(laptop);
-		await until("it waits", async () => ((await command(laptop, "/mesh")).includes("wait for your next prompt") ? true : undefined));
-		// A prompt waits only a moment for what the relay holds; on a slow machine that comes with the next one.
-		await until("what was accepted", async () => {
-			await laptop.turn([], "relay is back\n").done();
-			return heard(laptop).includes("accepted before the outage") ? true : undefined;
-		});
+		await until("what was accepted", () => (heard(laptop).includes("accepted before the outage") ? true : undefined));
+		await laptop.turn([], "relay is back\n").done();
 		expect(peerMessages(laptop, "accepted before the outage")).toBe(1);
 		await connected(desktop);
 	}, REAL_OUTAGE ? 15 * MINUTE : 2 * MINUTE);

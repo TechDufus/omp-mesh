@@ -54,13 +54,7 @@ export function handle(hub: Hub, conn: Conn, conversation: Conversation, frame: 
 		}
 		case "take_held": {
 			if (!conversation.vouched) return;
-			const declared = new Set(
-				conversation.declared.flatMap(name => {
-					const project = projectByName(db, name);
-					return project ? [project.id] : [];
-				}),
-			);
-			const { rows, now } = hub.commit((fx, now) => ({ rows: takeHeld(db, fx, holder, declared, frame.max_bytes, id => hub.ended(id, now), now), now }));
+			const { rows, now } = hub.commit((fx, now) => ({ rows: takeHeld(db, fx, holder, hub.declaredIds(conversation), frame.max_bytes, id => hub.ended(id, now), now), now }));
 			for (const row of rows) {
 				const age_s = Math.floor((now - row.accepted_at) / 1000);
 				hub.send(conn, { t: "grant", delivery: row.envelope_id, attempt: row.attempt, envelope: envelopeOf(db, row), age_s, may_run: false });

@@ -46,7 +46,7 @@ Done when, between two machines:
 - `agent://all` reaches nobody remote.
 - After one pasted code per machine, opening omp in a project repository is enough: it connects, joins the project and knows who else is there. No other command or file.
 - `write agent://me@web-app` reaches the right conversation without naming it, and never two.
-- A message sent while the laptop is closed arrives once in the next conversation opened there on that project, resumed or new. A recent one wakes the agent there; if it is older than 10 minutes it starts no model run by itself.
+- A message sent while the laptop is closed arrives once in the next conversation opened there on that project, resumed or new. It wakes the agent there, and says how old it is when it had to wait (D54).
 - Killing the relay for ten minutes leaves both omp sessions usable, and nothing accepted is lost.
 - Restarting omp with resume keeps the address; `/new` gives a different one.
 - A revoked device is disconnected in about a second.

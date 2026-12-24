@@ -40,10 +40,12 @@ import {
 	landed,
 	refuseMember,
 	refusePerson,
+	freeLimited,
 	revokeDeliveries,
 	sweep,
 	unsettled,
-	waitingCounts,
+	comesWithPrompt,
+	heldByPlace,
 } from "./store/deliveries";
 import {
 	labelOf,
@@ -471,13 +473,27 @@ export class Hub {
 		this.syncWaiting();
 	}
 
-	/** Tells every conversation whose person has another number of held messages than it was last told. */
+	/** The ids of the projects a conversation declares, as far as they exist. */
+	declaredIds(conversation: Conversation): Set<string> {
+		return new Set(
+			conversation.declared.flatMap(name => {
+				const project = projectByName(this.store.db, name);
+				return project ? [project.id] : [];
+			}),
+		);
+	}
+
+	/** Tells every conversation in which a prompt would bring in another number of held messages than it was last told. */
 	syncWaiting(): void {
 		if (this.live.size === 0) return;
-		const counts = waitingCounts(this.store.db, this.store.now());
+		const now = this.store.now();
+		const held = heldByPlace(this.store.db, now);
 		for (const conversation of this.live.values()) {
-			const count = counts.get(conversation.memberId) ?? 0;
-			if (!conversation.conn || !conversation.vouched || count === conversation.waiting) continue;
+			if (!conversation.conn || !conversation.vouched) continue;
+			const mine = held.filter(place => place.to_member === conversation.memberId);
+			const projects = mine.length > 0 ? this.declaredIds(conversation) : new Set<string>();
+			const count = mine.reduce((sum, place) => sum + (comesWithPrompt(place, conversation.agentId, projects, id => this.ended(id, now)) ? place.n : 0), 0);
+			if (count === conversation.waiting) continue;
 			conversation.waiting = count;
 			this.send(conversation.conn, { t: "waiting", count });
 		}
@@ -866,6 +882,7 @@ export class Hub {
 		if (this.stopped) return;
 		this.commit((fx, now) => {
 			sweep(this.store.db, fx, now);
+			freeLimited(this.store.db, fx, now);
 			if (eraseText(this.store.db, now)) this.#erased = true;
 		});
 		const now = this.store.now();

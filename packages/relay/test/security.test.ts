@@ -342,6 +342,86 @@ describe("run limits", () => {
 		expect(await take((await senders[5].say(toBob)).id)).toBe("grant");
 	}, 20_000);
 
+	describe("between one person's own machines", () => {
+		let desk: Peer;
+		beforeEach(async () => {
+			desk = await mesh.open(await mesh.device("bob", "desk"));
+		});
+
+		test("what a rate held is offered again once there is room, no more than fits, oldest first, and its sender is told once", async () => {
+			for (let i = 0; i < 6; i++) expect(await take((await desk.say(toBob)).id)).toBe("grant");
+			const held: string[] = [];
+			for (let i = 0; i < 8; i++) held.push((await desk.say(toBob)).id);
+			for (const id of held) expect(await take(id)).toBe("gone");
+			await bob.drain("offer");
+			mesh.advance(RUNS_PER_SENDER_WINDOW_MS - 1);
+			expect(await bob.drain("offer")).toEqual([]);
+			mesh.advance(6_000);
+			const again = await bob.drain("offer");
+			expect(again.map(offer => offer.delivery)).toEqual(held.slice(0, 6));
+			for (const offer of again) bob.write({ t: "take", delivery: offer.delivery, attempt: offer.attempt, run: true });
+			expect(await bob.drain("grant")).toHaveLength(6);
+			mesh.advance(MINUTE);
+			expect(await bob.drain("offer")).toEqual([]);
+			mesh.advance(RUNS_PER_SENDER_WINDOW_MS);
+			expect((await bob.drain("offer")).map(offer => offer.delivery)).toEqual(held.slice(6));
+			for (const id of held) expect(await desk.receipts(id)).toEqual(["held"]);
+		});
+
+		test("a plugin that finds no room itself is asked again after a minute, not at once", async () => {
+			const { id } = await desk.say(toBob);
+			const first = await bob.next("offer", f => f.delivery === id);
+			await bob.ack(id, first.attempt, "held", "limit");
+			mesh.advance(MINUTE - 1);
+			expect(await bob.drain("offer")).toEqual([]);
+			mesh.advance(1);
+			expect((await bob.drain("offer")).map(offer => offer.delivery)).toEqual([id]);
+		});
+
+		test("too many replies in a row, and what waits for another reason, still wait for the person", async () => {
+			expect(await take((await desk.say({ ...toBob, hops: 5 })).id)).toBe("gone");
+			const { id } = await desk.say(toBob);
+			await bob.ack(id, (await bob.next("offer", f => f.delivery === id)).attempt, "held", "waiting");
+			mesh.advance(HOUR);
+			expect(await bob.drain("offer")).toEqual([]);
+		});
+
+		test("one that a prompt fetched and that was given back unread still goes in by itself", async () => {
+			for (let i = 0; i < 6; i++) await take((await desk.say(toBob)).id);
+			const { id } = await desk.say(toBob);
+			expect(await take(id)).toBe("gone");
+			bob.write({ t: "take_held", max_bytes: 65_536 });
+			const grant = await bob.next("grant", f => f.delivery === id);
+			await bob.ack(id, grant.attempt, "released");
+			await bob.drain("offer");
+			mesh.advance(RUNS_PER_SENDER_WINDOW_MS + 6_000);
+			expect(await take(id)).toBe("grant");
+			expect(await desk.receipts(id)).toEqual(["held"]);
+		});
+
+		test("each conversation is told only of what a prompt there would bring in", async () => {
+			const { id } = await desk.say(toBob);
+			await bob.ack(id, (await bob.next("offer", f => f.delivery === id)).attempt, "held", "waiting");
+			expect((await bob.drain("waiting")).at(-1)?.count).toBe(1);
+			expect((await desk.drain("waiting")).at(-1)?.count ?? 0).toBe(0);
+		});
+
+		test("an old message may start a run", async () => {
+			const { id } = await desk.say(toBob);
+			const offer = await bob.next("offer", f => f.delivery === id);
+			await bob.ack(id, offer.attempt, "released");
+			mesh.advance(9 * HOUR);
+			expect(await take(id)).toBe("grant");
+		});
+	});
+
+	test("what a rate held of somebody else's waits for the person", async () => {
+		for (let i = 0; i < 7; i++) await take((await alice.say(toBob)).id);
+		await bob.drain("offer");
+		mesh.advance(HOUR);
+		expect(await bob.drain("offer")).toEqual([]);
+	});
+
 	test("four hops and an age under ten minutes may start a run", async () => {
 		expect(await take((await alice.say({ ...toBob, hops: 4 })).id)).toBe("grant");
 		expect(await take((await alice.say({ ...toBob, hops: 5 })).id)).toBe("gone");

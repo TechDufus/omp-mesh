@@ -185,7 +185,7 @@ function describe(mesh: Mesh, store: RelayStore): string {
 	if (mesh.linkProblem) lines.push(`Because ${mesh.linkProblem}.`);
 	if (!mesh.vouched) lines.push(`Not vouched for: ${UNVOUCHED}.`);
 	if (record.held) lines.push(`This conversation read ${record.held.what}, which is outside this relay: others see no branch or issue of it, and nothing of it is counted.`);
-	if (mesh.waiting) lines.push(`${mesh.waiting} message(s) wait for your next prompt.`);
+	if (mesh.waiting) lines.push(`${mesh.waiting} message(s) wait for your next prompt, or for room in a limit.`);
 	const numbers = mesh.numbers();
 	if (numbers) lines.push(numbers);
 	for (const { from, text, because } of mesh.pending()) lines.push(`  from ${from}${because ? ` (waits ${because})` : ""}: ${text}`);

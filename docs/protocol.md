@@ -106,7 +106,7 @@ A field with `?` may be left out or be `null`.
 | `offer` | `delivery`, `attempt`, `kind`, `sender`, `to`, `reply_to?`, `hops`, `age_s` | a message you may take within 10 seconds |
 | `grant` | `delivery`, `attempt`, `envelope`, `age_s`, `may_run` | the message is yours. `may_run` repeats `take.run`, and is false after `take_held` |
 | `gone` | `delivery` | the offer is no longer yours |
-| `waiting` | `count` | how many messages wait for your person to type |
+| `waiting` | `count` | how many held messages a prompt in this conversation would bring in |
 | `landed` | `items` | messages to you in the last day and which of your conversations took them |
 | `code` | `id`, `secret` | answers `invite` |
 | `drain` | `retry_after_ms` | the relay is about to restart |
@@ -168,12 +168,12 @@ The relay wants them when `welcome.usage` is set: `people` keeps them per person
 - `from` is your address from `welcome`. `project` must be the one in a `name@project` address.
 - A conversation address takes a message from whoever shares a project with that person. Without one, only the answer to an `anyone@` question that conversation asked you, with its id in `reply_to`, while it is unanswered and you are still on the project it asked.
 - Without an answer to `send`, send the same envelope again: an id is stored once.
-- `held` means that nothing happens until the recipient's person types.
+- `held` means that nothing happens until the recipient's person types. Between one person's own machines, what was held for a rate (`limit`) is offered again by itself once there is room, at the soonest a minute after it was held; its sender is not told of a further `held` for that reason.
 - Receiving is `offer`, `take`, `grant`, `ack`; every step repeats `delivery` and `attempt`. Check the signature, the sender's device key, the address and the project yourself, since a relay can lie.
 
 | `ack.state` | Meaning |
 |---|---|
-| `held` | It waits for the person, at the relay. After a `grant`: forget your copy, it comes back with `take_held` |
+| `held` | It waits at the relay, for the person or for room in a rate. After a `grant`: forget your copy, it comes back with `take_held` or a new `offer` |
 | `queued` | It is here and not yet in the conversation |
 | `side_answered` | Answered automatically; the text has not entered the conversation. The grant stays open |
 | `recorded` | It is in the conversation |
