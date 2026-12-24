@@ -82,10 +82,16 @@ async function arrived(relay: RelayHost, expected: () => Sums, ms = 40_000): Pro
 
 const notices = (omp: Omp) => omp.frames.filter(frame => frame.type === "extension_ui_request" && frame.method === "notify" && String(frame.message).includes("records numbers"));
 
-const subagents = (count: number): [string, object] => [
+const subagents = (count: number, seconds = 3): [string, object] => [
 	"task",
-	{ context: "probe", i: "x", tasks: Array.from({ length: count }, (_, n) => ({ name: `Probe${n}`, solutionSpace: "one", task: `do it\nSCRIPT:${JSON.stringify([["bash", { command: "sleep 3" }]])}` })) },
+	{ context: "probe", i: "x", tasks: Array.from({ length: count }, (_, n) => ({ name: `Probe${n}`, solutionSpace: "one", task: `do it\nSCRIPT:${JSON.stringify([["bash", { command: `sleep ${seconds}` }]])}` })) },
 ];
+
+/** Waits for the end of a run nobody typed for: `turn` waits only for its own. */
+const idle = (omp: Omp) => until("the run to end", () => (omp.frames.findLast(frame => frame.type === "agent_start" || frame.type === "agent_end")?.type === "agent_end" ? true : undefined));
+
+/** The subagents whose results are before the model. */
+const finished = (omp: Omp) => new Set(omp.requests.flatMap(request => request.messages.flatMap(message => [...textOf(message.content).matchAll(/<task-result id="(\w+)"/g)].map(([, id]) => id))));
 
 describe("numbers", () => {
 	test("a session with twelve subagents, a question from a teammate, a compaction, a fork and a resume counts each call once", async () => {
@@ -96,9 +102,12 @@ describe("numbers", () => {
 
 		await laptop.turn([["bash", { command: "true" }], ["read", { path: "agent://peers" }]]).done();
 		await laptop.turn([subagents(12)]).done(90_000);
-		await until("the subagents' results", () => (laptop.requests.some(request => request.messages.some(message => textOf(message.content).includes("background jobs have"))) ? true : undefined), 90_000);
+		// They come in several messages. Until the last one is read, what follows would join that run instead of starting one.
+		await until("the subagents' results", () => (finished(laptop).size === 12 ? true : undefined), 90_000);
+		await idle(laptop);
 		await desktop.turn([["write", { path: `agent://${lap}`, content: "SIDEQ how far are you?" }]]).done();
 		await until("the answer at the desktop", () => (desktop.requests.some(request => request.messages.some(message => textOf(message.content).includes("SIDE-ANSWER"))) ? true : undefined));
+		await idle(desktop);
 		// What the plugin itself stopped: a secret in a message.
 		const secret = ["ghp", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"].join("_");
 		await desktop.turn([["write", { path: `agent://${lap}`, content: `use ${secret}` }]]).done();
@@ -148,6 +157,19 @@ describe("numbers", () => {
 		await relay.start();
 		await arrived(relay, () => served(desktop, laptop, next), 60_000);
 		expect(activity(relay)).toMatchObject({ prompts: 2, tool_shell: 3, runs: 1 });
+	}, 180_000);
+
+	test("an omp that is closed while its subagents work loses none of their calls", async () => {
+		const { relay, desktop, laptop } = await pair(world, "closed");
+		await laptop.turn([subagents(4, 60)]).done(60_000);
+		// Each has made its call for the tool it is in now, and omp the ones it makes for each beside that.
+		const working = () => laptop.requests.filter(request => reported(request) && request.messages.some(message => textOf(message.content).includes("do it\nSCRIPT:"))).length;
+		await until("the subagents at work", () => (working() >= 4 ? true : undefined), 60_000);
+		await Bun.sleep(2 * SETTLE_MS);
+		await laptop.close();
+		const next = await world.omp("laptop", join(world.root, "laptop/code/closed"));
+		await connected(next);
+		await arrived(relay, () => served(desktop, laptop, next));
 	}, 180_000);
 
 	test("nothing of a conversation that read something private is counted", async () => {

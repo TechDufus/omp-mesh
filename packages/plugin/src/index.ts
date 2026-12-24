@@ -73,7 +73,11 @@ export default function ompMesh(pi: ExtensionAPI): void {
 /** What every agent of this process does, counted. Never anything of what it says. */
 function numbers(pi: ExtensionAPI, mesh: Mesh): void {
 	const { meter } = mesh;
-	pi.on("message_end", (event, ctx) => meter.reply(ctx, event.message));
+	pi.on("message_end", (event, ctx) => {
+		// Not only at the end of the turn: when omp closes during one, there is nowhere left to count to.
+		if (event.message.role === "assistant") meter.scan(ctx);
+		meter.reply(ctx, event.message);
+	});
 	pi.on("turn_end", (_event, ctx) => {
 		meter.scan(ctx);
 		// Only the main thread has a timer that does this.
@@ -163,7 +167,8 @@ function writeRefusal(mesh: Mesh, toolName: string, input: Record<string, unknow
 
 function withJson(text: string, more: object[]): string | undefined {
 	try {
-		const list: unknown = JSON.parse(text);
+		// From the third identical result on omp adds a remark after a blank line, and it knows nothing of `more`.
+		const list: unknown = JSON.parse(text.split("\n\n", 1)[0]);
 		return Array.isArray(list) ? JSON.stringify([...list, ...more]) : undefined;
 	} catch {
 		return undefined;
