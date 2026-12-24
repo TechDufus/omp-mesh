@@ -43,6 +43,9 @@ export function TeamPage({ id, me }: { id: string; me: Me }) {
 								{ label: "Connected now", value: people.filter(person => person.online && detail.members.some(member => member.id === person.id)).length },
 							]}
 						/>
+						<Members team={detail} people={people} me={me} />
+						<Projects team={detail} projects={projects} />
+						{/* Last: the numbers arrive later and grow, and would push what is below from under a press. */}
 						<NumbersSection
 							scope={{ kind: "team", id: detail.id }}
 							people={async days => {
@@ -50,8 +53,6 @@ export function TeamPage({ id, me }: { id: string; me: Me }) {
 								return table.collecting === "people" ? activeAmong(table.rows.filter(row => detail.members.some(member => member.id === row.id))) : undefined;
 							}}
 						/>
-						<Members team={detail} people={people} me={me} />
-						<Projects team={detail} projects={projects} />
 					</>
 				)}
 			</Read>

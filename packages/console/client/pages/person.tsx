@@ -64,7 +64,6 @@ export function PersonPage({ id, me }: { id: string; me: Me }) {
 									]}
 								/>
 							)}
-							<NumbersSection scope={{ kind: "person", id: detail.id }} extra={me.rights === "owner" && <DeleteNumbers person={detail} />} />
 							{gone ? (
 								<Empty title={`${detail.name} was removed`}>They have no project and no machine. The name stays taken. Restoring brings the person back with neither.</Empty>
 							) : (
@@ -95,6 +94,8 @@ export function PersonPage({ id, me }: { id: string; me: Me }) {
 							<Section title="Recent history" actions={<a href={`#/audit?person=${detail.id}`}>All of it in the audit log</a>}>
 								{history.length === 0 ? <Empty title="Nothing recorded yet" /> : <AuditRows entries={history} label={`History of ${detail.name}`} />}
 							</Section>
+							{/* Last: the numbers arrive later and grow, and would push what is below from under a press. */}
+							<NumbersSection scope={{ kind: "person", id: detail.id }} extra={me.rights === "owner" && <DeleteNumbers person={detail} />} />
 						</>
 					);
 				}}

@@ -264,7 +264,8 @@ describe.skipIf(!chrome)("the console under other people's hands", () => {
 		nothingWrong();
 	}, 20_000);
 
-	test("what needs attention stays where it is when the numbers arrive", async () => {
+	/** `what`: a link or button of the page, whose place is read before and after its numbers arrive. */
+	const staysPut = async (page: string, what: string) => {
 		await browser.go("#/people");
 		await browser.see("Everyone");
 		// The numbers are held back until the link's place has been read.
@@ -272,19 +273,30 @@ describe.skipIf(!chrome)("the console under other people's hands", () => {
 			const held = new Promise(resolve => (window.release = resolve));
 			window.fetch = async (url, init) => (String(url).includes("/metrics") && (await held), real(url, init));
 		})(window.fetch.bind(window))`);
-		await browser.go("#/overview");
-		await browser.see("No backup has been made from the console.");
-		// A card slides in as it appears: its place is read once that is over. A placeholder's shimmer never ends.
+		await browser.go(page);
+		const find = `[...document.querySelectorAll("a, button")].find(each => each.textContent.trim() === ${JSON.stringify(what)} && each.checkVisibility())`;
+		await browser.until(`document.querySelector(".skeleton") && ${find}`, `“${what}” before the numbers`);
+		// A card slides in as it appears: its place is read once that is over.
 		const place = `(async () => {
-			await Promise.all(document.getAnimations().filter(a => a.effect.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => {})));
-			return [...document.querySelectorAll("a")].find(link => link.textContent === "Make one").getBoundingClientRect().top + scrollY;
+			await Promise.all(document.getAnimations().filter(a => a.animationName === "rise").map(a => a.finished.catch(() => {})));
+			return ${find}.getBoundingClientRect().top + scrollY;
 		})()`;
 		const before = await browser.view.evaluate<number>(place);
 		await browser.view.evaluate("window.release()");
 		await browser.until(`!document.querySelector(".skeleton")`, "the numbers");
 		expect(await browser.view.evaluate<number>(place)).toBe(before);
 		nothingWrong();
-	}, 20_000);
+	};
+
+	test("what needs attention stays where it is when the numbers arrive", () => staysPut("#/overview", "Make one"), 20_000);
+
+	test("what can be pressed on the page of a person, a project and a team stays where it is when the numbers arrive", async () => {
+		const project = (await beside.call("projects.list", {})).items[0].id;
+		const team = await beside.call("teams.create", { id: crypto.randomUUID(), name: "platform" });
+		await staysPut(`#/people/${await personId("erin")}`, "All of it in the audit log");
+		await staysPut(`#/projects/${project}`, "Add a person");
+		await staysPut(`#/teams/${team.id}`, "Add a person");
+	}, 40_000);
 
 	test("Health says when the proxy in front is refused requests", async () => {
 		await browser.go("#/overview");
