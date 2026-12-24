@@ -274,7 +274,11 @@ describe.skipIf(!chrome)("the console under other people's hands", () => {
 		})(window.fetch.bind(window))`);
 		await browser.go("#/overview");
 		await browser.see("No backup has been made from the console.");
-		const place = `[...document.querySelectorAll("a")].find(link => link.textContent === "Make one").getBoundingClientRect().top + scrollY`;
+		// A card slides in as it appears: its place is read once that is over. A placeholder's shimmer never ends.
+		const place = `(async () => {
+			await Promise.all(document.getAnimations().filter(a => a.effect.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => {})));
+			return [...document.querySelectorAll("a")].find(link => link.textContent === "Make one").getBoundingClientRect().top + scrollY;
+		})()`;
 		const before = await browser.view.evaluate<number>(place);
 		await browser.view.evaluate("window.release()");
 		await browser.until(`!document.querySelector(".skeleton")`, "the numbers");
