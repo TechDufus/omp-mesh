@@ -4,7 +4,7 @@
  * MESH_LAPTOP_OMP, and reaches the relay through the ssh connection.
  */
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Relay, startRelay } from "../../packages/relay/src/server";
@@ -214,3 +214,29 @@ export function peerMessages(omp: Omp, marker: string): number {
 	const newest = omp.requests.at(-1)?.messages ?? [];
 	return newest.filter(message => textOf(message.content).includes(marker) && textOf(message.content).includes("<irc>")).length;
 }
+
+/** What the asking model reads as the result of its `write`. */
+export const write = (omp: Omp, to: string, content: string) => omp.tool("write", { path: `agent://${to}`, content });
+
+/** The model requests since `from` that hold `marker`, split by whether tools were on offer. */
+export function reading(omp: Omp, from: number, marker: string) {
+	const requests = omp.requests.slice(from).filter(request => JSON.stringify(request.messages).includes(marker));
+	return { withTools: requests.filter(request => (request.tools ?? []).length > 0), without: requests.filter(request => (request.tools ?? []).length === 0) };
+}
+
+export const header = "[omp-mesh] From an agent on your own machine";
+
+/** The person of this machine sets a limit of `runs` an hour, and opens omp there again in the same checkout. */
+export async function limited(world: World, machine: "desktop" | "laptop", omp: Omp, project: string, runs: number): Promise<{ omp: Omp; address: string }> {
+	await omp.close();
+	const relays = join(world.root, machine, "agent/omp-mesh/relays");
+	for (const key of await readdir(relays)) {
+		const file = join(relays, key, "relay.json");
+		await Bun.write(file, JSON.stringify({ ...JSON.parse(await readFile(file, "utf8")), maxRunsPerHour: runs }));
+	}
+	const again = await world.omp(machine, join(world.root, machine, "code", project));
+	return { omp: again, address: await connected(again) };
+}
+
+/** Waits until `omp` lists the conversation `address`. */
+export const lists = (omp: Omp, address: string) => until(`${address} is listed`, async () => ((await command(omp, "/mesh")).includes(`    ${address}`) ? true : undefined));

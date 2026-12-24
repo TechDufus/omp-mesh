@@ -323,6 +323,9 @@ function accept(hub: Hub, conversation: Conversation, envelope: SendEnvelope, no
 	return { state: "pending", stored: true, to: target.toMember, project: target.projectId, reply };
 }
 
+/** How far the time of a file that is changed again and again may be off for the others. */
+const WORK_AGE_MS = 5 * MINUTE;
+
 function status(hub: Hub, conversation: Conversation, frame: ClientFrameOf<"status">): void {
 	const db = hub.store.db;
 	const now = hub.store.now();
@@ -335,16 +338,17 @@ function status(hub: Hub, conversation: Conversation, frame: ClientFrameOf<"stat
 			: [],
 	);
 	const issue = frame.issue && listed.has(frame.issue.repo) ? frame.issue : undefined;
-	// How long ago shifts by a second with every status: what counts as a change is what it works on.
 	const work = (frame.work ?? []).filter(({ repo }) => listed.has(repo)).map(({ since_s, ...item }) => ({ ...item, since: now - since_s * 1000 }));
 	const named = (items: Conversation["work"]) => JSON.stringify(items.map(({ since: _since, ...item }) => item));
 	const changed =
 		conversation.state !== frame.state ||
 		conversation.branch !== frame.branch ||
 		(conversation.issue && issueText(conversation.issue)) !== (issue && issueText(issue));
-	const worked = named(conversation.work) !== named(work);
+	// How long ago shifts by a second with every status. The others count on from the time they were told, so the same file
+	// changed again is news once that time is minutes off.
+	const worked = named(conversation.work) !== named(work) || work.some(({ since }, n) => since - conversation.work[n].since >= WORK_AGE_MS);
 	if (conversation.state !== frame.state) conversation.stateSince = now;
-	conversation.work = work;
+	if (changed || worked) conversation.work = work;
 	conversation.state = frame.state;
 	conversation.branch = frame.branch;
 	conversation.issue = issue;

@@ -2,6 +2,7 @@
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { textOf } from "../harness/fake-provider";
 import { type Omp, until } from "../harness/omp";
 import { command, connected, heard, pair, World } from "./world";
 
@@ -17,6 +18,9 @@ const file = (omp: Omp, path: string, content = "x\n") => omp.tool("write", { pa
 const peers = async (omp: Omp) => (await omp.tool("read", { path: "agent://peers" })).text;
 const shows = (omp: Omp, what: string, there = true) => until(`${what} ${there ? "shown" : "gone"}`, async () => ((await command(omp, "/mesh")).includes(what) === there ? true : undefined), 30_000);
 const code = (machine: string, project: string) => join(world.root, machine, "code", project);
+/** The names of the tools the model was offered with this request. */
+const offered = (request: Omp["requests"][number] | undefined) => (request?.tools ?? []).map(tool => tool.function?.name);
+const withTools = (request: Omp["requests"][number]) => (request.tools ?? []).length > 0;
 
 test("a file changed in another checkout is seen without a claim, and whoever changes it too is told, a subagent as well", async () => {
 	const { desktop, laptop, desk } = await pair(world, "changes");
@@ -43,12 +47,76 @@ test("a file changed in another checkout is seen without a claim, and whoever ch
 	expect(await readFile(here, "utf8")).toBe("mine\n");
 	expect(await peers(laptop)).toContain("changed `src/api.ts`");
 
+	// Every checkout this conversation has changed files in counts, not only the last one.
+	await file(desktop, join(copy, "lib/only-there.ts"));
+	const second = await world.checkout("laptop", "changes-second", "git@github.com:acme/changes.git");
+	await laptop.tool("bash", { command: `mkdir -p ${second}/lib && echo x > ${second}/lib/only-there.ts` });
+	await shows(laptop, "lib/only-there.ts");
+	await file(laptop, join(second, "notes.md"));
+	await file(laptop, join(code("laptop", "changes"), "notes.md"));
+	expect(await peers(laptop)).toContain("`lib/only-there.ts`");
+
+	// omp calls an edit failed that it applied in part.
+	await laptop.tool("bash", { command: "echo one > half.md && echo two > none.md" });
+	const edit = (path: string, ...olds: string[]) => laptop.tool("edit", { input: `@@:open ${path}\n${olds.map(old => `@@:find\n${old}\n@@:rep\nchanged\n`).join("")}` });
+	const failed = [await edit("none.md", "not in there"), await edit("half.md", "one", "not in there")];
+	expect([failed.map(({ isError }) => isError), await readFile(join(code("laptop", "changes"), "half.md"), "utf8")]).toEqual([[true, true], "changed\n"]);
+	await shows(desktop, "half.md");
+	// It drops what is said beside a call that is made from `eval`: the result of the cell has to say it.
+	await file(desktop, join(copy, "nested/one.md"));
+	await shows(laptop, "nested/one.md");
+	const nested = laptop.requests.length;
+	await laptop.tool("eval", { language: "js", code: 'await Promise.all(["one", "two"].map(name => tool.write({ path: `nested/${name}.md`, content: "x" })))' });
+	expect(heard(laptop, nested)).toContain(`\`nested/one.md\` is not only yours. Another of your person's agents: \`${desk}\` changed it`);
+	await shows(desktop, "nested/two.md");
+	expect(await command(desktop, "/mesh")).not.toContain("none.md");
+
 	const before = laptop.requests.length;
 	const task = `do it\nSCRIPT:${JSON.stringify([["write", { path: here, content: "theirs\n" }]])}`;
 	await laptop.turn([["task", { context: "probe", i: "x", tasks: [{ name: "Probe", solutionSpace: "one", task }] }], ["wait", {}]]).done(60_000);
 	await until("the subagent's note", () => (heard(laptop, before).includes("tell your main agent, which can ask them") ? true : undefined));
 	expect(await readFile(here, "utf8")).toBe("theirs\n");
 }, 120_000);
+
+test("the tool is offered only where it works: on a relay from the first prompt on, after a resume as before, also when joined later, and to no subagent", async () => {
+	const { desktop, laptop, lap } = await pair(world, "offer");
+	// A run that a message starts passes none of the events that a prompt does.
+	await desktop.tool("write", { path: `agent://${lap}`, content: "JUST-NEWS the port changed" });
+	expect(offered(await until("the laptop wakes", () => laptop.requests.find(request => withTools(request) && heard({ requests: [request] }).includes("the port changed"))))).toContain("mesh");
+	const task = `do it\nSCRIPT:${JSON.stringify([["bash", { command: "true" }]])}`;
+	await desktop.turn([["task", { context: "probe", i: "x", tasks: [{ name: "Probe", solutionSpace: "one", task }] }], ["wait", {}]]).done(60_000);
+	// The main agent's own prompt holds the task too, but as JSON, without a line break.
+	const probe = desktop.requests.find(request => withTools(request) && request.messages.some(message => textOf(message.content).includes("do it\nSCRIPT:")));
+	expect(offered(probe)).toContain("bash");
+	expect(offered(probe)).not.toContain("mesh");
+	const joinCode = /ompm1:\S+/.exec(await command(desktop, "/mesh connect"))?.[0];
+	await desktop.close();
+
+	// Nothing is waited for between the start and the prompt.
+	const again = await world.omp("desktop", code("desktop", "offer"));
+	await again.turn([], "at once\n").done();
+	const first = again.requests.find(withTools);
+	expect(offered(first)).toContain("mesh");
+	await again.close();
+	// The provider has this conversation cached with these tools: a resume that sent others would pay for all of it again.
+	const resumed = await world.omp("desktop", code("desktop", "offer"), { args: ["--continue"] });
+	await resumed.turn([], "and on\n").done();
+	const next = resumed.requests.find(withTools);
+	expect(heard(resumed)).toContain("at once");
+	expect(next?.tools).toEqual(first?.tools);
+	expect(next?.messages[0]).toEqual(first?.messages[0]);
+	expect(heard(resumed)).not.toContain("Tool availability changed");
+
+	const tower = await world.omp("tower", await world.checkout("tower", "offer", "git@github.com:acme/offer.git"));
+	await tower.turn([], "hello\n").done();
+	expect(offered(tower.requests.findLast(withTools))).toContain("bash");
+	expect(offered(tower.requests.findLast(withTools))).not.toContain("mesh");
+	await command(tower, `/mesh connect ${joinCode}`);
+	await tower.rpc("new_session");
+	await connected(tower);
+	await tower.turn([], "hello again\n").done();
+	expect(offered(tower.requests.findLast(withTools))).toContain("mesh");
+}, 180_000);
 
 test("a claim is seen until omp closes, outlives a restart of the relay, is back on a resume, and its release names who ran into it", async () => {
 	const { relay, desktop, laptop: first, desk, lap } = await pair(world, "claims");
@@ -58,15 +126,18 @@ test("a claim is seen until omp closes, outlives a restart of the relay, is back
 	await shows(desktop, "claimed #12: src");
 	const from = desktop.requests.length;
 	await file(desktop, join(code("desktop", "claims"), "src/new.ts"));
-	expect(heard(desktop, from)).toContain(`\`src/new.ts\` is not only yours. Another of your person's agents: \`${lap}\` claimed it`);
+	expect(heard(desktop, from)).toContain(`\`src/new.ts\` is not only yours. Another of your person's agents: \`${lap}\` claimed the folder \`src\` less than a minute ago`);
 	expect(heard(desktop, from)).toContain("for issue 12");
 	expect((await desktop.tool("mesh", { op: "claim", issue: 12 })).text).toContain(`Also at work on it: \`${lap}\` claimed issue 12`);
 	await until("the laptop's agent is told", async () => {
 		await first.turn([], "go on\n").done();
 		return heard(first).includes(`\`${desk}\` claimed issue 12`) ? true : undefined;
 	});
-	expect(heard(first)).toContain("They came after you and are told to ask you: go on unless you hear from them.");
+	expect(heard(first)).toContain("They came after you: go on unless you hear from them.");
 	expect((await first.tool("mesh", { op: "claim", paths: ["src", "/etc/hosts"] })).text).toBe("Nothing was done: `/etc/hosts` is in no repository of this conversation's projects.");
+	// As the first note says: a conversation that was not offered the tool yet calls it there.
+	expect((await first.tool("eval", { language: "js", code: 'console.log((await tool.mesh({"op": "claim", "paths": ["docs"]})).text)' })).text).toContain("Claimed: `docs` in github.com/acme/claims.");
+	expect((await first.tool("mesh", { op: "release", paths: ["docs"] })).text).toContain("Released: `docs` in github.com/acme/claims.");
 
 	await relay.stop();
 	await Bun.sleep(500);
@@ -86,4 +157,29 @@ test("a claim is seen until omp closes, outlives a restart of the relay, is back
 	expect(released.text).toContain("Released: issue 12, `src` in github.com/acme/claims.");
 	expect(released.text).toContain(`\`${desk}\` worked on the same meanwhile`);
 	await shows(desktop, "claimed #12: src", false);
+
+	// Neither has the file yet: the name is the agent's own word.
+	await laptop.tool("mesh", { op: "claim", paths: ["later/plan.md", "later/secret.md"] });
+	await shows(desktop, "later/plan.md");
+	const plan = (await desktop.tool("mesh", { op: "claim", paths: ["later/plan.md"] })).text;
+	expect(plan).toContain(`Also at work on it: \`${lap}\` claimed \`later/plan.md\` (less than a minute ago). Before you start`);
+	expect(plan).not.toContain("secret");
+
+	// The branch says it as well as a claim does.
+	await laptop.tool("bash", { command: "git switch -q -c issue-14" });
+	await laptop.turn([], "go on\n").done();
+	await until("the laptop is seen on the issue", async () => ((await desktop.tool("read", { path: "agent://peers" })).text.includes("issue 14") ? true : undefined), 40_000);
+	expect((await desktop.tool("mesh", { op: "claim", issue: 14 })).text).toContain(`Also at work on it: \`${lap}\` is on a branch for issue 14. Before you start, ask them with \`write\` to \`agent://${lap}\``);
+
+	// Whoever comes onto an issue by a branch after it was claimed is the one to ask.
+	await desktop.tool("mesh", { op: "claim", issue: 15 });
+	await shows(laptop, "claimed #15");
+	relay.ahead += 60_000;
+	await Bun.sleep(6000);
+	await laptop.tool("bash", { command: "git switch -q -c issue-15" });
+	await until("the laptop's agent is told", async () => {
+		await laptop.turn([], "go on\n").done();
+		return heard(laptop).includes(`\`${desk}\` claimed issue 15`) ? true : undefined;
+	}, 40_000);
+	expect(heard(laptop)).toMatch(/claimed issue 15 [^\n]*They were there first: before you go on, ask them/);
 }, 180_000);

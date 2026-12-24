@@ -8,6 +8,7 @@ import { type ClientFrame, type Envelope, generateKey, HOUR, type KeyPair, MINUT
 import { RelayStore } from "../src/config";
 import { Mesh } from "../src/mesh";
 import { createWorld, type World } from "./git-fixture";
+import { ompApi } from "./omp-api";
 
 const SELF = "alice@laptop.1";
 const PEER = "alice@desktop.1";
@@ -98,7 +99,7 @@ beforeEach(async () => {
 	const sessionId = Bun.randomUUIDv7();
 	const sessionManager = { getSessionId: () => sessionId, getEntries: () => entries, getHeader: () => undefined, getCwd: () => cwd, getSessionFile: () => undefined, ensureOnDisk: async () => {} };
 	const ui = { confirm: async () => true, notify: () => {}, setStatus: () => {}, setWidget: () => {}, select: async () => undefined };
-	mesh.bind({ appendEntry: (_type: string, note: object) => notes.push(note) } as unknown as ExtensionAPI, { sessionManager, hasUI: true, ui, model: {} } as unknown as ExtensionContext);
+	mesh.bind(ompApi({ appendEntry: (_type: string, note: object) => notes.push(note) }), { sessionManager, hasUI: true, ui, model: {} } as unknown as ExtensionContext);
 	await mesh.ready;
 	await until(() => AgentRegistry.global().get(PEER) !== undefined);
 });

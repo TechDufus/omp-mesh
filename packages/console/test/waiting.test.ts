@@ -66,6 +66,8 @@ describe.skipIf(!chrome)("messages that wait", () => {
 		await browser.click("Drop message");
 		await browser.see("Dropped the message.");
 		expect(await second.next("receipt", frame => frame.id === other && frame.state === "refused")).toMatchObject({ state: "refused" });
+		await browser.go("#/deliveries?state=refused");
+		await browser.until(`[...document.querySelectorAll("table tbody tr")].some(row => row.textContent.includes("Dropped"))`, "the message as dropped, not as refused");
 		expect(browser.errors).toEqual([]);
 	}, 30_000);
 

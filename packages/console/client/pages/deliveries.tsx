@@ -29,6 +29,9 @@ const STATES: Readonly<Record<State, { label: string; about: string; tone: Mark[
 	unconfirmed: { label: "Not confirmed", about: "It may or may not have arrived.", tone: "bad", mark: "none" },
 };
 
+/** Only what a person dropped is refused without a reason. */
+const DROPPED: (typeof STATES)[State] = { label: "Dropped", about: "A person dropped it before anyone read it.", tone: "off", mark: "stopped" };
+
 /** The relay's reason codes, in words. */
 const REASONS: Readonly<Record<string, string>> = {
 	not_member: "No longer on the project",
@@ -80,7 +83,7 @@ const columns = (me: Me): Column<Delivery>[] => {
 			key: "state",
 			header: "What became of it",
 			cell: delivery => {
-				const state = STATES[delivery.state];
+				const state = delivery.state === "refused" && delivery.why === undefined ? DROPPED : STATES[delivery.state];
 				return (
 					<>
 						<span title={state.about}>
@@ -186,7 +189,7 @@ function Drop({ delivery, onClose }: { delivery: Delivery; onClose: () => void }
 			title="Drop this message?"
 			confirm="Drop message"
 			onClose={onClose}
-			effects={async () => [`Nobody gets the message from ${delivery.sender.address} to ${delivery.to}.`, "Its sender is told that it was refused.", "This cannot be undone."]}
+			effects={async () => [`Nobody gets the message from ${delivery.sender.address} to ${delivery.to}.`, "Its sender is told that a person dropped it, and not to send it again.", "This cannot be undone."]}
 			onConfirm={async () => {
 				await api("me.cancelDelivery", { delivery: delivery.id });
 				return "Dropped the message.";
