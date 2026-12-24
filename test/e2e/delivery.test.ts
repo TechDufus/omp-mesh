@@ -164,6 +164,20 @@ describe("delivery", () => {
 		expect(heard(laptop)).toContain("a new one");
 	}, 120_000);
 
+	test("the answer to a question that is no longer open wakes the agent there, with nobody typing", async () => {
+		const { relay, desktop, laptop, desk } = await pair(world, "late");
+		await write(desktop, "alice@late", "JUST-NEWS LATE-QUESTION");
+		await until("it is read", () => (heard(laptop).includes("LATE-QUESTION") ? true : undefined));
+		// The one that asked goes on in a new conversation, which knows of no question.
+		await desktop.rpc("new_session");
+		await until("a new address", async () => ((await connected(desktop)) === desk ? undefined : true));
+		const from = desktop.requests.length;
+		await laptop.turn([["write", { path: `agent://${desk}`, content: "JUST-NEWS LATE-ANSWER" }]]).done();
+		await until("it is read", () => (heard(desktop, from).includes("LATE-ANSWER") ? true : undefined));
+		expect(heard(desktop, from)).not.toContain("It answers your message");
+		expect(await relay.admin("status")).not.toContain("held");
+	}, 60_000);
+
 	test("an answer that comes while a slow hook holds up the end of a run enters once", async () => {
 		// omp takes the answer from its queue, waits for the hook, and records the answer when the run goes on.
 		const hook = join(world.root, "stop-hook.js");

@@ -346,9 +346,28 @@ describe("leaving and coming back", () => {
 		expect(handed).toHaveLength(1);
 	});
 
-	test("the answer to an earlier conversation's question waits for the person", async () => {
-		expect(acks(await deliver(envelope({ reply_to: Bun.randomUUIDv7() })))).toEqual(["held:waiting"]);
-		expect(handed).toHaveLength(0);
+	test("an answer nobody here waits for wakes the agent like any other message, and does not claim to be an answer", async () => {
+		expect(acks(await deliver(envelope({ reply_to: Bun.randomUUIDv7() })))).toEqual(["recorded"]);
+		expect(order).toEqual(["entering:wake", "hand"]);
+		expect(handed[0].body).not.toContain("It answers your message");
+	});
+
+	test("a second answer to a question that the first one closed meanwhile is not held", async () => {
+		const question = Bun.randomUUIDv7();
+		asked.set(question, FROM);
+		const second = envelope({ reply_to: question });
+		inbound.offer({ t: "offer", delivery: second.id, attempt: 1, kind: "message", sender: second.sender, to: second.to, reply_to: question, hops: 0, age_s: 0 });
+		asked.delete(question);
+		inbound.grant({ t: "grant", delivery: second.id, attempt: 1, envelope: second, age_s: 0, may_run: true });
+		await quiet();
+		expect(order).toEqual(["entering:wake", "hand"]);
+	});
+
+	test("a message that waited says how long ago it was sent, a fresh one does not", async () => {
+		await deliver(envelope());
+		expect(handed[0].body).not.toContain("Sent ");
+		await prompt(old({ sent_at: Date.now() - 5 * 60 * MINUTE }));
+		expect(handed[1].body).toContain("Sent 5 hours ago, and only read now: check what it says against how things are.");
 	});
 });
 
