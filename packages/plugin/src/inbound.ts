@@ -391,12 +391,14 @@ export class Inbound {
 		const recorded = this.#host.recorded();
 		const seen = [...this.#handed.values(), ...this.#due()].filter(({ envelope }) => recorded.has(envelope.id));
 		if (seen.length > 0) await this.#host.persist();
+		let waited = false;
 		for (const { envelope, attempt } of seen) {
 			this.#handed.delete(envelope.id);
-			this.#waiting.delete(envelope.id);
+			if (this.#waiting.delete(envelope.id)) waited = true;
 			this.#journal.set(envelope.id, this.#entry(attempt, true, "recorded"));
 			this.#ack(envelope.id, attempt, "recorded");
 		}
+		if (waited) this.#host.waits();
 		for (const item of [...this.#handed.values()]) {
 			// A rewind or a cleared context empties omp's queue without a word.
 			const lost = this.#host.idle() && Date.now() - (item.handedAt ?? 0) > SHOW_MS && !this.#host.queued(item.envelope.sender.address);
