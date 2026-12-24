@@ -48,7 +48,9 @@ afterEach(() => rm(root, { recursive: true, force: true }));
 test("a change of the source alone, and a release made from it, also once more after its branch was brought up to date", async () => {
 	expect(release("--check", before)).toEqual({ exitCode: 0, said: "" });
 	expect(release("0.3.0").exitCode).toBe(0);
+	expect(release("--check", before)).toMatchObject({ exitCode: 1, said: expect.stringContaining("commit release/ first") });
 	await write(SOURCE, "three\n");
+	commit();
 	expect(release("--check", before)).toMatchObject({ exitCode: 1, said: expect.stringContaining("is not what its source builds") });
 	expect(release("0.3.0").exitCode).toBe(0);
 	commit();
