@@ -20,7 +20,7 @@ Status: **built**, and run between two real machines ([what three testers found]
 | It needs someone on another project | It asks `agent://anyone@api`. The relay picks one person |
 | The person is offline or busy | The message is stored or waits, the asking agent is told so and carries on |
 | Your agent waits for a teammate (`wait`) | It waits while their agent is at work, hears when that agent finished without answering, and hears that it waits on a person when they are away or the message is held |
-| A message enters your conversation | Their text comes first, each line marked `> `, then what the plugin says about it. A line says from whom. omp takes its card off the screen again after 10 seconds; the message stays in the conversation and is there on resume |
+| A message enters your conversation | Their text comes first, each line marked `> `, then what the plugin says about it. omp takes its card off the screen again after 10 seconds, and nothing else marks it there; the message stays in the conversation and is there on resume. `/mesh` lists the last five, from whom and what became of them |
 | The relay has been out of reach for a minute | A notice says so, once |
 | Something private from elsewhere is read | Others no longer see that conversation's branch or issue, and nothing of it is counted. Its messages go out as before (D53) |
 | A message contains a secret | It is refused, naming the kind of secret, never the value |
