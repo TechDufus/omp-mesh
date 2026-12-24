@@ -3,6 +3,7 @@ import { getAgentDir } from "@oh-my-pi/pi-utils";
 import { HEARTBEAT_MS } from "@omp-mesh/protocol";
 import { registerCommands } from "./commands";
 import { editTargets, mentionReason, readReason, readsNothing, recalls } from "./hold";
+import { LATE, within } from "./late";
 import { localTargets } from "./local";
 import { Mesh } from "./mesh";
 import { BATCH_MS } from "./numbers";
@@ -11,9 +12,6 @@ import { rosterJson, rosterText } from "./wording";
 const LOADED = Symbol.for("omp-mesh.loaded");
 /** omp blocks a call whose `tool_call` hook takes 30 s, whatever the call is: the checks give up on their own before that. */
 const CHECK_MS = 20_000;
-/** An edit does not wait longer than this to hear who else is at work on the file. */
-const NOTE_MS = 2_000;
-const LATE = Symbol("late");
 const NOT_CHECKED = "omp-mesh: it could not be told in time which relay this conversation belongs to, so nothing is written to another agent. Answer what omp-mesh asks on the screen, or try again.";
 
 export default function ompMesh(pi: ExtensionAPI): void {
@@ -133,42 +131,36 @@ function guard(pi: ExtensionAPI, mesh: Mesh): void {
 		mesh.meter.tool(toolName);
 		if (ctx.agent.kind === "main") {
 			// Subagents may be in several checkouts at once: where the main agent works is what the conversation works on.
-			if (event.toolName === "edit") mesh.worksOn(editTargets(input), ctx.cwd);
-			else if (event.toolName === "write" && typeof input.path === "string") mesh.worksOn([input.path], ctx.cwd);
+			mesh.worksOn(filesOf(toolName, input), ctx.cwd);
 			mesh.toolStarted(event.toolCallId, event.toolName);
 		}
-		const files = event.toolName === "edit" ? editTargets(input) : event.toolName === "write" && typeof input.path === "string" ? [input.path] : [];
-		if (files.length === 0) return undefined;
-		const said = mesh.changing(event.toolCallId, files, ctx.cwd, ctx.agent.kind === "main");
-		const note = await within(said, NOTE_MS);
-		if (note === LATE) void said.then(() => mesh.unsaid(event.toolCallId));
-		return note === LATE || note === undefined ? undefined : { additionalContext: note };
+		return undefined;
 	});
 
-	// Also for a call that was denied, which has no result.
-	pi.on("tool_execution_end", event => mesh.changeOver(event.toolCallId, event.isError));
-	pi.on("tool_result", (event, ctx) => {
-		let facts: string | undefined;
-		if (ctx.agent.kind === "main") {
+	pi.on("tool_result", async (event, ctx) => {
+		const main = ctx.agent.kind === "main";
+		// omp drops what is said beside a call made from `eval`: a result of the main agent's own says it.
+		const nested = event.parentToolCallId !== undefined;
+		const files = event.isError && !inPart(event.details) ? [] : filesOf(event.toolName, event.input);
+		let facts = files.length > 0 ? await mesh.changedFiles(files, ctx.cwd, main || nested) : undefined;
+		if (main) {
 			mesh.toolEnded(event.toolCallId);
 			// What became of a message reaches the run that waits for it at its next step.
-			facts = mesh.takeFacts();
+			if (!nested) facts = mesh.takeFacts();
 		}
-		const result = replaced(mesh, event, ctx.agent.kind === "main");
+		const result = replaced(mesh, event, main);
 		return result || facts ? { ...result, ...(facts ? { additionalContext: facts } : {}) } : undefined;
 	});
 }
 
-/** `work`, or {@link LATE} when it is not done within `ms`. */
-async function within<T>(work: Promise<T>, ms: number): Promise<T | typeof LATE> {
-	const late = Promise.withResolvers<typeof LATE>();
-	const timer = setTimeout(late.resolve, ms, LATE);
-	try {
-		return await Promise.race([work, late.promise]);
-	} finally {
-		clearTimeout(timer);
-	}
+/** The files an `edit` or `write` names. */
+function filesOf(toolName: string, input: Record<string, unknown>): string[] {
+	if (toolName === "edit") return editTargets(input);
+	return toolName === "write" && typeof input.path === "string" ? [input.path] : [];
 }
+
+/** Whether an `edit` that failed was applied to some of its files: omp gives the diff of what it did. */
+const inPart = (details: unknown): boolean => typeof details === "object" && details !== null && "diff" in details && typeof details.diff === "string" && details.diff !== "";
 
 /** Why the call may not be made. Marks the conversation that made it when it reads something outside the relay. */
 async function check(mesh: Mesh, toolName: string, input: Record<string, unknown>, cwd: string, ready: Promise<void>): Promise<string | undefined> {
@@ -203,7 +195,7 @@ function replaced(mesh: Mesh, event: ToolResultEvent, main: boolean): Pick<ToolR
 	}
 	const roster = event.toolName === "read" && /^agent:\/\/peers(?=$|[?:])/.test(path) ? mesh.roster() : undefined;
 	if (!roster) return undefined;
-	const text = path.includes("json") ? withJson(part.text, rosterJson(roster)) : `${part.text}\n\n${rosterText(roster, mesh.work(), item => mesh.known(item))}`;
+	const text = path.includes("json") ? withJson(part.text, rosterJson(roster)) : `${part.text.replace(SAME_AGAIN, "")}\n\n${rosterText(roster, mesh.work(), item => mesh.known(item))}`;
 	return text === undefined ? undefined : reworded(text);
 }
 
@@ -213,9 +205,12 @@ function writtenTo(toolName: string, input: Record<string, unknown>): string | u
 	return path.startsWith("agent://") ? path.slice("agent://".length).split("?", 1)[0] : undefined;
 }
 
+/** From the third identical result on omp ends it with this remark, and it knows nothing of what is added here. */
+const SAME_AGAIN = /\n\n\[You have received this identical output [^\n]*\]$/;
+
 function withJson(text: string, more: object[]): string | undefined {
 	try {
-		// From the third identical result on omp adds a remark after a blank line, and it knows nothing of `more`.
+		// The same remark, after a blank line.
 		const list: unknown = JSON.parse(text.split("\n\n", 1)[0]);
 		return Array.isArray(list) ? JSON.stringify([...list, ...more]) : undefined;
 	} catch {

@@ -64,12 +64,16 @@ describe("automatic", () => {
 		expect(text).not.toContain("issue-3-login");
 	});
 
-	test("agent://peers lists teammates", async () => {
-		expect((await desktop.tool("read", { path: "agent://peers" })).text).toContain("alice@web-app");
+	// From the third identical result on omp adds a remark to it, and compares only what it wrote itself.
+	test("agent://peers lists teammates however often it is read, and never says that nothing has changed", async () => {
+		for (let i = 0; i < 5; i++) {
+			const { text } = await desktop.tool("read", { path: "agent://peers" });
+			expect(text).toContain("alice@web-app");
+			expect(text).not.toContain("identical");
+		}
 	});
 
-	test("agent://peers?json lists them however often it is read", async () => {
-		// From the third identical result on omp adds a remark to it.
+	test("agent://peers?json does as well", async () => {
 		for (let i = 0; i < 5; i++) expect((await desktop.tool("read", { path: "agent://peers?json" })).text).toContain(`"address":"${lap}"`);
 	});
 });

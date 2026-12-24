@@ -245,7 +245,7 @@ describe("the hooks around a tool call", () => {
 			meter: { tool: () => {} },
 			alias: () => {},
 			worksOn: () => {},
-			changing: async () => undefined,
+			changedFiles: async () => undefined,
 			toolStarted: () => {},
 			holdScope: () => undefined,
 			hold: (reason: HoldReason) => held.push(reason),
@@ -266,14 +266,14 @@ describe("the hooks around a tool call", () => {
 		return { call, result, held };
 	}
 
-	test("a write to a teammate is told and drawn in the plugin's words, not omp's", () => {
+	test("a write to a teammate is told and drawn in the plugin's words, not omp's", async () => {
 		const { result } = guarded({
 			toolEnded: () => {},
 			takeFacts: () => undefined,
 			remoteRead: () => undefined,
 			takeSent: (address: string) => ({ text: `Stored for ${address}.`, outcome: "stored" }),
 		});
-		const written = result({
+		const written = await result({
 			toolName: "write",
 			input: { path: "agent://bob@web" },
 			content: [{ type: "text", text: "Delivered to bob@web." }],
