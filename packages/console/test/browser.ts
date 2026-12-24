@@ -71,7 +71,7 @@ export class Browser {
 		await this.until(
 			`(() => {
 				const scope = [...document.querySelectorAll("dialog[open]")].at(-1) ?? document;
-				const found = [...scope.querySelectorAll("button, a, [role=radio], label.check")].find(element => !element.disabled && element.checkVisibility() && element.textContent.trim() === ${JSON.stringify(name)});
+				const found = [...scope.querySelectorAll("button, a, [role=radio], label.check")].find(element => !element.disabled && element.checkVisibility({ visibilityProperty: true }) && element.textContent.trim() === ${JSON.stringify(name)});
 				found?.setAttribute("data-test", "${mark}");
 				return Boolean(found);
 			})()`,

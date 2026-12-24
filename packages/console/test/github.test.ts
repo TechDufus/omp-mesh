@@ -72,6 +72,31 @@ describe.skipIf(!chrome)("sign-in with GitHub in a browser", () => {
 		await as(login);
 	};
 
+	/** Where the buttons are that can be pressed in the dialog in front, from the left. */
+	const places = () =>
+		browser.view.evaluate<Record<string, number>>(`Object.fromEntries(
+			[...[...document.querySelectorAll("dialog[open]")].at(-1).querySelectorAll(".dialog-foot button")]
+				.filter(button => button.checkVisibility({ visibilityProperty: true }))
+				.map(button => [button.textContent.trim(), button.getBoundingClientRect().left])
+		)`);
+
+	/**
+	 * `open` brings up a dialog that asks the relay how one signs in here, and the answer is held back. What can be pressed
+	 * by then has to be in the same place afterwards, or a quick press opens GitHub instead.
+	 */
+	const staysPut = async (open: () => Promise<void>): Promise<void> => {
+		await browser.view.evaluate(`(real => {
+			const { promise, resolve } = Promise.withResolvers();
+			window.answer = () => ((window.fetch = real), resolve());
+			window.fetch = async (url, init) => (String(url).endsWith("/api/v1/session") && (await promise), real(url, init));
+		})(window.fetch.bind(window))`);
+		await open();
+		const before = await places();
+		await browser.view.evaluate("window.answer()");
+		await arrive("Sign in with GitHub");
+		expect(await places()).toEqual(expect.objectContaining(before));
+	};
+
 	const nothingWrong = () => {
 		for (const pattern of EXPECTED) browser.forgive(pattern);
 		expect(browser.errors).toEqual([]);
@@ -231,7 +256,10 @@ describe.skipIf(!chrome)("sign-in with GitHub in a browser", () => {
 		await browser.click("Look up");
 		await arrive("@eve");
 		mesh.time += 16 * MINUTE;
-		await browser.click("Invite");
+		await staysPut(async () => {
+			await browser.click("Invite");
+			await arrive("Giving more access than before needs a sign-in");
+		});
 		await arrive("GitHub opens in a new tab, so that what you typed stays here.");
 		browser.forgive(/ 403 /);
 		await browser.click("Not now");
@@ -246,10 +274,10 @@ describe.skipIf(!chrome)("sign-in with GitHub in a browser", () => {
 		const elsewhere = await new Visitor(mesh).console("alice");
 		await elsewhere.call("sessions.endAll", {});
 		await elsewhere.call("me.endOtherSessions", {});
-		await browser.send();
-		await arrive("What you typed as alice is still here.");
-		// It comes once the dialog knows how one signs in here, and moves the button beside it.
-		await arrive("Sign in with GitHub");
+		await staysPut(async () => {
+			await browser.send();
+			await arrive("What you typed as alice is still here.");
+		});
 		await browser.click("I have signed in");
 		await arrive("You are not signed in yet.");
 		// Signing in in another tab of this browser.
@@ -264,6 +292,27 @@ describe.skipIf(!chrome)("sign-in with GitHub in a browser", () => {
 		browser.forgive(/ 401 /);
 		nothingWrong();
 	}, 40_000);
+
+	test("when the relay does not say how one signs in, what was typed can still be left", async () => {
+		await browser.go("#/people");
+		await browser.click("Add a person");
+		await browser.fill("Name", "peggy");
+		await (await new Visitor(mesh).console("alice")).call("me.endOtherSessions", {});
+		await browser.view.evaluate(`(real => {
+			window.fetch = async (url, init) => {
+				if (String(url).endsWith("/api/v1/session")) throw new TypeError("no answer");
+				return real(url, init);
+			};
+		})(window.fetch.bind(window))`);
+		await browser.send();
+		await browser.click("Leave without it");
+		await arrive("The relay could not be reached.");
+		// A page loaded anew asks for real again.
+		await browser.load(base);
+		await browser.signIn(await link());
+		browser.forgive(/ 401 /);
+		nothingWrong();
+	}, 30_000);
 
 	/** The tab the console opened, once its address has `part`. */
 	const newTab = async (part: string): Promise<string> => {
