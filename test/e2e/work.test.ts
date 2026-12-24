@@ -29,8 +29,8 @@ test("a file changed in another checkout is seen without a claim, and whoever ch
 	const here = join(code("laptop", "changes"), "src/api.ts");
 	const from = laptop.requests.length;
 	await file(laptop, join(code("laptop", "changes"), "src/other.ts"));
-	expect(heard(laptop, from)).not.toContain("somebody else is at work on");
-	expect(heard(laptop, from)).toContain("another agent of your person is at work in this repository");
+	expect(heard(laptop, from)).not.toContain("is not only yours");
+	expect(heard(laptop, from)).toContain("another of your person's agents is at work in this repository");
 	// omp drops the note beside a call that fails: it has to come with the one that works, in the same run.
 	const both = laptop.turn([
 		["edit", { path: here, input: `@@:open ${here}\n@@:find\nnot in there\n@@:rep\ny\n` }],
@@ -38,14 +38,15 @@ test("a file changed in another checkout is seen without a claim, and whoever ch
 	]);
 	await both.done();
 	expect(both.outcomes().map(({ isError }) => isError)).toEqual([true, false]);
-	expect(heard(laptop, from)).toContain(`somebody else is at work on \`src/api.ts\`: \`${desk}\` changed it`);
+	expect(heard(laptop, from)).toContain(`\`src/api.ts\` is not only yours. Another of your person's agents: \`${desk}\` changed it`);
+	expect(heard(laptop, from)).toContain(`If their change is not in your branch yet, then before you go on, ask them with \`write\` to \`agent://${desk}\``);
 	expect(await readFile(here, "utf8")).toBe("mine\n");
 	expect(await peers(laptop)).toContain("changed `src/api.ts`");
 
 	const before = laptop.requests.length;
 	const task = `do it\nSCRIPT:${JSON.stringify([["write", { path: here, content: "theirs\n" }]])}`;
 	await laptop.turn([["task", { context: "probe", i: "x", tasks: [{ name: "Probe", solutionSpace: "one", task }] }], ["wait", {}]]).done(60_000);
-	await until("the subagent's note", () => (heard(laptop, before).includes("Tell your main agent") ? true : undefined));
+	await until("the subagent's note", () => (heard(laptop, before).includes("tell your main agent, which can ask them") ? true : undefined));
 	expect(await readFile(here, "utf8")).toBe("theirs\n");
 }, 120_000);
 
@@ -57,13 +58,15 @@ test("a claim is seen until omp closes, outlives a restart of the relay, is back
 	await shows(desktop, "claimed #12: src");
 	const from = desktop.requests.length;
 	await file(desktop, join(code("desktop", "claims"), "src/new.ts"));
-	expect(heard(desktop, from)).toContain(`somebody else is at work on \`src/new.ts\`: \`${lap}\` claimed it`);
+	expect(heard(desktop, from)).toContain(`\`src/new.ts\` is not only yours. Another of your person's agents: \`${lap}\` claimed it`);
 	expect(heard(desktop, from)).toContain("for issue 12");
 	expect((await desktop.tool("mesh", { op: "claim", issue: 12 })).text).toContain(`Also at work on it: \`${lap}\` claimed issue 12`);
 	await until("the laptop's agent is told", async () => {
 		await first.turn([], "go on\n").done();
 		return heard(first).includes(`\`${desk}\` claimed issue 12`) ? true : undefined;
 	});
+	expect(heard(first)).toContain("They came after you and are told to ask you: go on unless you hear from them.");
+	expect((await first.tool("mesh", { op: "claim", paths: ["src", "/etc/hosts"] })).text).toBe("Nothing was done: `/etc/hosts` is in no repository of this conversation's projects.");
 
 	await relay.stop();
 	await Bun.sleep(500);

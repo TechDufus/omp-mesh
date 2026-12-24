@@ -118,6 +118,24 @@ describe("a claim", () => {
 		expect(addresses(work.learn([theirs], undefined))).toEqual([LAPTOP]);
 	});
 
+	test("is the later one's to ask about, and both see it the same way, at the same moment too", () => {
+		const DESKTOP = "alice@desktop.1";
+		/** What each side makes of the other, when the desktop claimed this many seconds before the laptop. */
+		const sides = (ahead: number) => {
+			const [desktop, laptop] = [new Work(), new Work()];
+			desktop.claim({ repo: REPO, paths: ["src"] });
+			setSystemTime(Date.now() + ahead * 1000);
+			laptop.claim({ repo: REPO, paths: ["src"] });
+			const seen = (address: string, one: Work): Other => ({ address, work: one.items() });
+			return [desktop.learn([seen(LAPTOP, laptop)], undefined, DESKTOP)[0].later, laptop.learn([seen(DESKTOP, desktop)], undefined, LAPTOP)[0].later];
+		};
+		expect(sides(60)).toEqual([true, false]);
+		for (const ahead of [0, 3]) {
+			const [desktop, laptop] = sides(ahead);
+			expect(desktop).toBe(!laptop);
+		}
+	});
+
 	test("of the issue this conversation is seen on is told, a mere change of theirs is not", () => {
 		const issue = { repo: REPO, number: 7 };
 		expect(work.learn([other(item())], issue)).toEqual([]);

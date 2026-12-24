@@ -22,7 +22,7 @@ describe("the roster", () => {
 		const text = rosterText(there, [], () => ({ paths: ["src/api.ts"] }));
 		expect(text).toContain("claimed issue 12, `src/api.ts`, 1 path not in your checkout (5 minutes ago)");
 		expect(text).toContain("idle for 60 minutes");
-		const met = claimMetText({ address: "alice@laptop.1", item: work[0] }, { paths: ["src/api.ts"], repo: work[0].repo });
+		const met = claimMetText({ address: "alice@laptop.1", item: work[0], later: true }, { paths: ["src/api.ts"], repo: work[0].repo });
 		expect(met).toContain("1 path not in your checkout in github.com/acme/web-app");
 		for (const one of [text, rosterText(there), rosterLine(there), JSON.stringify(rosterJson(there)), met]) expect(one).not.toContain("ignore");
 	});

@@ -8,6 +8,8 @@ import { HOUR, type Issue, MAX_WORK, MAX_WORK_PATHS, type WorkItem } from "@omp-
 const CHANGED_MS = 4 * HOUR;
 /** Most of a status, as JSON, that says what is worked on: the whole frame has to fit the relay's limit. */
 const WORK_BYTES = 16 * 1024;
+/** Two that began this close together may each see the other as the later one: then their addresses decide. */
+const SAME_MOMENT_S = 5;
 export const MAX_CLAIMS = 10;
 export const MAX_CLAIM_PATHS = 20;
 
@@ -163,25 +165,29 @@ export class Work {
 	}
 
 	/**
-	 * What the others work on now. Returns claims new to this conversation that meet its own work; `issue` is the one it is
-	 * seen on.
+	 * What the others work on now. Returns claims new to this conversation that meet its own work, and whether theirs came
+	 * `later`: one of the two is to ask, and both have to see it the same way. `issue` is the one it is seen on, `self` its
+	 * address.
 	 */
-	learn(others: readonly Other[], issue: Issue | undefined): Meeting[] {
+	learn(others: readonly Other[], issue: Issue | undefined, self = ""): (Meeting & { later: boolean })[] {
 		this.#others = others;
 		for (const claim of this.#claims) {
 			const met = this.#meeting(claim).map(({ address }) => address);
 			if (met.length > 0) this.#ran.set(claim, new Set([...(this.#ran.get(claim) ?? []), ...met]));
 		}
-		const own = [...this.items(), ...(issue ? [{ repo: issue.repo, issue: issue.number, paths: [] }] : [])];
+		const own: (Pick<WorkItem, "repo" | "issue" | "paths"> & { since_s?: number })[] = [...this.items(), ...(issue ? [{ repo: issue.repo, issue: issue.number, paths: [] }] : [])];
 		const there = new Set<string>();
 		const news = others.flatMap(({ address, work, idle_s }) =>
 			work.flatMap(item => {
 				if (!item.claimed) return [];
 				const name = named(address, item);
 				there.add(name);
-				if (this.#told.has(name) || !own.some(one => meets(item, one))) return [];
+				const mine = own.filter(one => meets(item, one));
+				if (this.#told.has(name) || mine.length === 0) return [];
 				this.#told.add(name);
-				return [{ address, item, idle_s }];
+				// Since when it is on an issue by its branch is not known: longer than a claim that is only seen now.
+				const before = Math.max(...mine.map(one => one.since_s ?? Number.POSITIVE_INFINITY)) - item.since_s;
+				return [{ address, item, idle_s, later: Math.abs(before) <= SAME_MOMENT_S ? self < address : before > 0 }];
 			}),
 		);
 		// One that was given up and is made again is news again. Somebody who is not listed, or with nothing, may just be

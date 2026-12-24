@@ -58,8 +58,9 @@ import {
 	claimMetText,
 	goneText,
 	issueOf,
-	NO_CLAIMS_HERE,
+	NO_RELAY_HERE,
 	noAddressText,
+	notOursText,
 	somebodyElseText,
 	ownAddressText,
 	NOT_CONNECTED,
@@ -811,7 +812,7 @@ export class Mesh {
 
 	/** Tells of a claim somebody else made on what this conversation is at work on. It starts no run. */
 	#compareWork(): void {
-		for (const meeting of this.#doing.learn(this.#others(), this.#issue)) {
+		for (const meeting of this.#doing.learn(this.#others(), this.#issue, this.#address)) {
 			const text = claimMetText(meeting, this.known(meeting.item));
 			this.#tell(text);
 			this.notice(`omp-mesh: ${text}`);
@@ -885,10 +886,10 @@ export class Mesh {
 	/** The `mesh` tool. An issue belongs to the repository of the paths beside it, else to the one the agent works in. */
 	async claim(issue: number | undefined, files: readonly string[], cwd: string): Promise<string> {
 		const turn = this.#turn;
-		if (!this.#store) return NO_CLAIMS_HERE;
+		if (!this.#store) return NO_RELAY_HERE;
 		const claims = await this.#named(issue, files, cwd);
 		if (turn !== this.#turn) return LEFT_MEANWHILE;
-		if (!claims) return CLAIM_WHAT;
+		if (typeof claims === "string") return claims;
 		if (!this.#doing.fits(claims)) return TOO_MANY_CLAIMS;
 		this.#compareWork();
 		const met = claims.flatMap(claim => this.#doing.claim(claim));
@@ -898,34 +899,34 @@ export class Mesh {
 
 	async release(issue: number | undefined, files: readonly string[], cwd: string): Promise<string> {
 		const turn = this.#turn;
-		if (!this.#store) return NO_CLAIMS_HERE;
+		if (!this.#store) return NO_RELAY_HERE;
 		// A number alone is that issue in any repository: the agent may be at work in another one by now.
 		const claims = files.length === 0 ? [issue === undefined ? undefined : { issue, paths: [] }] : await this.#named(issue, files, cwd);
 		if (turn !== this.#turn) return LEFT_MEANWHILE;
-		if (!claims) return CLAIM_WHAT;
+		if (typeof claims === "string") return claims;
 		this.#compareWork();
 		const done = claims.map(claim => this.#doing.release(claim));
 		this.#keepClaims();
 		return releasedText(done.flatMap(({ released }) => released), [...new Set(done.flatMap(({ ran }) => ran))]);
 	}
 
-	/** What the tool was asked for, by repository; undefined when a path is in none of this conversation's, or nothing is named. */
-	async #named(issue: number | undefined, files: readonly string[], cwd: string): Promise<Omit<Claim, "at">[] | undefined> {
+	/** What the tool was asked for, by repository, or why that cannot be. */
+	async #named(issue: number | undefined, files: readonly string[], cwd: string): Promise<Omit<Claim, "at">[] | string> {
 		const places = await Promise.all(files.map(file => this.#place(file, cwd)));
 		const byRepo = new Map<string, string[]>();
-		for (const place of places) {
-			if (!place) return undefined;
+		for (const [n, place] of places.entries()) {
+			if (!place) return notOursText(files[n]);
 			byRepo.set(place.repo, [...(byRepo.get(place.repo) ?? []), place.path]);
 		}
 		const claims: Omit<Claim, "at">[] = [...byRepo].map(([repo, paths]) => ({ repo, paths }));
 		if (issue !== undefined) {
 			const listed = this.#store?.scope().repos ?? {};
 			const repo = claims[0]?.repo ?? (this.#work ?? this.#checkout)?.repos.find(one => Object.hasOwn(listed, one));
-			if (repo === undefined) return undefined;
+			if (repo === undefined) return notOursText(cwd);
 			if (claims[0]) claims[0] = { ...claims[0], issue };
 			else claims.push({ repo, issue, paths: [] });
 		}
-		return claims.length > 0 ? claims : undefined;
+		return claims.length > 0 ? claims : CLAIM_WHAT;
 	}
 
 	#keepClaims(): void {

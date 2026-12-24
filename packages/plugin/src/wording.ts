@@ -207,21 +207,29 @@ function workText({ claimed, issue, paths, since_s }: WorkItem, known: Known): s
 	const more = known.paths.length - MAX_NAMES;
 	const files = [...known.paths.slice(0, MAX_NAMES).map(path => (path === "." ? "the whole repository" : `\`${path}\``)), ...(more > 0 ? [`${more} more`] : []), ...(rest > 0 ? [`${count(rest, "path")} not in your checkout`] : [])];
 	const what = [...(issue === undefined ? [] : [`issue ${issue}`]), ...files].join(", ") + (known.repo ? ` in ${known.repo}` : "");
-	return `${claimed ? "claimed" : "changed"} ${what} (${claimed ? "" : "last "}${agoText(since_s * 1000)})`;
+	return `${claimed ? "claimed" : "changed"} ${what} (${claimed ? "" : "last change "}${agoText(since_s * 1000)})`;
 }
 
-const idleText = (idle_s: number | undefined): string => (idle_s === undefined || idle_s < 600 ? "" : `, idle for ${Math.floor(idle_s / 60)} minutes`);
+const idleText = (idle_s: number | undefined): string => (idle_s === undefined || idle_s < 600 ? "" : `, idle for ${idle_s < 7200 ? `${Math.floor(idle_s / 60)} minutes` : `${Math.floor(idle_s / 3600)} hours`}`);
 
-/** Beside an `edit` or `write` of `path`: who else is at work on it. `path` is the agent's own word. */
+const askText = (addresses: readonly string[]): string => `ask them with \`write\` to ${addresses.map(address => `\`agent://${address}\``).join(", ")}`;
+
+/**
+ * Beside an `edit` or `write` of `path`: who else changed or claimed it. `path` is the agent's own word. A change may be
+ * merged by now, which only the agent can tell.
+ */
 export function changingText(path: string, met: readonly Meeting[], main: boolean): string {
 	const who = met.map(({ address, item, idle_s }) => `\`${address}\` ${item.claimed ? "claimed" : "changed"} it ${agoText(item.since_s * 1000)}${item.issue === undefined ? "" : `, for issue ${item.issue}`}${idleText(idle_s)}`);
-	return `omp-mesh: somebody else is at work on \`${path}\`: ${who.join("; ")}. Your change is made all the same. ${main ? "Ask them with `write` before you go on with it." : "Tell your main agent, which can ask them, before you go on with it."}`;
+	const unless = met.some(({ item }) => item.claimed) ? "Before you go on with it" : "If their change is not in your branch yet, then before you go on";
+	const ask = main ? askText(met.map(({ address }) => address)) : "tell your main agent, which can ask them";
+	return `omp-mesh: \`${path}\` is not only yours. Another of your person's agents: ${who.join("; ")}. Your change is made all the same. ${unless}, ${ask}.`;
 }
 
-export const claimFirstText = "omp-mesh: another agent of your person is at work in this repository. Say what you are going to work on with the `mesh` tool, so that it is not done twice; what you change is shown to them by itself.";
+export const claimFirstText = "omp-mesh: another of your person's agents is at work in this repository; agent://peers says on what. Claim what you are going to work on with the `mesh` tool, so that it is not done twice. The files you change are shown to them by themselves.";
 
-/** When somebody claims what this conversation is at work on. */
-export const claimMetText = ({ address, item }: Meeting, known: Known): string => `\`${address}\` ${workText(item, known)}, which this conversation is at work on too. Agree with them on who does what.`;
+/** When somebody claims what this conversation is at work on. Only the later one is to ask, or both would wait or both go on. */
+export const claimMetText = ({ address, item, later }: Meeting & { later: boolean }, known: Known): string =>
+	`\`${address}\` ${workText(item, known)}, which this conversation is at work on too. ${later ? "They came after you and are told to ask you: go on unless you hear from them." : `They were there first: before you go on, ${askText([address])}.`}`;
 
 const claimText = ({ repo, issue, paths }: Pick<Claim, "repo" | "issue" | "paths">): string => `${[...(issue === undefined ? [] : [`issue ${issue}`]), ...paths.map(path => (path === "." ? "the whole repository" : `\`${path}\``))].join(", ")} in ${repo}`;
 
@@ -229,10 +237,10 @@ const claimText = ({ repo, issue, paths }: Pick<Claim, "repo" | "issue" | "paths
 export function claimedText(claims: readonly Pick<Claim, "repo" | "issue" | "paths">[], met: readonly { meeting: Meeting; known: Known }[], seen: boolean): string {
 	return [
 		`Claimed: ${claims.map(claimText).join("; ")}.`,
-		seen ? "Your person's other agents see it." : "Nobody sees it yet, and who else is at work on it is not known: the relay is not connected, or does not count this machine as your person's yet. It is shown as soon as that is so.",
+		seen ? "Your person's other agents see it." : "Nobody sees it yet, and who else is at work on it is not known: the relay is not connected, or does not count this machine as your person's yet. They see it once that has changed.",
 		met.length === 0
 			? (seen ? "Nobody else is at work on it, as far as the relay knows." : "")
-			: `Also at work on it: ${met.map(({ meeting, known }) => `\`${meeting.address}\` ${workText(meeting.item, known)}${idleText(meeting.idle_s)}`).join("; ")}. Ask them before you start.`,
+			: `Also at work on it: ${met.map(({ meeting, known }) => `\`${meeting.address}\` ${workText(meeting.item, known)}${idleText(meeting.idle_s)}`).join("; ")}. Before you start, ${askText([...new Set(met.map(({ meeting }) => meeting.address))])}.`,
 		"It ends when you release it or this conversation is closed, whether or not the work is merged.",
 	].filter(Boolean).join(" ");
 }
@@ -244,12 +252,14 @@ export function releasedText(released: readonly Claim[], ran: readonly string[])
 
 export const TOO_MANY_CLAIMS = "Not claimed: this conversation has as many claims as it can have. Release what is done first.";
 export const LEFT_MEANWHILE = "Nothing was changed: the conversation was left meanwhile.";
-export const NO_CLAIMS_HERE = "Not claimed: this conversation is on no relay, so nobody would see it.";
-export const CLAIM_WHAT = "Say what: an `issue`, or `paths` of a repository that belongs to this conversation's project. Not claimed.";
+export const NO_RELAY_HERE = "Nothing was done: this conversation is on no relay, so no other agent sees what it claims.";
+export const CLAIM_WHAT = "Nothing was done: say what, an `issue` or `paths`.";
+/** `file`: as the agent wrote it. */
+export const notOursText = (file: string): string => `Nothing was done: \`${file}\` is in no repository of this conversation's projects.`;
 export const MAIN_CLAIMS = "Only the main agent claims and releases. Tell it what you are at work on; the files you change are shown to the others by themselves.";
 
 export const MESH_TOOL = [
-	"Tell your person's other agents, on their other machines too, what you are going to work on, so that none does it twice. Call it before you start on an issue or on files somebody else may touch.",
+	"Tell your person's other agents, on their other machines too, what you are going to work on, so that none does it twice. Call it before you start on an issue, or on a change of more than a few edits.",
 	"`claim` an `issue`, or `paths`: a file, a folder with everything in it, or a checkout's folder for all of it; they need not exist yet. The answer says who else is at work on them. A claim is advice: it blocks nobody.",
 	"`release` it when the work is merged or given up; without an issue or paths, all of it. The answer says who worked on the same meanwhile.",
 	"The files you change with `edit` or `write` are shown to the others without a claim. Read agent://peers for what everybody has.",
