@@ -44,7 +44,7 @@ omp-mesh lets omp agents on different machines, of one person or several, write 
 
 ## Code rules
 
-- Teammate text enters a conversation only through `deliverIrcMessage` (`hand` in `packages/plugin/src/mesh.ts`), or a side turn with tools off. NEVER `pi.sendMessage` (D9): it arrives unescaped, on some models as `system`.
+- Teammate text enters a conversation only through `deliverIrcMessage` (`hand` in `packages/plugin/src/mesh.ts`). NEVER `pi.sendMessage` (D9): it arrives unescaped, on some models as `system`.
 - Facts about omp are pinned to v19.8.9. Check them against the installed version before relying on them, and cite `path:line`.
 - Ask before adding a third-party runtime dependency outside `packages/console`. Relay, plugin, API and protocol have none.
 - No relay gets a public address before the internet gate in `docs/roadmap.md` holds.
