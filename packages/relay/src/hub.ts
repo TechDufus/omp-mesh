@@ -46,6 +46,7 @@ import {
 	unsettled,
 	comesWithPrompt,
 	heldByPlace,
+	returnsHome,
 } from "./store/deliveries";
 import {
 	labelOf,
@@ -492,7 +493,7 @@ export class Hub {
 			if (!conversation.conn || !conversation.vouched) continue;
 			const mine = held.filter(place => place.to_member === conversation.memberId);
 			const projects = mine.length > 0 ? this.declaredIds(conversation) : new Set<string>();
-			const count = mine.reduce((sum, place) => sum + (comesWithPrompt(place, conversation.agentId, projects, id => this.ended(id, now)) ? place.n : 0), 0);
+			const count = mine.reduce((sum, place) => sum + (comesWithPrompt(place, conversation, projects, id => this.ended(id, now)) ? place.n : 0), 0);
 			if (count === conversation.waiting) continue;
 			conversation.waiting = count;
 			this.send(conversation.conn, { t: "waiting", count });
@@ -735,13 +736,13 @@ export class Hub {
 				const agent = this.#agent(row.want_agent);
 				if (!agent || !this.ended(agent.id, now)) return [];
 				// Retired: any conversation of that person there. Offline: only one opened since.
-				pool = connected.filter(c => c.memberId === agent.member_id && c.declared.includes(project) && (agent.retired_at !== null || c.openedAt >= (agent.offline_at ?? 0)));
+				pool = connected.filter(c => c.memberId === agent.member_id && c.declared.includes(project) && (agent.retired_at !== null || c.openedAt >= (agent.offline_at ?? 0)) && !returnsHome(row, c));
 			}
 		} else if (row.anyone) {
 			const others = projectMembers(this.store.db, row.project_id).some(m => m.id !== row.from_member);
 			pool = connected.filter(c => c.declared.includes(project) && (!others || c.memberId !== row.from_member) && isOnProject(this.store.db, c.memberId, row.project_id));
 		} else {
-			pool = connected.filter(c => c.memberId === row.to_member && c.declared.includes(project) && isOnProject(this.store.db, c.memberId, row.project_id));
+			pool = connected.filter(c => c.memberId === row.to_member && c.declared.includes(project) && isOnProject(this.store.db, c.memberId, row.project_id) && !returnsHome(row, c));
 		}
 		if (row.passed_agent) {
 			const rest = pool.filter(c => c.agentId !== row.passed_agent);
@@ -780,7 +781,7 @@ export class Hub {
 		const projects = new Map(db.query<{ id: string; name: string }, []>("SELECT id, name FROM projects").all().map(p => [p.id, p.name]));
 		const chosen: { row: DeliveryRow; holder: Conversation }[] = [];
 		for (const c of rows) {
-			const key = `${c.to_member}|${c.project_id}|${c.want_agent}|${c.from_agent}|${c.anyone}|${c.passed_agent}|${c.deadline}`;
+			const key = `${c.to_member}|${c.project_id}|${c.want_agent}|${c.from_agent}|${c.anyone}|${c.passed_agent}|${c.deadline}|${c.own_at}`;
 			if (nobody.has(key)) continue;
 			const pool = this.#pool(c, projects.get(c.project_id) ?? "", offers, now);
 			if (pool.length === 0) {

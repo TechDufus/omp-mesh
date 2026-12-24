@@ -27,7 +27,7 @@ import { audit, createCode, deviceByKey, isOnProject, memberByName, projectByNam
 
 export function handle(hub: Hub, conn: Conn, conversation: Conversation, frame: ClientFrame): void {
 	const db = hub.store.db;
-	const holder: Holder = { agentId: conversation.agentId, deviceId: conversation.deviceId, memberId: conversation.memberId, instance: conversation.instance };
+	const holder: Holder = { agentId: conversation.agentId, deviceId: conversation.deviceId, memberId: conversation.memberId, instance: conversation.instance, openedAt: conversation.openedAt };
 	switch (frame.t) {
 		case "send":
 			return send(hub, conn, conversation, frame.envelope, frame.auto === true);
