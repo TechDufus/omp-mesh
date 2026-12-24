@@ -1,5 +1,6 @@
 // @bun
 // packages/plugin/src/index.ts
+import { AgentRegistry as AgentRegistry3 } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
 import { getAgentDir } from "@oh-my-pi/pi-utils";
 
 // packages/protocol/src/names.ts
@@ -4270,7 +4271,7 @@ class PublicRepos {
 // packages/plugin/src/work.ts
 var CHANGED_MS = 4 * HOUR;
 var WORK_BYTES = 16 * 1024;
-var SAME_MOMENT_S = 5;
+var SAME_MOMENT_MS = 5000;
 var MAX_CLAIMS = 10;
 var MAX_CLAIM_PATHS = 20;
 function overlap(a, b) {
@@ -4285,6 +4286,7 @@ var add = (names, name) => names.size < names.add(name).size;
 
 class Work {
   #changed = new Map;
+  #unseen = [];
   #claims = [];
   #others = [];
   #hinted = new Set;
@@ -4299,9 +4301,14 @@ class Work {
   }
   restore(claims, changes = []) {
     this.#claims = [...claims];
-    const since = Date.now() + (SAME_MOMENT_S + 1) * 1000;
     for (const change of changes)
-      this.#changed.set(`${change.root}/${change.path}`, { ...change, since });
+      this.#changed.set(`${change.root}/${change.path}`, { ...change, since: change.at });
+  }
+  unseen(from, to) {
+    this.#unseen.push({ from, to });
+  }
+  #shown(since, claimed) {
+    return since + SAME_MOMENT_MS < claimed && !this.#unseen.some(({ from, to }) => from < claimed && claimed < to + SAME_MOMENT_MS);
   }
   roots(repo) {
     return [...new Set([...this.#changed.values()].filter((file) => file.repo === repo).map(({ root }) => root))];
@@ -4310,7 +4317,7 @@ class Work {
     const met = [];
     const first = Math.min(...[...this.#changed.values()].filter((file) => file.repo === repo && file.path === path).map(({ since }) => since));
     for (const { address, item, idle_s } of this.#others.flatMap((other) => this.#meetings(other, { repo, paths: [path] }))) {
-      if (item.claimed && first < Date.now() - item.since_s * 1000)
+      if (item.claimed && this.#shown(first, Date.now() - item.since_s * 1000))
         continue;
       const paths = item.paths.filter((theirs) => add(this.#noted, named({ repo, paths: [theirs] }, address)));
       if (paths.length === 0)
@@ -4418,7 +4425,7 @@ class Work {
       }
     }
     const own = [
-      ...this.#claims.map((claim) => ({ ...claim, since: claim.at })),
+      ...this.#claims.map((claim) => ({ ...claim, claimed: true, since: claim.at })),
       ...[...this.#changed.values()].map(({ repo, path, since }) => ({ repo, paths: [path], since })),
       ...issue ? [{ repo: issue.repo, issue: issue.number, paths: [], since: issue.since }] : []
     ];
@@ -4435,8 +4442,9 @@ class Work {
         return [];
       for (const name of names)
         this.#told.add(name);
-      const before = (Date.now() - Math.min(...mine.map(({ since }) => since))) / 1000 - item.since_s;
-      return [{ address, item, idle_s, later: Math.abs(before) <= SAME_MOMENT_S ? self < address : before > 0 }];
+      const at = Date.now() - item.since_s * 1000;
+      const older = (since) => Math.abs(at - since) <= SAME_MOMENT_MS ? self < address : since < at;
+      return [{ address, item, idle_s, later: mine.some(({ claimed, since }) => claimed ? older(since) : this.#shown(since, at)) }];
     }));
     const shown = new Set(others.filter(({ work }) => work.length > 0).map(({ address }) => address));
     for (const name of this.#told)
@@ -4511,6 +4519,7 @@ class Mesh {
   #update;
   #announced;
   #peersAt = new Map;
+  #heardAt = 0;
   #issue;
   #issueSince = 0;
   #sameIssue = new Set;
@@ -4722,6 +4731,7 @@ class Mesh {
     this.#sameIssue.clear();
     this.#doing = new Work;
     this.#changesNoted = "[]";
+    this.#heardAt = 0;
     this.#link = undefined;
     this.#inbound = undefined;
     this.#store = undefined;
@@ -4745,6 +4755,7 @@ class Mesh {
     this.#published = undefined;
   }
   leaveRelay() {
+    this.noteChanges();
     const store = this.#store;
     const record = this.#record;
     this.#turn++;
@@ -4970,6 +4981,10 @@ Connect it to ${relay.label}? What this conversation knows can then be asked abo
     this.#showStatus();
   }
   #frame(frame) {
+    const now = Date.now();
+    if (frame.t === "welcome" || now - this.#heardAt > LEASE_MS)
+      this.#doing.unseen(this.#heardAt, now);
+    this.#heardAt = now;
     switch (frame.t) {
       case "welcome": {
         const left = this.#joined.filter((project) => !frame.joined.includes(project));
@@ -5516,6 +5531,7 @@ Connect it to ${relay.label}? What this conversation knows can then be asked abo
       this.#causeOver = true;
       this.meter.tally.freeze();
       this.#sendNumbers();
+      this.noteChanges();
     }
     this.#publishLocal();
     if (!willContinue)
@@ -6059,12 +6075,9 @@ function guard(pi, mesh) {
     }
     return;
   });
-  const replies = new Set;
-  pi.on("tool_execution_start", (event) => void replies.add(event.toolCallId));
-  pi.on("tool_execution_end", (event) => void replies.delete(event.toolCallId));
   pi.on("tool_result", async (event, ctx) => {
     const main = ctx.agent.kind === "main";
-    const heard = replies.has(event.toolCallId);
+    const heard = AgentRegistry3.global().get(ctx.agent.id)?.session?.agent.state.pendingToolCalls.has(event.toolCallId) ?? false;
     const files = changedBy(event);
     let facts = files.length > 0 ? await mesh.changedFiles(files, ctx.cwd, main || !heard) : undefined;
     if (main) {
