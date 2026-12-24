@@ -40,6 +40,7 @@ import {
 	landed,
 	refuseMember,
 	refusePerson,
+	freeLimited,
 	revokeDeliveries,
 	sweep,
 	unsettled,
@@ -866,6 +867,7 @@ export class Hub {
 		if (this.stopped) return;
 		this.commit((fx, now) => {
 			sweep(this.store.db, fx, now);
+			freeLimited(this.store.db, fx, now);
 			if (eraseText(this.store.db, now)) this.#erased = true;
 		});
 		const now = this.store.now();

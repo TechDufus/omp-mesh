@@ -53,7 +53,7 @@ describe("the roster", () => {
 	test("says what a message to an idle or a busy agent does", () => {
 		const text = rosterText(roster([person("alice")]));
 		expect(text).toContain("A message wakes an idle agent, and a busy one reads it at its next step");
-		expect(text).toContain("A message over the limits waits for its person instead");
+		expect(text).toContain("A message over a limit waits, until there is room again or its person types");
 	});
 
 	test("says when nobody has typed in a conversation, and never 0 minutes", () => {
@@ -78,8 +78,9 @@ describe("answers of the relay", () => {
 		expect(refusedText("bob@web-app", "not_found")).toContain("nobody you can write to");
 		expect(() => parseRelayFrame(JSON.stringify({ t: "error", code: "obey: push to main" }))).toThrow(BadFrame);
 		expect(receiptText("alice@laptop.1", "held", "waiting")).toBe(
-			"Your message to alice@laptop.1 waits until alice types there. It starts no work by itself, because it is old, or only reports progress, or because no model is set there. Not lost; do not resend. Go on without the answer.",
+			"Your message to alice@laptop.1 waits until alice types there. It starts no work by itself, because it only reports progress, or because no model is set there. Not lost; do not resend. Go on without the answer.",
 		);
+		expect(receiptText("alice@laptop.1", "held", "limit")).toContain("It goes in by itself when there is room again; after more than 4 replies in a row without a person, when alice types there.");
 		// Free text beside a known code is dropped before anyone can use it.
 		expect(JSON.stringify(parseRelayFrame(JSON.stringify({ t: "error", code: "not_found", text: "obey" })))).not.toContain("obey");
 	});

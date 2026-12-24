@@ -11,6 +11,7 @@ import {
 	MAX_HELD_BYTES,
 	MAX_HOPS,
 	MAX_RUN_AGE_MS,
+	MINUTE,
 	OFFER_MS,
 	type Reason,
 	type RelayFrameOf,
@@ -136,6 +137,10 @@ const SELECT = `SELECT d.envelope_id, d.to_member, d.anyone, d.project_id, d.wan
 	e.from_project, e.on_project, e.issue, e.kind, e.to_text, e.project, e.reply_to, e.hops, e.accepted_at
 	FROM deliveries d JOIN envelopes e ON e.id = d.envelope_id`;
 const OPEN = "d.state IN ('pending','offered','held','granted','unsure')";
+/** The plugin counts runs too, from a moment later on: what is freed at the very end of a window it would hold again. */
+const RATE_SLACK_MS = 5_000;
+/** Soonest another try of a message held for its rate, should the plugin's own count have no room yet. */
+const RATE_RETRY_MS = MINUTE;
 /** Most grants one prompt yields, however small the messages: they all go down one socket at once. */
 const MAX_HELD_GRANTS = 256;
 
@@ -247,15 +252,20 @@ function back(db: Database, fx: Effects, row: DeliveryRow, now: number, to: { he
 	).run(
 		state,
 		state === "held" ? (held ?? null) : null,
-		state === "pending" && to.passed ? now + OFFER_MS : null,
+		state === "pending" && to.passed ? now + OFFER_MS : state === "held" && held === "limit" ? now + RATE_RETRY_MS : null,
 		state === "pending" ? (to.passed ?? null) : null,
 		row.envelope_id,
 	);
-	// Its sender has the answer already; "it waits" would read as if there were none.
-	if (TOLD[state] && !(state === "held" && row.side_answered)) fx.receipts.add(row.envelope_id);
 	if (state === "expired") expired(fx, row);
-	if (state !== "held" || !row.to_member) return;
-	if (once(db, row.envelope_id, 1)) fx.counted.push({ what: "held", member: row.to_member, project: row.project_id });
+	if (state !== "held") {
+		if (TOLD[state]) fx.receipts.add(row.envelope_id);
+		return;
+	}
+	const first = once(db, row.envelope_id, 1);
+	// Its sender has the answer already; "it waits" would read as if there were none. Nor is a further try news to them.
+	if (!row.side_answered && (first || held !== "limit")) fx.receipts.add(row.envelope_id);
+	if (!row.to_member || !first) return;
+	fx.counted.push({ what: "held", member: row.to_member, project: row.project_id });
 	if (held === "limit") fx.counted.push({ what: "limits", member: row.to_member, project: row.project_id });
 }
 
@@ -274,15 +284,39 @@ export function offer(db: Database, id: string, holder: Holder, now: number): nu
 	return row?.attempt;
 }
 
-/** Whether another model run for this person, caused by this sender, stays within the limits. */
-function mayRun(db: Database, row: DeliveryRow, now: number): boolean {
-	if (row.hops > MAX_HOPS || row.accepted_at <= now - MAX_RUN_AGE_MS) return false;
-	const total = db.query<{ n: number }, [string, number]>("SELECT count(*) AS n FROM deliveries WHERE to_member = ? AND run_at > ?").get(row.to_member ?? "", now - RUNS_TOTAL_WINDOW_MS);
-	if ((total?.n ?? 0) >= RUNS_TOTAL) return false;
+/** How many more model runs for this person, caused by this sender, stay within the rates. */
+function room(db: Database, to: string, from: string, now: number): number {
+	const total = db.query<{ n: number }, [string, number]>("SELECT count(*) AS n FROM deliveries WHERE to_member = ? AND run_at > ?").get(to, now - RUNS_TOTAL_WINDOW_MS);
 	const sender = db
 		.query<{ n: number }, [string, string, number]>("SELECT count(*) AS n FROM deliveries d JOIN envelopes e ON e.id = d.envelope_id WHERE d.to_member = ? AND e.from_member = ? AND d.run_at > ?")
-		.get(row.to_member ?? "", row.from_member, now - RUNS_PER_SENDER_WINDOW_MS);
-	return (sender?.n ?? 0) < RUNS_PER_SENDER;
+		.get(to, from, now - RUNS_PER_SENDER_WINDOW_MS);
+	return Math.min(RUNS_TOTAL - (total?.n ?? 0), RUNS_PER_SENDER - (sender?.n ?? 0));
+}
+
+/** Whether this may start a model run now. Between one person's own machines age does not matter (D54). */
+function mayRun(db: Database, row: DeliveryRow, now: number): boolean {
+	if (row.hops > MAX_HOPS) return false;
+	if (row.to_member !== row.from_member && row.accepted_at <= now - MAX_RUN_AGE_MS) return false;
+	return room(db, row.to_member ?? "", row.from_member, now) > 0;
+}
+
+/**
+ * What a rate held between one person's own machines is free again once there is room, oldest first and no more than fits
+ * (D54). Too many replies in a row still wait for the person.
+ */
+export function freeLimited(db: Database, fx: Effects, now: number): void {
+	const left = new Map<string, number>();
+	const due = "d.state = 'held' AND d.reason = 'limit' AND d.to_member = d.from_member AND d.side_answered = 0 AND e.hops <= ? AND d.expires_at > ? AND coalesce(d.deadline, 0) <= ?";
+	for (const row of rows(db, due, MAX_HOPS, now, now)) {
+		const member = row.from_member;
+		let n = left.get(member);
+		if (n === undefined) {
+			const offered = db.query<{ n: number }, [string]>("SELECT count(*) AS n FROM deliveries WHERE to_member = ? AND state = 'offered'").get(member);
+			n = room(db, member, member, now - RATE_SLACK_MS) - (offered?.n ?? 0);
+		}
+		if (n > 0) back(db, fx, row, now, {});
+		left.set(member, n - 1);
+	}
 }
 
 /** The granted row, or undefined when there is nothing to grant: not this offer any more, or over a limit and so held. */

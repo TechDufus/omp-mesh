@@ -3,7 +3,7 @@
  * teammate can choose which sentence appears, never what it says. Message bodies travel only through omp's own peer
  * messages, behind the header {@link framed} puts in front of each.
  */
-import { type DeliveryState, type ErrorCode, type Issue, MINUTE, parseAddress, type Peer, type Reason } from "@omp-mesh/protocol";
+import { type DeliveryState, type ErrorCode, type Issue, MAX_HOPS, MINUTE, parseAddress, type Peer, type Reason } from "@omp-mesh/protocol";
 
 const MAX_NAMES = 8;
 
@@ -52,22 +52,27 @@ export const goneText = (address: string): string => `\`${address}\` is not conn
 
 /** What the sender reads of a message the other side keeps for its person. */
 function heldText(address: string, reason?: Reason): string {
+	// The relay does not say which limit it was.
+	if (reason === "limit") {
+		return `Your message to ${address} waits, because a limit on messages between agents was reached. It goes in by itself when there is room again; after more than ${MAX_HOPS} replies in a row without a person, when ${who(address)} types there. Not lost; do not resend. Go on without the answer.`;
+	}
 	const because =
-		reason === "limit"
-			? ", because the limit on messages between agents was reached"
-			: reason === "held_conversation"
-				? ", because that conversation does not answer by itself"
-				: // The relay does not say which of these it is.
-					reason === "waiting"
-					? ". It starts no work by itself, because it is old, or only reports progress, or because no model is set there"
-					: "";
+		reason === "held_conversation"
+			? ", because that conversation does not answer by itself"
+			: // Nor which of these.
+				reason === "waiting"
+				? ". It starts no work by itself, because it only reports progress, or because no model is set there"
+				: "";
 	return `Your message to ${address} waits until ${who(address)} types there${because}. Not lost; do not resend. Go on without the answer.`;
 }
 
 /** An answer that is here and may not enter by itself: what the agent that asked reads. */
 export function waitsHereText(from: string, asked: string, reason: Reason): string {
-	const because = reason === "limit" ? "of the limit on messages between agents" : "it may not start anything by itself";
-	return `The answer from \`${from}\` to your message to ${asked} has arrived but waits, because ${because}: you get it when your person next types here. Go on without it.`;
+	const why =
+		reason === "limit"
+			? `because of a limit on messages between agents: you get it when there is room again, or, after more than ${MAX_HOPS} replies in a row without a person, when yours next types here`
+			: "because it may not start anything by itself: you get it when your person next types here";
+	return `The answer from \`${from}\` to your message to ${asked} has arrived but waits, ${why}. Go on without it.`;
 }
 
 /** What the asking agent is told when a message it sent changes later; undefined when it need not know. */
@@ -218,7 +223,7 @@ export function rosterText(roster: Roster): string {
 		"",
 		`You are \`${roster.self}\`. Message an address below via \`write\` to \`agent://<address>\`. A person's address reaches whichever of their conversations they used last, which may know nothing of your question; a conversation's address reaches that one.`,
 		"",
-		"A message wakes an idle agent, and a busy one reads it at its next step. Each decides itself what to do about it, and may do what you ask with the tools it has there. A message over the limits waits for its person instead; you are told when it does.",
+		"A message wakes an idle agent, and a busy one reads it at its next step. Each decides itself what to do about it, and may do what you ask with the tools it has there. A message over a limit waits, until there is room again or its person types; you are told when it does. One that waited says how old it is.",
 		"",
 	];
 	for (const { address, notes, conversations } of reachablePeople(roster)) {
@@ -267,7 +272,7 @@ export interface Framing {
 	answers?: string;
 	/** The earlier conversation it was addressed to. */
 	sentTo?: string;
-	/** How long ago it was sent, by the sender's signed clock. */
+	/** How long ago it was sent. */
 	ageMs?: number;
 }
 

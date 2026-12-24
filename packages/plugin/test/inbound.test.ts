@@ -111,7 +111,9 @@ async function prompt(...fromRelay: Envelope[]): Promise<ClientFrame[]> {
 	return sent.slice(from);
 }
 
-/** A message too old to start anything by itself. */
+/** A message that waits for the person while nobody is at work here. */
+const news = (change: Partial<Envelope> = {}) => envelope({ kind: "progress", ...change });
+/** A message sent a while ago. */
 const old = (change: Partial<Envelope> = {}) => envelope({ sent_at: Date.now() - 11 * MINUTE, ...change });
 
 const acks = (frames: ClientFrame[]) => frames.flatMap(frame => (frame.t === "ack" ? [`${frame.state}${frame.reason ? `:${frame.reason}` : ""}`] : []));
@@ -133,8 +135,16 @@ describe("a message while the conversation is idle", () => {
 		expect(handed[0].body).toContain("Sent to an earlier conversation, `alice@laptop.7`.");
 	});
 
-	test("waits for the person when it is old, or when there is no model to wake", async () => {
-		expect(acks(await deliver(old()))).toEqual(["held:waiting"]);
+	test("wakes the agent however old it is, and says how old by the relay's count or the signed time", async () => {
+		expect(acks(await deliver(old()))).toEqual(["recorded"]);
+		// A relay that says it is new does not make it so, and a sender's clock that is ahead does not either.
+		expect(handed[0].body).toContain("Sent 11 minutes ago");
+		await deliver(envelope({ sent_at: Date.now() + 2 * MINUTE }), {}, 9 * 60 * 60);
+		expect(handed[1].body).toContain("Sent 9 hours ago, and only read now");
+		expect(order).toEqual(["entering:wake", "hand", "entering:wake", "hand"]);
+	});
+
+	test("waits for the person when there is no model to wake", async () => {
 		able = false;
 		expect(acks(await deliver(envelope()))).toEqual(["held:waiting"]);
 		expect([handed.length, notices.length]).toEqual([0, 0]);
@@ -181,13 +191,12 @@ describe("a message while a run is going on", () => {
 		expect(order).toEqual(["entering:wake", "hand"]);
 	});
 
-	test("is left to the person if it grew old before the run ended", async () => {
+	test("wakes it also if the run took long, and says how old it is by then", async () => {
 		await deliver(envelope());
 		setSystemTime(Date.now() + 11 * MINUTE);
 		inbound.runEnded();
 		await quiet();
-		expect(handed).toHaveLength(0);
-		expect(acks(sent)).toEqual(["held:waiting"]);
+		expect(handed[0].body).toContain("Sent 11 minutes ago");
 	});
 
 	test("over the hop limit does not join: its sender is told", async () => {
@@ -206,13 +215,6 @@ describe("a message while a run is going on", () => {
 		asked.set(question, "alice@web-app");
 		expect(acks(await deliver(envelope({ reply_to: question, hops: MAX_HOPS + 1 })))).toEqual(["held:limit"]);
 		expect(heldHere).toEqual([[question, "limit"]]);
-	});
-
-	test("what arrives old after the person typed waits for their next prompt", async () => {
-		await inbound.prompted();
-		await deliver(old());
-		await inbound.handWaiting();
-		expect(handed).toHaveLength(0);
 	});
 });
 
@@ -290,8 +292,8 @@ describe("a relay that lies", () => {
 	});
 
 	test.each<[string, number]>([
-		["old", -11 * MINUTE],
-		["from the future", 20 * MINUTE],
+		["more than a day ago", -25 * 60 * MINUTE],
+		["more than a day ahead", 25 * 60 * MINUTE],
 	])("a message signed %s and presented as new starts nothing", async (_what, offset) => {
 		expect(acks(await deliver(envelope({ sent_at: Date.now() + offset }), {}, 0))).toEqual(["held:waiting"]);
 		expect(handed).toHaveLength(0);
@@ -384,7 +386,7 @@ describe("what the person is told waits", () => {
 describe("a message that waits for the person", () => {
 	test("is shown to them, harmless to their terminal and only so long, and reaches no model", async () => {
 		const body = `\u001b[31mred\u001b[0m\u202e line one\r\nline two ${"x".repeat(2000)}`;
-		const frames = await deliver(old({ body }), {}, 11 * 60);
+		const frames = await deliver(news({ body }));
 		// Fetched without a run, and given back to the relay for the next prompt.
 		expect(frames.map(frame => (frame.t === "take" ? `take:${frame.run}` : frame.t === "ack" ? `${frame.state}:${frame.reason}` : frame.t))).toEqual(["take:false", "held:waiting"]);
 		const [{ from, text }, ...more] = inbound.pending();
@@ -401,11 +403,11 @@ describe("a message that waits for the person", () => {
 		const before = redrawn;
 		inbound.grant({ t: "grant", delivery: message.id, attempt: 2, envelope: message, age_s: 0, may_run: false });
 		expect(redrawn).toBe(before + 1);
-		expect(inbound.pending().map(one => one.because)).toEqual(["because of the limit on messages between agents"]);
+		expect(inbound.pending().map(one => one.because)).toEqual(["for room in a limit on messages between agents, or for you"]);
 	});
 
 	test("is drawn again when omp drops it after the prompt", async () => {
-		const message = old();
+		const message = news();
 		await deliver(message);
 		drops = true;
 		await prompt(message);
@@ -440,7 +442,7 @@ describe("a message that waits for the person", () => {
 	});
 
 	test("is no longer listed once it has entered the conversation", async () => {
-		const message = old();
+		const message = news();
 		await deliver(message);
 		expect(inbound.pending()).toHaveLength(1);
 		await prompt(message);

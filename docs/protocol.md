@@ -168,7 +168,7 @@ The relay wants them when `welcome.usage` is set: `people` keeps them per person
 - `from` is your address from `welcome`. `project` must be the one in a `name@project` address.
 - A conversation address takes a message from whoever shares a project with that person. Without one, only the answer to an `anyone@` question that conversation asked you, with its id in `reply_to`, while it is unanswered and you are still on the project it asked.
 - Without an answer to `send`, send the same envelope again: an id is stored once.
-- `held` means that nothing happens until the recipient's person types.
+- `held` means that nothing happens until the recipient's person types. Between one person's own machines, what was held for a rate (`limit`) is offered again by itself once there is room, at the soonest a minute after it was held; its sender is not told of a further `held` for that reason.
 - Receiving is `offer`, `take`, `grant`, `ack`; every step repeats `delivery` and `attempt`. Check the signature, the sender's device key, the address and the project yourself, since a relay can lie.
 
 | `ack.state` | Meaning |

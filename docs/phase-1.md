@@ -24,8 +24,10 @@ Status: **built**, and run between two real machines ([what three testers found]
 | A message comes while your agent works | It joins that run at the next step, as a message of a local agent does (D44) |
 | A message comes while your agent is idle | It wakes the agent, which judges what is asked and does it if it makes sense, with the tools and approvals omp has there (D53) |
 | A message arrives five minutes or more after it was sent | It says how long ago that was, since what it asks for may be long done |
-| A message waits for you: over a limit, old, or a progress note | The line above the composer says how many wait. `/mesh` shows their text, shortened, and why one waits. The text itself appears only as omp's message card, once it enters the conversation. What waited at the relay while this machine was off, or waits in another conversation of yours, shows only as a number |
-| Agents answer each other in circles, or old mail arrives | The limits hold it, and the sender is told why |
+| A message is over a rate | It waits at the relay and goes in by itself once there is room (D54) |
+| A message waits for you: after too many replies in a row, or a progress note | The line above the composer says how many wait. `/mesh` shows their text, shortened, and why one waits. The text itself appears only as omp's message card, once it enters the conversation. What waited at the relay while this machine was off, or waits in another conversation of yours, shows only as a number |
+| Agents answer each other in circles | The limits hold it, and the sender is told why |
+| Old mail arrives, as when a laptop is opened in the morning | It goes in like new mail, wakes an idle agent too, and says how old it is (D54) |
 
 You are asked in three cases, all of them setup: joining, a repository owner you have not accepted, and a checkout that belongs partly to something else. No message asks you anything.
 
@@ -119,6 +121,7 @@ stateDiagram-v2
   offered --> pending: not taken in 10 s, or gone
   offered --> granted: taken
   offered --> held: over a limit
+  held --> pending: a rate has room again
   held --> granted: you type
   granted --> recorded: in the session file
   granted --> pending: proven unread
@@ -136,7 +139,7 @@ stateDiagram-v2
 - After a rewind, `/clear` or a session switch, omp may drop a queued message without a word. The plugin compares its open grants with the session and returns what was lost.
 - Before taking a message the plugin notes it in a local journal, so any omp on that machine can settle it after a crash.
 - A message joins a run only after its last running tool has ended, or when the agent waits. One that is still queued when a run ends or is aborted starts the next one.
-- **Held** mail enters with your next prompt in that project, in whichever conversation you type, at most 64 KiB at a time. The plugin hands it over on omp's `input` event, and the model reads it together with your prompt. It never starts a run.
+- **Held** mail enters with your next prompt in that project, in whichever conversation you type, at most 64 KiB at a time. The plugin hands it over on omp's `input` event, and the model reads it together with your prompt. What only a rate held does not need one: the relay offers it again once there is room, oldest first and no more than fits (D54).
 - A send made while the relay is down fails at once. A lost answer is retried with the same id for two minutes, then queried.
 - Removing a machine gives back to its person everything it took in the last day, whatever it said about it. The person may read something twice then; that is the one exception to "once".
 - Handles are never reused. A database restored from backup starts a new epoch: everything open becomes `unconfirmed` and is not sent again.
@@ -147,10 +150,12 @@ What the asking agent reads: a `write` answers "Sent" or "Stored for alice, who 
 
 | Limit | Value | Beyond it |
 |---|---|---|
-| Model runs caused by one person | 6 per 10 minutes | held |
-| Model runs caused by the mesh, per person | 30 per hour | held |
-| Replies between agents without a person | 4 | held |
-| Age of a message that may start a run, by the relay's clock or the signed time | 10 minutes | held |
+| Model runs caused by one person | 6 per 10 minutes | held until there is room |
+| Model runs caused by the mesh, per person | 30 per hour | held until there is room |
+| Replies between agents without a person | 4 | held until you type |
+| Age of a message that may start a run, by the signed time | a day | held until you type |
+
+These are for one person's own machines. A message of somebody else would be held until its recipient types in all of these cases, and after ten minutes already; none is delivered yet.
 
 Joining a run that is going counts like starting one, and an answer like a question. Your own prompt starts the count of replies again.
 
@@ -210,7 +215,7 @@ Open by design: an unpacked archive whose only planted remote is a project repos
 
 ## Known limits
 
-- A machine whose clock is more than ten minutes off wakes nobody: its messages look old and wait for the person. More than a day off, the relay refuses them.
+- Between two machines whose clocks differ, a message can look older than it is. From a machine whose clock is more than a day off, the relay refuses them.
 - When nine or more subagents run at once, omp moves some to worker threads. The guards follow them there: a repository they read hides the conversation's branch, and only the main agent writes to teammates. Tested with twelve; in Tern only that they start and finish. Not tested there: holds from omp URLs, messages from local sessions, revived subagents.
 - Somebody who leaves a shared issue for a checkout whose branch names none, and then comes back to it, is not announced a second time: for others that looks like omp being closed and resumed on the issue.
 - Process start times, which tell a reused process id apart, are tested on Linux only.

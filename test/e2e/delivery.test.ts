@@ -164,6 +164,26 @@ describe("delivery", () => {
 		expect(heard(laptop)).toContain("a new one");
 	}, 120_000);
 
+	test("a message over the rate goes in by itself once there is room, with nobody typing", async () => {
+		const { relay, desktop, laptop, lap } = await pair(world, "rate");
+		// The relay counts for the person, each plugin for its own conversation: the second one has room of its own.
+		const second = await world.omp("laptop", await world.checkout("laptop", "rate-again", "git@github.com:acme/rate.git"));
+		const other = await connected(second);
+		await until("both are listed", async () => ((await command(desktop, "/mesh")).includes(`    ${other}`) ? true : undefined));
+		for (let n = 1; n <= RUNS_PER_SENDER; n++) await write(desktop, lap, `JUST-NEWS number ${n}`);
+		await until("the rate is used up", () => (heard(laptop).includes(`number ${RUNS_PER_SENDER}`) ? true : undefined));
+		await write(desktop, other, "JUST-NEWS ONE-TOO-MANY");
+		await until("it is held", async () => ((await relay.admin("status")).includes(`→ ${other}  held`) ? true : undefined));
+		await Bun.sleep(1500);
+		expect(heard(second)).not.toContain("ONE-TOO-MANY");
+		relay.ahead += 11 * 60_000;
+		await until("it is read", () => (heard(second).includes("ONE-TOO-MANY") ? true : undefined));
+		expect(heard(second)).toContain("Sent 11 minutes ago, and only read now");
+		await second.turn([], "and now\n").done();
+		expect(peerMessages(second, "ONE-TOO-MANY")).toBe(1);
+		await second.close();
+	}, 90_000);
+
 	test("the answer to a question that is no longer open wakes the agent there, with nobody typing", async () => {
 		const { relay, desktop, laptop, desk } = await pair(world, "late");
 		await write(desktop, "alice@late", "JUST-NEWS LATE-QUESTION");
