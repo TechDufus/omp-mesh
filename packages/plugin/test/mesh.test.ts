@@ -1,0 +1,230 @@
+/** What a conversation writes to teammates and is told about it, against a relay that does as the test says. */
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import path from "node:path";
+import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
+import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
+import type { AgentSessionHandle } from "@oh-my-pi/pi-coding-agent/session/agent-session-handle";
+import { type ClientFrame, type Envelope, generateKey, type KeyPair, MAX_HOPS, MINUTE, newNonce, parseClientFrame, type RelayFrame, type SendEnvelope, signStatement, verifyStatement } from "@omp-mesh/protocol";
+import { RelayStore } from "../src/config";
+import { Mesh } from "../src/mesh";
+import { createWorld, type World } from "./git-fixture";
+
+const SELF = "alice@laptop.1";
+const PEER = "alice@desktop.1";
+
+let world: World;
+beforeAll(() => {
+	world = createWorld();
+});
+afterAll(() => world.dispose());
+
+let relay: KeyPair;
+let peer: KeyPair;
+let device: string;
+let server: Bun.Server<undefined>;
+let socket: Bun.ServerWebSocket<undefined>;
+let heard: ClientFrame[];
+/** Messages for this conversation the relay has, by delivery; those it was told are held stay. */
+let stored: Map<string, Envelope>;
+/** The conversation's session: what omp records of what it was given. */
+let entries: unknown[];
+let mesh: Mesh;
+let count = 0;
+
+const say = (frame: RelayFrame) => void socket.send(JSON.stringify(frame));
+const sends = (): SendEnvelope[] => heard.flatMap(frame => (frame.t === "send" ? [frame.envelope] : []));
+
+/** Polls, since what is awaited comes over a real socket, which no fake clock moves. */
+async function until(done: () => boolean): Promise<void> {
+	for (let turn = 0; !done(); turn++) {
+		if (turn > 400) throw new Error("not reached");
+		await Bun.sleep(5);
+	}
+}
+
+beforeEach(async () => {
+	[relay, peer, device, heard, stored, entries] = [generateKey(), generateKey(), Bun.randomUUIDv7(), [], new Map(), []];
+	server = Bun.serve({
+		hostname: "127.0.0.1",
+		port: 0,
+		fetch: (request, self) => (self.upgrade(request) ? undefined : new Response(null, { status: 400 })),
+		websocket: {
+			message(from, data) {
+				socket = from;
+				const frame = parseClientFrame(String(data));
+				heard.push(frame);
+				if (frame.t === "hi") {
+					const nonce = newNonce();
+					say({ t: "challenge", relay_key: relay.publicKey, nonce, owners: [], sig: signStatement(relay, ["challenge", relay.publicKey, frame.nonce, nonce, [], ""]) });
+				} else if (frame.t === "hello") {
+					say({ t: "welcome", address: SELF, member: "alice", joined: ["web"], visiting: [], open: [], epoch: Bun.randomUUIDv7(), vouched: true });
+					say({ t: "devices", devices: [{ id: device, name: "desktop", key: peer.publicKey, certs: [] }] });
+					say({ t: "presence", project: "web", peers: [{ member: "alice", conversations: [{ address: PEER, state: "idle" }] }] });
+				} else if (frame.t === "status") say({ t: "pong" });
+				else if (frame.t === "send") say({ t: "accepted", id: frame.envelope.id, state: "pending" });
+				else if (frame.t === "take") say({ t: "grant", delivery: frame.delivery, attempt: frame.attempt, envelope: stored.get(frame.delivery) as Envelope, age_s: 0, may_run: frame.run });
+				else if (frame.t === "take_held") {
+					for (const [delivery, envelope] of stored) {
+						if (heard.some(one => one.t === "ack" && one.state === "held" && one.delivery === delivery)) say({ t: "grant", delivery, attempt: 2, envelope, age_s: 0, may_run: false });
+					}
+				}
+			},
+		},
+	});
+	mesh = new Mesh(path.join(world.dir, `mesh-agent-${count}`));
+	const key = generateKey();
+	const store = RelayStore.create(
+		mesh.root,
+		{ key: relay.publicKey, url: `ws://127.0.0.1:${server.port}`, member: "alice", device: Bun.randomUUIDv7(), deviceName: "laptop", owners: ["github.com/acme"], checkouts: {}, trusted: [key.publicKey, peer.publicKey], minted: {} },
+		key,
+	);
+	const payload = JSON.stringify({ version: 1, projects: [{ name: "web", remotes: ["github.com/acme/web"] }] });
+	store.setCatalog(payload, signStatement(relay, ["catalog", relay.publicKey, payload]));
+
+	const session = {
+		isStreaming: false,
+		ircWakesPending: false,
+		hasQueuedIrcFrom: () => false,
+		deliverIrcMessage: async (message: { id: string }) => {
+			entries.push({ type: "custom_message", customType: "irc:incoming", details: { id: message.id } });
+			return "woken";
+		},
+	} as unknown as AgentSessionHandle;
+	AgentRegistry.global().register({ id: "Main", displayName: "Main", kind: "main", session, sessionFile: null, status: "running" });
+
+	const cwd = world.repo(`mesh-web-${count++}`, { origin: "https://github.com/acme/web" });
+	const sessionId = Bun.randomUUIDv7();
+	const sessionManager = { getSessionId: () => sessionId, getEntries: () => entries, getHeader: () => undefined, getCwd: () => cwd, getSessionFile: () => undefined, ensureOnDisk: async () => {} };
+	const ui = { confirm: async () => true, notify: () => {}, setStatus: () => {}, setWidget: () => {}, select: async () => undefined };
+	mesh.bind({ appendEntry: () => {} } as unknown as ExtensionAPI, { sessionManager, hasUI: true, ui, model: {} } as unknown as ExtensionContext);
+	await mesh.ready;
+	await until(() => AgentRegistry.global().get(PEER) !== undefined);
+});
+
+afterEach(async () => {
+	mesh.close("bye");
+	AgentRegistry.global().unregister("Main");
+	await server.stop(true);
+});
+
+/** A message of the desktop's arrives; resolves once omp has it, or the relay has it back. */
+async function arrive(change: Partial<Envelope> = {}): Promise<Envelope> {
+	const base = { id: Bun.randomUUIDv7(), kind: "message" as const, from: PEER, to: SELF, project: "web", body: "shall I?", hops: 0, sent_at: Date.now(), ...change };
+	const sig = signStatement(peer, ["message", relay.publicKey, base.id, base.kind, base.from, base.to, base.project, base.body, base.reply_to ?? "", base.hops, base.sent_at]);
+	const envelope: Envelope = { ...base, sig, sender: { member: "alice", address: PEER, device, project: "web", on_project: true }, accepted_at: Date.now(), expires_at: Date.now() + MINUTE };
+	stored.set(envelope.id, envelope);
+	say({ t: "offer", delivery: envelope.id, attempt: 1, kind: envelope.kind, sender: envelope.sender, to: envelope.to, reply_to: envelope.reply_to, hops: envelope.hops, age_s: 0 });
+	await until(() => heard.some(frame => frame.t === "ack" && frame.delivery === envelope.id));
+	return envelope;
+}
+
+/** The agent writes, as omp hands the message to the teammate's stand-in. */
+async function write(body: string): Promise<SendEnvelope> {
+	await AgentRegistry.global().get(PEER)?.session?.deliverIrcMessage({ id: Bun.randomUUIDv7(), from: "Main", to: PEER, body, ts: Date.now() });
+	return sends().at(-1) as SendEnvelope;
+}
+
+/** Waits until the conversation has handled everything the relay said before this: it refuses another person's offer. */
+async function heardOut(): Promise<void> {
+	const marker = Bun.randomUUIDv7();
+	say({ t: "offer", delivery: marker, attempt: 1, kind: "message", sender: { member: "bob", address: "bob@desktop.1", device, project: "web", on_project: true }, to: SELF, hops: 0, age_s: 0 });
+	await until(() => heard.some(frame => frame.t === "ack" && frame.delivery === marker));
+}
+
+describe("what a write is marked as following", () => {
+	test("the one message just read from there", async () => {
+		const question = await arrive();
+		expect((await write("yes")).reply_to).toBe(question.id);
+		expect((await write("and another thing")).reply_to).toBeUndefined();
+	});
+
+	test("nothing when two were read, so that neither is taken for the one answered", async () => {
+		await arrive();
+		await arrive();
+		expect((await write("yes")).reply_to).toBeUndefined();
+		expect((await write("no")).reply_to).toBeUndefined();
+	});
+
+	test("nothing when the one read had waited", async () => {
+		await arrive({ sent_at: Date.now() - 11 * MINUTE });
+		expect((await write("go ahead and merge it")).reply_to).toBeUndefined();
+	});
+
+	test("nothing once the run it was read in is over", async () => {
+		await arrive();
+		mesh.runEnded(false);
+		expect((await write("done")).reply_to).toBeUndefined();
+	});
+});
+
+test("half a character is sent well-formed, and signed as it is sent", async () => {
+	const sent = await write("ok \ud83e");
+	expect(sent.body).toBe("ok \ufffd");
+	const key = RelayStore.all(mesh.root, () => {})[0].deviceKey.publicKey;
+	expect(verifyStatement(key, ["message", relay.publicKey, sent.id, sent.kind, sent.from, sent.to, sent.project, sent.body, "", sent.hops, sent.sent_at], sent.sig)).toBe(true);
+});
+
+describe("what the agent is told of a message that waits", () => {
+	test("nothing once it has been read", async () => {
+		const sent = await write("which port?");
+		say({ t: "receipt", id: sent.id, state: "held", reason: "limit", why: "rate" });
+		say({ t: "receipt", id: sent.id, state: "recorded" });
+		await heardOut();
+		expect(mesh.takeFacts()).toBeUndefined();
+	});
+
+	test("which one it was, where several are under way", async () => {
+		const first = await write("one");
+		const second = await write("two");
+		say({ t: "receipt", id: second.id, state: "held", reason: "limit", why: "replies" });
+		await heardOut();
+		expect(mesh.takeFacts()).toContain(`Your message to ${PEER} (the 2nd you wrote there) waits`);
+		say({ t: "receipt", id: second.id, state: "recorded" });
+		say({ t: "receipt", id: first.id, state: "held", reason: "limit", why: "rate" });
+		await heardOut();
+		expect(mesh.takeFacts()).toContain(`Your message to ${PEER} waits`);
+	});
+
+	test("not that an answer waits here once it has come in", async () => {
+		const question = await write("which port?");
+		await arrive({ reply_to: question.id, hops: MAX_HOPS + 1 });
+		await mesh.typed();
+		expect(mesh.takeFacts()).toBeUndefined();
+	});
+});
+
+describe("a write no `write` result shows", () => {
+	test("from `eval` is told as a fact once that has run", async () => {
+		mesh.toolStarted("cell", "eval");
+		mesh.toolStarted("inner", "write");
+		await write("from a cell");
+		mesh.toolEnded("inner");
+		expect(mesh.takeSent(PEER)).toBeUndefined();
+		mesh.toolEnded("cell");
+		expect(mesh.takeFacts()).toStartWith(`Sent to ${PEER}.`);
+	});
+
+	test("from a shell too, while a `write` shows its own", async () => {
+		mesh.toolStarted("shell", "bash");
+		await write("from a shell");
+		mesh.toolEnded("shell");
+		expect(mesh.takeFacts()).toStartWith(`Sent to ${PEER}.`);
+		mesh.toolStarted("direct", "write");
+		await write("directly");
+		mesh.toolEnded("direct");
+		expect(mesh.takeFacts()).toBeUndefined();
+		expect(mesh.takeSent(PEER)).toMatchObject({ outcome: "sent" });
+	});
+});
+
+describe("a write that reaches nobody says which form would", () => {
+	test("for anyone@ where only the person is, words that are no address, and the own address", () => {
+		expect(mesh.writeRefusal("anyone@web")).toContain("only your person is on it. Write to alice@web");
+		for (const address of ["alice", "laptop", "desktop.1", "web", "me", "me@laptop"]) expect(mesh.writeRefusal(address)).toContain("is not an address of a teammate. Write to alice@web");
+		expect(mesh.writeRefusal(SELF)).toContain("is this conversation's own address");
+	});
+
+	test("but leaves omp's own agents, and names it does not know, to omp", () => {
+		for (const address of ["Main", "Explorer", "all", "me@web", "alice@web", PEER]) expect(mesh.writeRefusal(address)).toBeUndefined();
+	});
+});

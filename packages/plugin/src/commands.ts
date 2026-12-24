@@ -1,39 +1,68 @@
-/** `/mesh`: what is going on, joining a relay, adding a machine, leaving. Everything else happens by itself. */
+/** `/mesh`: what is going on, letting in what waits, joining a relay, adding a machine, leaving. Everything else happens by itself. */
+import { rmSync } from "node:fs";
 import { hostname } from "node:os";
+import path from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
 import { copyToClipboard } from "@oh-my-pi/pi-coding-agent/utils/clipboard";
-import { type EnrollCode, isMemberName, parseCode, relayUrl } from "@omp-mesh/protocol";
+import { type EnrollCode, isMemberName, MINUTE, parseCode, relayUrl, type WaitWhy } from "@omp-mesh/protocol";
 import { catchUp, type Confirm, currentEnv, whyNot } from "./binding";
-import { RelayStore } from "./config";
+import { RelayStore, writePrivate } from "./config";
 import { join, leaveRelay } from "./link";
 import type { Mesh } from "./mesh";
-import { checkoutOf } from "./repos";
+import { checkoutOf, homeDir, isInside } from "./repos";
 import { UNVOUCHED } from "./wording";
 
-const HELP = "/mesh shows who is here. /mesh connect <code> [as <name>] joins a relay; without a code it makes one for another machine of yours. /mesh leave removes this machine's access.";
+const HELP =
+	"/mesh shows who is here and what waits. /mesh take lets in what waits. /mesh connect <code> [as <name>] joins a relay; without a code it makes one for another machine of yours. /mesh leave removes this machine's access.";
+
+/** What a message that only the relay still has waits for, by the relay's word for it. */
+const WHY: Record<WaitWhy, string> = {
+	rate: "for room in a limit on messages between agents",
+	replies: "for you: agents have answered each other too often in a row",
+	other: "for you",
+};
+
+/** Where the last code made here lies for the other machine to fetch, in the plugin's folder. */
+const CODE_FILE = "join-code";
+let codeExpiry: Timer | undefined;
 
 const STATES = { connecting: "connecting", up: "connected", down: "reconnecting", untrusted: "not connected", revoked: "removed", version: "not connected", replaced: "open in another omp" };
 const OUTCOMES = { read: "read by", answered: "answered by", refused: "refused by", unknown: "taken, maybe not read, by" };
 
 export function registerCommands(pi: ExtensionAPI, mesh: Mesh): void {
 	pi.registerCommand("mesh", {
-		description: "Teammates' agents: who is here, connect, leave",
+		description: "Teammates' agents: who is here, what waits, connect, leave",
 		handler: async (args, ctx) => {
 			// A pasted code can bring line breaks with it, so only the first word is split off.
 			const [, verb, rest] = /^\s*(\S*)\s*([\s\S]*?)\s*$/.exec(args) ?? ["", "", ""];
 			try {
 				await mesh.ready;
-				if (verb === "") ctx.ui.notify(await status(pi, mesh, ctx));
+				if (verb === "") say(ctx, await status(pi, mesh, ctx));
+				else if (verb === "take") await take(mesh, ctx);
 				else if (verb === "connect" && rest) await connect(pi, mesh, rest, ctx);
 				else if (verb === "connect" && mesh.store) await makeCode(mesh, ctx);
 				else if (verb === "connect") await askAgain(pi, mesh, ctx);
 				else if (verb === "leave") await leave(mesh, ctx);
-				else ctx.ui.notify(HELP);
+				else say(ctx, HELP);
 			} catch (error) {
-				ctx.ui.notify(`omp-mesh: ${error instanceof Error ? error.message : "that did not work"}`, "error");
+				const text = `omp-mesh: ${error instanceof Error ? error.message : "that did not work"}`;
+				// Without a screen, omp reports a command that throws: as `extension_error` over RPC, on stderr otherwise.
+				if (!ctx.hasUI) throw new Error(text);
+				ctx.ui.notify(text, "error");
 			}
 		},
 	});
+}
+
+/** Without a screen omp drops what an extension notifies. Its own commands answer on stderr then, and so does this one. */
+function say(ctx: ExtensionCommandContext, text: string): void {
+	if (ctx.hasUI) ctx.ui.notify(text);
+	else process.stderr.write(`${text}\n`);
+}
+
+/** Refuses what a person has to agree to where nobody can be asked: omp would take that for a No without a word. */
+function needPerson(ctx: ExtensionCommandContext, what: string): void {
+	if (!ctx.hasUI) throw new Error(`${what}. Run it in omp with a screen, or over RPC without --no-ui and answer what it asks`);
 }
 
 /** A conversation nobody has used yet has nothing to protect: what was decided about it can be decided again. */
@@ -71,6 +100,7 @@ export function joinArguments(text: string): { code: EnrollCode; name?: string }
 
 async function connect(pi: ExtensionAPI, mesh: Mesh, text: string, ctx: ExtensionCommandContext): Promise<void> {
 	const { code, name } = joinArguments(text);
+	needPerson(ctx, "joining needs a person to confirm whose machine this becomes");
 	// Read before joining writes over it: its key is what can still remove the old device.
 	const known = RelayStore.all(mesh.root, () => {}).find(store => store.settings.key === code.relayKey);
 	const { host } = new URL(code.url);
@@ -86,7 +116,7 @@ async function connect(pi: ExtensionAPI, mesh: Mesh, text: string, ctx: Extensio
 			`${whose}${before}\n\nIt covers repositories of:\n${list}\n\nWhen you work in one of its repositories, omp connects by itself. People on that project see that you are there, your branch and issue, and can ask your agents.`,
 		);
 	});
-	if (!joined) return;
+	if (!joined) return ctx.ui.notify("Not joined.");
 	const { member, deviceName } = joined.store.settings;
 	// A conversation of this relay gets the new membership right away, so does one that was not used yet.
 	if (isUnused(ctx) || mesh.record.relay === code.relayKey) await rebind(pi, mesh, ctx);
@@ -116,11 +146,21 @@ async function replace(old: RelayStore, url: string, ctx: ExtensionCommandContex
 }
 
 async function makeCode(mesh: Mesh, ctx: ExtensionCommandContext): Promise<void> {
+	// Written anywhere but to a screen, the code would end up in a log, and whoever has it can join as this person.
+	needPerson(ctx, "a join code is only shown to a person");
 	if (mesh.linkState !== "up") throw new Error(mesh.linkProblem ?? "a code can only be made while the relay is connected. Try again when /mesh says connected");
 	const command = `/mesh connect ${await mesh.makeCode()}`;
 	await copyToClipboard(command).catch(() => {});
+	// Three lines are hard to select over SSH; a file that only this user can read needs no selecting.
+	const file = path.join(mesh.root, CODE_FILE);
+	writePrivate(file, `${command}\n`);
+	clearTimeout(codeExpiry);
+	codeExpiry = setTimeout(() => rmSync(file, { force: true }), 10 * MINUTE);
+	codeExpiry.unref();
+	// `ssh` starts in the home directory.
+	const fetched = isInside(file, homeDir()) ? path.relative(homeDir(), file) : file;
 	ctx.ui.notify(
-		`On your other machine, in omp, within ten minutes:\n\n${command}\n\nIt was also sent to your clipboard, if your terminal allows that. Line breaks picked up in copying do not matter.\nIt works once: pasting it a second time removes the machine that used it first. Whoever has it can join as you.`,
+		`On your other machine, in omp, within ten minutes:\n\n${command}\n\nIt was also sent to your clipboard, if your terminal allows that. Line breaks picked up in copying do not matter.\nNothing to select: in a terminal on the other machine, ssh <this machine> cat ${fetched} | wl-copy (pbcopy on a Mac), then paste into omp there. Only you can read that file.\nIt works once: pasting it a second time removes the machine that used it first. Whoever has it can join as you.`,
 	);
 }
 
@@ -131,14 +171,15 @@ async function askAgain(pi: ExtensionAPI, mesh: Mesh, ctx: ExtensionCommandConte
 	const taken = checkout ? stores.map(store => store.reconsider(checkout.root, checkout.repos)).includes(true) : false;
 	await catchUp(stores, checkout, currentEnv(), asker(ctx));
 	if (isUnused(ctx) && stores.length > 0) await rebind(pi, mesh, ctx);
-	if (mesh.store) ctx.ui.notify(`This conversation is connected to ${mesh.store.label}.`);
-	else if (taken && !isUnused(ctx)) ctx.ui.notify("What you said No to is asked again in the next conversation you start here (/new).");
-	else ctx.ui.notify(`omp-mesh: ${whyNot(stores, checkout, currentEnv(), mesh.record.relay)}\nA code for another machine is made in a conversation that is connected.`);
+	if (mesh.store) say(ctx, `This conversation is connected to ${mesh.store.label}.`);
+	else if (taken && !isUnused(ctx)) say(ctx, "What you said No to is asked again in the next conversation you start here (/new).");
+	else say(ctx, `omp-mesh: ${whyNot(stores, checkout, currentEnv(), mesh.record.relay)}\nA code for another machine is made in a conversation that is connected.`);
 }
 
 async function leave(mesh: Mesh, ctx: ExtensionCommandContext): Promise<void> {
 	const stores = mesh.store ? [mesh.store] : RelayStore.all(mesh.root, () => {});
 	if (stores.length === 0) throw new Error("this machine has not joined a relay, so there is nothing to leave");
+	needPerson(ctx, "leaving needs a person to confirm it");
 	const store = stores.length === 1 ? stores[0] : await choose(stores, ctx);
 	if (!store) return;
 	const { label } = store;
@@ -147,6 +188,7 @@ async function leave(mesh: Mesh, ctx: ExtensionCommandContext): Promise<void> {
 	// The connection goes first: the relay would otherwise close it as that of a removed machine.
 	if (mesh.store?.settings.key === store.settings.key) mesh.leaveRelay();
 	else store.forget();
+	rmSync(path.join(mesh.root, CODE_FILE), { force: true });
 	const kept = `Uninstalling the plugin does not delete ${mesh.root}; remove that folder if you are done with omp-mesh.`;
 	try {
 		await leaveRelay(store);
@@ -178,17 +220,46 @@ async function status(pi: ExtensionAPI, mesh: Mesh, ctx: ExtensionCommandContext
 	return `omp-mesh: this conversation is not connected. ${whyNot(stores, checkout, currentEnv(), mesh.record.relay)}\n${HELP}`;
 }
 
+/** `/mesh take`: what waits comes in now, without a prompt. */
+async function take(mesh: Mesh, ctx: ExtensionCommandContext): Promise<void> {
+	if (!mesh.store) throw new Error("this conversation is not connected, so nothing waits for it");
+	const taken = await mesh.take();
+	if (taken > 0) say(ctx, `${taken} message(s) are on their way into this conversation.`);
+	else say(ctx, mesh.waiting ? "Nothing could be let in just now. /mesh shows what waits." : "Nothing waits for this conversation.");
+}
+
+/** Every message that waits, oldest first: with its text where it is known here, and by what the relay says of the rest. */
+function waitingLines(mesh: Mesh): string[] {
+	const here = mesh.pending();
+	const known = new Set(here.map(one => one.delivery));
+	const away = mesh.waitingAtRelay().filter(one => !known.has(one.delivery));
+	const listed = [
+		...here.map(({ from, age_s, text, because }) => ({ from, age_s, rest: `${because ? ` (waits ${because})` : ""}: ${text}` })),
+		...away.map(({ from, age_s, why }) => ({ from, age_s, rest: ` (waits ${WHY[why]}), still at the relay` })),
+	].sort((a, b) => b.age_s - a.age_s);
+	// The relay names only so many, and an older one names none.
+	const more = Math.max(0, mesh.waiting - listed.length);
+	const count = listed.length + more;
+	if (count === 0) return [];
+	return [
+		`${count} message(s) wait for your next prompt, or for room in a limit. /mesh take lets them in now.`,
+		...listed.map(({ from, age_s, rest }) => `  from ${from}, ${age_s < 3600 ? `${Math.floor(age_s / 60)} min` : `${Math.floor(age_s / 3600)} h`} ago${rest}`),
+		...(more ? [`  and ${more} more at the relay`] : []),
+	];
+}
+
 function describe(mesh: Mesh, store: RelayStore): string {
 	const { record, linkState = "connecting" } = mesh;
 	const { member, deviceName } = store.settings;
 	const lines = [`${store.label}: ${STATES[linkState]} as ${mesh.address ?? `${member} (${deviceName})`}`];
-	if (mesh.linkProblem) lines.push(`Because ${mesh.linkProblem}.`);
+	// The link words a problem to go on within a sentence; here it stands as its own.
+	const problem = mesh.linkProblem;
+	if (problem) lines.push(`${problem.charAt(0).toUpperCase()}${problem.slice(1)}${problem.endsWith(".") ? "" : "."}`);
 	if (!mesh.vouched) lines.push(`Not vouched for: ${UNVOUCHED}.`);
 	if (record.held) lines.push(`This conversation read ${record.held.what}, which is outside this relay: others see no branch or issue of it, and nothing of it is counted.`);
-	if (mesh.waiting) lines.push(`${mesh.waiting} message(s) wait for your next prompt, or for room in a limit.`);
+	lines.push(...waitingLines(mesh));
 	const numbers = mesh.numbers();
 	if (numbers) lines.push(numbers);
-	for (const { from, text, because } of mesh.pending()) lines.push(`  from ${from}${because ? ` (waits ${because})` : ""}: ${text}`);
 	const roster = mesh.roster();
 	for (const { project, peers } of roster?.joined ?? []) {
 		lines.push("", peers.length ? project : `${project}: nobody else here yet`);

@@ -39,6 +39,13 @@ const GIT_PRINTS =
 	/\bgit\b(?:\s+-\S+(?:\s+[^-\s]\S*)?)*?\s+(?:(?:show|diff|log|blame|annotate|grep|cat-file|archive|shortlog|whatchanged|format-patch|range-diff|reflog|rev-list|for-each-ref|notes)\b|stash\s+(?:show|list)\b|(?:branch|tag|status|cherry)\b[^\n;&|]*\s(?:-[a-zA-Z]*[vn]|--verbose))/;
 /** `git grep` told to read what git does not track. */
 const GIT_GREPS_IGNORED = /\bgit\b[^\n;&|]*\sgrep\b[^\n;&|]*\s--no-(?:index|exclude-standard)\b/;
+/**
+ * `git push`, and where it sends what: nothing of that is read. Only words spelled out up to the end of the command or a
+ * redirection count; a substitution or an input redirection among them leaves the whole command to be judged as before.
+ */
+const GIT_PUSH = /(\bgit(?:\s+-[cC]\s+[^\s;&|]+|\s+--?[\w-]+(?:=[^\s;&|]*)?)*\s+push)(?![\w-])([^\n;&|<>`$()]*)(?=$|[\n;&|]|>(?!\())/g;
+/** Options of a push that name a command to run. */
+const PUSH_RUNS = /\s--(?:rece|ex)/;
 
 const WALK_LIMIT = 20_000;
 const SCAN_LIMIT = 1000;
@@ -330,7 +337,9 @@ function cliRepo(name: string, host: string): string | undefined {
 
 /** What a command or a program's source would read, as far as its text says. It only ever adds holds. */
 async function textReason(source: string, scope: HoldScope): Promise<HoldReason | undefined> {
-	const text = source.replace(/\\\n/g, " ").replace(/\$\{?HOME\}?(?=\/|\b)/g, homeDir()).replace(/\$\{?PWD\}?(?=\/|\b)/g, scope.cwd);
+	const spelled = source.replace(/\\\n/g, " ").replace(/\$\{?HOME\}?(?=\/|\b)/g, homeDir()).replace(/\$\{?PWD\}?(?=\/|\b)/g, scope.cwd);
+	// An odd number of quotes means that the push stands inside a string, which must stay whole.
+	const text = spelled.replace(GIT_PUSH, (all, push: string, operands: string) => (PUSH_RUNS.test(operands) || operands.split(/["']/).length % 2 === 0 ? all : push));
 
 	for (const match of text.matchAll(/(>\s*["']?)?\b([a-z][a-z0-9+.-]*):\/\/[^\s'"`<>|;&)\]]*/gi)) {
 		const url = match[0].slice(match[1]?.length ?? 0).replace(/[.,:]+$/, "");
@@ -452,9 +461,15 @@ async function firstReason(targets: readonly string[], scope: HoldScope, search:
 
 const stringsOf = (value: unknown): string[] => (typeof value === "string" ? [value] : Array.isArray(value) ? value.filter(entry => typeof entry === "string") : []);
 
+/** A tool that reads nothing, whatever it is given. */
+export const readsNothing = (toolName: string): boolean => SILENT_TOOLS[toolName] === true;
+
+/** A tool whose answer depends on {@link HoldScope.memoryIsLocal}. */
+export const recalls = (toolName: string): boolean => MEMORY_TOOLS[toolName] === true;
+
 export async function readReason(toolName: string, input: Record<string, unknown>, scope: HoldScope): Promise<HoldReason | undefined> {
-	if (SILENT_TOOLS[toolName] === true) return undefined;
-	if (MEMORY_TOOLS[toolName] === true) return scope.memoryIsLocal ? undefined : { kind: "memory", what: toolName };
+	if (readsNothing(toolName)) return undefined;
+	if (recalls(toolName)) return scope.memoryIsLocal ? undefined : { kind: "memory", what: toolName };
 	const paths = [...stringsOf(input.path), ...stringsOf(input.paths)];
 	switch (toolName) {
 		case "read":

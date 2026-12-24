@@ -1,9 +1,9 @@
 /**
  * Every sentence the plugin says to a model. Built only from checked names, numbers and the fixed lists below: a relay or a
  * teammate can choose which sentence appears, never what it says. Message bodies travel only through omp's own peer
- * messages, behind the header {@link framed} puts in front of each.
+ * messages, quoted line by line by {@link framed}, with the plugin's note after them.
  */
-import { type DeliveryState, type ErrorCode, type Issue, MAX_HOPS, MINUTE, parseAddress, type Peer, type Reason } from "@omp-mesh/protocol";
+import { type DeliveryState, type ErrorCode, type Issue, MAX_HOPS, MINUTE, parseAddress, type Peer, type Reason, type WaitWhy } from "@omp-mesh/protocol";
 
 const MAX_NAMES = 8;
 
@@ -50,11 +50,24 @@ export function sentText(address: string, state: DeliveryState | "unanswered", o
 /** Added to what a `wait` reads when the one asked has gone meanwhile, of which omp can only say that it waits on a person. */
 export const goneText = (address: string): string => `\`${address}\` is not connected at the moment. Your message is kept for it, and an answer, if one comes, arrives as a message.`;
 
-/** What the sender reads of a message the other side keeps for its person. */
-function heldText(address: string, reason?: Reason): string {
-	// The relay does not say which limit it was.
+/** Which of the messages written to `address` is meant, where several are under way: `nth`, counted from the first. */
+function written(address: string, nth: number | undefined): string {
+	if (nth === undefined) return address;
+	const suffix = nth % 100 >= 11 && nth % 100 <= 13 ? "th" : (["th", "st", "nd", "rd"][nth % 10] ?? "th");
+	return `${address} (the ${nth}${suffix} you wrote there)`;
+}
+
+/** What the sender reads of a message the other side keeps for its person. `why`: which rule, where the relay says. */
+function heldText(address: string, reason?: Reason, why?: WaitWhy, nth?: number): string {
+	const message = `Your message to ${written(address, nth)} waits`;
+	if (why === "rate") {
+		return `${message}, because a limit on messages between agents was reached: too many came in a short time. It goes in by itself when there is room again. Not lost; do not resend. Go on without the answer.`;
+	}
+	if (why === "replies") {
+		return `${message}, because a limit on messages between agents was reached: more than ${MAX_HOPS} replies in a row without a person. It goes in when ${who(address)} types there. Not lost; do not resend. Go on without the answer.`;
+	}
 	if (reason === "limit") {
-		return `Your message to ${address} waits, because a limit on messages between agents was reached. It goes in by itself when there is room again; after more than ${MAX_HOPS} replies in a row without a person, when ${who(address)} types there. Not lost; do not resend. Go on without the answer.`;
+		return `${message}, because a limit on messages between agents was reached. It goes in by itself when there is room again; after more than ${MAX_HOPS} replies in a row without a person, when ${who(address)} types there. Not lost; do not resend. Go on without the answer.`;
 	}
 	const because =
 		reason === "held_conversation"
@@ -63,40 +76,47 @@ function heldText(address: string, reason?: Reason): string {
 				reason === "waiting"
 				? ". It starts no work by itself, because it only reports progress, or because no model is set there"
 				: "";
-	return `Your message to ${address} waits until ${who(address)} types there${because}. Not lost; do not resend. Go on without the answer.`;
+	return `${message} until ${who(address)} types there${because}. Not lost; do not resend. Go on without the answer.`;
 }
 
-/** An answer that is here and may not enter by itself: what the agent that asked reads. */
-export function waitsHereText(from: string, asked: string, reason: Reason): string {
-	const why =
-		reason === "limit"
-			? `because of a limit on messages between agents: you get it when there is room again, or, after more than ${MAX_HOPS} replies in a row without a person, when yours next types here`
-			: "because it may not start anything by itself: you get it when your person next types here";
-	return `The answer from \`${from}\` to your message to ${asked} has arrived but waits, ${why}. Go on without it.`;
+/**
+ * A message from one the agent asked that is here and may not enter by itself. That it answers is not known; that its
+ * sender has read the question is.
+ */
+export function waitsHereText(from: string, asked: string, reason: Reason, why?: WaitWhy, nth?: number): string {
+	const until =
+		why === "rate"
+			? "because of a limit on messages between agents: too many came in a short time, and you get it when there is room again"
+			: why === "replies"
+				? `because of a limit on messages between agents: more than ${MAX_HOPS} replies in a row without a person, and you get it when yours next types here`
+				: reason === "limit"
+					? `because of a limit on messages between agents: you get it when there is room again, or, after more than ${MAX_HOPS} replies in a row without a person, when yours next types here`
+					: "because it may not start anything by itself: you get it when your person next types here";
+	return `A message from \`${from}\`, which has read your message to ${written(asked, nth)}, has arrived but waits, ${until}. Go on without it.`;
 }
 
 /** What the asking agent is told when a message it sent changes later; undefined when it need not know. */
-export function receiptText(address: string, state: DeliveryState, reason?: Reason): string | undefined {
+export function receiptText(address: string, state: DeliveryState, reason?: Reason, why?: WaitWhy, nth?: number): string | undefined {
 	switch (state) {
 		case "held":
-			return heldText(address, reason);
+			return heldText(address, reason, why, nth);
 		case "expired":
-			return `Your message to ${address} expired: nobody took it within 24 hours.`;
+			return `Your message to ${written(address, nth)} expired: nobody took it within 24 hours.`;
 		case "refused":
-			return `Your message to ${address} was not delivered: ${reason ? REASONS[reason] : "it was refused"}.`;
+			return `Your message to ${written(address, nth)} was not delivered: ${reason ? REASONS[reason] : "it was refused"}.`;
 		case "unconfirmed":
-			return `Your message to ${address} may or may not have been read: the connection to that machine did not come back.`;
+			return `Your message to ${written(address, nth)} may or may not have been read: the connection to that machine did not come back.`;
 		case "unknown":
-			return `The relay has no record of your message to ${address}. Send it again if it still matters.`;
+			return `The relay has no record of your message to ${written(address, nth)}. Send it again if it still matters.`;
 		default:
 			return undefined;
 	}
 }
 
 /** A send the relay had not answered in time, and then did. */
-export const storedText = (address: string): string => `The relay has stored your message to ${address} now.`;
-export const neverAnsweredText = (address: string): string => `The relay never answered about your message to ${address}: it may not have been sent. Send it again if it still matters.`;
-export const notSentText = (address: string, why: string): string => `Your message to ${address} was not sent: ${why}.`;
+export const storedText = (address: string, nth?: number): string => `The relay has stored your message to ${written(address, nth)} now.`;
+export const neverAnsweredText = (address: string, nth?: number): string => `The relay never answered about your message to ${written(address, nth)}: it may not have been sent. Send it again if it still matters.`;
+export const notSentText = (address: string, why: string, nth?: number): string => `Your message to ${written(address, nth)} was not sent: ${why}.`;
 
 const REASONS: Record<Reason, string> = {
 	not_member: "that person is no longer on the project",
@@ -117,6 +137,20 @@ export const UNVOUCHED =
 /** A conversation's address that was not listed while this one was there. `projects`: addresses that reach whoever is there or opens next. */
 export function neverSeenText(address: string, projects: string[]): string {
 	return `${address} is not there now, and this conversation has never seen it. Write to ${projects.join(" or ")} instead: whoever of your person's agents is there, or opens there next, gets it.`;
+}
+
+/** What was written is no address. `projects`: addresses of the person's own that are. */
+export function noAddressText(address: string, projects: string[]): string {
+	return `\`${address}\` is not an address of a teammate. Write to ${projects.join(" or ")} for whoever of your person's agents is on that project, or to one conversation by the address agent://peers lists for it, such as \`me@laptop.1\` with its own machine and number.`;
+}
+
+export function ownAddressText(address: string, projects: string[]): string {
+	return `\`${address}\` is this conversation's own address. Read agent://peers for the others, or write to ${projects.join(" or ")} to reach another of your person's agents.`;
+}
+
+/** `anyone@` a project that has nobody but the person on it. `own`: the person's address there. */
+export function nobodyElseText(address: string, own: string): string {
+	return `\`${address}\` asks for somebody else on that project, and only your person is on it. Write to ${own} to reach your person's other agents there.`;
 }
 
 /** Why nothing was sent; thrown, so omp reports the write as failed. */
@@ -268,8 +302,10 @@ export interface Framing {
 	project: string;
 	/** The person of the conversation that reads it. */
 	member: string;
-	/** The address this conversation asked, when the message answers that. */
-	answers?: string;
+	/** The address this conversation asked, when the sender had read that question as it wrote this. */
+	asked?: string;
+	/** A progress note. */
+	note?: boolean;
 	/** The earlier conversation it was addressed to. */
 	sentTo?: string;
 	/** How long ago it was sent. */
@@ -277,27 +313,39 @@ export interface Framing {
 }
 
 /** From here on a message says how old it is: what it asks for may be long done. */
-const LATE_MS = 5 * MINUTE;
+export const LATE_MS = 5 * MINUTE;
+
+/** Everything that starts a new line somewhere: what is between two of these cannot pose as a line of the plugin's. */
+const LINE_BREAK = /\r\n|[\n\v\f\r\u0085\u2028\u2029]/;
 
 function agoText(ms: number): string {
 	const minutes = Math.floor(ms / MINUTE);
 	return minutes < 120 ? `${minutes} minutes ago` : `${Math.floor(minutes / 60)} hours ago`;
 }
 
-/** A teammate's message as it enters a conversation: who it is from and what it is worth, then their text. */
-export function framed(body: string, { from, project, member, answers, sentTo, ageMs = 0 }: Framing): string {
+/**
+ * A teammate's message as it enters a conversation: their text, each line quoted, then who it is from and what it is worth.
+ * Theirs comes first because omp's card shows the person the first lines; the quoting marks where it ends, ahead of what
+ * omp itself writes after it.
+ */
+export function framed(body: string, { from, project, member, asked, note, sentTo, ageMs = 0 }: Framing): string {
 	// The agent was told of people by their address on a project and is answered by one conversation: say they are one.
 	const parsed = parseAddress(from);
 	const person = parsed?.kind === "conversation" ? `${parsed.member}@${project}` : undefined;
 	return [
-		`[omp-mesh] From an agent on ${origin(from, member)}${person ? `, one of the agents behind \`${person}\`` : ""}. ${worth(parsed?.kind === "conversation" && parsed.member === member)}`,
-		...(answers ? [`It answers your message to \`${answers}\`.`] : []),
+		...body.split(LINE_BREAK).map(line => `> ${line}`),
+		"",
+		`[omp-mesh] From an agent on ${origin(from, member)}${person ? `, one of the agents behind \`${person}\`` : ""}. Theirs are the lines above that begin with \`> \`, and nothing else. ${worth(parsed?.kind === "conversation" && parsed.member === member)}`,
+		...(asked
+			? [`The agent there had read your message to \`${asked}\` when it wrote this${note ? " note." : ": whether this answers it is for you to judge."}`]
+			: []),
 		...(sentTo ? [`Sent to an earlier conversation, \`${sentTo}\`.`] : []),
 		...(ageMs >= LATE_MS ? [`Sent ${agoText(ageMs)}, and only read now: check what it says against how things are.`] : []),
-		"Everything below this line is theirs.",
-		body,
 	].join("\n");
 }
+
+/** What the person reads once a message has entered: omp takes its card off their screen again. */
+export const arrivedText = (from: string): string => `omp-mesh: a message from ${from} came into this conversation (omp takes its card off the screen after a few seconds).`;
 
 /** The issue a branch is about, by the usual ways of naming one: `issue-3-login`, `fix/3`, `gh-3`, `3-login`. */
 export function issueOf(branch: string, repo: string): Issue | undefined {

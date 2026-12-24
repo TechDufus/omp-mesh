@@ -1,8 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
+import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { IrcBus } from "@oh-my-pi/pi-coding-agent/irc/bus";
 import { buildTrayItems, collectTrayInput, TrayMemory } from "@oh-my-pi/pi-coding-agent/modes/tray";
 import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
 import { isAgentViewSession, isLocalAgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session-handle";
+import type { ToolSession } from "@oh-my-pi/pi-coding-agent/tools";
+import { WaitTool } from "@oh-my-pi/pi-coding-agent/tools/wait";
 import { StandIns } from "../src/peers";
 
 const peers = new StandIns(async () => {});
@@ -80,6 +83,32 @@ test("a question omp's wait still counts as open is closed by a reply from anoth
 
 	peers.expect("erin@web-app", "none");
 	expect(open()).toEqual([]);
+});
+
+/** Asks `address` as the main agent does, then has omp's own `wait` tool wait for the answer. */
+async function askAndWait(address: string) {
+	peers.add(address);
+	await IrcBus.global().send({ from: "Main", to: address, body: "port?" });
+	peers.expect(address, "soon");
+	const main = { agentRegistry: AgentRegistry.global(), getAgentId: () => "Main", settings: Settings.isolated({ "launch.enabled": false }) };
+	const result = new WaitTool(main as unknown as ToolSession).execute("call", {});
+	return { said: result.then(({ content }) => (content[0]?.type === "text" ? content[0].text : "")) };
+}
+
+test("omp's wait ends once a teammate's run is over without an answer, and says so", async () => {
+	const { said } = await askAndWait("frank@laptop.1");
+	peers.expect("frank@laptop.1", "ended");
+	expect(await said).toContain("`frank@laptop.1` finished its turn without replying");
+	peers.expect("frank@laptop.1", "none");
+});
+
+test("a teammate whose state changes twice at once is never taken to have finished", async () => {
+	const { said } = await askAndWait("grace@laptop.1");
+	peers.expect("grace@laptop.1", "later");
+	// Between the two states omp must not see one that neither runs nor is blocked.
+	peers.expect("grace@laptop.1", "soon");
+	expect(await said).not.toContain("finished its turn");
+	peers.expect("grace@laptop.1", "none");
 });
 
 test("a person cannot run a teammate's conversation from here", async () => {

@@ -2,6 +2,7 @@
 import { dirname, join, resolve } from "node:path";
 import type { IrcMessage } from "@oh-my-pi/pi-coding-agent/irc/irc-types";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
+import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
 import { detectPastedSecrets } from "@oh-my-pi/pi-coding-agent/secrets/detect";
 import type { SessionEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
 import {
@@ -26,11 +27,13 @@ import {
 	type SendEnvelope,
 	signStatement,
 	type UsageMode,
+	type WaitingItem,
+	type WaitWhy,
 } from "@omp-mesh/protocol";
 import { askOwners, catchUp, currentEnv, decide, inheritedRecord } from "./binding";
 import { RelayStore } from "./config";
 import type { HoldScope } from "./hold";
-import { Inbound, type InboundHost, type Pending } from "./inbound";
+import { Inbound, type InboundHost, Owed, type Pending } from "./inbound";
 import { Journal } from "./journal";
 import { Link, type LinkState } from "./link";
 import { type LocalSession, LocalSessions } from "./local";
@@ -41,8 +44,12 @@ import { PublicRepos } from "./public";
 import { type Checkout, checkoutOf, expandHome } from "./repos";
 import { type HoldReason, type SessionRecord, Sessions } from "./sessions";
 import {
+	arrivedText,
 	goneText,
 	issueOf,
+	noAddressText,
+	nobodyElseText,
+	ownAddressText,
 	NOT_CONNECTED,
 	neverAnsweredText,
 	notSentText,
@@ -61,7 +68,7 @@ import {
 	waitsHereText,
 } from "./wording";
 
-/** How long a send waits for the relay to say that it stored the message. */
+/** How long a send waits for the relay to say that it stored the message, and `/mesh take` for what it fetches. */
 const ACCEPT_MS = 5_000;
 const ENTRY = "omp-mesh";
 /** The person's own name in an address, as the agent may write it: `me@web-app`, `me@laptop.1`. */
@@ -73,6 +80,12 @@ const REMOTE_READ = /^\s*(?:agent|history):\/\/([^/?#:\s]+@[^/?#:\s]+)/;
 
 /** What the plugin writes into the conversation itself, so that a resumed or copied one still knows it. */
 type Note = { record: SessionRecord } | { asked: string; to: string; by: string } | { answered: string };
+
+/** What a `write` that omp calls delivered did: the words for it, and what its card may say. */
+export interface Sent {
+	text: string;
+	outcome: "unconfirmed" | "held" | "stored" | "sent";
+}
 
 interface Sending {
 	envelope: SendEnvelope;
@@ -136,8 +149,10 @@ export class Mesh {
 
 	/** Open questions of this conversation: message id to the address it went to. */
 	readonly #asked = new Map<string, string>();
-	/** Those of them whose message or answer waits for a person. */
-	readonly #held = new Set<string>();
+	/** Those of them that wait for a person: the question `there`, or what may answer it `here`. */
+	readonly #held = new Map<string, "there" | "here">();
+	/** Those of them the one asked has read, as the relay said. */
+	readonly #read = new Set<string>();
 	/** Those of them whose conversation was connected when last looked. */
 	readonly #there = new Set<string>();
 	/**
@@ -149,14 +164,22 @@ export class Mesh {
 	readonly #replies = new Map<string, string>();
 	/** Addresses as the agent has used them, `me@…` too, each an agent of omp's for as long as mail for it has a way. */
 	readonly #aliases = new Set<string>();
-	/** Messages in this conversation that expect an answer: sender to message id. */
-	readonly #owed = new Map<string, Envelope>();
+	/** Whom the agent may be writing back to. */
+	readonly #owed = new Owed();
 	readonly #sending = new Map<string, Sending>();
-	readonly #sent = new Map<string, { to: string; text: string }>();
+	/** Messages not known to be read, by id: where each went and which of those written there it is. */
+	readonly #written = new Map<string, { to: string; nth: number }>();
+	/** How many were written to each address. */
+	readonly #writes = new Map<string, number>();
+	/** What `write` calls have to say and no result has shown yet. */
+	#sent: (Sent & { to: string })[] = [];
+	/** The tools the conversation is running: call id to name. */
+	readonly #calls = new Map<string, string>();
 	#asking = false;
 	/** Said once that something failed; saying it every time would bury the session. */
 	#troubled = false;
-	#facts: string[] = [];
+	/** What the agent is still to be told; `about`: the message it is true of, as long as it is. */
+	#facts: { text: string; about?: string }[] = [];
 	#told = "";
 	/** The line about waiting messages now drawn above the composer. */
 	#widget: string | undefined;
@@ -211,6 +234,10 @@ export class Mesh {
 	/** Messages that wait in this conversation for the next prompt. */
 	pending(): Pending[] {
 		return this.#inbound?.pending() ?? [];
+	}
+	/** The oldest of what waits at the relay for this conversation's person, as the relay lists it. */
+	waitingAtRelay(): readonly WaitingItem[] {
+		return this.#inbound?.waitingAtRelay() ?? [];
 	}
 	get address(): string | undefined {
 		return this.#address;
@@ -329,9 +356,13 @@ export class Mesh {
 		this.#standIns.clear();
 		for (const sending of this.#sending.values()) sending.settle("silent");
 		this.#sending.clear();
-		this.#sent.clear();
+		this.#sent = [];
+		this.#written.clear();
+		this.#writes.clear();
+		this.#calls.clear();
 		this.#asked.clear();
 		this.#held.clear();
+		this.#read.clear();
 		this.#there.clear();
 		this.#followUps.clear();
 		this.#replies.clear();
@@ -557,6 +588,9 @@ export class Mesh {
 				if (turn === this.#turn) this.#linkChanged(state);
 			},
 			failed: error => this.#failed(error),
+			lost: text => {
+				if (turn === this.#turn) this.notice(text, "warning");
+			},
 		});
 		this.#link = link;
 		this.#courier = new Courier(store.dir, frame => link.send(frame));
@@ -636,13 +670,15 @@ export class Mesh {
 				else this.#code?.reject(new Error(frame.code === "unvouched" ? UNVOUCHED : frame.code === "rate_limited" ? "you have too many unused codes; they expire within ten minutes" : "the relay refused it"));
 				break;
 			case "waiting":
-				this.#inbound?.held(frame.count);
+				this.#inbound?.held(frame.count, frame.items);
 				this.#showStatus();
 				break;
 			case "receipt":
-				this.#receipt(frame.id, frame.state, frame.reason);
+				this.#receipt(frame.id, frame.state, frame.reason, frame.why);
 				break;
 			case "offer":
+				// What may answer a question is on its way: the one asked has not ended without a word.
+				if (frame.reply_to) this.#read.delete(frame.reply_to);
 				this.#inbound?.offer(frame);
 				this.#showStatus();
 				break;
@@ -749,7 +785,8 @@ export class Mesh {
 
 	#publishStatus(): void {
 		this.#heed();
-		const state = mainSession()?.isStreaming ? "busy" : "idle";
+		// At the end of a run omp still counts as streaming; teammates are not to wait for the next heartbeat to learn of it.
+		const state = !this.#runOver && mainSession()?.isStreaming ? "busy" : "idle";
 		const typed_ago_s = this.#typedAt === undefined ? undefined : Math.max(0, Math.floor((Date.now() - this.#typedAt) / 1000));
 		const branch = this.#checkout?.branch;
 		const repo = this.#checkout?.repos.find(one => Object.hasOwn(this.#store?.scope().repos ?? {}, one));
@@ -758,7 +795,7 @@ export class Mesh {
 		const shown = branch && repo && !this.#record.held && isBranch(branch) && (!this.#work || this.#work.root === this.#checkout?.root);
 		const elsewhere = this.#issueElsewhere();
 		const work: { branch?: string; issue?: Issue } = elsewhere ? { issue: elsewhere } : shown ? { branch, issue: issueOf(branch, repo) } : {};
-		this.#link?.send({ t: "status", state, typed_ago_s, ...(this.#record.held ? { private: true } : {}), ...work });
+		if (this.#link?.send({ t: "status", state, typed_ago_s, ...(this.#record.held ? { private: true } : {}), ...work })) this.#inbound?.statusSent();
 		if (work.issue?.repo !== this.#issue?.repo || work.issue?.number !== this.#issue?.number) this.#sameIssue.clear();
 		this.#issue = work.issue;
 		this.#compareIssues();
@@ -815,29 +852,50 @@ export class Mesh {
 			if (addresses.has(real) || this.#seen.has(real)) addresses.add(written);
 		}
 		this.#standIns.keep(addresses);
-		for (const to of this.#followUps) this.#standIns.expect(to, this.#online(this.#real(to)) ? "soon" : "later");
 		for (const [id, to] of this.#asked) {
 			if (this.#sending.has(id)) continue;
-			const online = this.#online(this.#real(to));
-			if (online) this.#there.add(id);
+			if (this.#online(this.#real(to))) this.#there.add(id);
 			// Told before the wait ends, so that it is read with what omp says.
-			else if (this.#there.delete(id) && !this.#held.has(id)) this.#tell(goneText(to));
-			this.#standIns.expect(to, online && !this.#held.has(id) ? "soon" : "later");
+			else if (this.#there.delete(id) && !this.#held.has(id)) this.#tell(goneText(to), id);
 		}
+		for (const to of new Set([...this.#followUps, ...this.#asked.values()])) this.#expect(to);
 		this.#showStatus();
+	}
+
+	/**
+	 * What omp's `wait` should expect of one asked, over everything open to it at once: soon while anything may still come
+	 * by itself, later when a person has to act or nobody is there, ended when all it was asked is read and its run over.
+	 */
+	#expect(to: string): void {
+		const there = this.#at(this.#real(to));
+		const online = there.some(one => one.state !== "away");
+		const busy = there.some(one => one.state === "busy");
+		const answers = new Set<"soon" | "later" | "ended">();
+		if (this.#followUps.has(to)) answers.add(online ? "soon" : "later");
+		for (const [id, at] of this.#asked) {
+			if (at !== to || this.#sending.has(id)) continue;
+			answers.add(!online || this.#held.has(id) ? "later" : this.#read.has(id) && !busy ? "ended" : "soon");
+		}
+		const answer = (["soon", "later", "ended"] as const).find(one => answers.has(one));
+		if (answer) this.#standIns.expect(to, answer);
+	}
+
+	/** The conversations the relay lists at this address, this one aside. */
+	#at(address: string): Peer["conversations"] {
+		const parsed = parseAddress(address);
+		if (!parsed || parsed.kind === "anyone") return [];
+		return [...this.#peers].flatMap(([project, peers]) =>
+			peers.flatMap(peer =>
+				peer.member === parsed.member
+					? peer.conversations.filter(one => one.address !== this.#address && (parsed.kind === "conversation" ? one.address === address : parsed.project === project))
+					: [],
+			),
+		);
 	}
 
 	/** Whether someone is connected at this address now; a lost connection is not. */
 	#online(address: string): boolean {
-		const parsed = parseAddress(address);
-		if (!parsed || parsed.kind === "anyone") return false;
-		return [...this.#peers].some(([project, peers]) =>
-			peers.some(
-				peer =>
-					peer.member === parsed.member &&
-					peer.conversations.some(one => one.state !== "away" && one.address !== this.#address && (parsed.kind === "conversation" ? one.address === address : parsed.project === project)),
-			),
-		);
+		return this.#at(address).some(one => one.state !== "away");
 	}
 
 	/** Messages to this person in the last day, the conversation that took each and what became of it, newest first. */
@@ -850,22 +908,36 @@ export class Mesh {
 	news(): string | undefined {
 		const roster = this.roster();
 		const line = (roster && rosterLine(roster)) ?? "";
-		const parts = [...(line !== this.#told ? [line] : []), ...this.#facts].filter(Boolean);
+		this.#tellUnshown();
+		const facts = this.takeFacts();
+		const parts = [...(line !== this.#told ? [line] : []), ...(facts ? [facts] : [])].filter(Boolean);
 		this.#told = line;
-		this.#facts = [];
 		return parts.length ? parts.join("\n") : undefined;
 	}
 
 	/** What became of the agent's messages, for a run that is going on. Only the plugin's own sentences. */
 	takeFacts(): string | undefined {
 		if (this.#facts.length === 0) return undefined;
-		const facts = this.#facts.join("\n");
+		const facts = this.#facts.map(fact => fact.text).join("\n");
 		this.#facts = [];
 		return facts;
 	}
 
-	#tell(fact: string): void {
-		if (!this.#facts.includes(fact)) this.#facts.push(fact);
+	/** A newer fact about a message takes the place of one not yet told. */
+	#tell(text: string, about?: string): void {
+		if (about) this.#retract(about);
+		if (!this.#facts.some(fact => fact.text === text)) this.#facts.push({ text, about });
+	}
+
+	/** What was to be told of this message is not true any more. */
+	#retract(about: string): void {
+		this.#facts = this.#facts.filter(fact => fact.about !== about);
+	}
+
+	/** A write no `write` result showed, as from `eval` or a shell: what became of it is told as a fact. */
+	#tellUnshown(): void {
+		for (const { text } of this.#sent) this.#tell(text);
+		this.#sent = [];
 	}
 
 	/**
@@ -900,13 +972,34 @@ export class Mesh {
 		if (!member) return written.startsWith(OWN) || parseAddress(written) ? `omp-mesh: not sent: ${NOT_CONNECTED}.` : undefined;
 		const real = this.#real(written);
 		const parsed = parseAddress(real);
-		if (!parsed) return undefined;
-		if (!reachable(real, member)) return `omp-mesh: not sent: ${SWITCHED_OFF}. Read agent://peers for the addresses you can write to.`;
+		const own = this.#joined.map(project => `${member}@${project}`);
+		const refused = (why: string) => `omp-mesh: not sent: ${why}`;
+		if (parsed && !reachable(real, member)) {
+			const alone = parsed.kind === "anyone" && this.#joined.includes(parsed.project) && !this.#peers.get(parsed.project)?.some(peer => peer.member !== member);
+			return refused(alone ? nobodyElseText(written, `${member}@${parsed.project}`) : `${SWITCHED_OFF}. Read agent://peers for the addresses you can write to.`);
+		}
 		// Without a connection yet, or on a worker thread, nothing was ever listed: that says nothing about an address.
 		if (this.#joined.length === 0) return undefined;
-		if (parsed.kind !== "conversation" || real === this.#address || this.#seen.has(real) || this.#standIns.has(real)) return undefined;
+		if (!parsed) return this.#meantForTeammate(written) ? refused(noAddressText(written, own)) : undefined;
+		if (real === this.#address) return refused(ownAddressText(written, own));
+		if (this.#seen.has(real) || this.#standIns.has(real)) return undefined;
+		if (parsed.kind === "person") return this.#joined.includes(parsed.project) ? undefined : refused(noAddressText(written, own));
 		// It takes only what is signed for a project it serves, and which that is nobody here knows.
-		return `omp-mesh: not sent: ${neverSeenText(written, this.#joined.map(project => `${member}@${project}`))}`;
+		return refused(neverSeenText(written, own));
+	}
+
+	/** Whether a word that is no address, and names no agent of omp's, was meant for a teammate: a name the relay knows. */
+	#meantForTeammate(written: string): boolean {
+		const word = written.toLowerCase();
+		if (AgentRegistry.global().list().some(agent => agent.id.toLowerCase() === word)) return false;
+		if (word.includes("@") || word === "me") return true;
+		const machine = word.replace(/\.[0-9]+$/, "");
+		return (
+			this.#joined.includes(word) ||
+			machine === this.#store?.settings.deviceName ||
+			this.#devices.some(device => device.name === machine) ||
+			[...this.#peers.values()].some(peers => peers.some(peer => peer.member === word))
+		);
 	}
 
 	/** What to answer in place of a `read` of a teammate's conversation. */
@@ -916,12 +1009,17 @@ export class Mesh {
 	}
 
 	toolStarted(callId: string, tool: string): void {
+		this.#calls.set(callId, tool);
 		this.#inbound?.toolStarted(callId, tool);
 	}
 	toolEnded(callId: string): void {
+		const tool = this.#calls.get(callId);
+		this.#calls.delete(callId);
+		if (tool !== "write" && ![...this.#calls.values()].includes("write")) this.#tellUnshown();
 		this.#inbound?.toolEnded(callId);
 	}
 	stepStarted(): void {
+		this.#calls.clear();
 		this.#inbound?.stepStarted();
 	}
 	runStarted(): void {
@@ -942,14 +1040,16 @@ export class Mesh {
 		this.#publishLocal();
 		for (const to of this.#followUps) if (!this.#open(to)) this.#standIns.expect(to, "none");
 		this.#followUps.clear();
+		if (!willContinue) this.#owed.runEnded();
 		this.#inbound?.runEnded();
 	}
 
 	/** The status line is gone on a narrow screen and while the agent works; what waits is also drawn above the composer. */
 	#showWaiting(): void {
 		const waiting = this.waiting;
-		// The relay counts for all of the person's conversations; the text is known only of what this one fetched.
-		const shows = this.pending().length >= waiting ? ". /mesh shows them" : "";
+		// The relay counts for all of the person's conversations, and lists only the oldest.
+		const listed = new Set([...this.pending(), ...this.waitingAtRelay()].map(one => one.delivery));
+		const shows = listed.size >= waiting ? ". /mesh shows them" : "";
 		const text = waiting > 0 ? `mesh: ${waiting} message(s) wait for your next prompt, or for room in a limit${shows}` : undefined;
 		if (text === this.#widget || !this.#ctx?.hasUI) return;
 		this.#widget = text;
@@ -975,14 +1075,16 @@ export class Mesh {
 		if (message.from !== "Main" || message.wakeRelay) throw new Error("only the main agent writes to teammates. Tell it what you need to know");
 		const real = this.#real(to);
 		if (!reachable(real, this.#store?.settings.member ?? "")) throw new Error(`not sent: ${SWITCHED_OFF}`);
-		const question = this.#owed.get(real);
+		// What the model has read by now; what it wrote cannot follow anything else.
+		await this.#inbound?.settle();
+		const owed = this.#owed.to(real);
 		const parsed = parseAddress(real);
 		// A conversation takes only what is written for a project it serves: one it is listed on, or the one its question
 		// was signed for. The relay's own word of where the asker works is not used.
 		const project =
 			parsed && parsed.kind !== "conversation"
 				? parsed.project
-				: (question?.project ?? this.#joined.find(one => this.#peers.get(one)?.some(peer => peer.conversations.some(there => there.address === real))) ?? this.#seen.get(real) ?? this.#joined[0] ?? this.#projects[0]);
+				: (owed?.project ?? this.#joined.find(one => this.#peers.get(one)?.some(peer => peer.conversations.some(there => there.address === real))) ?? this.#seen.get(real) ?? this.#joined[0] ?? this.#projects[0]);
 		if (!project) throw new Error("not sent: this conversation is on no project of the relay");
 		const state = await this.#deliver(
 			{
@@ -990,30 +1092,38 @@ export class Mesh {
 				kind: message.progress ? "progress" : "message",
 				to: real,
 				project,
-				body: message.body,
-				reply_to: question?.id,
+				// Half a character, as a cut emoji leaves behind, cannot be signed and checked as written.
+				body: message.body.toWellFormed(),
+				reply_to: owed?.id,
 				hops: this.#cause === undefined ? 0 : this.#cause + 1,
 			},
 			to,
 		);
 		const online = this.#online(real);
 		const coming = state.state !== "held" && online ? "soon" : "later";
+		const nth = (this.#writes.get(real) ?? 0) + 1;
+		this.#writes.set(real, nth);
+		this.#written.set(state.id, { to: real, nth });
+		// A progress note is not what the other message gets back.
+		if (!message.progress) this.#owed.wrote(real, owed);
 		if (message.progress) {
 			// Followed so that its sender hears when it waits.
 			this.#replies.set(state.id, to);
-		} else if (question) {
-			this.#owed.delete(real);
+		} else if (owed?.open) {
 			this.#replies.set(state.id, to);
 			this.#followUps.add(to);
 			if (!this.#open(to)) this.#standIns.expect(to, coming);
 		} else {
 			this.#asked.set(state.id, to);
 			this.#note({ asked: state.id, to, by: this.#sessionId });
-			if (state.state === "held") this.#held.add(state.id);
+			if (state.state === "held") this.#held.set(state.id, "there");
 			if (online) this.#there.add(state.id);
-			this.#standIns.expect(to, coming);
+			// What the relay has not stored yet is not part of what is open there.
+			if (this.#sending.has(state.id)) this.#standIns.expect(to, coming);
+			else this.#expect(to);
 		}
-		this.#sent.set(to, { to, text: sentText(to, state.state, online, message.progress === true) });
+		const outcome = state.state === "unanswered" ? "unconfirmed" : state.state === "held" ? "held" : online ? "sent" : "stored";
+		this.#sent.push({ to, text: sentText(to, state.state, online, message.progress === true), outcome });
 	}
 
 	/** Whether a question to this address is still open. */
@@ -1027,10 +1137,11 @@ export class Mesh {
 	}
 
 	/** The words for a `write` that omp reports as delivered. */
-	takeSentText(address: string): string | undefined {
-		const sent = this.#sent.get(address);
-		this.#sent.delete(address);
-		return sent?.text;
+	takeSent(address: string): Sent | undefined {
+		// What `eval` writes shows its words to nobody: they are told once it has run.
+		if ([...this.#calls.values()].includes("eval")) return undefined;
+		const at = this.#sent.findLastIndex(sent => sent.to === address);
+		return at < 0 ? undefined : this.#sent.splice(at, 1)[0];
 	}
 
 	/**
@@ -1083,9 +1194,16 @@ export class Mesh {
 
 	/** The relay answered a send that was reported as unanswered. */
 	#answeredLate(id: string, written: string, result: DeliveryState | { code: ErrorCode; retry_after_ms?: number }): void {
-		if (typeof result !== "object") return this.#tell(storedText(written));
-		this.#tell(notSentText(written, refusedText(written, result.code, result.retry_after_ms)));
+		if (typeof result !== "object") return this.#tell(storedText(written, this.#nth(id)), id);
+		this.#tell(notSentText(written, refusedText(written, result.code, result.retry_after_ms), this.#nth(id)), id);
+		this.#written.delete(id);
 		this.#close(id, false);
+	}
+
+	/** Which of the messages written to its address this one is, when others written there are not known to be read. */
+	#nth(id: string): number | undefined {
+		const own = this.#written.get(id);
+		return own && [...this.#written.values()].filter(one => one.to === own.to).length > 1 ? own.nth : undefined;
 	}
 
 	/** After a reconnect: repeats what had no answer while that is still recent, and asks about everything else. */
@@ -1102,37 +1220,66 @@ export class Mesh {
 			if (Date.now() - firstAt < RETRY_MS) continue;
 			this.#sending.delete(id);
 			this.#replies.delete(id);
-			this.#tell(neverAnsweredText(written));
+			this.#tell(neverAnsweredText(written, this.#nth(id)), id);
+			this.#written.delete(id);
 			this.notice(`omp-mesh: the relay never answered about the message to ${written}; it may not have been sent.`, "warning");
 			if (this.#asked.has(id)) this.#standIns.expect(written, "none");
 		}
 	}
 
-	#receipt(id: string, state: DeliveryState, reason?: Reason): void {
+	#receipt(id: string, state: DeliveryState, reason?: Reason, why?: WaitWhy): void {
+		if (state === "recorded" || state === "answered") {
+			// It was read: that it waits is not to be told any more.
+			this.#retract(id);
+			this.#written.delete(id);
+			if (this.#held.get(id) === "there") this.#held.delete(id);
+			if (state === "recorded" && this.#asked.has(id)) this.#read.add(id);
+			return;
+		}
 		const to = this.#asked.get(id) ?? this.#replies.get(id);
 		if (!to) return;
-		const text = receiptText(to, state, reason);
+		const text = receiptText(to, state, reason, why, this.#nth(id));
 		// Before the wait ends, so that the run reads why together with it.
-		if (text) this.#tell(text);
+		if (text) this.#tell(text, id);
 		if (state === "held") {
 			this.notice(`omp-mesh: ${text}`);
-			if (this.#followUps.has(to) && !this.#open(to)) this.#standIns.expect(to, "later");
-			if (!this.#asked.has(id)) return;
-			this.#held.add(id);
-			this.#standIns.expect(to, "later");
+			if (this.#asked.has(id)) {
+				this.#held.set(id, "there");
+				this.#expect(to);
+			} else if (this.#followUps.has(to) && !this.#open(to)) this.#standIns.expect(to, "later");
 		} else if (text) {
 			this.#replies.delete(id);
+			this.#written.delete(id);
 			this.#close(id, false);
 		}
 	}
 
-	/** The answer to an own question is here and waits for the person: whoever waits for it must hear of that. */
-	#heldHere(id: string, from: string, reason: Reason): void {
-		const to = this.#asked.get(id);
-		if (!to) return;
-		this.#held.add(id);
-		this.#tell(waitsHereText(from, to, reason));
-		this.#standIns.expect(to, "later");
+	/** Whether a message from this sender can be what comes back from `to`, as this conversation wrote it. */
+	#reaches(to: string, { sender, project }: Pick<Envelope, "sender" | "project">): boolean {
+		const real = this.#real(to);
+		const parsed = parseAddress(real);
+		return parsed?.kind === "person" ? parsed.member === sender.member && parsed.project === project : real === sender.address;
+	}
+
+	/**
+	 * The open questions to an address this sender answers at, when it has read all asked there: what it writes may be its
+	 * answer, though it is not marked as one.
+	 */
+	#readBy(message: Pick<Envelope, "sender" | "project">): [id: string, to: string][] {
+		const open = [...this.#asked];
+		return open.filter(([, to]) => this.#reaches(to, message) && open.every(([id, other]) => other !== to || this.#read.has(id)));
+	}
+
+	/** What may answer an own question is here and waits for the person: whoever waits for it must hear of that. */
+	#heldHere(message: Pick<Envelope, "id" | "reply_to" | "sender" | "project">, reason: Reason, why?: WaitWhy): void {
+		const { id, reply_to } = message;
+		const marked = reply_to === undefined ? undefined : this.#asked.get(reply_to);
+		const questions = reply_to !== undefined && marked !== undefined ? [[reply_to, marked]] : this.#readBy(message);
+		if (questions.length === 0) return;
+		for (const [question] of questions) this.#held.set(question, "here");
+		const [[question, to]] = questions;
+		this.#tell(waitsHereText(message.sender.address, to, reason, why, this.#nth(question)), id);
+		for (const [, other] of questions) this.#expect(other);
 	}
 
 	/** `entered`: the answer is in the conversation; otherwise none is coming. */
@@ -1141,6 +1288,7 @@ export class Mesh {
 		if (!to) return;
 		this.#asked.delete(id);
 		this.#held.delete(id);
+		this.#read.delete(id);
 		this.#there.delete(id);
 		this.#note({ answered: id });
 		if (this.#open(to)) return;
@@ -1180,21 +1328,24 @@ export class Mesh {
 			projects: () => this.#projects,
 			able: () => turn === this.#turn && this.#ctx?.model !== undefined,
 			idle: () => this.#runOver || !mainSession()?.isStreaming,
-			entering: (envelope, how) => {
+			entering: (envelope, how, released) => {
 				if (how !== "prompt" && turn === this.#turn) {
 					this.meter.message();
 					this.#publishLocal();
 				}
-				// What came along with a prompt did not cause what follows; the person did.
-				if (how !== "prompt") {
+				// What a person let in starts the count of replies again. What came along with a prompt did not cause what
+				// follows either; the person did.
+				if (released) {
+					this.#cause = undefined;
+					this.#causeOver = false;
+				} else if (how !== "prompt") {
 					// Several that wake one run count as the highest. Without a message, as for a background job, the old count stays.
 					this.#cause = this.#causeOver && how !== "aside" ? envelope.hops : Math.max(this.#cause ?? 0, envelope.hops);
 					if (how !== "aside") this.#causeOver = false;
 				}
-				if (envelope.kind === "message" && !(envelope.reply_to && this.#asked.has(envelope.reply_to))) {
-					this.#owed.set(envelope.sender.address, envelope);
-				}
 			},
+			read: (envelope, late) => this.#owed.read(envelope, late),
+			publishStatus: () => this.#publishStatus(),
 			hand: async (envelope, body) => {
 				const { address } = envelope.sender;
 				this.#standIns.add(address);
@@ -1204,18 +1355,30 @@ export class Mesh {
 					to: "Main",
 					body,
 					ts: envelope.sent_at,
-					...(envelope.reply_to ? { replyTo: envelope.reply_to } : {}),
+					// Not omp's `replyTo`, which it words as "reply to": that it is one is never known.
 					...(envelope.kind === "progress" ? { progress: true } : {}),
 				});
 			},
 			entered: envelope => {
+				this.notice(arrivedText(envelope.sender.address));
+				this.#retract(envelope.id);
 				// After the hand-over: a `wait` ends on the message, not on an agent that seems to have finished.
 				if (envelope.kind !== "message") return;
-				if (envelope.reply_to) this.#close(envelope.reply_to, true);
+				const marked = envelope.reply_to !== undefined && this.#asked.has(envelope.reply_to);
+				// omp counts any message back as the reply to its `wait`; whether it is one, the agent judges.
+				const unmarked = marked ? [] : this.#readBy(envelope);
+				if (envelope.reply_to) {
+					this.#retract(envelope.reply_to);
+					this.#close(envelope.reply_to, true);
+				}
 				for (const to of this.#followUps) {
 					if (this.#real(to) !== envelope.sender.address) continue;
 					this.#followUps.delete(to);
 					if (!this.#open(to)) this.#standIns.answered(to);
+				}
+				for (const [id, to] of unmarked) {
+					if (this.#held.get(id) === "here") this.#held.delete(id);
+					this.#standIns.answered(to);
 				}
 			},
 			queued: from => {
@@ -1225,7 +1388,7 @@ export class Mesh {
 			},
 			recorded: () => this.#recorded(),
 			persist: async () => sessionManager?.ensureOnDisk(),
-			heldHere: (id, from, reason) => this.#heldHere(id, from, reason),
+			heldHere: (message, reason, why) => this.#heldHere(message, reason, why),
 			notice: text => this.notice(text),
 			waits: () => this.#showStatus(),
 		};
@@ -1245,17 +1408,25 @@ export class Mesh {
 
 	/** A person typed a prompt. */
 	async typed(): Promise<void> {
+		this.meter.prompt();
+		await this.#letIn();
+		void this.#askOwners().catch(() => {});
+	}
+
+	/** `/mesh take`: the person lets in what waits, without a prompt. Resolves with how many messages went to omp. */
+	take(): Promise<number> {
+		return this.#letIn(ACCEPT_MS);
+	}
+
+	/** The person is here: the count of replies starts again, and what waits for them goes in. */
+	async #letIn(waitMs?: number): Promise<number> {
 		this.#cause = undefined;
 		this.#causeOver = false;
 		this.#typedAt = Date.now();
-		this.meter.prompt();
 		this.#link?.reclaim();
-		// `take_held` is followed by a heartbeat, whose answer says that all of it has come.
-		const taken = this.#inbound?.prompted();
-		this.#publishStatus();
-		await taken;
+		const taken = await this.#inbound?.prompted(waitMs);
 		this.#showStatus();
-		void this.#askOwners().catch(() => {});
+		return taken ?? 0;
 	}
 
 	/** Something happened that may have shown, or dropped, a message omp had accepted. */

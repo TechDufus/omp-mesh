@@ -205,8 +205,49 @@ describe("delivery", () => {
 		const from = desktop.requests.length;
 		await laptop.turn([["write", { path: `agent://${desk}`, content: "JUST-NEWS LATE-ANSWER" }]]).done();
 		await until("it is read", () => (heard(desktop, from).includes("LATE-ANSWER") ? true : undefined));
-		expect(heard(desktop, from)).not.toContain("It answers your message");
+		expect(heard(desktop, from)).not.toContain("had read your message");
 		expect(await relay.admin("status")).not.toContain("held");
+	}, 60_000);
+
+	test("what is written after a question that had waited is not said to answer it", async () => {
+		const { relay, desktop, laptop, desk, lap } = await pair(world, "late-question");
+		// The relay counts for the person, each plugin for its own conversation: the second one has room of its own.
+		const second = await world.omp("laptop", await world.checkout("laptop", "late-question-again", "git@github.com:acme/late-question.git"));
+		const other = await connected(second);
+		await until("both are listed", async () => ((await command(desktop, "/mesh")).includes(`    ${other}`) ? true : undefined));
+		for (let n = 1; n <= RUNS_PER_SENDER; n++) await write(desktop, lap, `JUST-NEWS number ${n}`);
+		await until("the rate is used up", () => (heard(laptop).includes(`number ${RUNS_PER_SENDER}`) ? true : undefined));
+		await write(desktop, other, "JUST-NEWS LATE-DELETE may I delete src/legacy.ts? I wait for your yes.");
+		await until("it is held", async () => ((await relay.admin("status")).includes(`→ ${other}  held`) ? true : undefined));
+		// The one asked is at something of its own when the question comes in after all, and then writes about that.
+		const turn = second.turn([
+			["bash", { command: "sleep 8" }],
+			["write", { path: `agent://${desk}`, content: "JUST-NEWS GO-AHEAD the search is finished, merge it" }],
+		]);
+		await turn.started("bash");
+		const from = desktop.requests.length;
+		relay.ahead += 11 * 60_000;
+		await turn.done();
+		expect(heard(second)).toContain("LATE-DELETE");
+		await until("it is read", () => (heard(desktop, from).includes("GO-AHEAD") ? true : undefined));
+		expect(heard(desktop, from)).not.toMatch(/had read your message|\(reply to /);
+		await second.close();
+	}, 90_000);
+
+	test("with two questions read at once, neither of two replies is said to answer either", async () => {
+		const { desktop, laptop, desk, lap } = await pair(world, "two-questions");
+		const turn = laptop.turn([
+			["bash", { command: "sleep 6" }],
+			["write", { path: `agent://${desk}`, content: "JUST-NEWS REPLY-ONE yes, ISO dates" }],
+			["write", { path: `agent://${desk}`, content: "JUST-NEWS REPLY-TWO no, never delete done items" }],
+		]);
+		await turn.started("bash");
+		const from = desktop.requests.length;
+		await write(desktop, lap, "JUST-NEWS should due dates be ISO 8601?");
+		await write(desktop, lap, "JUST-NEWS may clear() delete completed items?");
+		await turn.done();
+		await until("both replies", () => (["REPLY-ONE", "REPLY-TWO"].every(mark => heard(desktop, from).includes(mark)) ? true : undefined));
+		expect(heard(desktop, from)).not.toMatch(/had read your message|\(reply to /);
 	}, 60_000);
 
 	test("an answer that comes while a slow hook holds up the end of a run enters once", async () => {
@@ -285,6 +326,8 @@ describe("delivery", () => {
 		]);
 		await turn.done();
 		expect(heard(desktop, from)).toContain("MAIN-END");
+		// One question, read and replied to at once: the one asked had read it, and that much is said.
+		expect(heard(desktop, from)).toContain("had read your message to `alice@waiting`");
 		for (const outcome of turn.outcomes()) expect(outcome.text).not.toContain("without replying");
 	}, 60_000);
 

@@ -1,8 +1,11 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, jest, test } from "bun:test";
 import { mkdirSync, symlinkSync } from "node:fs";
 import path from "node:path";
+import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
 import { decide } from "../src/binding";
 import { type HoldScope, mentionReason, readReason } from "../src/hold";
+import ompMesh from "../src/index";
+import type { HoldReason } from "../src/sessions";
 import { createWorld, type World } from "./git-fixture";
 
 let world: World;
@@ -187,6 +190,114 @@ describe("git in a public clone", () => {
 		const env = world.file(path.join(root, ".env"), "TOKEN=1\n");
 		expect(await run(root, "git grep TOKEN")).toBeUndefined();
 		for (const command of ["git grep --no-index TOKEN", "git grep --untracked --no-exclude-standard TOKEN"]) expect(await run(root, command)).toEqual({ kind: "file", what: env });
+	});
+});
+
+describe("git push", () => {
+	const bare = () => {
+		const hub = path.join(world.dir, "hub.git");
+		world.git(world.dir, "init", "-q", "--bare", hub);
+		return hub;
+	};
+	const bash = (command: string) => readReason("bash", { command }, scope());
+
+	test("reads nothing, from a bare repository on this disk or from a forge", async () => {
+		const hub = bare();
+		for (const command of [`git push ${hub} main`, `git push --repo=${hub} 2>&1 | tail -3`, `git -c core.x=1 push -u file://${hub} main > push.log`, "git push git@github.com:carol/secret.git main"])
+			expect([command, await bash(command)]).toEqual([command, undefined]);
+	});
+
+	test("does not let through what else the command reads, or what cannot be judged", async () => {
+		const hub = bare();
+		const key = "../secret/src/key.ts";
+		for (const command of [
+			`git fetch ${hub}`,
+			`git pull ${hub} main`,
+			`git clone ${hub} copy`,
+			`git push ${hub} && cat ${key}`,
+			`git push ${hub} "$(cat ${key})"`,
+			`git push --receive-pack="cat ${key}" ${hub}`,
+			`git push ${hub} < ${hub}/HEAD`,
+		])
+			expect([command, await bash(command)]).toEqual([command, expect.anything()]);
+	});
+});
+
+describe("the hooks around a tool call", () => {
+	const LOADED = Symbol.for("omp-mesh.loaded");
+	const shared = globalThis as { [LOADED]?: object };
+	afterEach(() => {
+		jest.useRealTimers();
+		delete shared[LOADED];
+	});
+
+	/** The plugin's hooks on a mesh of which only `change` differs from one that answers at once. */
+	function guarded(change: object) {
+		const held: HoldReason[] = [];
+		shared[LOADED] = {
+			ready: Promise.resolve(),
+			record: { relay: "r" },
+			meter: { tool: () => {} },
+			alias: () => {},
+			worksOn: () => {},
+			toolStarted: () => {},
+			holdScope: () => undefined,
+			hold: (reason: HoldReason) => held.push(reason),
+			writeRefusal: () => undefined,
+			...change,
+		};
+		const hooks: Record<string, (event: object, ctx: object) => unknown> = {};
+		ompMesh({
+			// Those registered last are the guard's.
+			on: (name: string, handler: (event: object, ctx: object) => unknown) => {
+				if (name === "tool_call" || name === "tool_result") hooks[name] = handler;
+			},
+			registerCommand: () => {},
+		} as unknown as ExtensionAPI);
+		const ctx = { cwd: own, agent: { kind: "main" } };
+		const call = async (toolName: string, input: Record<string, unknown>) => hooks.tool_call({ toolName, input, toolCallId: "1" }, ctx);
+		const result = (event: object) => hooks.tool_result({ toolCallId: "1", isError: false, ...event }, ctx);
+		return { call, result, held };
+	}
+
+	test("a write to a teammate is told and drawn in the plugin's words, not omp's", () => {
+		const { result } = guarded({
+			toolEnded: () => {},
+			takeFacts: () => undefined,
+			remoteRead: () => undefined,
+			takeSent: (address: string) => ({ text: `Stored for ${address}.`, outcome: "stored" }),
+		});
+		const written = result({
+			toolName: "write",
+			input: { path: "agent://bob@web" },
+			content: [{ type: "text", text: "Delivered to bob@web." }],
+			details: { op: "send", receipts: [{ to: "bob@web", outcome: "woken" }] },
+		});
+		expect(written).toEqual({ content: [{ type: "text", text: "Stored for bob@web." }], details: { op: "send", receipts: [{ to: "bob@web", outcome: "stored" }] } });
+	});
+
+	const slow = { kind: "unknown" as const, what: "it took too long to tell what a read call reads" };
+
+	test("does not wait for a question nobody answered, unless it writes to another agent", async () => {
+		jest.useFakeTimers();
+		const { call, held } = guarded({ ready: new Promise<void>(() => {}) });
+		expect(await call("todo", {})).toBeUndefined();
+		const read = call("read", { path: "src/a.ts" });
+		const write = call("write", { path: "agent://bob@web", content: "x" });
+		jest.advanceTimersByTime(20_000);
+		expect(await read).toBeUndefined();
+		expect(await write).toEqual({ block: true, reason: expect.stringContaining("nothing is written to another agent") });
+		expect(held).toEqual([slow]);
+	});
+
+	test("goes on when telling what it reads takes too long, and counts that as outside the relay", async () => {
+		jest.useFakeTimers();
+		const publicRepos = { isPublic: () => new Promise<boolean>(() => {}) } as unknown as HoldScope["publicRepos"];
+		const { call, held } = guarded({ holdScope: () => scope({ publicRepos }) });
+		const read = call("read", { path: path.join(secret, "src/key.ts") });
+		jest.advanceTimersByTime(20_000);
+		expect(await read).toBeUndefined();
+		expect(held).toEqual([slow]);
 	});
 });
 

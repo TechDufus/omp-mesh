@@ -1,5 +1,5 @@
 /** What a person does with `/mesh`, and what a machine that joined early finds out later. */
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
@@ -114,9 +114,12 @@ const ui = {
 		return agree;
 	},
 	notify: (text: string) => void said.push(text),
-	setStatus: () => {},
+	setStatus: () => statusDrawn?.(),
+	setWidget: () => {},
 	select: async () => undefined,
 };
+/** Told whenever the plugin draws its status line, as it does when the connection changes. */
+let statusDrawn: (() => void) | undefined;
 const pi = { appendEntry: () => {} } as unknown as ExtensionAPI;
 
 /** A conversation just opened in `cwd`. */
@@ -222,6 +225,74 @@ describe("/mesh", () => {
 	});
 });
 
+describe("/mesh without a screen", () => {
+	const headless = async (name: string) => ({ ...(await open(repo(name, "https://github.com/alice/blog"))), hasUI: false }) as ExtensionCommandContext;
+
+	test("answers on stderr, where omp's own commands answer", async () => {
+		const ctx = await headless("headless");
+		const written: string[] = [];
+		const stderr = spyOn(process.stderr, "write").mockImplementation(chunk => written.push(String(chunk)) > 0);
+		try {
+			expect(await command("", ctx)).toBe("");
+		} finally {
+			stderr.mockRestore();
+		}
+		expect(written.join("")).toContain("This machine has not joined a relay.");
+	});
+
+	test("fails with what is needed instead of joining or leaving without anyone to confirm", async () => {
+		const ctx = await headless("headless-join");
+		const code = `ompm1:${Bun.randomUUIDv7()}:${newSecret()}:${relay.publicKey}@ws://${host()}`;
+		await expect(command(`connect ${code}`, ctx)).rejects.toThrow("joining needs a person to confirm whose machine this becomes. Run it in omp with a screen, or over RPC without --no-ui");
+		expect(RelayStore.all(mesh.root, () => {})).toEqual([]);
+		joinedThen([]);
+		await expect(command("leave", ctx)).rejects.toThrow("leaving needs a person to confirm it");
+		expect(RelayStore.all(mesh.root, () => {})).toHaveLength(1);
+	});
+});
+
+describe("/mesh on a conversation of a relay", () => {
+	const connected = async (name: string) => {
+		const then = { "web-app": ["github.com/acme/web"] };
+		joinedThen(["github.com/acme"], then);
+		listed = then;
+		return open(repo(name, "https://github.com/acme/web"));
+	};
+
+	test("says why the relay is away in sentences of its own", async () => {
+		await server.stop(true);
+		const down = Promise.withResolvers<void>();
+		statusDrawn = () => {
+			if (mesh.linkState === "down") down.resolve();
+		};
+		const ctx = await connected("away");
+		await down.promise;
+		statusDrawn = undefined;
+		const text = await command("", ctx);
+		expect(text).toContain(`\nThe relay at ${host()} is not reachable. Check that it runs`);
+		expect(text).not.toContain("Because");
+	});
+
+	test("lists as many messages as it counts, with what the relay says of those that are not here", async () => {
+		const ctx = await connected("waiting");
+		const [here, there] = [Bun.randomUUIDv7(), Bun.randomUUIDv7()];
+		spyOn(mesh, "pending").mockReturnValue([{ delivery: here, from: "alice@web-app.2", age_s: 90, text: "ready?", because: "for you" }]);
+		spyOn(mesh, "waitingAtRelay").mockReturnValue([
+			{ delivery: here, from: "alice@web-app.2", age_s: 90, why: "other" },
+			{ delivery: there, from: "alice@web-app.3", age_s: 7200, why: "rate" },
+		]);
+		Object.defineProperty(mesh, "waiting", { get: () => 4 });
+		expect(await command("", ctx)).toContain(
+			[
+				"4 message(s) wait for your next prompt, or for room in a limit. /mesh take lets them in now.",
+				"  from alice@web-app.3, 2 h ago (waits for room in a limit on messages between agents), still at the relay",
+				"  from alice@web-app.2, 1 min ago (waits for you): ready?",
+				"  and 2 more at the relay",
+			].join("\n"),
+		);
+	});
+});
+
 describe("joining through /mesh connect", () => {
 	/** A code as the relay's command line makes one: no device of the person vouches for it. */
 	const fromRelay = () => `ompm1:${Bun.randomUUIDv7()}:${newSecret()}:${relay.publicKey}@ws://${host()}`;
@@ -238,7 +309,7 @@ describe("joining through /mesh connect", () => {
 	test("asks with the name of the person the code joins, and warns against a code from somebody else", async () => {
 		joins = "mallory";
 		agree = false;
-		await command(`connect ${fromRelay()}`, elsewhere());
+		expect(await command(`connect ${fromRelay()}`, elsewhere())).toBe("Not joined.");
 		expect(asked).toEqual([`Join ${host()} as mallory?`]);
 		expect(details).toContain("This machine will then count as mallory's, so say No if the code came from somebody else, or if mallory is not you.");
 		expect(details).not.toContain("It is joined there as");

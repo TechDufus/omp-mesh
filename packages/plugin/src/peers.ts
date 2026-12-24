@@ -28,10 +28,16 @@ function settle(address: string): void {
 	bus.recordReply(address, MAIN_AGENT_ID);
 }
 
+/**
+ * What is known of an answer to what was asked of a teammate. `soon`: someone is there to answer. `later`: it needs the
+ * person, which omp's `wait` tells the model. `ended`: the teammate has the question and its run is over, so `wait` says
+ * that it finished without replying. `none`: no answer is coming, and `wait` is not to speak of the question at all.
+ */
+type Answer = "soon" | "later" | "ended" | "none";
+
 interface StandIn {
 	readonly session: AgentSessionHandle;
-	/** `soon`: someone is there to answer. `later`: it needs the person, which omp's `wait` tells the model. */
-	set(answer: "soon" | "later" | "none"): void;
+	set(answer: Answer): void;
 	/**
 	 * No listener is told: an open `wait` looks again the moment one is, before it has seen the reply, and ends saying
 	 * that none came. It ends on the reply itself instead.
@@ -54,11 +60,6 @@ function standIn(address: string, deliver: Deliver): StandIn {
 	const listeners = new Set<(state: "running" | "idle") => void>();
 	let asked = 0;
 	let release: (() => void) | undefined;
-	const forget = () => {
-		release?.();
-		release = undefined;
-		asked = 0;
-	};
 	/** What a person who tries to run a teammate's conversation from omp's screens reads. */
 	const notHere = async (): Promise<never> => {
 		throw new Error(`${address} is a conversation on another machine. Ask your agent to write to it.`);
@@ -143,12 +144,19 @@ function standIn(address: string, deliver: Deliver): StandIn {
 	return {
 		session,
 		set(answer) {
-			forget();
-			if (answer === "later") release = AgentRegistry.global().awaits.hold(address, [PERSON], { interruptible: false });
-			if (answer === "soon") asked = Date.now();
+			// An open `wait` looks again whenever a block is taken or released, and takes a teammate that neither runs nor
+			// is blocked for one that finished without replying: the new state is in place before the old one goes.
+			const previous = release;
+			asked = answer === "soon" ? Date.now() : 0;
+			release = answer === "later" ? AgentRegistry.global().awaits.hold(address, [PERSON], { interruptible: false }) : undefined;
+			previous?.();
 			for (const listener of listeners) listener(answer === "soon" ? "running" : "idle");
 		},
-		answered: forget,
+		answered() {
+			release?.();
+			release = undefined;
+			asked = 0;
+		},
 	};
 }
 
@@ -199,8 +207,8 @@ export class StandIns {
 		for (const address of addresses) this.add(address);
 	}
 
-	/** What to tell omp of an answer to a question asked of `address`. `none`: none is coming any more. */
-	expect(address: string, answer: "soon" | "later" | "none"): void {
+	/** What to tell omp of an answer to the questions asked of `address`. */
+	expect(address: string, answer: Answer): void {
 		if (answer === "none") settle(address);
 		this.#peers.get(address)?.set(answer);
 	}

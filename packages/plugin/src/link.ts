@@ -24,6 +24,8 @@ import { RelayStore, writePrivate } from "./config";
 
 const HANDSHAKE_MS = 10_000;
 const MAX_BACKOFF_MS = 30_000;
+/** A relay that restarts is back within seconds; one that stays away this long is worth a word. */
+const LOST_MS = MINUTE;
 
 type Challenge = RelayFrameOf<"challenge">;
 type Refusal = RelayFrameOf<"error">;
@@ -245,6 +247,8 @@ export interface LinkEvents {
 	hello(): { agentKey: string; projects: string[]; opened: boolean };
 	frame(frame: RelayFrame): void;
 	state(state: LinkState): void;
+	/** The relay has been out of reach for {@link LOST_MS}; `text` says so to the person. Once for each time it is lost. */
+	lost(text: string): void;
 	/** Handling a frame failed. An error in a socket callback would end omp, so it stops here. */
 	failed(error: unknown): void;
 }
@@ -262,6 +266,8 @@ export class Link {
 	/** The address this connection was welcomed as. */
 	#address: string | undefined;
 	#timer: Timer | undefined;
+	/** Runs while the state is "down", which it stays through every new try. */
+	#away: Timer | undefined;
 	#dialing = false;
 	#attempt = 0;
 	#heard = 0;
@@ -312,6 +318,7 @@ export class Link {
 		this.send({ t: farewell });
 		this.#stopped = true;
 		clearTimeout(this.#timer);
+		clearTimeout(this.#away);
 		const socket = this.#socket;
 		this.#socket = undefined;
 		if (socket) socket.onmessage = socket.onclose = null;
@@ -413,6 +420,12 @@ export class Link {
 	#set(state: LinkState): void {
 		if (this.#state === state) return;
 		this.#state = state;
+		clearTimeout(this.#away);
+		if (state === "down") {
+			const text = `omp-mesh: the relay at ${hostOf(this.#store.settings.url)} has been out of reach for a minute. omp keeps trying; until it is back, nothing is sent from here or arrives.`;
+			this.#away = setTimeout(() => this.#events.lost(text), LOST_MS);
+			this.#away.unref();
+		}
 		this.#events.state(state);
 	}
 }

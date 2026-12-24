@@ -1,0 +1,81 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { join } from "node:path";
+import { type Omp, until } from "../harness/omp";
+import { command, heard, pair, type RelayHost, World } from "./world";
+
+let world: World;
+let relay: RelayHost;
+let desktop: Omp;
+let laptop: Omp;
+let desk: string;
+let lap: string;
+let deskDir: string;
+
+beforeAll(async () => {
+	// On this machine only: the tests read what an omp writes beside itself.
+	world = await World.create({ here: true });
+	({ relay, desktop, laptop, desk, lap } = await pair(world, "web-app"));
+	deskDir = join(world.root, "desktop", "code", "web-app");
+}, 120_000);
+
+afterAll(() => world?.close());
+
+const shell = async (omp: Omp, line: string) => String((await omp.rpc("bash", { command: line })).output);
+
+test("/mesh lists what waits with sender and age, and /mesh take lets it in without a prompt", async () => {
+	await desktop.tool("write", { path: `agent://${lap}?progress`, content: "JUST-NEWS take me" });
+	await until("it is listed", async () => (new RegExp(`from ${desk}, \\d+ min ago`).test(await command(laptop, "/mesh")) ? true : undefined));
+	expect(await command(laptop, "/mesh")).toContain("1 message(s) wait for your next prompt");
+	const from = laptop.requests.length;
+	expect(await command(laptop, "/mesh take")).toContain("on their way into this conversation");
+	await until("the agent to read it", () => (heard(laptop, from).includes("take me") ? true : undefined));
+	await until("nothing waits", async () => ((await command(laptop, "/mesh")).includes("message(s) wait") ? undefined : true));
+});
+
+test("saying No to joining is answered", async () => {
+	const tablet = await world.omp("tablet", await world.checkout("tablet", "web-app", "git@github.com:acme/web-app.git"));
+	expect(await command(tablet, `/mesh connect ${await relay.invite("alice")}`, false)).toContain("Not joined.");
+	await tablet.close();
+});
+
+test("without a screen /mesh answers on stderr, and joining fails with what it needs", async () => {
+	const headless = await world.omp("desktop", deskDir, { ui: false });
+	await headless.rpc("prompt", { message: "/mesh" });
+	const mark = headless.frames.length;
+	await headless.rpc("prompt", { message: `/mesh connect ${await relay.invite("alice")}` });
+	await headless.frame("the failure", mark, frame => frame.type === "extension_error" && String(frame.error).includes("joining needs a person to confirm"));
+	const { stderr } = await headless.close();
+	expect(stderr).toContain(`127.0.0.1:${relay.port}: `);
+});
+
+test("a new code also lies in a file that only the person can read", async () => {
+	const said = await command(desktop, "/mesh connect");
+	const code = /\/mesh connect ompm1:\S+/.exec(said)?.[0];
+	const file = /cat (\S+) \| wl-copy/.exec(said)?.[1];
+	// From the home directory, as `ssh` would run it.
+	const found = await shell(desktop, `cd && ls -l ${file} && cat ${file}`);
+	expect(found).toContain("-rw-------");
+	expect(found).toContain(code!);
+});
+
+test("a push to a repository on this disk reads nothing, and naming agent:// is not writing to it", async () => {
+	const hub = join(world.root, "hub.git");
+	await shell(desktop, `git init -q --bare ${hub} && git add -A && git -c user.name=Alice -c user.email=alice@example.org commit -q -m first`);
+	expect((await desktop.tool("bash", { command: `git push ${hub} HEAD` })).isError).toBe(false);
+	const searched = await desktop.tool("bash", { command: "grep -c 'agent://' README.md || true" });
+	expect(searched.isError).toBe(false);
+	expect(searched.text).not.toContain("omp-mesh");
+	expect(await command(desktop, "/mesh")).not.toContain("outside this relay");
+});
+
+test("a relay that stays away is mentioned once, in sentences", async () => {
+	const mark = desktop.frames.length;
+	const lost = () => desktop.frames.slice(mark).filter(frame => frame.type === "extension_ui_request" && frame.method === "notify" && String(frame.message).includes("out of reach for a minute"));
+	await relay.stop();
+	await until("the status to say so", async () => ((await command(desktop, "/mesh")).includes("reconnecting") ? true : undefined));
+	expect(await command(desktop, "/mesh")).toContain("\nThe relay at ");
+	await until("the notice", () => (lost().length > 0 ? true : undefined), 90_000);
+	await relay.start();
+	await until("the connection again", async () => ((await command(desktop, "/mesh")).includes("connected as") ? true : undefined), 40_000);
+	expect(lost()).toHaveLength(1);
+}, 150_000);

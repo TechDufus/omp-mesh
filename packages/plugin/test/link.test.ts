@@ -88,6 +88,7 @@ async function refused(store: RelayStore): Promise<{ state: LinkState; problem: 
 		state: state => {
 			if (state !== "up") reached.resolve(state);
 		},
+		lost: () => {},
 		failed: () => {},
 	});
 	link.start();
@@ -96,6 +97,63 @@ async function refused(store: RelayStore): Promise<{ state: LinkState; problem: 
 	link.stop("bye");
 	return { state, problem, frames, described };
 }
+
+describe("a relay out of reach", () => {
+	afterEach(() => jest.useRealTimers());
+
+	/** A link and what it says of a relay it lost; `reached` settles at the next state of that name. */
+	function watched() {
+		const notices: string[] = [];
+		let wanted: { state: LinkState; resolve: () => void } | undefined;
+		const link = new Link(joined().store, {
+			hello: () => ({ agentKey: newNonce(), projects: ["web-app"], opened: true }),
+			frame: () => {},
+			state: state => {
+				if (state === wanted?.state) wanted.resolve();
+			},
+			lost: text => notices.push(text),
+			failed: () => {},
+		});
+		const reached = (state: LinkState) => {
+			const { promise, resolve } = Promise.withResolvers<void>();
+			wanted = { state, resolve };
+			return promise;
+		};
+		return { link, notices, reached };
+	}
+
+	test("is mentioned once, after a minute", async () => {
+		const { link, notices, reached } = watched();
+		greet = socket => socket.close();
+		jest.useFakeTimers();
+		const down = reached("down");
+		link.start();
+		await down;
+		jest.advanceTimersByTime(59_000);
+		expect(notices).toEqual([]);
+		jest.advanceTimersByTime(2_000);
+		jest.advanceTimersByTime(600_000);
+		expect(notices).toEqual([`omp-mesh: the relay at 127.0.0.1:${server.port} has been out of reach for a minute. omp keeps trying; until it is back, nothing is sent from here or arrives.`]);
+		link.stop("bye");
+	});
+
+	test("is not mentioned when it is back within the minute", async () => {
+		const { link, notices, reached } = watched();
+		greet = socket => socket.close();
+		answer = socket => say(socket, { t: "welcome", address: "alice@web-app.1", member: "alice", joined: ["web-app"], visiting: [], open: [], epoch: Bun.randomUUIDv7(), vouched: true });
+		jest.useFakeTimers();
+		const down = reached("down");
+		link.start();
+		await down;
+		greet = undefined;
+		const up = reached("up");
+		jest.advanceTimersByTime(1_000);
+		await up;
+		jest.advanceTimersByTime(120_000);
+		expect(notices).toEqual([]);
+		link.stop("bye");
+	});
+});
 
 describe("joining", () => {
 	test("an impostor at the relay's address gets neither the secret nor a key, and the person is not even asked", async () => {
@@ -265,6 +323,7 @@ describe("a machine that joined", () => {
 				if (frame.t === "pong") done.resolve();
 			},
 			state: () => {},
+			lost: () => {},
 			failed: error => failures.push(String(error)),
 		});
 		link.start();
