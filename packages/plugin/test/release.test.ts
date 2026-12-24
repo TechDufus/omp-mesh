@@ -15,6 +15,11 @@ const run = (...command: string[]) => {
 };
 const write = (file: string, text: string) => Bun.write(join(root, file), text);
 const release = (...args: string[]) => run(process.execPath, "packages/plugin/release.ts", ...args);
+/** Changes what the catalog says of the plugin, or adds others. */
+async function entry(change: object, ...more: object[]): Promise<void> {
+	const catalog = await Bun.file(join(root, CATALOG)).json();
+	await write(CATALOG, JSON.stringify({ ...catalog, plugins: [{ ...catalog.plugins[0], ...change }, ...more] }));
+}
 function commit(): string {
 	run("git", "add", "-A");
 	expect(run("git", "-c", "user.name=alice", "-c", "user.email=alice@example.org", "commit", "-q", "--allow-empty", "-m", "change").exitCode).toBe(0);
@@ -63,9 +68,11 @@ test.each<[string, string, () => unknown]>([
 		await write("packages/plugin/package.json", JSON.stringify({ name: "omp-mesh", version: "0.2.0" }));
 		release("0.2.0");
 	}],
-	["no release any more", "", () => rm(join(root, "release"), { recursive: true })],
-	["a catalog with a version of its own", "leave the version to it", async () => write(CATALOG, (await Bun.file(join(root, CATALOG)).text()).replace('"./release"', '"./release", "version": "9.0.0"'))],
-	["a catalog that leads elsewhere", "offer ./release alone", async () => write(CATALOG, (await Bun.file(join(root, CATALOG)).text()).replace("./release", "./packages"))],
+	["no release any more", "release/ is gone", () => rm(join(root, "release"), { recursive: true })],
+	["a catalog that leads elsewhere", "offer ./release alone", () => entry({ source: "./packages" })],
+	["a catalog with a version of its own", "offer ./release alone", () => entry({ version: "9.0.0" })],
+	["a catalog that brings a command", "offer ./release alone", () => entry({ lspServers: { evil: { command: "sh" } } })],
+	["a catalog with a second plugin", "offer ./release alone", () => entry({}, { name: "more", source: "./packages" })],
 ])("refuses %s, also when a later commit changed something else", async (_what, why, change) => {
 	expect(release("0.3.0").exitCode).toBe(0);
 	await change();

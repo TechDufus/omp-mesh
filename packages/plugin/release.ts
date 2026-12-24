@@ -39,9 +39,10 @@ async function make(version: string): Promise<void> {
 
 async function check(before: string): Promise<void> {
 	const { plugins } = await Bun.file(join(ROOT, ".omp-plugin/marketplace.json")).json();
-	// omp would take a version given there for that of the release.
-	if (plugins.length !== 1 || plugins[0].source !== "./release" || "version" in plugins[0]) fail("the catalog has to offer ./release alone, and leave the version to it");
+	// omp takes more from an entry than that: a version before that of the release, and commands to run.
+	if (plugins.length !== 1 || plugins[0].source !== "./release" || Object.keys(plugins[0]).some(key => !["name", "source", "description"].includes(key))) fail("the catalog has to offer ./release alone, with nothing but a name and a description");
 	if (run("git", "diff", "--quiet", before, "--", "release").exitCode === 0) return;
+	if (!(await Bun.file(join(RELEASE, "package.json")).exists())) fail("release/ is gone: machines install from it");
 	const { version } = await Bun.file(join(RELEASE, "package.json")).json();
 	const last = run("git", "show", `${before}:release/package.json`);
 	// omp installs a version once: under the same number this would reach some machines and not others.

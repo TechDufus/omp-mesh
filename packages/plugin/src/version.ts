@@ -10,7 +10,10 @@ export const RUNNING = version;
 export const UPDATE = "omp plugin marketplace update omp-mesh, then omp plugin upgrade omp-mesh@omp-mesh, then /restart";
 
 const INSTALLED = join(getPluginsNodeModules(), "omp-mesh");
-/** Whether omp loaded this copy from there. One that belongs to a project, or a file of its own, is updated elsewhere. */
+/**
+ * Whether omp loaded this copy from there. One that belongs to a project, or a file of its own, is updated elsewhere. omp
+ * keeps one folder for each version, so a project's copy of the same version cannot be told apart.
+ */
 const FROM_THERE = (() => {
 	try {
 		return realpathSync(INSTALLED) === realpathSync(import.meta.dir);

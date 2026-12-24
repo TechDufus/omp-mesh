@@ -54,14 +54,14 @@ Machines reach it over `wss://`. `serve --tls-cert … --tls-key …` does that 
 
 On each of your machines:
 
-1. Install the plugin:
+1. Install the plugin. If it was installed from a folder before, run `omp plugin uninstall omp-mesh` first.
 
    ```sh
    omp plugin marketplace add TechDufus/omp-mesh && omp plugin install omp-mesh@omp-mesh
    omp config set marketplace.autoUpdate auto
    ```
 
-   Where git signs in to GitHub over ssh, the address is `git@github.com:TechDufus/omp-mesh.git`. The second line lets omp install new versions by itself, of all your plugins from marketplaces. If the plugin was installed from a folder before, run `omp plugin uninstall omp-mesh` first.
+   Where git signs in to GitHub over ssh, the address is `git@github.com:TechDufus/omp-mesh.git`. If omp says that the marketplace already exists, run only the second half, `omp plugin install omp-mesh@omp-mesh`. The second line lets omp install new versions by itself, of all your plugins from marketplaces.
 2. Open omp in a project repository and paste `/mesh connect <code>`. It asks "Join as alice?"; say No to a code that is not your own. The first machine uses the code from `invite`. For every other one, run `/mesh connect` on a machine that is already in: only then do the two trust each other.
 
 That is all. omp connects by itself in the repositories the relay lists. `/mesh` shows who is here, what waits for you and why, and why a folder is not connected; `/mesh take` lets in what waits without a prompt. The join line is three lines long, so `/mesh connect` also writes it to `omp-mesh/join-code` in the omp agent folder, readable by you alone, to fetch over SSH instead of selecting it.
