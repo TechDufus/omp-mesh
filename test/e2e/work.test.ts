@@ -23,7 +23,8 @@ const offered = (request: Omp["requests"][number] | undefined) => (request?.tool
 const withTools = (request: Omp["requests"][number]) => (request.tools ?? []).length > 0;
 
 test("a file changed in another checkout is seen without a claim, and whoever changes it too is told, a subagent as well", async () => {
-	const { desktop, laptop, desk } = await pair(world, "changes");
+	// Another extension may take its time over every call, and omp asks it first.
+	const { desktop, laptop, desk } = await pair(world, "changes", { ahead: 'export default pi => pi.on("tool_execution_start", () => Bun.sleep(150));\n' });
 	const copy = await world.checkout("desktop", "changes-copy", "git@github.com:acme/changes.git");
 	await file(desktop, join(copy, "src/api.ts"));
 	await shows(laptop, "src/api.ts");
@@ -119,19 +120,30 @@ test("the tool is offered only where it works: on a relay from the first prompt 
 	expect(offered(tower.requests.findLast(withTools))).toContain("mesh");
 }, 180_000);
 
-test("the files a conversation changed come back with it, and a copy of it does not have them", async () => {
-	const { desktop, laptop } = await pair(world, "switches");
-	const { sessionFile } = await laptop.rpc("get_state");
-	await file(laptop, "docs/one.md");
+test("the files a conversation changed come back with it, also after omp was killed, and a copy of it does not have them", async () => {
+	const { desktop, laptop: first, lap } = await pair(world, "switches");
+	const { sessionFile } = await first.rpc("get_state");
+	await file(first, "docs/one.md");
 	await shows(desktop, "docs/one.md");
-	await laptop.rpc("new_session");
+	await first.rpc("new_session");
 	await shows(desktop, "docs/one.md", false);
-	await laptop.rpc("switch_session", { sessionPath: sessionFile });
+	await first.rpc("switch_session", { sessionPath: sessionFile });
 	await shows(desktop, "docs/one.md");
-	expect(await peers(laptop)).toContain("What the others see of your work:\n- changed `docs/one.md`");
-	await laptop.rpc("fork");
-	await connected(laptop);
-	expect(await peers(laptop)).not.toContain("What the others see of your work");
+	await file(first, "docs/two.md");
+	await first.kill();
+
+	const laptop = await world.omp("laptop", code("laptop", "switches"), { args: ["--continue"] });
+	expect(await connected(laptop)).toBe(lap);
+	const own = async () => (await peers(laptop)).split("What the others see of your work:")[1];
+	for (const copy of ["branch", "fork"]) {
+		for (const name of ["docs/one.md", "docs/two.md"]) expect(await own()).toContain(name);
+		const messages = (await laptop.rpc("get_branch_messages")).messages as { entryId: string }[];
+		await laptop.rpc(copy, { entryId: messages.at(-1)?.entryId });
+		await connected(laptop);
+		expect(await own()).toBeUndefined();
+		await laptop.rpc("switch_session", { sessionPath: sessionFile });
+		expect(await connected(laptop)).toBe(lap);
+	}
 }, 120_000);
 
 test("a claim is seen until omp closes, outlives a restart of the relay, is back on a resume, and its release names who ran into it", async () => {

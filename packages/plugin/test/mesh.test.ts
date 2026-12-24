@@ -1,5 +1,5 @@
 /** What a conversation writes to teammates and is told about it, against a relay that does as the test says. */
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
 import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
@@ -32,6 +32,7 @@ let entries: unknown[];
 /** What the plugin wrote into the conversation, which a resume reads back. */
 let notes: object[];
 let mesh: Mesh;
+let cwd: string;
 let count = 0;
 
 const say = (frame: RelayFrame) => void socket.send(JSON.stringify(frame));
@@ -95,7 +96,7 @@ beforeEach(async () => {
 	} as unknown as AgentSessionHandle;
 	AgentRegistry.global().register({ id: "Main", displayName: "Main", kind: "main", session, sessionFile: null, status: "running" });
 
-	const cwd = world.repo(`mesh-web-${count++}`, { origin: "https://github.com/acme/web" });
+	cwd = world.repo(`mesh-web-${count++}`, { origin: "https://github.com/acme/web" });
 	const sessionId = Bun.randomUUIDv7();
 	const sessionManager = { getSessionId: () => sessionId, getEntries: () => entries, getHeader: () => undefined, getCwd: () => cwd, getSessionFile: () => undefined, ensureOnDisk: async () => {} };
 	const ui = { confirm: async () => true, notify: () => {}, setStatus: () => {}, setWidget: () => {}, select: async () => undefined };
@@ -269,6 +270,50 @@ describe("a write no `write` result shows", () => {
 		mesh.toolEnded("direct");
 		expect(mesh.takeFacts()).toBeUndefined();
 		expect(mesh.takeSent(PEER)).toMatchObject({ outcome: "sent" });
+	});
+});
+
+describe("a file this conversation changed", () => {
+	/** The relay lists the desktop, with a claim on the file made so long ago. */
+	const claimed = async (ago?: number) => {
+		const work = ago === undefined ? [] : [{ repo: "github.com/acme/web", claimed: true, since_s: ago / 1000, paths: ["src/api.ts"] }];
+		say({ t: "presence", project: "web", peers: [{ member: "alice", conversations: [{ address: PEER, state: "idle", work }] }] });
+		await heardOut();
+	};
+	const back = async () => {
+		const before = heard.filter(({ t }) => t === "hello").length;
+		socket.close();
+		await until(() => heard.filter(({ t }) => t === "hello").length > before);
+		await heardOut();
+	};
+	beforeEach(() => mesh.changedFiles(["src/api.ts"], cwd, true));
+	afterEach(() => void setSystemTime());
+
+	test("is for the one who claimed it in sight of that to ask about", async () => {
+		setSystemTime(Date.now() + 40_000);
+		await claimed(1000);
+		expect(mesh.takeFacts()).toContain("They came after you: go on");
+	});
+
+	for (const [what, read] of [["at once", false], ["after what it had sent before", true]] as const) {
+		test(`is for this one to ask about when it was claimed while the laptop slept, and the relay hangs up ${what}`, async () => {
+			setSystemTime(Date.now() + HOUR);
+			if (read) await claimed();
+			await back();
+			await claimed(HOUR / 2);
+			expect(mesh.takeFacts()).toContain("Before you go on, ask them");
+		});
+	}
+
+	test("is noted for a resume when a run ends and when the relay is left, and not again when nothing was changed since", async () => {
+		const noted = () => notes.flatMap(note => ("changed" in note ? [(note.changed as { path: string }[]).map(({ path }) => path)] : []));
+		mesh.runEnded(true);
+		expect(noted()).toEqual([]);
+		for (const _ of ["run", "another"]) mesh.runEnded(false);
+		expect(noted()).toEqual([["src/api.ts"]]);
+		await mesh.changedFiles(["src/app.ts"], cwd, true);
+		mesh.leaveRelay();
+		expect(noted()).toEqual([["src/api.ts"], ["src/api.ts", "src/app.ts"]]);
 	});
 });
 

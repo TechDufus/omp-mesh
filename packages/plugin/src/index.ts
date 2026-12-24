@@ -1,4 +1,5 @@
 import type { ExtensionAPI, ExtensionContext, ToolResultEvent } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
+import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
 import type { EditToolDetails } from "@oh-my-pi/pi-coding-agent/tools/details/edit";
 import { getAgentDir } from "@oh-my-pi/pi-utils";
 import { HEARTBEAT_MS } from "@omp-mesh/protocol";
@@ -143,13 +144,11 @@ function guard(pi: ExtensionAPI, mesh: Mesh): void {
 		return undefined;
 	});
 
-	/** The calls of this agent's own replies that run. omp drops what is said beside any other: one made in a cell, by the agent or its person. */
-	const replies = new Set<string>();
-	pi.on("tool_execution_start", event => void replies.add(event.toolCallId));
-	pi.on("tool_execution_end", event => void replies.delete(event.toolCallId));
 	pi.on("tool_result", async (event, ctx) => {
 		const main = ctx.agent.kind === "main";
-		const heard = replies.has(event.toolCallId);
+		// omp drops what is said beside a call that is not one of a reply: one made in a cell, by the agent or its person.
+		// It has no event for those, but one for a reply's calls may come later than this: a slow extension holds it up.
+		const heard = AgentRegistry.global().get(ctx.agent.id)?.session?.agent.state.pendingToolCalls.has(event.toolCallId) ?? false;
 		const files = changedBy(event);
 		let facts = files.length > 0 ? await mesh.changedFiles(files, ctx.cwd, main || !heard) : undefined;
 		if (main) {
