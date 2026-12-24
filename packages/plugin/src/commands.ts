@@ -1,5 +1,5 @@
 /** `/mesh`: what is going on, letting in what waits, joining a relay, adding a machine, leaving. Everything else happens by itself. */
-import { rmSync } from "node:fs";
+import { readFileSync, rmSync, statSync } from "node:fs";
 import { hostname } from "node:os";
 import path from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
@@ -24,12 +24,17 @@ const WHY: Record<WaitWhy, string> = {
 
 /** Where the last code made here lies for the other machine to fetch, in the plugin's folder. */
 const CODE_FILE = "join-code";
-let codeExpiry: Timer | undefined;
+/** How long the relay takes a code. */
+const CODE_MS = 10 * MINUTE;
 
 const STATES = { connecting: "connecting", up: "connected", down: "reconnecting", untrusted: "not connected", revoked: "removed", version: "not connected", replaced: "open in another omp" };
 const OUTCOMES = { read: "read by", answered: "answered by", refused: "refused by", unknown: "taken, maybe not read, by" };
 
 export function registerCommands(pi: ExtensionAPI, mesh: Mesh): void {
+	// An omp that ended before a code's time was up left its file behind.
+	const code = path.join(mesh.root, CODE_FILE);
+	const written = statSync(code, { throwIfNoEntry: false })?.mtimeMs;
+	if (written !== undefined && Date.now() - written >= CODE_MS) rmSync(code, { force: true });
 	pi.registerCommand("mesh", {
 		description: "Teammates' agents: who is here, what waits, connect, leave",
 		handler: async (args, ctx) => {
@@ -153,10 +158,16 @@ async function makeCode(mesh: Mesh, ctx: ExtensionCommandContext): Promise<void>
 	await copyToClipboard(command).catch(() => {});
 	// Three lines are hard to select over SSH; a file that only this user can read needs no selecting.
 	const file = path.join(mesh.root, CODE_FILE);
-	writePrivate(file, `${command}\n`);
-	clearTimeout(codeExpiry);
-	codeExpiry = setTimeout(() => rmSync(file, { force: true }), 10 * MINUTE);
-	codeExpiry.unref();
+	const line = `${command}\n`;
+	writePrivate(file, line);
+	setTimeout(() => {
+		try {
+			// A later code, of this omp or another, has its own time.
+			if (readFileSync(file, "utf8") === line) rmSync(file);
+		} catch {
+			// Gone already. An error thrown here would end omp.
+		}
+	}, CODE_MS).unref();
 	// `ssh` starts in the home directory.
 	const fetched = isInside(file, homeDir()) ? path.relative(homeDir(), file) : file;
 	ctx.ui.notify(

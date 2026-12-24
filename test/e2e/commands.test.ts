@@ -73,7 +73,8 @@ test("a relay that stays away is mentioned once, in sentences", async () => {
 	const lost = () => desktop.frames.slice(mark).filter(frame => frame.type === "extension_ui_request" && frame.method === "notify" && String(frame.message).includes("out of reach for a minute"));
 	await relay.stop();
 	await until("the status to say so", async () => ((await command(desktop, "/mesh")).includes("reconnecting") ? true : undefined));
-	expect(await command(desktop, "/mesh")).toContain("\nThe relay at ");
+	// Known only once the first try to connect again has failed.
+	await until("the reason", async () => ((await command(desktop, "/mesh")).includes("\nThe relay at ") ? true : undefined));
 	await until("the notice", () => (lost().length > 0 ? true : undefined), 90_000);
 	await relay.start();
 	await until("the connection again", async () => ((await command(desktop, "/mesh")).includes("connected as") ? true : undefined), 40_000);

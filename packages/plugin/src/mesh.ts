@@ -153,6 +153,8 @@ export class Mesh {
 	readonly #held = new Map<string, "there" | "here">();
 	/** Those of them the one asked has read, as the relay said. */
 	readonly #read = new Set<string>();
+	/** Those still open for this run only: a message came back that answered an older one, or them too. */
+	readonly #repliedTo = new Set<string>();
 	/** Those of them whose conversation was connected when last looked. */
 	readonly #there = new Set<string>();
 	/**
@@ -363,6 +365,7 @@ export class Mesh {
 		this.#asked.clear();
 		this.#held.clear();
 		this.#read.clear();
+		this.#repliedTo.clear();
 		this.#there.clear();
 		this.#followUps.clear();
 		this.#replies.clear();
@@ -1038,6 +1041,8 @@ export class Mesh {
 			this.#sendNumbers();
 		}
 		this.#publishLocal();
+		// No `wait` asks about them any more.
+		if (!willContinue) for (const id of this.#repliedTo) this.#close(id, true);
 		for (const to of this.#followUps) if (!this.#open(to)) this.#standIns.expect(to, "none");
 		this.#followUps.clear();
 		if (!willContinue) this.#owed.runEnded();
@@ -1289,6 +1294,7 @@ export class Mesh {
 		this.#asked.delete(id);
 		this.#held.delete(id);
 		this.#read.delete(id);
+		this.#repliedTo.delete(id);
 		this.#there.delete(id);
 		this.#note({ answered: id });
 		if (this.#open(to)) return;
@@ -1328,17 +1334,13 @@ export class Mesh {
 			projects: () => this.#projects,
 			able: () => turn === this.#turn && this.#ctx?.model !== undefined,
 			idle: () => this.#runOver || !mainSession()?.isStreaming,
-			entering: (envelope, how, released) => {
+			entering: (envelope, how) => {
 				if (how !== "prompt" && turn === this.#turn) {
 					this.meter.message();
 					this.#publishLocal();
 				}
-				// What a person let in starts the count of replies again. What came along with a prompt did not cause what
-				// follows either; the person did.
-				if (released) {
-					this.#cause = undefined;
-					this.#causeOver = false;
-				} else if (how !== "prompt") {
+				// What came along with a prompt did not cause what follows; the person did.
+				if (how !== "prompt") {
 					// Several that wake one run count as the highest. Without a message, as for a background job, the old count stays.
 					this.#cause = this.#causeOver && how !== "aside" ? envelope.hops : Math.max(this.#cause ?? 0, envelope.hops);
 					if (how !== "aside") this.#causeOver = false;
@@ -1365,7 +1367,7 @@ export class Mesh {
 				// After the hand-over: a `wait` ends on the message, not on an agent that seems to have finished.
 				if (envelope.kind !== "message") return;
 				const marked = envelope.reply_to !== undefined && this.#asked.has(envelope.reply_to);
-				// omp counts any message back as the reply to its `wait`; whether it is one, the agent judges.
+				// Unmarked, it may still be the answer; whether it is, the agent judges.
 				const unmarked = marked ? [] : this.#readBy(envelope);
 				if (envelope.reply_to) {
 					this.#retract(envelope.reply_to);
@@ -1376,9 +1378,19 @@ export class Mesh {
 					this.#followUps.delete(to);
 					if (!this.#open(to)) this.#standIns.answered(to);
 				}
+				// One message back closes the oldest question open at an address, so that a `wait` for the next goes on. It may
+				// have answered them all, so the others do not stay open, nor come back on a resume, past this run. A `wait` for
+				// one of those can then say that no reply came, though this message held it.
+				const answered = new Set<string>();
 				for (const [id, to] of unmarked) {
+					if (!answered.has(to)) {
+						answered.add(to);
+						this.#close(id, true);
+						continue;
+					}
 					if (this.#held.get(id) === "here") this.#held.delete(id);
-					this.#standIns.answered(to);
+					this.#repliedTo.add(id);
+					this.#note({ answered: id });
 				}
 			},
 			queued: from => {

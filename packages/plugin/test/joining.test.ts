@@ -1,8 +1,9 @@
 /** What a person does with `/mesh`, and what a machine that joined early finds out later. */
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, jest, spyOn, test } from "bun:test";
+import { existsSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionAPI, ExtensionCommandContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
+import * as clipboard from "@oh-my-pi/pi-coding-agent/utils/clipboard";
 import { generateKey, type KeyPair, newNonce, newSecret, parseClientFrame, type RelayFrame, signStatement } from "@omp-mesh/protocol";
 import { joinArguments, registerCommands } from "../src/commands";
 import { RelayStore } from "../src/config";
@@ -271,6 +272,38 @@ describe("/mesh on a conversation of a relay", () => {
 		const text = await command("", ctx);
 		expect(text).toContain(`\nThe relay at ${host()} is not reachable. Check that it runs`);
 		expect(text).not.toContain("Because");
+	});
+
+	test("removes the file with a code when its time is up, not a later one's, and an expired one at the next start", async () => {
+		const ctx = await connected("code-file");
+		Object.defineProperty(mesh, "linkState", { get: () => "up" });
+		let made = 0;
+		spyOn(mesh, "makeCode").mockImplementation(async () => `ompm1:code-${++made}`);
+		// The test must not replace what the person has on their clipboard.
+		const copy = spyOn(clipboard, "copyToClipboard").mockResolvedValue(undefined);
+		const file = path.join(mesh.root, "join-code");
+		try {
+			jest.useFakeTimers();
+			await command("connect", ctx);
+			jest.advanceTimersByTime(9 * 60_000);
+			// Another omp of the machine made a code of its own.
+			writeFileSync(file, "/mesh connect ompm1:theirs\n");
+			jest.advanceTimersByTime(2 * 60_000);
+			expect(existsSync(file)).toBe(true);
+			await command("connect", ctx);
+			jest.advanceTimersByTime(10 * 60_000);
+			expect(existsSync(file)).toBe(false);
+		} finally {
+			jest.useRealTimers();
+			copy.mockRestore();
+		}
+		// Left by an omp that ended before the time was up.
+		writeFileSync(file, "/mesh connect ompm1:old\n");
+		const before = new Date(Date.now() - 11 * 60_000);
+		utimesSync(file, before, before);
+		// Registers the commands anew, as a start does.
+		await command("help", ctx);
+		expect(existsSync(file)).toBe(false);
 	});
 
 	test("lists as many messages as it counts, with what the relay says of those that are not here", async () => {

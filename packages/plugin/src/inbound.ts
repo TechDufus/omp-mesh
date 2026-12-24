@@ -106,11 +106,8 @@ export interface InboundHost {
 	/** Whether this conversation is still the one on screen and has a model to work with. */
 	able(): boolean;
 	idle(): boolean;
-	/**
-	 * The message is about to be given to omp: whatever must be true before the model can read it is made so here.
-	 * `released`: its person let it in past the count of replies.
-	 */
-	entering(envelope: Envelope, how: Entry, released: boolean): void;
+	/** The message is about to be given to omp: whatever must be true before the model can read it is made so here. */
+	entering(envelope: Envelope, how: Entry): void;
 	/** Gives the text to omp as a message from a teammate. */
 	hand(envelope: Envelope, body: string): Promise<void>;
 	/** omp has the message. */
@@ -192,6 +189,11 @@ export class Inbound {
 	#held = 0;
 	#atRelay: readonly WaitingItem[] = [];
 	#atRelayAt = 0;
+	/**
+	 * Messages the relay said were released, taken past the count of replies since the person was last here. The relay's
+	 * word is not signed, so it gets no more of them than the count itself allows.
+	 */
+	#releases = 0;
 	/** Every delivery the relay has listed as waiting: when it comes, it has waited. */
 	readonly #wasHeld = new Set<string>();
 	/** Progress notes the relay still holds that are not to be shown: their answer has been read. */
@@ -243,6 +245,10 @@ export class Inbound {
 		this.#atRelay = items;
 		this.#atRelayAt = Date.now();
 		for (const { delivery } of items) this.#wasHeld.add(delivery);
+		if (items.length < count) return;
+		// All that waits is listed: what else was left to the relay was taken elsewhere, dropped, or has expired.
+		const listed = new Set(items.map(item => item.delivery));
+		for (const id of this.#parked.keys()) if (!listed.has(id)) this.#parked.delete(id);
 	}
 
 	offer(offer: Offer): void {
@@ -267,7 +273,7 @@ export class Inbound {
 		const answers = reply_to !== undefined && this.#host.asked(reply_to) !== undefined;
 		// Progress is for whoever is at work on it; an idle conversation is not woken for it.
 		if (kind === "progress") return answers && !this.#host.idle() ? "answer" : "waiting";
-		if ((hops > MAX_HOPS && !released) || !this.#withinBudget(member)) return "limit";
+		if ((hops > MAX_HOPS && !(released && this.#releases < MAX_HOPS)) || !this.#withinBudget(member)) return "limit";
 		// No relay keeps a message longer than this: one that comes later all the same was kept back, to be acted on now.
 		if (offMs > MESSAGE_TTL_MS) return "waiting";
 		if (answers) return "answer";
@@ -294,7 +300,7 @@ export class Inbound {
 		if (envelope.id !== delivery || !this.#genuine(envelope)) return this.#refuse(envelope, attempt, delivery, "it is not signed by a machine you added");
 		if (!this.#here(envelope)) return this.#refuse(envelope, attempt, delivery, "it was written for another project");
 		if (taking && Date.now() - taking.at > GRANT_MS) return this.#ack(delivery, attempt, "released");
-		if (this.#read.some(one => supersedes(one, envelope))) return this.#discard(delivery, attempt);
+		if (this.#past.has(delivery) || this.#read.some(one => supersedes(one, envelope))) return this.#discard(delivery, attempt);
 		this.#journal.set(delivery, this.#entry(attempt, false));
 		const { kind, reply_to, hops, sent_at, sender } = envelope;
 		const now = Date.now();
@@ -314,7 +320,10 @@ export class Inbound {
 		if (!isLane(lane)) return this.#park(item, lane);
 		// What was offered as the answer to a question has to be signed as that. The question may have closed meanwhile.
 		if (taking.offer.reply_to !== reply_to || !this.#mayRun(envelope, may_run)) return this.#park(item, "waiting");
-		if (kind === "message") this.#runs.push({ at: now, member: sender.member });
+		if (kind === "message") {
+			this.#runs.push({ at: now, member: sender.member });
+			if (released && hops > MAX_HOPS) this.#releases++;
+		}
 		if (lane === "aside") {
 			this.#ready.set(delivery, item);
 			// A `wait` in progress ends for it, as for a local agent's message; any other tool finishes first.
@@ -329,8 +338,8 @@ export class Inbound {
 	gone(delivery: string): void {
 		const taking = this.#taking.get(delivery);
 		this.#taking.delete(delivery);
-		// The relay holds an answer it will not let run: whoever waits for it must hear of that.
-		if (taking?.lane !== "answer" || taking.offer.kind !== "message") return;
+		// The relay holds what it will not let run, which may be what a question from here waits for, marked so or not.
+		if (!taking || !isLane(taking.lane) || taking.offer.kind !== "message") return;
 		const { reply_to, sender } = taking.offer;
 		this.#host.heldHere({ id: delivery, reply_to, sender, project: sender.project }, "limit");
 	}
@@ -434,7 +443,7 @@ export class Inbound {
 		this.#handed.set(id, { ...item, owes, handedAt: Date.now() });
 		const sentTo = parseAddress(to)?.kind === "conversation" && to !== this.#host.address ? to : undefined;
 		const text = framed(body, { from: sender.address, project: envelope.project, member: this.#host.member, asked, note: kind === "progress", sentTo, ageMs });
-		this.#host.entering(envelope, how, item.released);
+		this.#host.entering(envelope, how);
 		await this.#host.hand(envelope, text);
 		this.#host.entered(envelope);
 		await this.settle();
@@ -487,6 +496,7 @@ export class Inbound {
 	 * {@link MAX_HELD_BYTES} of them. Resolves with how many went.
 	 */
 	async prompted(waitMs = PROMPT_WAIT_MS): Promise<number> {
+		this.#releases = 0;
 		const idle = this.#host.idle();
 		await this.settle();
 		let bytes = 0;

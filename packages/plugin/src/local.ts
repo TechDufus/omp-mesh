@@ -89,12 +89,16 @@ function parseCount(value: unknown): LocalSession["count"] {
 
 /** Quotes and backticks that close or open right after a name, with the backslashes that escape them. */
 const QUOTES = /^(?:\\*["'`])*/;
-/** What a shell or a program joins to a name, right behind the quotes that follow it. */
-const JOINED = /^(?:[\w$%{*+]|\\[\d$\n]|[ \t]*(?:\+|\.(?:format|concat)\b))/;
+/** What a shell or a program joins to a name, right behind the quotes that follow it; `.` as Perl writes it. */
+const JOINED = /^(?:[\w$%{*+]|\\[\d$\n]|\s*(?:\+|\.(?:format|concat)\b)|\.[ \t]*\$|[ \t]+\.[ \t]+[$"'(A-Za-z_])/;
+/** A command that puts what comes after the scheme onto it: `printf` its arguments, awk the strings written beside each other. */
+const GATHERS = /\bprintf\b[^\n;&|]*$|\b[gmn]?awk\b(?:[^']*'[^']*')*[^']*'[^']*"$/;
+/** Another word of the same command, which a redirection or a comment is not. */
+const NEXT = /^[ \t]+(?!\d*[<>])[^\s;&|<>)}\]#]/;
 /** What a name starts with when something fills in a number: `$PID`, `{pid}`, `%d`, `1\2`, `12*`; not `\d` or `(\d+)` of a pattern. */
 const FILLED_IN = /^\d*(?:[$%{*]|\\+(?:[\d$`{\n"']|$))/;
 /** What stands before a name that is kept in a variable, or joined with others. */
-const KEPT = /(?:(?:^|[\s;&|(])[A-Za-z_]\w*[ \t]*\+?=|(?:join|concat)\s*\(\s*\[?)[ \t]*[rbuf]*\\*["']?$/i;
+const KEPT = /(?:(?:^|[\s;&|(])[A-Za-z_]\w*[ \t]*\+?=|(?:join|concat)\s*\(\s*[[(]?)[ \t]*[rbuf]*\\*["']?$/i;
 
 /**
  * The local processes a call writes to as `agent://<pid>`; `unclear` when a target is put together at run time. A command or a
@@ -114,7 +118,8 @@ export function localTargets(toolName: string, input: Record<string, unknown>): 
 		for (const match of text.matchAll(/agent:\/\/([^\s/?#'"`;|&<>(),\]}]*)/gi)) {
 			const rest = text.slice(match.index + match[0].length);
 			const quotes = QUOTES.exec(rest)?.[0] ?? "";
-			const joined = quotes !== "" && JOINED.test(rest.slice(quotes.length));
+			const after = rest.slice(quotes.length);
+			const joined = quotes !== "" && JOINED.test(after);
 			// A backslash before a quote or backtick only escapes that.
 			const host = quotes === "" ? match[1] : match[1].replace(/\\+$/, "");
 			const before = text.slice(Math.max(0, match.index - 80), match.index);
@@ -123,7 +128,7 @@ export function localTargets(toolName: string, input: Record<string, unknown>): 
 				if (joined || (quotes.endsWith("`") && !before.endsWith("`"))) unclear = true;
 				else pids.add(Number(host));
 			} else if (host === "") {
-				if (joined || KEPT.test(before)) unclear = true;
+				if (joined || KEPT.test(before) || (quotes !== "" && NEXT.test(after) && GATHERS.test(text.slice(0, match.index)))) unclear = true;
 				// A shell matches `[…]` against what there is, but not inside quotes.
 			} else if (FILLED_IN.test(host) || (/^\d*\[/.test(host) && !/["']$/.test(before))) unclear = true;
 		}

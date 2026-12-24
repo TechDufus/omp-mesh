@@ -28,6 +28,8 @@ let heard: ClientFrame[];
 let stored: Map<string, Envelope>;
 /** The conversation's session: what omp records of what it was given. */
 let entries: unknown[];
+/** What the plugin wrote into the conversation, which a resume reads back. */
+let notes: object[];
 let mesh: Mesh;
 let count = 0;
 
@@ -43,7 +45,7 @@ async function until(done: () => boolean): Promise<void> {
 }
 
 beforeEach(async () => {
-	[relay, peer, device, heard, stored, entries] = [generateKey(), generateKey(), Bun.randomUUIDv7(), [], new Map(), []];
+	[relay, peer, device, heard, stored, entries, notes] = [generateKey(), generateKey(), Bun.randomUUIDv7(), [], new Map(), [], []];
 	server = Bun.serve({
 		hostname: "127.0.0.1",
 		port: 0,
@@ -96,7 +98,7 @@ beforeEach(async () => {
 	const sessionId = Bun.randomUUIDv7();
 	const sessionManager = { getSessionId: () => sessionId, getEntries: () => entries, getHeader: () => undefined, getCwd: () => cwd, getSessionFile: () => undefined, ensureOnDisk: async () => {} };
 	const ui = { confirm: async () => true, notify: () => {}, setStatus: () => {}, setWidget: () => {}, select: async () => undefined };
-	mesh.bind({ appendEntry: () => {} } as unknown as ExtensionAPI, { sessionManager, hasUI: true, ui, model: {} } as unknown as ExtensionContext);
+	mesh.bind({ appendEntry: (_type: string, note: object) => notes.push(note) } as unknown as ExtensionAPI, { sessionManager, hasUI: true, ui, model: {} } as unknown as ExtensionContext);
 	await mesh.ready;
 	await until(() => AgentRegistry.global().get(PEER) !== undefined);
 });
@@ -108,12 +110,12 @@ afterEach(async () => {
 });
 
 /** A message of the desktop's arrives; resolves once omp has it, or the relay has it back. */
-async function arrive(change: Partial<Envelope> = {}): Promise<Envelope> {
+async function arrive(change: Partial<Envelope> = {}, released?: boolean): Promise<Envelope> {
 	const base = { id: Bun.randomUUIDv7(), kind: "message" as const, from: PEER, to: SELF, project: "web", body: "shall I?", hops: 0, sent_at: Date.now(), ...change };
 	const sig = signStatement(peer, ["message", relay.publicKey, base.id, base.kind, base.from, base.to, base.project, base.body, base.reply_to ?? "", base.hops, base.sent_at]);
 	const envelope: Envelope = { ...base, sig, sender: { member: "alice", address: PEER, device, project: "web", on_project: true }, accepted_at: Date.now(), expires_at: Date.now() + MINUTE };
 	stored.set(envelope.id, envelope);
-	say({ t: "offer", delivery: envelope.id, attempt: 1, kind: envelope.kind, sender: envelope.sender, to: envelope.to, reply_to: envelope.reply_to, hops: envelope.hops, age_s: 0 });
+	say({ t: "offer", delivery: envelope.id, attempt: 1, kind: envelope.kind, sender: envelope.sender, to: envelope.to, reply_to: envelope.reply_to, hops: envelope.hops, age_s: 0, released });
 	await until(() => heard.some(frame => frame.t === "ack" && frame.delivery === envelope.id));
 	return envelope;
 }
@@ -191,6 +193,53 @@ describe("what the agent is told of a message that waits", () => {
 		await mesh.typed();
 		expect(mesh.takeFacts()).toBeUndefined();
 	});
+});
+
+describe("a question answered without a mark", () => {
+	const away = async () => {
+		say({ t: "presence", project: "web", peers: [{ member: "alice", conversations: [] }] });
+		await heardOut();
+		return mesh.takeFacts();
+	};
+	const asked = async (body: string) => {
+		const sent = await write(body);
+		say({ t: "receipt", id: sent.id, state: "recorded" });
+		await heardOut();
+		return sent;
+	};
+	const waiting = () => AgentRegistry.global().get(PEER)?.session?.isStreaming;
+
+	test("is closed, so that nothing more is said to be coming for it, on a resume either", async () => {
+		const question = await asked("which port?");
+		await arrive();
+		expect(notes).toContainEqual({ answered: question.id });
+		expect(await away()).toBeUndefined();
+	});
+
+	test("leaves a second one to be waited for until the run is over", async () => {
+		const first = await asked("which port?");
+		const second = await asked("and which host?");
+		await arrive();
+		expect(notes).toContainEqual({ answered: first.id });
+		// What a `wait` for the second goes by: still to come.
+		expect(waiting()).toBe(true);
+		await arrive();
+		expect(waiting()).toBe(false);
+		expect(await away()).toBeUndefined();
+	});
+
+	test("takes the second one with it when the run ends after one reply to both", async () => {
+		await asked("which port?");
+		await asked("and which host?");
+		await arrive();
+		mesh.runEnded(false);
+		expect(await away()).toBeUndefined();
+	});
+});
+
+test("a message the relay calls released does not start the count of replies again", async () => {
+	await arrive({ hops: MAX_HOPS + 1 }, true);
+	expect((await write("next")).hops).toBe(MAX_HOPS + 2);
 });
 
 describe("a write no `write` result shows", () => {

@@ -343,6 +343,31 @@ describe("limits", () => {
 		expect(order).toEqual(["entering:wake", "hand"]);
 		expect(read).toEqual([[message.id, true]]);
 	});
+
+	test("releases the relay claims, which nobody signed, stop after as many as the count allows until the person is here", async () => {
+		const released = async () => {
+			// Far enough apart that no rate is what holds it.
+			setSystemTime(Date.now() + 11 * MINUTE);
+			const message = envelope({ hops: MAX_HOPS + 1 });
+			const from = sent.length;
+			inbound.offer({ t: "offer", delivery: message.id, attempt: 1, kind: "message", sender: message.sender, to: message.to, hops: message.hops, age_s: 0, released: true });
+			inbound.grant({ t: "grant", delivery: message.id, attempt: 1, envelope: message, age_s: 0, may_run: true });
+			await quiet();
+			await inbound.settle();
+			return acks(sent.slice(from));
+		};
+		for (let n = 0; n < MAX_HOPS; n++) expect(await released()).toEqual(["recorded"]);
+		expect(await released()).toEqual(["held:limit"]);
+		await prompt();
+		expect(await released()).toEqual(["recorded"]);
+	});
+
+	test("an unmarked message the relay will not let run is reported as waiting here too", () => {
+		const message = envelope();
+		inbound.offer({ t: "offer", delivery: message.id, attempt: 1, kind: "message", sender: message.sender, to: message.to, hops: 0, age_s: 0 });
+		inbound.gone(message.id);
+		expect(heldHere).toEqual([[undefined, "limit", undefined]]);
+	});
 });
 
 describe("leaving and coming back", () => {
@@ -586,6 +611,18 @@ describe("a progress note whose answer has been read", () => {
 		expect(handed.map(one => one.id)).toEqual([answer.id]);
 	});
 
+	test("stays hidden though its answer is long forgotten", async () => {
+		const id = question();
+		const note = news({ reply_to: id, sent_at: Date.now() - 1000 });
+		await deliver(note);
+		await deliver(envelope({ reply_to: id }));
+		// More than are remembered, read since.
+		await prompt(...Array.from({ length: 33 }, () => envelope()));
+		const before = handed.length;
+		await prompt(note);
+		expect(handed).toHaveLength(before);
+	});
+
 	test("stays when what was read followed another message", async () => {
 		const note = news({ reply_to: question(), sent_at: Date.now() - 1000 });
 		await deliver(note);
@@ -595,6 +632,19 @@ describe("a progress note whose answer has been read", () => {
 });
 
 describe("what waits at the relay", () => {
+	test("is not listed any more once the relay, listing all that waits, does not have it", async () => {
+		const [first, second] = [news(), news()];
+		await deliver(first);
+		await deliver(second);
+		const item = (message: Envelope) => ({ delivery: message.id, from: FROM, age_s: 1, why: "other" as const });
+		// More wait than are listed, so nothing is known of the rest.
+		inbound.held(2, [item(first)]);
+		expect(inbound.pending()).toHaveLength(2);
+		inbound.held(1, [item(second)]);
+		expect(inbound.pending().map(one => one.delivery)).toEqual([second.id]);
+		inbound.held(0);
+		expect(inbound.pending()).toEqual([]);
+	});
 	test("is as old as it is now, not as when the relay said it", () => {
 		const item = { delivery: Bun.randomUUIDv7(), from: FROM, age_s: 60, why: "replies" as const };
 		inbound.held(1, [item]);
