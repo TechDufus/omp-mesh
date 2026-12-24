@@ -335,8 +335,12 @@ export default pi => pi.registerCommand("first-main", { handler: async (_args, c
 		await relay.start();
 		lap = await connected(laptop);
 		await until("it waits", async () => ((await command(laptop, "/mesh")).includes("wait for your next prompt") ? true : undefined));
-		await laptop.turn([], "relay is back\n").done();
-		expect(heard(laptop)).toContain("accepted before the outage");
+		// A prompt waits only a moment for what the relay holds; on a slow machine that comes with the next one.
+		await until("what was accepted", async () => {
+			await laptop.turn([], "relay is back\n").done();
+			return heard(laptop).includes("accepted before the outage") ? true : undefined;
+		});
+		expect(peerMessages(laptop, "accepted before the outage")).toBe(1);
 		await connected(desktop);
 	}, REAL_OUTAGE ? 15 * MINUTE : 2 * MINUTE);
 

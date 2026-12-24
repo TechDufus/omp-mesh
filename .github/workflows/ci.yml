@@ -36,6 +36,15 @@ jobs:
         env:
           # Named, so that a runner without Chrome fails instead of skipping the console's browser tests.
           BUN_CHROME_PATH: /usr/bin/google-chrome
+  e2e:
+    runs-on: ${{ github.event.repository.private && 'vmon' || 'ubuntu-latest' }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
       # With the omp the types come from, the version facts about omp are pinned to. A newer one is tried by hand.
       - name: End to end
         run: bun run test:e2e
