@@ -201,7 +201,7 @@ describe("joining", () => {
 	});
 
 	test.each([
-		[PROTO + 1, "the plugin on this machine is too old. Update omp-mesh here"],
+		[PROTO + 1, "the plugin on this machine is too old. Update it: omp plugin marketplace update omp-mesh"],
 		[undefined, "Update the older of the two"],
 	])("a relay of another version (%p) says which side to update", async (proto, words) => {
 		greet = refuse({ code: "unsupported", proto }, CLOSE.version);

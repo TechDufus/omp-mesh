@@ -1,0 +1,2 @@
+# Built by `bun run release`: CI compares it with its source, nobody reads it.
+/release/index.js linguist-generated -diff

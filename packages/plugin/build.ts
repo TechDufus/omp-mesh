@@ -1,6 +1,6 @@
 /**
  * Bundles the plugin into one file: an installed plugin meets a compiled omp that has no `node_modules` beside it. The
- * `dist` folder is complete in itself, to copy to a machine and install there with `omp plugin install <folder>`.
+ * `dist` folder is complete in itself: `release.ts` publishes it, and `omp plugin install <folder>` tries it out.
  */
 import { join } from "node:path";
 import { version } from "./package.json";
