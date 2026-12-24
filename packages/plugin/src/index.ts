@@ -6,11 +6,14 @@ import { editTargets, mentionReason, readReason, readsNothing, recalls } from ".
 import { localTargets } from "./local";
 import { Mesh } from "./mesh";
 import { BATCH_MS } from "./numbers";
+import { registerTool } from "./tool";
 import { rosterJson, rosterText } from "./wording";
 
 const LOADED = Symbol.for("omp-mesh.loaded");
 /** omp blocks a call whose `tool_call` hook takes 30 s, whatever the call is: the checks give up on their own before that. */
 const CHECK_MS = 20_000;
+/** An edit does not wait longer than this to hear who else is at work on the file. */
+const NOTE_MS = 2_000;
 const LATE = Symbol("late");
 const NOT_CHECKED = "omp-mesh: it could not be told in time which relay this conversation belongs to, so nothing is written to another agent. Answer what omp-mesh asks on the screen, or try again.";
 
@@ -23,6 +26,7 @@ export default function ompMesh(pi: ExtensionAPI): void {
 	numbers(pi, mesh);
 	guard(pi, mesh);
 	registerCommands(pi, mesh);
+	registerTool(pi, mesh);
 
 	const main = (handler: (ctx: ExtensionContext) => void | Promise<void>) => async (_event: unknown, ctx: ExtensionContext) => {
 		if (ctx.agent.kind === "main") await handler(ctx);
@@ -135,9 +139,16 @@ function guard(pi: ExtensionAPI, mesh: Mesh): void {
 			else if (event.toolName === "write" && typeof input.path === "string") mesh.worksOn([input.path], ctx.cwd);
 			mesh.toolStarted(event.toolCallId, event.toolName);
 		}
-		return undefined;
+		const files = event.toolName === "edit" ? editTargets(input) : event.toolName === "write" && typeof input.path === "string" ? [input.path] : [];
+		if (files.length === 0) return undefined;
+		const said = mesh.changing(event.toolCallId, files, ctx.cwd, ctx.agent.kind === "main");
+		const note = await within(said, NOTE_MS);
+		if (note === LATE) void said.then(() => mesh.unsaid(event.toolCallId));
+		return note === LATE || note === undefined ? undefined : { additionalContext: note };
 	});
 
+	// Also for a call that was denied, which has no result.
+	pi.on("tool_execution_end", event => mesh.changeOver(event.toolCallId, event.isError));
 	pi.on("tool_result", (event, ctx) => {
 		let facts: string | undefined;
 		if (ctx.agent.kind === "main") {
@@ -194,7 +205,7 @@ function replaced(mesh: Mesh, event: ToolResultEvent, main: boolean): Pick<ToolR
 	}
 	const roster = event.toolName === "read" && /^agent:\/\/peers(?=$|[?:])/.test(path) ? mesh.roster() : undefined;
 	if (!roster) return undefined;
-	const text = path.includes("json") ? withJson(part.text, rosterJson(roster)) : `${part.text}\n\n${rosterText(roster)}`;
+	const text = path.includes("json") ? withJson(part.text, rosterJson(roster)) : `${part.text}\n\n${rosterText(roster, mesh.work(), item => mesh.known(item))}`;
 	return text === undefined ? undefined : reworded(text);
 }
 

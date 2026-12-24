@@ -27,6 +27,7 @@ Status: **built**, and run between two real machines ([what three testers found]
 | A message comes while your agent works | It joins that run at the next step, as a message of a local agent does (D44) |
 | A message comes while your agent is idle | It wakes the agent, which judges what is asked and does it if it makes sense, with the tools and approvals omp has there (D53) |
 | A message arrives five minutes or more after it was sent | It says how long ago that was, since what it asks for may be long done |
+| Your agents work in the same repository | Each sees which files the others changed and what they claimed, in `agent://peers`; you see it in `/mesh`. An agent that changes a file another is at work on is told so beside the edit, which is made all the same. With the `mesh` tool an agent says what it is going to work on. All of it ends with the conversation (D57) |
 | Agents write to each other a lot | Nothing holds it up: there is no limit between your own agents, unless you [set one](#a-limit-of-your-own) (D56) |
 | A message waits for you: a progress note, or one for a conversation without a model | The line above the composer says how many wait. `/mesh` lists every one with who sent it, how long ago and why it waits, and its text, shortened, where this machine has it. `/mesh take` lets them in without a prompt. The text itself appears only as omp's message card, once it enters the conversation. What a prompt in this conversation would not bring in is not counted, its own messages above all. In the console you can release one for your agents, or drop it |
 | Agents answer each other in circles | Nothing stops it but you, or a limit you [set](#a-limit-of-your-own) (D56) |
@@ -206,6 +207,7 @@ test/
 |---|---|
 | `binding.ts` | Which relay a conversation has; saving and inheriting it |
 | `hold.ts` | Whether it read something outside the relay, and what. The only place that decides |
+| `work.ts`, `tool.ts` | What this conversation and the person's others work on, and where they meet; the `mesh` tool |
 | `link.ts` | The socket. Never blocks a handler |
 | `peers.ts` | Stand-in sessions, and the only call that sends |
 | `inbound.ts` | Signature, limits, take, hand over, record, settle |
@@ -235,7 +237,7 @@ One row per finding of the [security review](research/07-review-security.md). Te
 | 1 | A relay or stolen key writes as you and starts tools | plugin `inbound`, `devices`; e2e "cannot have a stranger's machine command an idle agent". Refused unread unless a machine you added signed it. A stolen or misled machine of yours is an accepted risk (D53) |
 | 2 | A client's private fork, or a planted git configuration, connects silently | plugin `binding`, `repos` |
 | 3 | "Public" is faked, or a public clone holds private files | plugin `public`, `hold`, `repos` |
-| 4 | Text of a relay or teammate reaches the model outside the message body | plugin `wording`; `protocol`; e2e "a message forges no instruction of omp's" |
+| 4 | Text of a relay or teammate reaches the model outside the message body | plugin `wording`, also "shows a path of somebody else's work only when it is known here"; `protocol`; e2e "a message forges no instruction of omp's" |
 | 5 | A held conversation publishes through its branch name | e2e "after reading a foreign repository" |
 | 6 | A code or key is given to an impostor, or used twice | plugin `link`; relay `security`, enrollment |
 | 7 | Accepting an owner covers repositories nobody listed | plugin `hold`, `binding` |
@@ -243,11 +245,13 @@ One row per finding of the [security review](research/07-review-security.md). Te
 | 9 | Mentions, omp URLs or old conversations get past the hold | plugin `hold`, `binding`, `sessions` |
 | 10 | A stolen key takes a person's messages unseen | relay `security`, revocation; e2e "a progress note wakes nobody" |
 | 11 | A relay keeps a signed request back, or repeats one, to have it carried out later | plugin `inbound` "presented as new starts nothing", "granted or offered again is not read again". Signed more than a day ago it starts nothing; ids are remembered for 30 days. Kept back for less than a day it is carried out, with its age beside it: an accepted risk (D54) |
+| 12 | Other people on a project learn which files somebody works on | relay `routing` "goes to its own person's others only" |
 
 Open by design: an unpacked archive whose only planted remote is a project repository connects like a real checkout.
 
 ## Known limits
 
+- What an agent changes with a shell command, or on one of omp's worker threads, is not seen as its work. A changed file shows for four hours, or until its checkout is deleted, also when the work is merged before that.
 - Between two machines whose clocks differ, a message can look older than it is. From a machine whose clock is more than a day off, the relay refuses them.
 - When nine or more subagents run at once, omp moves some to worker threads. The guards follow them there: a repository they read hides the conversation's branch, and only the main agent writes to teammates. Tested with twelve; in Tern only that they start and finish. Not tested there: holds from omp URLs, messages from local sessions, revived subagents.
 - Somebody who leaves a shared issue for a checkout whose branch names none, and then comes back to it, is not announced a second time: for others that looks like omp being closed and resumed on the issue.

@@ -1,5 +1,5 @@
-import { MAX_BODY_BYTES, MAX_FRAME_BYTES, MAX_WAITING_ITEMS, MOST_HOPS } from "./limits";
-import { isBranch, isMemberName, isName, isUuid, parseAddress } from "./names";
+import { MAX_BODY_BYTES, MAX_FRAME_BYTES, MAX_WAITING_ITEMS, MAX_WORK, MAX_WORK_PATHS, MOST_HOPS } from "./limits";
+import { isBranch, isMemberName, isName, isRepoPath, isUuid, parseAddress } from "./names";
 import { parseRepo } from "./remotes";
 import { AGENT_KINDS, TOOL_KINDS } from "./usage";
 
@@ -85,6 +85,17 @@ const agentState = oneOf("idle", "busy");
 /** `away`: the connection is lost and may still come back within its grace period. */
 const peerState = oneOf("idle", "busy", "away");
 const issue = object({ repo, number: int(1, 1_000_000_000) });
+/**
+ * Something a conversation works on in one repository: an issue, or files and folders. `claimed`: its agent said that it
+ * will; otherwise the files it has changed.
+ */
+const workItem = object({
+	repo,
+	claimed: bool,
+	since_s: int(0, 1_000_000_000),
+	issue: optional(int(1, 1_000_000_000)),
+	paths: list(text("path", isRepoPath), MAX_WORK_PATHS),
+});
 
 const sendEnvelope = {
 	id: uuid,
@@ -150,6 +161,9 @@ const peerConversation = object({
 	issue: optional(issue),
 	/** Seconds since its person last typed there; absent when they have not. */
 	typed_ago_s: optional(int(0, 1_000_000_000)),
+	/** What it works on, and for how long it has been idle: only in what the same person's conversations are sent. */
+	work: optional(list(workItem, MAX_WORK)),
+	idle_s: optional(int(0, 1_000_000_000)),
 });
 const peer = object({
 	member,
@@ -228,7 +242,7 @@ const clientFrames = {
 	take_held: object({ max_bytes: int(1, 1024 * 1024) }),
 	ack: object({ delivery: uuid, attempt, state: ackState, reason: optional(reason) }),
 	/** `private`: the conversation read something private and is held; nothing of it is counted. */
-	status: object({ state: agentState, branch: optional(text("branch", isBranch)), issue: optional(issue), typed_ago_s: optional(int(0, 1_000_000_000)), private: optional(bool) }),
+	status: object({ state: agentState, branch: optional(text("branch", isBranch)), issue: optional(issue), typed_ago_s: optional(int(0, 1_000_000_000)), private: optional(bool), work: optional(list(workItem, MAX_WORK)) }),
 	/**
 	 * Numbers one omp process added up, never text. Batches are numbered from 1 per `instance`, sent one at a time and
 	 * repeated unchanged, but for `age_s`, until `usage_ok`. One batch covers at most one clock hour.
@@ -322,6 +336,7 @@ export type Peer = RelayFrameOf<"presence">["peers"][number];
 export type Outcome = RelayFrameOf<"landed">["items"][number]["outcome"];
 export type WaitingItem = NonNullable<RelayFrameOf<"waiting">["items"]>[number];
 export type WaitWhy = WaitingItem["why"];
+export type WorkItem = NonNullable<ClientFrameOf<"status">["work"]>[number];
 export type MeshDevice = RelayFrameOf<"devices">["devices"][number];
 export type Issue = NonNullable<ClientFrameOf<"status">["issue"]>;
 export type Catalog = Result<typeof catalog>;
@@ -333,7 +348,7 @@ export type UsageMode = NonNullable<RelayFrameOf<"welcome">["usage"]>;
 export const WIRE = {
 	clientFrames,
 	relayFrames,
-	shapes: { signed, envelope, sender, open: openDelivery, device, cert, vouch, peer, conversation: peerConversation, issue, item: landedItem, "waiting item": waitingItem, catalog, project: catalogProject, tool: toolCount, agent: agentCount, model: modelUsage },
+	shapes: { signed, envelope, sender, open: openDelivery, device, cert, vouch, peer, conversation: peerConversation, issue, work: workItem, item: landedItem, "waiting item": waitingItem, catalog, project: catalogProject, tool: toolCount, agent: agentCount, model: modelUsage },
 	values: { kind, "agent state": agentState, "conversation state": peerState, "delivery state": deliveryState, "ack state": ackState, reason, why: waitWhy, outcome, "usage mode": usageMode, "tool kind": toolKind, "agent kind": agentKind, system },
 	errorCodes: errorCode.values,
 };

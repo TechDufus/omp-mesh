@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { GRACE_MS, HOUR, MESSAGE_TTL_MS, type RelayFrameOf, RELAY_WARMUP_MS } from "@omp-mesh/protocol";
+import { type ClientFrame, GRACE_MS, HOUR, MESSAGE_TTL_MS, type RelayFrameOf, RELAY_WARMUP_MS } from "@omp-mesh/protocol";
 import { type Device, Mesh, type Peer } from "./harness";
 
 let mesh: Mesh;
@@ -19,6 +19,8 @@ afterEach(() => mesh.stop());
 const alice = () => mesh.open(devices.alice, { projects: ["web-app"] });
 const issue = (repo: string, number: number) => ({ repo, number });
 const askApi = { to: "anyone@api", project: "api" };
+/** Longer than the relay waits between two lists of one project. */
+const PRESENCE_MS = 1500;
 
 function status(peer: Peer, typed_ago_s: number, number?: number): Promise<Peer> {
 	peer.write({ t: "status", state: "idle", typed_ago_s, issue: number === undefined ? undefined : issue("github.com/acme/api", number) });
@@ -341,6 +343,34 @@ describe("mail for one conversation", () => {
 
 describe("presence", () => {
 	const bobs = (frame: RelayFrameOf<"presence">) => frame.peers.find(p => p.member === "bob")?.conversations ?? [];
+
+	test("what a conversation works on goes to its own person's others only, for the project's repositories, until it ends", async () => {
+		const [watcher, bob, own] = [await alice(), await mesh.open(devices.bob), await mesh.open(devices.desk)];
+		// Bob is on another project too, which does not have this repository.
+		const lists = async (peer: Peer) => (await peer.drain("presence")).filter(frame => frame.project === "web-app");
+		const latest = async (peer: Peer) => bobs((await lists(peer)).at(-1)!).find(c => c.address === bob.address);
+		await Promise.all([watcher, own].map(peer => peer.drain("presence")));
+		const item = { repo: "github.com/acme/web-app", claimed: true, since_s: 60, issue: 12, paths: ["src/api", "."] };
+		const say = async (work: object[] | undefined, state = "idle") => {
+			bob.write({ t: "status", state, work } as ClientFrame);
+			await bob.sync();
+			mesh.advance(PRESENCE_MS);
+		};
+		await say([item, { ...item, repo: "github.com/evil/other" }]);
+		expect(await latest(own)).toMatchObject({ work: [{ ...item, since_s: 61 }], idle_s: 1 });
+		expect(JSON.stringify(await watcher.drain("presence"))).not.toMatch(/src\/api|"work"|idle_s/);
+		// The same again, only older, is no news; that it is over is.
+		await say([{ ...item, since_s: 75 }]);
+		expect(await own.drain("presence")).toEqual([]);
+		await say(undefined);
+		expect((await latest(own))?.work).toBeUndefined();
+
+		await say([item]);
+		await own.drain("presence");
+		await bob.close();
+		mesh.advance(GRACE_MS + PRESENCE_MS);
+		expect(await latest(own)).toBeUndefined();
+	});
 
 	test("lists absent members empty, shows a lost connection as away for its grace period and drops a goodbye at once", async () => {
 		const watcher = await alice();
