@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           # With what was there before, to see whether this makes a release.
-          fetch-depth: 2
+          fetch-depth: 0
       - uses: oven-sh/setup-bun@v2
         with:
           # The version the Dockerfile builds the relay with.
@@ -29,7 +29,10 @@ jobs:
         run: bun run check
       # Every machine runs that file, and nobody reads it.
       - name: A release is what its source builds
-        run: git diff --quiet HEAD^1 -- release || { bun run build:plugin && diff -r packages/plugin/dist release; }
+        run: bun run release --check "$BEFORE"
+        env:
+          # A push may bring several commits. For a pull request, `HEAD` is its merge into the branch it is for.
+          BEFORE: ${{ github.event_name == 'push' && github.event.before || 'HEAD^1' }}
       # GitHub's runners have it, ours do not.
       - name: Install Chrome where it is missing
         run: |

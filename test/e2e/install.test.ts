@@ -3,6 +3,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { cp, mkdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { version } from "../../packages/plugin/package.json";
+import { HEARTBEAT_MS } from "../../packages/protocol/src";
 import { isolatedEnv, until } from "../harness/omp";
 import { command, connected, OMP, PATH, PLUGIN, pair, World } from "./world";
 
@@ -36,10 +37,14 @@ test("installs from the catalog; a version installed under a running omp is anno
 	}
 	await plugin("marketplace", "update", "omp-mesh");
 	await plugin("upgrade", "omp-mesh@omp-mesh");
-	const said = (text: string) => until(text, () => (laptop.frames.some(frame => JSON.stringify(frame).includes(text)) ? true : undefined), 30_000);
-	await said(`omp-mesh 9.9.9 is installed, and this omp still runs ${version}. /restart loads it`);
-	await said("/restart for 9.9.9");
+	const said = (text: string) => laptop.frames.filter(frame => JSON.stringify(frame).includes(text)).length;
+	const notice = `omp-mesh 9.9.9 is installed, and this omp still runs ${version}. /restart loads it`;
+	await until("the notice", () => said(notice) || undefined, 30_000);
+	expect(said("/restart for 9.9.9")).toBeGreaterThan(0);
 	expect(await command(laptop, "/mesh")).toContain(`\nomp-mesh ${version} runs here, and 9.9.9 is installed: /restart loads it.`);
+	// It looks again every fifteen seconds.
+	await Bun.sleep(HEARTBEAT_MS + 1000);
+	expect(said(notice)).toBe(1);
 
 	await laptop.close();
 	const again = await world.omp("laptop", join(root, "code/install"), { installed: true });

@@ -264,7 +264,7 @@ One row per finding of the [security review](research/07-review-security.md). Te
 | 10 | A stolen key takes a person's messages unseen | relay `security`, revocation; e2e "a progress note wakes nobody" |
 | 11 | A relay keeps a signed request back, or repeats one, to have it carried out later | plugin `inbound` "presented as new starts nothing", "granted or offered again is not read again". Signed more than a day ago it starts nothing; ids are remembered for 30 days. Kept back for less than a day it is carried out, with its age beside it: an accepted risk (D54) |
 | 12 | Other people on a project learn which files somebody works on | relay `routing` "goes to its own person's others only" |
-| 13 | What machines install is not what was reviewed | CI, "A release is what its source builds". The relay never hands out code. Whoever can merge to `main` can change what your machines run: an accepted risk (D58) |
+| 13 | What machines install is not what was reviewed | plugin `release`, which CI runs on every change: a file nobody built, a link, a version that is out already, a catalog that leads elsewhere. The relay never hands out code. Whoever can merge to `main` can change what your machines run: an accepted risk (D58) |
 
 Open by design: an unpacked archive whose only planted remote is a project repository connects like a real checkout.
 

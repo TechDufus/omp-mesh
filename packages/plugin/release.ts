@@ -1,20 +1,58 @@
 /**
- * Makes a release: `bun run release 0.3.0` sets the version, builds the plugin and puts it into `release/`, from where omp
- * installs it. Machines get it once that is merged to `main`, and CI refuses a release that is not what its source builds.
+ * What machines install. `bun run release 0.3.0` sets the version, builds the plugin and puts it into `release/`; machines
+ * get it once that is merged to `main`. `bun run release --check <commit>` is for CI: it fails when `release/` changed
+ * since that commit and is not what the source here builds, or has no later version, and when the catalog offers
+ * anything else.
  */
 import { cp, rm } from "node:fs/promises";
 import { join } from "node:path";
-import manifest from "./package.json";
 
-const version = process.argv[2] ?? "";
-if (!/^\d+\.\d+\.\d+$/.test(version) || Bun.semver.order(version, manifest.version) !== 1) {
-	console.error(`usage: bun run release <version>, one later than ${manifest.version}`);
-	process.exit(2);
+const ROOT = join(import.meta.dir, "../..");
+const MANIFEST = join(import.meta.dir, "package.json");
+const DIST = join(import.meta.dir, "dist");
+const RELEASE = join(ROOT, "release");
+
+const run = (...command: string[]) => Bun.spawnSync(command, { cwd: ROOT, stdout: "pipe", stderr: "pipe" });
+
+function fail(why: string): never {
+	console.error(why);
+	process.exit(1);
 }
-await Bun.write(join(import.meta.dir, "package.json"), `${JSON.stringify({ ...manifest, version }, null, "\t")}\n`);
-// A process of its own, from where CI builds too: the bundle names its files from there.
-const root = join(import.meta.dir, "../..");
-if ((await Bun.spawn([process.execPath, "run", "build:plugin"], { cwd: root, stdout: "ignore", stderr: "inherit" }).exited) !== 0) process.exit(1);
-await rm(join(root, "release"), { recursive: true, force: true });
-await cp(join(import.meta.dir, "dist"), join(root, "release"), { recursive: true });
-console.log(`release/ holds omp-mesh ${version}. Commit it with packages/plugin/package.json in a pull request of its own.`);
+
+/** In a process of its own and always from the same place: the bundle names its files from there. */
+async function build(): Promise<void> {
+	await rm(DIST, { recursive: true, force: true });
+	const { exitCode, stderr } = run(process.execPath, "run", "build:plugin");
+	if (exitCode !== 0) fail(`the plugin does not build: ${stderr}`);
+}
+
+async function make(version: string): Promise<void> {
+	const manifest = await Bun.file(MANIFEST).json();
+	// The same one again is for a branch that was brought up to date.
+	if (!/^\d+\.\d+\.\d+$/.test(version) || Bun.semver.order(version, manifest.version) < 0) fail(`usage: bun run release <version>, ${manifest.version} or later`);
+	await Bun.write(MANIFEST, `${JSON.stringify({ ...manifest, version }, null, "\t")}\n`);
+	await build();
+	await rm(RELEASE, { recursive: true, force: true });
+	await cp(DIST, RELEASE, { recursive: true });
+	console.log(`release/ holds omp-mesh ${version}. Commit it with packages/plugin/package.json in a pull request of its own.`);
+}
+
+async function check(before: string): Promise<void> {
+	const { plugins } = await Bun.file(join(ROOT, ".omp-plugin/marketplace.json")).json();
+	// omp would take a version given there for that of the release.
+	if (plugins.length !== 1 || plugins[0].source !== "./release" || "version" in plugins[0]) fail("the catalog has to offer ./release alone, and leave the version to it");
+	if (run("git", "diff", "--quiet", before, "--", "release").exitCode === 0) return;
+	const { version } = await Bun.file(join(RELEASE, "package.json")).json();
+	const last = run("git", "show", `${before}:release/package.json`);
+	// omp installs a version once: under the same number this would reach some machines and not others.
+	if (last.exitCode === 0 && Bun.semver.order(version, JSON.parse(last.stdout.toString()).version) !== 1) fail(`release/ changed, so it needs a version later than ${JSON.parse(last.stdout.toString()).version}`);
+	await build();
+	// A link would lead out of what was compared.
+	const { exitCode, stdout } = run("diff", "-r", "--no-dereference", "packages/plugin/dist", "release");
+	if (exitCode !== 0) fail(`release/ is not what its source builds. Bring the branch up to date and run \`bun run release ${version}\` again.\n${stdout}`);
+	console.log(`release/ holds omp-mesh ${version}, as built from this source`);
+}
+
+const [first = "", before] = process.argv.slice(2);
+if (first === "--check" && before) await check(before);
+else await make(first);

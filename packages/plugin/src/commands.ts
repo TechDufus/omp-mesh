@@ -10,7 +10,7 @@ import { RelayStore, writePrivate } from "./config";
 import { join, leaveRelay } from "./link";
 import type { Mesh } from "./mesh";
 import { checkoutOf, homeDir, isInside } from "./repos";
-import { RUNNING, waitingVersion } from "./version";
+import { versionText } from "./version";
 import { UNVOUCHED } from "./wording";
 
 const HELP =
@@ -229,7 +229,7 @@ async function status(pi: ExtensionAPI, mesh: Mesh, ctx: ExtensionCommandContext
 			if (mesh.store) return describe(mesh, mesh.store);
 		}
 	}
-	return `omp-mesh: this conversation is not connected. ${whyNot(stores, checkout, currentEnv(), mesh.record.relay)}\n${HELP}`;
+	return `omp-mesh: this conversation is not connected. ${whyNot(stores, checkout, currentEnv(), mesh.record.relay)}\n${versionText()} ${HELP}`;
 }
 
 /** `/mesh take`: what waits comes in now, without a prompt. */
@@ -286,8 +286,7 @@ function describe(mesh: Mesh, store: RelayStore): string {
 	if (own.length > 0) lines.push("Your other agents see of this conversation:", ...own.map(item => `  ${workLine(mesh, item)}`));
 	const numbers = mesh.numbers();
 	if (numbers) lines.push(numbers);
-	const waiting = waitingVersion();
-	lines.push(`omp-mesh ${RUNNING}${waiting ? ` runs here, and ${waiting} is installed: /restart loads it` : ""}.`);
+	lines.push(versionText());
 	const roster = mesh.roster();
 	for (const { project, peers } of roster?.joined ?? []) {
 		lines.push("", peers.length ? project : `${project}: nobody else here yet`);

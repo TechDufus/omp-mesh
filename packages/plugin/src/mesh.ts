@@ -161,8 +161,9 @@ export class Mesh {
 	#offered: ExtensionAPI | undefined;
 	/** What this conversation and the person's others change and have claimed. */
 	#doing = new Work();
-	/** The version of the plugin that was installed since omp started. */
+	/** The version of the plugin that waits for a restart, and the one the person was told of. */
 	#update: string | undefined;
+	#announced: string | undefined;
 	/** When the list of who is on a project last came: ages in it are of then. */
 	readonly #peersAt = new Map<string, number>();
 	/** The issue others see this conversation on, and the conversations it was said of that they are on it too. */
@@ -796,11 +797,13 @@ export class Mesh {
 
 	/** Tells the person once of a version that was installed while this omp runs. */
 	#noteUpdate(): void {
-		const installed = this.#store && waitingVersion();
-		if (!installed || installed === this.#update) return;
-		this.#update = installed;
-		this.notice(`omp-mesh ${installed} is installed, and this omp still runs ${RUNNING}. /restart loads it and goes on with this conversation.`);
+		const waiting = this.#store && waitingVersion();
+		if (waiting === this.#update) return;
+		this.#update = waiting;
 		this.#showStatus();
+		if (!waiting || waiting === this.#announced) return;
+		this.#announced = waiting;
+		this.notice(`omp-mesh ${waiting} is installed, and this omp still runs ${RUNNING}. /restart loads it and goes on with this conversation.`);
 	}
 
 	/** The agent is about to change these files: the checkout they are in is the one it works in. */
