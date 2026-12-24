@@ -59,6 +59,8 @@ export interface DeliveryRow {
 	reply_to: string | null;
 	hops: number;
 	accepted_at: number;
+	/** When it was sent, for one a person wrote to their own agents; null for one between two people. */
+	own_at: number | null;
 }
 
 /** What routing needs to know whether anyone can be offered a delivery. */
@@ -72,6 +74,9 @@ export interface Candidate {
 	want_agent: string | null;
 	deadline: number | null;
 	passed_agent: string | null;
+	/** Both null for one between two people, whose envelope routing does not read. */
+	from_device: string | null;
+	own_at: number | null;
 }
 
 /** A conversation as it may hold a delivery. */
@@ -80,6 +85,7 @@ export interface Holder {
 	deviceId: string;
 	memberId: string;
 	instance: string;
+	openedAt: number;
 }
 
 export class Effects {
@@ -134,7 +140,8 @@ const TOLD: Record<DeliveryState, boolean> = {
 /** No body: whoever hands one over loads it by id. The fingerprint comes before it in the row and is erased with it. */
 const SELECT = `SELECT d.envelope_id, d.to_member, d.anyone, d.project_id, d.want_agent, d.agent_id, d.device_id, d.instance, d.attempt,
 	d.state, d.was_held, d.side_answered, e.fingerprint = '' AS erased, d.reason, d.deadline, d.passed_agent, d.expires_at, d.bytes, d.from_member, d.from_agent, e.from_device, e.from_address,
-	e.from_project, e.on_project, e.issue, e.kind, e.to_text, e.project, e.reply_to, e.hops, e.accepted_at
+	e.from_project, e.on_project, e.issue, e.kind, e.to_text, e.project, e.reply_to, e.hops, e.accepted_at,
+	CASE WHEN d.to_member = d.from_member THEN e.accepted_at END AS own_at
 	FROM deliveries d JOIN envelopes e ON e.id = d.envelope_id`;
 const OPEN = "d.state IN ('pending','offered','held','granted','unsure')";
 /** The plugin counts runs too, from a moment later on: what is freed at the very end of a window it would hold again. */
@@ -156,8 +163,9 @@ function rows(db: Database, where: string, ...params: (string | number)[]): Deli
 export function candidates(db: Database, members: readonly string[], now: number): Candidate[] {
 	return db
 		.query<Candidate, (string | number)[]>(
-			`SELECT envelope_id, from_member, from_agent, to_member, anyone, project_id, want_agent, deadline, passed_agent FROM deliveries
-			 WHERE state = 'pending' AND expires_at > ? AND (to_member IS NULL OR to_member IN (${members.map(() => "?").join(",")})) ORDER BY rowid`,
+			`SELECT d.envelope_id, d.from_member, d.from_agent, d.to_member, d.anyone, d.project_id, d.want_agent, d.deadline, d.passed_agent, e.from_device,
+			 e.accepted_at AS own_at FROM deliveries d LEFT JOIN envelopes e ON d.to_member = d.from_member AND e.id = d.envelope_id
+			 WHERE d.state = 'pending' AND d.expires_at > ? AND (d.to_member IS NULL OR d.to_member IN (${members.map(() => "?").join(",")})) ORDER BY d.rowid`,
 		)
 		.all(now, ...members);
 }
@@ -206,19 +214,30 @@ export function openSends(db: Database, memberId: string, agentId: string): Deli
 	return rows(db, `d.from_member = ? AND ${OPEN} AND d.from_agent = ?`, memberId, agentId);
 }
 
+/**
+ * Whether a person's message to their other agents would come back to the machine it left: the conversation was opened
+ * there afterwards, so it takes the place of the one that wrote it.
+ */
+export function returnsHome({ from_device, own_at }: Pick<Candidate, "from_device" | "own_at">, { deviceId, openedAt }: Pick<Holder, "deviceId" | "openedAt">): boolean {
+	return own_at !== null && deviceId === from_device && openedAt > own_at;
+}
+
 /** What decides in which conversation of its person a prompt brings a message in. */
-type Place = Pick<DeliveryRow, "from_agent" | "project_id" | "want_agent">;
+type Place = Pick<DeliveryRow, "from_agent" | "from_device" | "own_at" | "project_id" | "want_agent">;
 
 /** Whether a prompt in this conversation, which declares the projects with these ids, brings that in. */
-export function comesWithPrompt({ from_agent, project_id, want_agent }: Place, agentId: string, projects: ReadonlySet<string>, ended: (agentId: string) => boolean): boolean {
-	return from_agent !== agentId && (want_agent === agentId || (projects.has(project_id) && (want_agent === null || ended(want_agent))));
+export function comesWithPrompt(place: Place, holder: Pick<Holder, "agentId" | "deviceId" | "openedAt">, projects: ReadonlySet<string>, ended: (agentId: string) => boolean): boolean {
+	const { from_agent, project_id, want_agent } = place;
+	if (from_agent === holder.agentId) return false;
+	return want_agent === holder.agentId || (projects.has(project_id) && (want_agent === null || ended(want_agent)) && !returnsHome(place, holder));
 }
 
 /** The messages that wait at the relay, counted for each person and place. */
 export function heldByPlace(db: Database, now: number): (Place & { to_member: string; n: number })[] {
 	return db
 		.query<Place & { to_member: string; n: number }, [number]>(
-			"SELECT to_member, from_agent, project_id, want_agent, count(*) AS n FROM deliveries WHERE state = 'held' AND expires_at > ? GROUP BY to_member, from_agent, project_id, want_agent",
+			`SELECT d.to_member, d.from_agent, e.from_device, d.project_id, d.want_agent, CASE WHEN d.to_member = d.from_member THEN e.accepted_at END AS own_at, count(*) AS n
+			 FROM deliveries d JOIN envelopes e ON e.id = d.envelope_id WHERE d.state = 'held' AND d.expires_at > ? GROUP BY 1, 2, 3, 4, 5, 6`,
 		)
 		.all(now);
 }
@@ -352,7 +371,7 @@ export function takeHeld(db: Database, fx: Effects, holder: Holder, projects: Re
 	const granted: DeliveryRow[] = [];
 	let bytes = 0;
 	for (const row of rows(db, "d.state IN ('held','pending') AND d.to_member = ? AND d.expires_at > ?", holder.memberId, now)) {
-		if (!comesWithPrompt(row, holder.agentId, projects, ended)) continue;
+		if (!comesWithPrompt(row, holder, projects, ended)) continue;
 		bytes += row.bytes;
 		if (bytes > limit || granted.length === MAX_HELD_GRANTS) break;
 		db.query(

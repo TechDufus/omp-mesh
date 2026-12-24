@@ -1,4 +1,5 @@
 /** When a message reaches the agent it was for, and what its sender is told. Each test has a relay and machines of its own. */
+import { Database } from "bun:sqlite";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { RUNS_PER_SENDER } from "../../packages/protocol/src/limits";
@@ -147,12 +148,21 @@ describe("delivery", () => {
 		await open.close();
 	}, 120_000);
 
-	test("an agent nobody types at still answers new questions after one long exchange", async () => {
+	test("a new question starts the count of replies again, at an agent nobody types at too", async () => {
 		const { relay, desktop, laptop, lap } = await pair(world, "counts");
 		const ask = (mark: string): [string, object][] => [["write", { path: `agent://${lap}`, content: `SIDEQ ${mark}` }], ["wait", {}]];
-		// Each goes on from the answer before it, up to the limit of replies between agents without a person.
+		/** The count the newest message at the relay carries. */
+		const newest = () => {
+			const db = new Database(join(relay.dir, "relay.db"), { readonly: true });
+			try {
+				return db.query<{ hops: number }, []>("SELECT hops FROM envelopes ORDER BY rowid DESC LIMIT 1").get()?.hops;
+			} finally {
+				db.close();
+			}
+		};
+		// Each goes on from the answer before it.
 		await desktop.turn([...ask("one"), ...ask("two"), ...ask("three")]).done(50_000);
-		await until("the last answer to be held", async () => ((await command(desktop, "/mesh")).includes("wait for your next prompt") ? true : undefined));
+		expect(newest()).toBe(5);
 		relay.ahead += 11 * 60_000;
 		// The person types on the desktop, never on the laptop.
 		await desktop.turn([], "go on\n").done();
@@ -162,6 +172,7 @@ describe("delivery", () => {
 		await desktop.turn(ask("a new one")).done(50_000);
 		await until("its answer", () => (desktop.requests.length > from && answers() > before ? true : undefined));
 		expect(heard(laptop)).toContain("a new one");
+		expect(newest()).toBe(1);
 	}, 120_000);
 
 	test("a message over the rate goes in by itself once there is room, with nobody typing", async () => {

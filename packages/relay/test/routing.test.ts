@@ -53,6 +53,49 @@ describe("choosing a conversation", () => {
 	});
 });
 
+describe("a message to one's own other agents", () => {
+	const toOwn = { to: "bob@web-app", project: "web-app" };
+
+	test("does not come back to the machine it left, but waits for another one", async () => {
+		const sender = await mesh.open(devices.bob);
+		const sent = await sender.say(toOwn);
+		sender.write({ t: "bye" });
+		await sender.closed;
+		mesh.advance(1000);
+		const reopened = await mesh.open(devices.bob, { opened: true });
+		expect(await reopened.drain("offer")).toEqual([]);
+		reopened.write({ t: "take_held", max_bytes: 65_536 });
+		expect(await reopened.drain("grant")).toEqual([]);
+		const other = await mesh.open(devices.desk, { opened: true });
+		expect((await other.next("offer")).delivery).toBe(sent.id);
+	});
+
+	test("held on the other machine, it is not counted for nor given to a conversation opened later on the one it left", async () => {
+		const sender = await mesh.open(devices.bob);
+		const other = await mesh.open(devices.desk);
+		const sent = await sender.say(toOwn);
+		const offer = await other.next("offer");
+		await other.ack(sent.id, offer.attempt, "held");
+		sender.write({ t: "bye" });
+		await sender.closed;
+		mesh.advance(1000);
+		const reopened = await mesh.open(devices.bob, { opened: true });
+		expect((await reopened.next("waiting")).count).toBe(0);
+		reopened.write({ t: "take_held", max_bytes: 65_536 });
+		expect(await reopened.drain("grant")).toEqual([]);
+		other.write({ t: "take_held", max_bytes: 65_536 });
+		expect((await other.next("grant")).delivery).toBe(sent.id);
+	});
+
+	test("may still go to a conversation that was already open beside the one that wrote it", async () => {
+		const sender = await mesh.open(devices.bob);
+		const beside = await mesh.open(devices.bob);
+		mesh.advance(1000);
+		const sent = await sender.say(toOwn);
+		expect((await beside.next("offer")).delivery).toBe(sent.id);
+	});
+});
+
 describe("anyone", () => {
 	test("picks a person who is not the sender: same issue, then fewest questions today", async () => {
 		const bob = await mesh.open(devices.bob);

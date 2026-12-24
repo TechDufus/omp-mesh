@@ -34,8 +34,8 @@ export const RUNS_PER_SENDER = 6;
 export const RUNS_PER_SENDER_WINDOW_MS = 10 * MINUTE;
 export const RUNS_TOTAL = 30;
 export const RUNS_TOTAL_WINDOW_MS = HOUR;
-/** Replies between agents without a person in between. */
-export const MAX_HOPS = 4;
+/** Replies between agents without a person in between. It ends an exchange that has no end of its own; the rates pace it. */
+export const MAX_HOPS = 30;
 /** An older message of somebody else waits for the person instead of starting a run. One of their own machines' does not (D54). */
 export const MAX_RUN_AGE_MS = 10 * MINUTE;
 
