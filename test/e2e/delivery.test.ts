@@ -77,7 +77,7 @@ describe("delivery", () => {
 		await second.close();
 	}, 90_000);
 
-	test("a closed conversation's own address takes mail from somebody who never wrote to it; one that never was is refused", async () => {
+	test("a closed conversation's own address takes mail from somebody who never wrote to it; one never seen is refused", async () => {
 		const { desktop, laptop, lap } = await pair(world, "unlisted");
 		await laptop.turn([], "something to resume\n").done();
 		await laptop.close();
@@ -87,9 +87,32 @@ describe("delivery", () => {
 			expect(sent).toMatchObject({ isError: false, text: expect.stringContaining("Stored for") });
 		}
 		const never = await desktop.tool("write", { path: `agent://${lap.replace(/\d+$/, "99")}`, content: "JUST-NEWS to nobody" });
-		expect(never.text).not.toMatch(/Sent to|Stored for/);
+		expect(never).toMatchObject({ isError: true, text: expect.stringContaining("Write to alice@unlisted instead") });
 		const resumed = await world.omp("laptop", join(world.root, "laptop/code/unlisted"), { args: ["--continue"] });
 		await until("both", () => (["BY-NAME", "BY-ME"].every(mark => heard(resumed).includes(mark)) ? true : undefined));
+		await resumed.close();
+	}, 90_000);
+
+	test("mail for a closed conversation is written for a project it serves, not for the sender's first", async () => {
+		const relay = await world.relay("overlap");
+		const [both, one] = ["git@github.com:acme/shared.git", "git@github.com:acme/single.git"];
+		await relay.admin("project", "add", "a-first", both);
+		await relay.admin("project", "add", "b-second", both, one);
+		await relay.admin("member", "add", "alice", "--project", "a-first", "--project", "b-second");
+		const desktop = await world.omp("desktop", await world.checkout("desktop", "shared", both));
+		await command(desktop, `/mesh connect ${await relay.invite("alice")}`);
+		await connected(desktop);
+		const dir = await world.checkout("laptop", "single", one);
+		const laptop = await world.omp("laptop", dir);
+		await command(laptop, `/mesh connect ${/ompm1:\S+/.exec(await command(desktop, "/mesh connect"))?.[0]}`);
+		const lap = await connected(laptop);
+		await until("it is listed", async () => ((await command(desktop, "/mesh")).includes(lap) ? true : undefined));
+		await laptop.turn([], "something to resume\n").done();
+		await laptop.close();
+		await until("it is no longer listed", async () => ((await command(desktop, "/mesh")).split("\n").some(line => line.startsWith(`    ${lap}`)) ? undefined : true));
+		expect((await desktop.tool("write", { path: `agent://${lap}`, content: "JUST-NEWS SECOND-PROJECT" })).text).toContain("Stored for");
+		const resumed = await world.omp("laptop", dir, { args: ["--continue"] });
+		await until("the message", () => (heard(resumed).includes("SECOND-PROJECT") ? true : undefined));
 		await resumed.close();
 	}, 90_000);
 

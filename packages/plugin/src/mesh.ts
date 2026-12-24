@@ -46,6 +46,7 @@ import {
 	NOT_CONNECTED,
 	neverAnsweredText,
 	notSentText,
+	neverSeenText,
 	reachable,
 	receiptText,
 	refusedText,
@@ -126,6 +127,8 @@ export class Mesh {
 	#joined: string[] = [];
 	#projects: string[] = [];
 	#peers = new Map<string, Peer[]>();
+	/** The person's own conversations listed since this one is on the relay, closed ones too, and a project each serves. */
+	readonly #seen = new Map<string, string>();
 	#devices: MeshDevice[] = [];
 	/** False while the relay waits for another of the person's machines to vouch for this one. */
 	#vouched = true;
@@ -335,6 +338,7 @@ export class Mesh {
 		this.#aliases.clear();
 		this.#owed.clear();
 		this.#peers.clear();
+		this.#seen.clear();
 		this.#devices = [];
 		this.#vouched = true;
 		this.#landed = { items: [], at: 0 };
@@ -615,6 +619,9 @@ export class Mesh {
 				break;
 			case "presence":
 				this.#peers.set(frame.project, frame.peers);
+				for (const { member, conversations } of frame.peers) {
+					if (member === this.#store?.settings.member) for (const { address } of conversations) this.#seen.set(address, frame.project);
+				}
 				this.#syncPeers();
 				this.#compareIssues();
 				break;
@@ -860,8 +867,8 @@ export class Mesh {
 
 	/**
 	 * Gives omp an agent for each address a tool call is about to write to or read that it has none for, so that every way
-	 * of writing to it reaches the relay: `me@…`, and a conversation of the person's that is not listed now, because it is
-	 * closed or was cut off. Whether there ever was such a conversation only the relay knows; it refuses one that never was.
+	 * of writing to it reaches the relay: `me@…`, and a conversation of the person's that is no longer listed, because it is
+	 * closed or was cut off.
 	 */
 	alias(input: Record<string, unknown>): void {
 		const member = this.#store?.settings.member;
@@ -871,7 +878,7 @@ export class Mesh {
 			for (const [, written] of text.matchAll(ADDRESS_IN_CALL)) {
 				const real = this.#real(written);
 				if (!this.#standIns.has(real)) {
-					if (parseAddress(real)?.kind !== "conversation" || !reachable(real, member) || real === this.#address) continue;
+					if (!this.#seen.has(real) || real === this.#address) continue;
 					this.#standIns.add(real);
 				}
 				if (written === real) continue;
@@ -889,8 +896,12 @@ export class Mesh {
 		const member = this.#store?.settings.member;
 		if (!member) return written.startsWith(OWN) || parseAddress(written) ? `omp-mesh: not sent: ${NOT_CONNECTED}.` : undefined;
 		const real = this.#real(written);
-		if (!parseAddress(real) || reachable(real, member)) return undefined;
-		return `omp-mesh: not sent: ${SWITCHED_OFF}. Read agent://peers for the addresses you can write to.`;
+		const parsed = parseAddress(real);
+		if (!parsed) return undefined;
+		if (!reachable(real, member)) return `omp-mesh: not sent: ${SWITCHED_OFF}. Read agent://peers for the addresses you can write to.`;
+		if (parsed.kind !== "conversation" || real === this.#address || this.#seen.has(real) || this.#standIns.has(real)) return undefined;
+		// It takes only what is signed for a project it serves, and which that is nobody here knows.
+		return `omp-mesh: not sent: ${neverSeenText(written, this.#joined.map(project => `${member}@${project}`))}`;
 	}
 
 	/** What to answer in place of a `read` of a teammate's conversation. */
@@ -966,7 +977,7 @@ export class Mesh {
 		const project =
 			parsed && parsed.kind !== "conversation"
 				? parsed.project
-				: (question?.project ?? this.#joined.find(one => this.#peers.get(one)?.some(peer => peer.conversations.some(there => there.address === real))) ?? this.#joined[0] ?? this.#projects[0]);
+				: (question?.project ?? this.#joined.find(one => this.#peers.get(one)?.some(peer => peer.conversations.some(there => there.address === real))) ?? this.#seen.get(real) ?? this.#joined[0] ?? this.#projects[0]);
 		if (!project) throw new Error("not sent: this conversation is on no project of the relay");
 		const state = await this.#deliver(
 			{
