@@ -39,7 +39,7 @@ describe("the link of `console`", () => {
 		const token = (await link("olga")).split("=")[1];
 		const first = await open(token);
 		expect(first.status).toBe(200);
-		expect(first.headers.get("set-cookie")).toMatch(/^mesh_session=[\w-]{43}; Path=\/; HttpOnly; SameSite=Lax; Max-Age=604800$/);
+		expect(first.headers.get("set-cookie")).toMatch(new RegExp(`^${mesh.sessionCookie}=[\\w-]{43}; Path=/; HttpOnly; SameSite=Lax; Max-Age=604800$`));
 		expect(await (await me(cookieOf(first))).json()).toMatchObject({ name: "olga", role: "owner" });
 		expect((await open(token)).status).toBe(401);
 
@@ -98,7 +98,7 @@ test("behind a proxy, the public address is the one a browser may ask from, with
 	expect(printed).toStartWith("https://mesh.example.org/#link=");
 	const proxied = { host: "mesh.example.org", "x-forwarded-for": "203.0.113.7" };
 	const opened = await open(printed.split("=")[1], { origin: "https://mesh.example.org", ...proxied });
-	expect(opened.headers.get("set-cookie")).toMatch(/^__Host-mesh_session=[\w-]{43}; .*; Secure$/);
+	expect(opened.headers.get("set-cookie")).toMatch(new RegExp(`^__Host-${mesh.sessionCookie}=[\\w-]{43}; .*; Secure$`));
 	const cookie = cookieOf(opened);
 	expect((await fetch(`${base}/api/v1/me`, { headers: { cookie, ...proxied } })).status).toBe(200);
 	// A cookie anyone on a sibling name could set does not count on the public address.
@@ -129,7 +129,7 @@ test("with an https public address, no loopback name is answered, and an unannou
 		expect([refused.status, refused.headers.get("set-cookie")]).toEqual([421, null]);
 	}
 	const opened = await open(token, { origin: "https://mesh.example.org", host: "mesh.example.org", "x-forwarded-for": "203.0.113.7" });
-	expect(opened.headers.get("set-cookie")).toMatch(/^__Host-mesh_session=.*; Secure$/);
+	expect(opened.headers.get("set-cookie")).toMatch(new RegExp(`^__Host-${mesh.sessionCookie}=.*; Secure$`));
 });
 
 test("with TLS and no public address, a sign-in with GitHub gives an owner a member's rights, and `serve` says why", async () => {

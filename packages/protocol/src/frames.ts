@@ -1,4 +1,4 @@
-import { MAX_BODY_BYTES, MAX_FRAME_BYTES } from "./limits";
+import { MAX_BODY_BYTES, MAX_FRAME_BYTES, MAX_WAITING_ITEMS } from "./limits";
 import { isBranch, isMemberName, isName, isUuid, parseAddress } from "./names";
 import { parseRepo } from "./remotes";
 import { AGENT_KINDS, TOOL_KINDS } from "./usage";
@@ -75,7 +75,8 @@ const owner = text("owner", value => parseRepo(`${value}/x`) === `${value}/x`);
 /** 32 bytes: a key, a nonce, a secret, a hash. */
 const key = text("key", value => /^[A-Za-z0-9_-]{43}$/.test(value));
 const signature = text("signature", value => /^[A-Za-z0-9_-]{86}$/.test(value));
-const body = text("body", value => value.length > 0 && Buffer.byteLength(value) <= MAX_BODY_BYTES);
+/** Half of a surrogate pair is stored as another character, and the signature would no longer match. */
+const body = text("body", value => value.length > 0 && value.isWellFormed() && Buffer.byteLength(value) <= MAX_BODY_BYTES);
 const time = int(0, Number.MAX_SAFE_INTEGER);
 const attempt = int(1, 1_000_000);
 
@@ -197,6 +198,12 @@ const modelUsage = object({
 });
 const outcome = oneOf("read", "answered", "refused", "unknown");
 const openDelivery = object({ delivery: uuid, attempt });
+/**
+ * Which rule holds a waiting message. `replies`: too many in a row without a person. `rate`: it goes in by itself once
+ * there is room. `other`: anything else, which waits for the person.
+ */
+const waitWhy = oneOf("rate", "replies", "other");
+const waitingItem = object({ delivery: uuid, from: conversation, age_s: int(0, 1_000_000_000), why: waitWhy });
 const landedItem = object({ delivery: uuid, from: conversation, by: conversation, sent_ago_s: int(0, 1_000_000_000), outcome });
 
 const clientFrames = {
@@ -280,10 +287,15 @@ const relayFrames = {
 	presence: object({ project: name, peers: list(peer, 256) }),
 	accepted: object({ id: uuid, state: deliveryState }),
 	error: object({ id: optional(uuid), code: errorCode, retry_after_ms: optional(int(0, 1_000_000_000)), proto: optional(int(1, 1000)) }),
-	/** How many messages wait at the relay for this person to type: sent on connecting and when it changes. */
-	waiting: object({ count: int(0, 1_000_000) }),
-	receipt: object({ id: uuid, state: deliveryState, reason: optional(reason) }),
-	offer: object({ delivery: uuid, attempt, kind, sender, to: address, reply_to: optional(uuid), hops: int(0, 1000), age_s: int(0, 1_000_000_000) }),
+	/**
+	 * The messages that wait at the relay and that a prompt in this conversation would bring in: sent on connecting and
+	 * when they change. `items` are the oldest of them.
+	 */
+	waiting: object({ count: int(0, 1_000_000), items: optional(list(waitingItem, MAX_WAITING_ITEMS)) }),
+	/** `why` comes with `held`. */
+	receipt: object({ id: uuid, state: deliveryState, reason: optional(reason), why: optional(waitWhy) }),
+	/** `released`: its person let it in past the count of replies in a row. */
+	offer: object({ delivery: uuid, attempt, kind, sender, to: address, reply_to: optional(uuid), hops: int(0, 1000), age_s: int(0, 1_000_000_000), released: optional(bool) }),
 	grant: object({ delivery: uuid, attempt, envelope, age_s: int(0, 1_000_000_000), may_run: bool }),
 	gone: object({ delivery: uuid }),
 	/** What was sent to this person in the last day, and which of their conversations took it: how a stolen key shows. */
@@ -308,6 +320,8 @@ export type Reason = NonNullable<RelayFrameOf<"receipt">["reason"]>;
 export type ErrorCode = RelayFrameOf<"error">["code"];
 export type Peer = RelayFrameOf<"presence">["peers"][number];
 export type Outcome = RelayFrameOf<"landed">["items"][number]["outcome"];
+export type WaitingItem = NonNullable<RelayFrameOf<"waiting">["items"]>[number];
+export type WaitWhy = WaitingItem["why"];
 export type MeshDevice = RelayFrameOf<"devices">["devices"][number];
 export type Issue = NonNullable<ClientFrameOf<"status">["issue"]>;
 export type Catalog = Result<typeof catalog>;
@@ -319,8 +333,8 @@ export type UsageMode = NonNullable<RelayFrameOf<"welcome">["usage"]>;
 export const WIRE = {
 	clientFrames,
 	relayFrames,
-	shapes: { signed, envelope, sender, open: openDelivery, device, cert, vouch, peer, conversation: peerConversation, issue, item: landedItem, catalog, project: catalogProject, tool: toolCount, agent: agentCount, model: modelUsage },
-	values: { kind, "agent state": agentState, "conversation state": peerState, "delivery state": deliveryState, "ack state": ackState, reason, outcome, "usage mode": usageMode, "tool kind": toolKind, "agent kind": agentKind, system },
+	shapes: { signed, envelope, sender, open: openDelivery, device, cert, vouch, peer, conversation: peerConversation, issue, item: landedItem, "waiting item": waitingItem, catalog, project: catalogProject, tool: toolCount, agent: agentCount, model: modelUsage },
+	values: { kind, "agent state": agentState, "conversation state": peerState, "delivery state": deliveryState, "ack state": ackState, reason, why: waitWhy, outcome, "usage mode": usageMode, "tool kind": toolKind, "agent kind": agentKind, system },
 	errorCodes: errorCode.values,
 };
 

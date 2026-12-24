@@ -65,7 +65,7 @@ function signIn(personId: string, via: "link" | "github" = "link"): string {
 	return token;
 }
 
-const withSession = (token: string): Call => createClient({ base, headers: { ...PUBLIC, cookie: `__Host-mesh_session=${token}` } });
+const withSession = (token: string): Call => createClient({ base, headers: { ...PUBLIC, cookie: `__Host-${mesh.sessionCookie}=${token}` } });
 
 /** The people who call without having confirmed. */
 const bare = {} as Record<"bare-admin" | "bare-owner", string>;
@@ -121,6 +121,9 @@ const RULES: { [K in OperationId]: Rule & { input: (target: Target) => Input<K> 
 	"me.sessions": { who: "member", key: false, input: () => ({}) },
 	"me.endSession": { who: "member", key: false, input: () => ({ session: NOBODY }) },
 	"me.linkGithub": { who: "member", key: false, confirmed: true, input: () => ({}) },
+	"me.deliveries": { who: "member", key: false, input: () => ({}) },
+	"me.releaseDelivery": { who: "member", key: false, input: () => ({ delivery: NOBODY }) },
+	"me.cancelDelivery": { who: "member", key: false, input: () => ({ delivery: NOBODY }) },
 	// Ending every other session would sign out the other callers; a stranger to the walk asks for these.
 	"me.endOtherSessions": { who: "member", key: false, input: () => ({}) },
 	"sessions.endAll": { who: "owner", key: false, input: () => ({}) },

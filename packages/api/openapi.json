@@ -2397,6 +2397,333 @@
 				}
 			}
 		},
+		"/me/deliveries": {
+			"get": {
+				"operationId": "me.deliveries",
+				"summary": "Messages to and from your agents, newest first, as `deliveries.list` shows them. Never the text.",
+				"x-role": "member",
+				"security": [
+					{
+						"session": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "state",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"enum": [
+								"open",
+								"failed",
+								"pending",
+								"offered",
+								"held",
+								"granted",
+								"unsure",
+								"recorded",
+								"answered",
+								"refused",
+								"expired",
+								"unconfirmed"
+							]
+						}
+					},
+					{
+						"name": "before",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "string",
+							"maxLength": 80
+						}
+					},
+					{
+						"name": "limit",
+						"in": "query",
+						"required": false,
+						"schema": {
+							"type": "integer",
+							"minimum": 1,
+							"maximum": 500
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"items": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"id": {
+														"type": "string",
+														"maxLength": 36,
+														"format": "uuid"
+													},
+													"sender": {
+														"type": "object",
+														"properties": {
+															"person": {
+																"type": "object",
+																"properties": {
+																	"id": {
+																		"type": "string",
+																		"maxLength": 36,
+																		"format": "uuid"
+																	},
+																	"name": {
+																		"type": "string",
+																		"maxLength": 512
+																	}
+																},
+																"required": [
+																	"id",
+																	"name"
+																],
+																"additionalProperties": false
+															},
+															"address": {
+																"type": "string",
+																"maxLength": 512
+															}
+														},
+														"required": [
+															"person",
+															"address"
+														],
+														"additionalProperties": false
+													},
+													"to": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"recipient": {
+														"type": "object",
+														"properties": {
+															"id": {
+																"type": "string",
+																"maxLength": 36,
+																"format": "uuid"
+															},
+															"name": {
+																"type": "string",
+																"maxLength": 512
+															}
+														},
+														"required": [
+															"id",
+															"name"
+														],
+														"additionalProperties": false
+													},
+													"project": {
+														"type": "object",
+														"properties": {
+															"id": {
+																"type": "string",
+																"maxLength": 36,
+																"format": "uuid"
+															},
+															"name": {
+																"type": "string",
+																"maxLength": 512
+															}
+														},
+														"required": [
+															"id",
+															"name"
+														],
+														"additionalProperties": false
+													},
+													"kind": {
+														"type": "string",
+														"enum": [
+															"message",
+															"progress"
+														]
+													},
+													"state": {
+														"type": "string",
+														"enum": [
+															"pending",
+															"offered",
+															"held",
+															"granted",
+															"unsure",
+															"recorded",
+															"answered",
+															"refused",
+															"expired",
+															"unconfirmed"
+														]
+													},
+													"why": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"waiting": {
+														"type": "object",
+														"properties": {
+															"rule": {
+																"type": "string",
+																"enum": [
+																	"rate",
+																	"replies",
+																	"other"
+																]
+															},
+															"since": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"for": {
+																"type": "string",
+																"maxLength": 512
+															}
+														},
+														"required": [
+															"rule",
+															"since",
+															"for"
+														],
+														"additionalProperties": false
+													},
+													"sent_at": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"size_kib": {
+														"type": "integer",
+														"enum": [
+															1,
+															4,
+															16,
+															32
+														]
+													}
+												},
+												"required": [
+													"id",
+													"sender",
+													"to",
+													"project",
+													"kind",
+													"state",
+													"sent_at",
+													"size_kib"
+												],
+												"additionalProperties": false
+											}
+										},
+										"next": {
+											"type": "string",
+											"maxLength": 512
+										}
+									},
+									"required": [
+										"items"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/me/deliveries/{delivery}/release": {
+			"post": {
+				"operationId": "me.releaseDelivery",
+				"summary": "Offers a message that waits for your agents to them again, past the count of replies in a row. The limits on how often messages start work still hold.",
+				"x-role": "member",
+				"security": [
+					{
+						"session": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "delivery",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {},
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/me/deliveries/{delivery}": {
+			"delete": {
+				"operationId": "me.cancelDelivery",
+				"summary": "Drops a message to or from your agents that nobody has taken yet. Its sender is told that it was refused.",
+				"x-role": "member",
+				"security": [
+					{
+						"session": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "delivery",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"maxLength": 36,
+							"format": "uuid"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {},
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
 		"/me/codes": {
 			"post": {
 				"operationId": "me.createCode",
@@ -12091,6 +12418,7 @@
 							"type": "string",
 							"enum": [
 								"open",
+								"failed",
 								"pending",
 								"offered",
 								"held",
@@ -12262,6 +12590,33 @@
 													"why": {
 														"type": "string",
 														"maxLength": 512
+													},
+													"waiting": {
+														"type": "object",
+														"properties": {
+															"rule": {
+																"type": "string",
+																"enum": [
+																	"rate",
+																	"replies",
+																	"other"
+																]
+															},
+															"since": {
+																"type": "integer",
+																"minimum": 0
+															},
+															"for": {
+																"type": "string",
+																"maxLength": 512
+															}
+														},
+														"required": [
+															"rule",
+															"since",
+															"for"
+														],
+														"additionalProperties": false
 													},
 													"sent_at": {
 														"type": "integer",
@@ -16832,7 +17187,8 @@
 			"session": {
 				"type": "apiKey",
 				"in": "cookie",
-				"name": "__Host-mesh_session"
+				"name": "__Host-mesh_session_{relay}",
+				"description": "`{relay}` is the first eight characters of the relay's key."
 			},
 			"key": {
 				"type": "http",

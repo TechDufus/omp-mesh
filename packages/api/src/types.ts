@@ -168,6 +168,19 @@ export const delivery = object({
 	kind: choice("message", "progress"),
 	state: choice(...DELIVERY_STATES),
 	why: optional(text()),
+	/** Only while it waits at the relay. */
+	waiting: optional(
+		object({
+			/**
+			 * What holds it. `rate`: it goes in by itself once there is room. `replies`: too many in a row without a person.
+			 * `other`: anything else. Both of these wait until the recipient's person types or releases it.
+			 */
+			rule: choice("rate", "replies", "other"),
+			since: time,
+			/** The conversation it is for, or the person whose conversations may take it. */
+			for: text(),
+		}),
+	),
 	sent_at: time,
 	/** The text was at most this many KiB. */
 	size_kib: choice(1, 4, 16, 32),

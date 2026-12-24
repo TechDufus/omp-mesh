@@ -1,27 +1,35 @@
 /** What happened: deliveries, without ever their text, and the audit log. */
 import { ApiError, type AuditEntry, type Delivery, type Input } from "@omp-mesh/api";
+import type { Reason } from "@omp-mesh/protocol";
+import { cancel, deliveryById, type DeliveryRow as Stored, release, waitsFor, whyWaits } from "../store/deliveries";
 import { labelOf } from "../store/directory";
-import type { Ctx, Handlers } from "./context";
+import { type Ctx, found, type Handlers, record, signedIn } from "./context";
 
-const OPEN = ["pending", "offered", "held", "granted", "unsure"];
+/** The states a filter may name together: still under way, and ended without having been read, as Health counts them. */
+const GROUPS = { open: ["pending", "offered", "held", "granted", "unsure"], failed: ["refused", "expired", "unconfirmed"] };
 const PAGE = 100;
 
 interface DeliveryRow {
 	id: string;
 	row: number;
-	sender_id: string;
+	from_member: string;
 	sender: string;
 	from_address: string;
 	to_text: string;
-	recipient_id: string | null;
+	to_member: string | null;
 	recipient: string | null;
 	project_id: string;
 	project: string;
 	kind: Delivery["kind"];
 	state: Delivery["state"];
-	reason: string | null;
+	reason: Reason | null;
 	accepted_at: number;
 	bytes: number;
+	want_agent: string | null;
+	held_at: number | null;
+	released: number;
+	side_answered: number;
+	hops: number;
 }
 
 function deliveries(ctx: Ctx, filter: Input<"deliveries.list">): { items: Delivery[]; next?: string } {
@@ -29,7 +37,7 @@ function deliveries(ctx: Ctx, filter: Input<"deliveries.list">): { items: Delive
 	const params: (string | number)[] = [];
 	const { state, person, project, before, limit = PAGE } = filter;
 	if (state !== undefined) {
-		const states = state === "open" ? OPEN : [state];
+		const states = state === "open" || state === "failed" ? GROUPS[state] : [state];
 		where.push(`d.state IN (${states.map(() => "?").join(",")})`);
 		params.push(...states);
 	}
@@ -50,24 +58,26 @@ function deliveries(ctx: Ctx, filter: Input<"deliveries.list">): { items: Delive
 	// The columns are named one by one: the text and what would confirm a guess of it are not among them.
 	const rows = ctx.db
 		.query<DeliveryRow, (string | number)[]>(
-			`SELECT e.id, e.rowid AS row, d.from_member AS sender_id, s.name AS sender, e.from_address, e.to_text, d.to_member AS recipient_id, r.name AS recipient,
-				d.project_id, p.name AS project, e.kind, d.state, d.reason, e.accepted_at, d.bytes
+			`SELECT e.id, e.rowid AS row, d.from_member, s.name AS sender, e.from_address, e.to_text, d.to_member, r.name AS recipient,
+				d.project_id, p.name AS project, e.kind, d.state, d.reason, e.accepted_at, d.bytes, d.want_agent, d.held_at, d.released, d.side_answered, e.hops
 			 FROM envelopes e JOIN deliveries d ON d.envelope_id = e.id
 			 JOIN members s ON s.id = d.from_member LEFT JOIN members r ON r.id = d.to_member JOIN projects p ON p.id = d.project_id
 			 ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY e.accepted_at DESC, e.rowid DESC LIMIT ?`,
 		)
 		.all(...params, limit + 1);
 	const last = rows.length > limit ? rows[limit - 1] : undefined;
+	const now = ctx.hub.store.now();
 	return {
 		items: rows.slice(0, limit).map(row => ({
 			id: row.id,
-			sender: { person: { id: row.sender_id, name: row.sender }, address: row.from_address },
+			sender: { person: { id: row.from_member, name: row.sender }, address: row.from_address },
 			to: row.to_text,
-			recipient: row.recipient_id !== null && row.recipient !== null ? { id: row.recipient_id, name: row.recipient } : undefined,
+			recipient: row.to_member !== null && row.recipient !== null ? { id: row.to_member, name: row.recipient } : undefined,
 			project: { id: row.project_id, name: row.project },
 			kind: row.kind,
 			state: row.state,
 			why: row.reason ?? undefined,
+			waiting: row.state === "held" ? { rule: whyWaits(row), since: row.held_at ?? row.accepted_at, for: waitsFor(ctx.db, row, now) } : undefined,
 			sent_at: row.accepted_at,
 			// Coarse: an exact size beside a time tells short answers apart.
 			size_kib: row.bytes <= 1024 ? 1 : row.bytes <= 4096 ? 4 : row.bytes <= 16384 ? 16 : 32,
@@ -114,8 +124,39 @@ function reader(ctx: Ctx): (row: AuditRow) => AuditEntry {
 	});
 }
 
-export const records: Handlers<"deliveries.list" | "audit.list" | "audit.export"> = {
+/** A delivery to or from the agents of this person; anyone else's is not there for them. */
+function mine(ctx: Ctx, delivery: string, me: string): Stored {
+	const row = deliveryById(ctx.db, delivery);
+	return found(row && (row.from_member === me || row.to_member === me) ? row : undefined, "delivery");
+}
+
+export const records: Handlers<"deliveries.list" | "me.deliveries" | "me.releaseDelivery" | "me.cancelDelivery" | "audit.list" | "audit.export"> = {
 	"deliveries.list": deliveries,
+
+	"me.deliveries": (ctx, asked) => deliveries(ctx, { ...asked, person: signedIn(ctx).member.id }),
+
+	"me.releaseDelivery": (ctx, { delivery }) => {
+		const me = signedIn(ctx).member.id;
+		// Whoever sent it must not push it past what holds it for somebody else.
+		if (mine(ctx, delivery, me).to_member !== me) throw new ApiError("forbidden", "only the person it is for may release it");
+		ctx.hub.commit((_fx, now) => {
+			if (!release(ctx.db, delivery, now)) throw new ApiError("conflict", "it does not wait to be released");
+			record(ctx, delivery, me);
+		});
+		ctx.hub.route();
+		return {};
+	},
+
+	"me.cancelDelivery": (ctx, { delivery }) => {
+		const me = signedIn(ctx).member.id;
+		const row = mine(ctx, delivery, me);
+		if (row.state !== "pending" && row.state !== "offered" && row.state !== "held") throw new ApiError("conflict", "it was taken already, or is over");
+		ctx.hub.commit(fx => {
+			cancel(ctx.db, fx, row);
+			record(ctx, delivery, me);
+		});
+		return {};
+	},
 
 	"audit.list": (ctx, { person, action, result, from, to, before, limit = PAGE }) => {
 		const where: string[] = [];

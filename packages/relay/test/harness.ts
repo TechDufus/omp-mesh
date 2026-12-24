@@ -219,6 +219,13 @@ export class Mesh {
 	publicUrl?: string;
 	/** Owners and admins need a passkey on this loopback relay too. */
 	requirePasskeys?: boolean;
+	/** What the relay logged, across restarts. */
+	readonly logged: string[] = [];
+
+	/** The session cookie's name over plain HTTP; with https it starts `__Host-`. */
+	get sessionCookie(): string {
+		return `mesh_session_${this.relay.relayKey.slice(0, 8)}`;
+	}
 
 	static async start(githubUrl?: string): Promise<Mesh> {
 		const mesh = new Mesh();
@@ -240,7 +247,7 @@ export class Mesh {
 	}
 
 	async boot(): Promise<void> {
-		this.relay = await startRelay({ dir: this.dir, host: "127.0.0.1", port: 0, now: () => this.time, timeZone: "UTC", githubUrl: this.githubUrl, publicUrl: this.publicUrl, requirePasskeys: this.requirePasskeys });
+		this.relay = await startRelay({ dir: this.dir, host: "127.0.0.1", port: 0, now: () => this.time, timeZone: "UTC", githubUrl: this.githubUrl, publicUrl: this.publicUrl, requirePasskeys: this.requirePasskeys, log: line => this.logged.push(line) });
 	}
 
 	async restart(): Promise<void> {

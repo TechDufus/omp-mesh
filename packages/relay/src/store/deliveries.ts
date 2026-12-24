@@ -22,6 +22,7 @@ import {
 	RUNS_TOTAL,
 	RUNS_TOTAL_WINDOW_MS,
 	SETTLE_MS,
+	type WaitWhy,
 } from "@omp-mesh/protocol";
 import { memberName } from "./directory";
 
@@ -46,6 +47,10 @@ export interface DeliveryRow {
 	passed_agent: string | null;
 	expires_at: number;
 	bytes: number;
+	/** Since when it has waited at the relay; null when it never did, or was released since. */
+	held_at: number | null;
+	/** Its person let it in past the count of replies in a row, and, from somebody else, past its age. */
+	released: number;
 	from_member: string;
 	from_agent: string;
 	from_device: string;
@@ -94,6 +99,8 @@ export class Effects {
 	readonly gone: { agentId: string; delivery: string }[] = [];
 	/** People one of whose conversations took a message. */
 	readonly landed = new Set<string>();
+	/** Messages that started to wait, for the log. */
+	readonly waits: string[] = [];
 	/** What happened that the numbers count, noted once. */
 	readonly counted: Counted[] = [];
 }
@@ -138,7 +145,7 @@ const TOLD: Record<DeliveryState, boolean> = {
 
 /** No body: whoever hands one over loads it by id. The fingerprint comes before it in the row and is erased with it. */
 const SELECT = `SELECT d.envelope_id, d.to_member, d.anyone, d.project_id, d.want_agent, d.agent_id, d.device_id, d.instance, d.attempt,
-	d.state, d.was_held, d.side_answered, e.fingerprint = '' AS erased, d.reason, d.deadline, d.passed_agent, d.expires_at, d.bytes, d.from_member, d.from_agent, e.from_device, e.from_address,
+	d.state, d.was_held, d.side_answered, e.fingerprint = '' AS erased, d.reason, d.deadline, d.passed_agent, d.expires_at, d.bytes, d.held_at, d.released, d.from_member, d.from_agent, e.from_device, e.from_address,
 	e.from_project, e.on_project, e.issue, e.kind, e.to_text, e.project, e.reply_to, e.hops, e.accepted_at,
 	CASE WHEN d.to_member = d.from_member THEN e.accepted_at END AS own_at
 	FROM deliveries d JOIN envelopes e ON e.id = d.envelope_id`;
@@ -204,13 +211,35 @@ export function envelopeOf(db: Database, row: DeliveryRow): Envelope {
 	};
 }
 
-export function receiptOf(row: DeliveryRow): RelayFrameOf<"receipt"> {
-	return { t: "receipt", id: row.envelope_id, state: row.state, reason: row.reason ?? undefined };
+/** Which rule holds a waiting message: the replies in a row, a rate that has room again in time, or something else. */
+export function whyWaits(row: Pick<DeliveryRow, "hops" | "released" | "reason" | "to_member" | "from_member" | "side_answered">): WaitWhy {
+	if (row.hops > MAX_HOPS && !row.released) return "replies";
+	return row.reason === "limit" && row.to_member === row.from_member && !row.side_answered ? "rate" : "other";
 }
 
-/** Open sends of one conversation, for the receipts it gets when it connects. */
-export function openSends(db: Database, memberId: string, agentId: string): DeliveryRow[] {
-	return rows(db, `d.from_member = ? AND ${OPEN} AND d.from_agent = ?`, memberId, agentId);
+/** Which conversation, or which person, a waiting message is for: a conversation that ended leaves it to its person. */
+export function waitsFor(db: Database, row: Pick<DeliveryRow, "want_agent" | "to_member">, now: number): string {
+	if (row.want_agent) {
+		const wanted = db
+			.query<{ address: string }, [string, number]>(
+				"SELECT m.name || '@' || a.handle AS address FROM agents a JOIN members m ON m.id = a.member_id WHERE a.id = ? AND a.retired_at IS NULL AND (a.offline_at IS NULL OR a.offline_at > ?)",
+			)
+			.get(row.want_agent, now);
+		if (wanted) return wanted.address;
+	}
+	return memberName(db, row.to_member ?? "");
+}
+
+export function receiptOf(row: DeliveryRow): RelayFrameOf<"receipt"> {
+	return { t: "receipt", id: row.envelope_id, state: row.state, reason: row.reason ?? undefined, why: row.state === "held" ? whyWaits(row) : undefined };
+}
+
+/**
+ * What one conversation gets receipts for when it connects: its open sends, and those a restore gave up on while it
+ * was not there to be told, for as long as they could still have arrived.
+ */
+export function sendsToTell(db: Database, memberId: string, agentId: string, now: number): DeliveryRow[] {
+	return rows(db, `d.from_member = ? AND (${OPEN} OR (d.reason = 'restored' AND d.expires_at > ?)) AND d.from_agent = ?`, memberId, now, agentId);
 }
 
 /**
@@ -231,12 +260,16 @@ export function comesWithPrompt(place: Place, holder: Pick<Holder, "agentId" | "
 	return want_agent === holder.agentId || (projects.has(project_id) && (want_agent === null || ended(want_agent)) && !returnsHome(place, holder));
 }
 
-/** The messages that wait at the relay, counted for each person and place. */
-export function heldByPlace(db: Database, now: number): (Place & { to_member: string; n: number })[] {
+export type Held = Place &
+	Pick<DeliveryRow, "envelope_id" | "from_member" | "from_address" | "accepted_at" | "hops" | "reason" | "side_answered" | "released"> & { to_member: string };
+
+/** The messages that wait at the relay, oldest first. */
+export function heldMessages(db: Database, now: number): Held[] {
 	return db
-		.query<Place & { to_member: string; n: number }, [number]>(
-			`SELECT d.to_member, d.from_agent, e.from_device, d.project_id, d.want_agent, CASE WHEN d.to_member = d.from_member THEN e.accepted_at END AS own_at, count(*) AS n
-			 FROM deliveries d JOIN envelopes e ON e.id = d.envelope_id WHERE d.state = 'held' AND d.expires_at > ? GROUP BY 1, 2, 3, 4, 5, 6`,
+		.query<Held, [number]>(
+			`SELECT d.envelope_id, d.to_member, d.from_member, d.from_agent, e.from_device, e.from_address, e.accepted_at, e.hops, d.reason, d.side_answered, d.released,
+			 d.project_id, d.want_agent, CASE WHEN d.to_member = d.from_member THEN e.accepted_at END AS own_at
+			 FROM deliveries d JOIN envelopes e ON e.id = d.envelope_id WHERE d.state = 'held' AND d.expires_at > ? ORDER BY e.accepted_at, e.rowid`,
 		)
 		.all(now);
 }
@@ -277,13 +310,15 @@ function back(db: Database, fx: Effects, row: DeliveryRow, now: number, to: { he
 	// A question for anyone that is free again has nobody chosen.
 	db.query(
 		`UPDATE deliveries SET state = ?1, reason = ?2, agent_id = NULL, device_id = NULL, instance = NULL, deadline = ?3, passed_agent = ?4,
-		 to_member = CASE WHEN anyone = 1 AND ?1 = 'pending' THEN NULL ELSE to_member END WHERE envelope_id = ?5`,
+		 to_member = CASE WHEN anyone = 1 AND ?1 = 'pending' THEN NULL ELSE to_member END, held_at = CASE WHEN ?1 = 'held' THEN coalesce(held_at, ?6) ELSE held_at END
+		 WHERE envelope_id = ?5`,
 	).run(
 		state,
 		state === "held" ? (held ?? null) : null,
 		state === "pending" && to.passed ? now + OFFER_MS : state === "held" && held === "limit" ? now + RATE_RETRY_MS : null,
 		state === "pending" ? (to.passed ?? null) : null,
 		row.envelope_id,
+		now,
 	);
 	if (state === "expired") expired(fx, row);
 	if (state !== "held") {
@@ -294,6 +329,7 @@ function back(db: Database, fx: Effects, row: DeliveryRow, now: number, to: { he
 	// Its sender has the answer already; "it waits" would read as if there were none. Nor is a further try news to them.
 	if (!row.side_answered && (first || held !== "limit")) fx.receipts.add(row.envelope_id);
 	if (!row.to_member || !first) return;
+	fx.waits.push(row.envelope_id);
 	fx.counted.push({ what: "held", member: row.to_member, project: row.project_id });
 	if (held === "limit") fx.counted.push({ what: "limits", member: row.to_member, project: row.project_id });
 }
@@ -322,20 +358,22 @@ function room(db: Database, to: string, from: string, now: number): number {
 	return Math.min(RUNS_TOTAL - (total?.n ?? 0), RUNS_PER_SENDER - (sender?.n ?? 0));
 }
 
-/** Whether this may start a model run now. Between one person's own machines age does not matter (D54). */
+/**
+ * Whether this may start a model run now. Between one person's own machines age does not matter (D54). What a person
+ * released is past the replies in a row and past its age, never past the rates.
+ */
 function mayRun(db: Database, row: DeliveryRow, now: number): boolean {
-	if (row.hops > MAX_HOPS) return false;
-	if (row.to_member !== row.from_member && row.accepted_at <= now - MAX_RUN_AGE_MS) return false;
+	if (!row.released && (row.hops > MAX_HOPS || (row.to_member !== row.from_member && row.accepted_at <= now - MAX_RUN_AGE_MS))) return false;
 	return room(db, row.to_member ?? "", row.from_member, now) > 0;
 }
 
 /**
  * What a rate held between one person's own machines is free again once there is room, oldest first and no more than fits
- * (D54). Too many replies in a row still wait for the person.
+ * (D54). Too many replies in a row still wait for the person, unless the person released the message.
  */
 export function freeLimited(db: Database, fx: Effects, now: number): void {
 	const left = new Map<string, number>();
-	const due = "d.state = 'held' AND d.reason = 'limit' AND d.to_member = d.from_member AND d.side_answered = 0 AND e.hops <= ? AND d.expires_at > ? AND coalesce(d.deadline, 0) <= ?";
+	const due = "d.state = 'held' AND d.reason = 'limit' AND d.to_member = d.from_member AND d.side_answered = 0 AND (e.hops <= ? OR d.released) AND d.expires_at > ? AND coalesce(d.deadline, 0) <= ?";
 	for (const row of rows(db, due, MAX_HOPS, now, now)) {
 		const member = row.from_member;
 		let n = left.get(member);
@@ -483,6 +521,21 @@ export function withdrawOffers(db: Database, fx: Effects, agentId: string, keep:
 		withdraw(fx, row);
 		back(db, fx, row, now, {});
 	}
+}
+
+/** A person lets a waiting message be offered again. False when it does not wait any more. */
+export function release(db: Database, id: string, now: number): boolean {
+	return (
+		db
+			.query("UPDATE deliveries SET state = 'pending', reason = NULL, deadline = NULL, held_at = NULL, released = 1 WHERE envelope_id = ? AND state = 'held' AND side_answered = 0 AND expires_at > ?")
+			.run(id, now).changes > 0
+	);
+}
+
+/** A person drops a message nobody has taken: it goes to no one, and its sender is told. */
+export function cancel(db: Database, fx: Effects, row: DeliveryRow): void {
+	withdraw(fx, row);
+	end(db, fx, row.envelope_id, row.side_answered ? "answered" : "refused", null);
 }
 
 /** A person left a project: nothing unread for it reaches them. A question for anyone goes to someone else. */

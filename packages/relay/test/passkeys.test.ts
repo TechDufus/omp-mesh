@@ -96,13 +96,13 @@ describe("without a passkey, an owner or admin signed in with GitHub is a member
 		await expect(alice.call("me.createCode", { id: id() })).rejects.toMatchObject(required);
 		await alice.call("me.access", {});
 
-		const before = alice.cookies.get("mesh_session") ?? "";
+		const before = alice.cookies.get(mesh.sessionCookie) ?? "";
 		expect(await confirm(alice, authenticator)).toMatchObject({ rights: "admin", passkeys: { confirmed: true } });
 		await alice.call("people.list", {});
 		await alice.call("me.createCode", { id: id() });
 		// A new cookie: whoever had copied the one from before the confirmation has nothing.
-		expect(alice.cookies.get("mesh_session")).not.toBe(before);
-		const copied = createClient({ base: alice.base, headers: { cookie: `mesh_session=${before}` } });
+		expect(alice.cookies.get(mesh.sessionCookie)).not.toBe(before);
+		const copied = createClient({ base: alice.base, headers: { cookie: `${mesh.sessionCookie}=${before}` } });
 		await expect(copied("me.get", {})).rejects.toMatchObject({ status: 401 });
 		expect((await olga.call("audit.list", { action: "session.passkey" })).items[0]).toMatchObject({ actor: "alice", result: "ok" });
 	});

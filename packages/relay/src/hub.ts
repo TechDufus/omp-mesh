@@ -8,6 +8,7 @@ import {
 	type Issue,
 	type KeyPair,
 	MAX_FRAME_BYTES,
+	MAX_WAITING_ITEMS,
 	MINUTE,
 	RELAY_WARMUP_MS,
 	type RelayFrame,
@@ -45,8 +46,9 @@ import {
 	sweep,
 	unsettled,
 	comesWithPrompt,
-	heldByPlace,
+	heldMessages,
 	returnsHome,
+	whyWaits,
 } from "./store/deliveries";
 import {
 	labelOf,
@@ -121,8 +123,8 @@ export interface Conversation {
 	catalog: string;
 	/** The projects its last `welcome` listed. */
 	welcomed: string;
-	/** The number of the last `waiting` it was sent; -1 before the first. */
-	waiting: number;
+	/** What the last `waiting` it was sent said, but for ages; empty before the first. */
+	waiting: string;
 	/** When a send of it was last logged as over the rate limit. */
 	limitLoggedAt: number;
 	/** Whether its device counts as the person's own yet; until then nothing of theirs or anyone's reaches it. */
@@ -143,6 +145,8 @@ interface AgentRow {
 	member_id: string;
 	retired_at: number | null;
 	offline_at: number | null;
+	/** For one that is offline: since when its connection is gone. */
+	last_seen_at: number;
 }
 
 export const issueText = (issue: Issue): string => `${issue.repo}#${issue.number}`;
@@ -471,6 +475,10 @@ export class Hub {
 			const frame: RelayFrame = { t: "landed", items: landed(this.store.db, memberId, this.store.now()) };
 			for (const conversation of this.live.values()) if (conversation.memberId === memberId && conversation.conn && conversation.vouched) this.send(conversation.conn, frame);
 		}
+		for (const id of fx.waits) {
+			const row = deliveryById(this.store.db, id);
+			if (row) this.log(`a message from ${row.from_address} to ${row.to_text} waits (${whyWaits(row)}): ${id}`);
+		}
 		this.syncWaiting();
 	}
 
@@ -484,19 +492,29 @@ export class Hub {
 		);
 	}
 
-	/** Tells every conversation in which a prompt would bring in another number of held messages than it was last told. */
+	/** Tells every conversation in which a prompt would bring in other held messages than it was last told. */
 	syncWaiting(): void {
 		if (this.live.size === 0) return;
 		const now = this.store.now();
-		const held = heldByPlace(this.store.db, now);
+		const held = heldMessages(this.store.db, now);
+		// Many messages wait for few conversations: each is looked up once.
+		const asked = new Map<string, boolean>();
+		const ended = (agentId: string): boolean => {
+			let known = asked.get(agentId);
+			if (known === undefined) asked.set(agentId, (known = this.ended(agentId, now)));
+			return known;
+		};
 		for (const conversation of this.live.values()) {
 			if (!conversation.conn || !conversation.vouched) continue;
-			const mine = held.filter(place => place.to_member === conversation.memberId);
+			const mine = held.filter(row => row.to_member === conversation.memberId);
 			const projects = mine.length > 0 ? this.declaredIds(conversation) : new Set<string>();
-			const count = mine.reduce((sum, place) => sum + (comesWithPrompt(place, conversation, projects, id => this.ended(id, now)) ? place.n : 0), 0);
-			if (count === conversation.waiting) continue;
-			conversation.waiting = count;
-			this.send(conversation.conn, { t: "waiting", count });
+			const here = mine.filter(row => comesWithPrompt(row, conversation, projects, ended));
+			const oldest = here.slice(0, MAX_WAITING_ITEMS).map(row => ({ row, why: whyWaits(row) }));
+			const told = `${here.length} ${oldest.map(({ row, why }) => `${row.envelope_id} ${why}`).join()}`;
+			if (told === conversation.waiting) continue;
+			conversation.waiting = told;
+			const items = oldest.map(({ row, why }) => ({ delivery: row.envelope_id, from: row.from_address, age_s: Math.floor((now - row.accepted_at) / 1000), why }));
+			this.send(conversation.conn, { t: "waiting", count: here.length, items });
 		}
 	}
 
@@ -708,7 +726,7 @@ export class Hub {
 	}
 
 	#agent(id: string): AgentRow | undefined {
-		return this.store.db.query<AgentRow, [string]>("SELECT id, member_id, retired_at, offline_at FROM agents WHERE id = ?").get(id) ?? undefined;
+		return this.store.db.query<AgentRow, [string]>("SELECT id, member_id, retired_at, offline_at, last_seen_at FROM agents WHERE id = ?").get(id) ?? undefined;
 	}
 
 	/** Whether mail for exactly this conversation may go to another one of the same person. */
@@ -735,10 +753,12 @@ export class Hub {
 			else {
 				const agent = this.#agent(row.want_agent);
 				if (!agent || !this.ended(agent.id, now)) return [];
-				// Retired: any conversation of that person there. Offline: only one opened since.
-				pool = connected.filter(c => c.memberId === agent.member_id && c.declared.includes(project) && (agent.retired_at !== null || c.openedAt >= (agent.offline_at ?? 0)) && !returnsHome(row, c));
+				// Retired: any conversation of that person there. Offline: only one opened since the connection was lost, so
+				// that whoever reopens within the grace period gets it when that ends.
+				pool = connected.filter(c => c.memberId === agent.member_id && c.declared.includes(project) && (agent.retired_at !== null || c.openedAt >= agent.last_seen_at) && !returnsHome(row, c));
 			}
-		} else if (row.anyone) {
+			// A question for anyone that a person released keeps its person.
+		} else if (row.anyone && !row.to_member) {
 			const others = projectMembers(this.store.db, row.project_id).some(m => m.id !== row.from_member);
 			pool = connected.filter(c => c.declared.includes(project) && (!others || c.memberId !== row.from_member) && isOnProject(this.store.db, c.memberId, row.project_id));
 		} else {
@@ -801,6 +821,7 @@ export class Hub {
 				if (attempt === undefined) continue;
 				this.sendTo(holder.agentId, {
 					t: "offer",
+					released: row.released === 1 || undefined,
 					delivery: row.envelope_id,
 					attempt,
 					kind: row.kind,

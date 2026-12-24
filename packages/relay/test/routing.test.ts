@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { GRACE_MS, HOUR, MESSAGE_TTL_MS, MINUTE, type RelayFrameOf, RELAY_WARMUP_MS } from "@omp-mesh/protocol";
+import { GRACE_MS, HOUR, MESSAGE_TTL_MS, type RelayFrameOf, RELAY_WARMUP_MS } from "@omp-mesh/protocol";
 import { type Device, Mesh, type Peer } from "./harness";
 
 let mesh: Mesh;
@@ -246,8 +246,9 @@ describe("mail for one conversation", () => {
 		expect(next.address).not.toBe(target.address);
 	});
 
-	test("moves only to a conversation opened after the grace period", async () => {
+	test("moves to no conversation that was open before the connection was lost", async () => {
 		const older = await mesh.open(devices.desk);
+		mesh.advance(1000);
 		await target.close();
 		const sent = await sender.say(toTarget());
 		mesh.advance(GRACE_MS + RELAY_WARMUP_MS);
@@ -256,15 +257,41 @@ describe("mail for one conversation", () => {
 		expect((await newer.next("offer")).delivery).toBe(sent.id);
 	});
 
-	test("does not move to one opened within the grace period", async () => {
+	test("goes to one opened within the grace period, such as after a crash, only when that period ends", async () => {
 		mesh.advance(RELAY_WARMUP_MS);
 		await target.close();
 		const sent = await sender.say(toTarget());
+		mesh.advance(2000);
+		const reopened = await mesh.open(devices.bob, { opened: true });
+		mesh.advance(GRACE_MS - 2001);
+		expect(await reopened.drain("offer")).toEqual([]);
+		mesh.advance(1);
+		expect((await reopened.next("offer")).delivery).toBe(sent.id);
+	});
+
+	test("stays with a conversation that resumes within the grace period, though another was opened meanwhile", async () => {
+		mesh.advance(RELAY_WARMUP_MS);
+		await target.close();
+		const sent = await sender.say(toTarget());
+		const beside = await mesh.open(devices.bob, { opened: true });
 		mesh.advance(GRACE_MS - 1);
-		const early = await mesh.open(devices.desk, { opened: true });
-		mesh.advance(5 * MINUTE);
-		expect(await early.drain("offer")).toEqual([]);
-		expect(await sender.stateOf(sent.id)).toBe("pending");
+		const back = await mesh.reopen(target, { opened: true });
+		expect((await back.next("offer")).delivery).toBe(sent.id);
+		expect(await beside.drain("offer")).toEqual([]);
+	});
+
+	test("held for one that crashed, it is brought in by a prompt in the one opened in its place", async () => {
+		mesh.advance(RELAY_WARMUP_MS);
+		const sent = await sender.say(toTarget());
+		await target.ack(sent.id, (await target.next("offer")).attempt, "held", "waiting");
+		await target.close();
+		mesh.advance(1000);
+		const reopened = await mesh.open(devices.bob, { opened: true });
+		expect((await reopened.drain("waiting")).at(-1)?.count).toBe(0);
+		mesh.advance(GRACE_MS);
+		expect((await reopened.drain("waiting")).at(-1)?.count).toBe(1);
+		reopened.write({ t: "take_held", max_bytes: 65_536 });
+		expect((await reopened.next("grant")).delivery).toBe(sent.id);
 	});
 
 	test("waits through a relay restart for the conversation to come back", async () => {

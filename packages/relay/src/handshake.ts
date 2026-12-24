@@ -1,7 +1,7 @@
 import { CLOSE, CODE_TTL_MS, type ClientFrame, type ClientFrameOf, type ErrorCode, newNonce, PROTO, type RelayFrameOf, sameText, sha256, signStatement, verifyStatement } from "@omp-mesh/protocol";
 import type { Conn, Conversation, Hub } from "./hub";
 import type { SourceLimiter } from "./limiter";
-import { dropAgent, landed, openSends, receiptOf } from "./store/deliveries";
+import { dropAgent, landed, receiptOf, sendsToTell } from "./store/deliveries";
 import {
 	activeDevices,
 	audit,
@@ -244,7 +244,7 @@ function hello(hub: Hub, conn: Conn, frame: ClientFrameOf<"hello">): void {
 		lostAt: 0,
 		catalog: hub.catalogPayload(device.member_id),
 		welcomed: "",
-		waiting: -1,
+		waiting: "",
 		limitLoggedAt: previous?.limitLoggedAt ?? 0,
 		vouched: device.vouched === 1,
 		joined: [],
@@ -268,7 +268,7 @@ function hello(hub: Hub, conn: Conn, frame: ClientFrameOf<"hello">): void {
 	hub.send(conn, hub.devicesFrame(device.member_id));
 	hub.send(conn, hub.catalogFrame(conversation.catalog));
 	hub.sendPresenceTo(conversation);
-	for (const row of openSends(db, device.member_id, agent.id)) hub.send(conn, receiptOf(row));
+	for (const row of sendsToTell(db, device.member_id, agent.id, hub.store.now())) hub.send(conn, receiptOf(row));
 	if (conversation.vouched) hub.send(conn, { t: "landed", items: landed(db, device.member_id, hub.store.now()) });
 	hub.syncWaiting();
 	hub.log(`${conversation.address} connected`);

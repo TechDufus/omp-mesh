@@ -84,6 +84,15 @@ describe("frames", () => {
 		expect(send({ body: "é".repeat(16 * 1024 + 1) })).toThrow(BadFrame);
 		expect(send({ body: "" })).toThrow(BadFrame);
 	});
+	test("a body with half a surrogate pair is refused both ways", () => {
+		// What a preview cut by characters leaves: stored, it would be another character than was signed.
+		const body = "buy milk \ud83e";
+		expect(send({ body })).toThrow(BadFrame);
+		const sender = { member: "bob", address: "bob@desktop.1", device: envelope.id, project: "web-app", on_project: true };
+		const grant = { t: "grant", delivery: envelope.id, attempt: 1, envelope: { ...envelope, body, sender, accepted_at: 1, expires_at: 2 }, age_s: 0, may_run: true };
+		expect(() => parseRelayFrame(JSON.stringify(grant))).toThrow(BadFrame);
+		expect(send({ body: "buy milk \ud83e\udd5b" })).not.toThrow();
+	});
 	test.each(["", "[]", "null", '{"t":"constructor"}', '{"t":"__proto__"}', '{"t":"nope"}', '{"t":"take"}'])("%s is refused", data => {
 		expect(() => parseClientFrame(data)).toThrow(BadFrame);
 	});
