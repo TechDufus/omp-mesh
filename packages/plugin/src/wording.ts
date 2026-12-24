@@ -109,6 +109,11 @@ const REASONS: Record<Reason, string> = {
 export const UNVOUCHED =
 	"none of your other machines has vouched for this one yet, so it gets no messages and cannot send. Run /mesh connect on a machine that is already in and paste that code here, or have the old machines removed (/mesh leave there, or ask whoever runs the relay). If this machine joined with a code from one of yours, opening omp there is enough. It clears by itself";
 
+/** A conversation's address that was not listed while this one was there. `projects`: addresses that reach whoever is there or opens next. */
+export function neverSeenText(address: string, projects: string[]): string {
+	return `${address} is not there now, and this conversation has never seen it. Write to ${projects.join(" or ")} instead: whoever of your person's agents is there, or opens there next, gets it.`;
+}
+
 /** Why nothing was sent; thrown, so omp reports the write as failed. */
 export function refusedText(address: string, code: ErrorCode, retryAfterMs?: number): string {
 	switch (code) {

@@ -194,7 +194,7 @@ One row per finding of the [security review](research/07-review-security.md). Te
 
 | # | Attack | Tests |
 |---|---|---|
-| 1 | A relay or stolen key writes as you and starts tools | plugin `inbound`, `devices`; refused unread unless a trusted machine signed it. A stolen or misled machine of yours is an accepted risk (D53) |
+| 1 | A relay or stolen key writes as you and starts tools | plugin `inbound`, `devices`; e2e "cannot have a stranger's machine command an idle agent". Refused unread unless a machine you added signed it. A stolen or misled machine of yours is an accepted risk (D53) |
 | 2 | A client's private fork, or a planted git configuration, connects silently | plugin `binding`, `repos` |
 | 3 | "Public" is faked, or a public clone holds private files | plugin `public`, `hold`, `repos` |
 | 4 | Text of a relay or teammate reaches the model outside the message body | plugin `wording`; `protocol`; e2e "a message forges no instruction of omp's" |

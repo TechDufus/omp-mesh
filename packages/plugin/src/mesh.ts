@@ -46,6 +46,7 @@ import {
 	NOT_CONNECTED,
 	neverAnsweredText,
 	notSentText,
+	neverSeenText,
 	reachable,
 	receiptText,
 	refusedText,
@@ -65,8 +66,8 @@ const ACCEPT_MS = 5_000;
 const ENTRY = "omp-mesh";
 /** The person's own name in an address, as the agent may write it: `me@web-app`, `me@laptop.1`. */
 const OWN = "me@";
-/** Such an address inside the arguments of a tool call: a path, a command or code. */
-const OWN_IN_CALL = /\b(?:agent|history):\/\/(me@[a-z0-9-]+(?:\.[0-9]+)?)/g;
+/** An address inside the arguments of a tool call: a path, a command or code. */
+const ADDRESS_IN_CALL = /\b(?:agent|history):\/\/([a-z0-9-]+@[a-z0-9-]+(?:\.[0-9]+)?)/g;
 /** An address of a teammate in a `read`. */
 const REMOTE_READ = /^\s*(?:agent|history):\/\/([^/?#:\s]+@[^/?#:\s]+)/;
 
@@ -126,6 +127,8 @@ export class Mesh {
 	#joined: string[] = [];
 	#projects: string[] = [];
 	#peers = new Map<string, Peer[]>();
+	/** The person's own conversations listed since this one is on the relay, closed ones too, and a project each serves. */
+	readonly #seen = new Map<string, string>();
 	#devices: MeshDevice[] = [];
 	/** False while the relay waits for another of the person's machines to vouch for this one. */
 	#vouched = true;
@@ -335,6 +338,7 @@ export class Mesh {
 		this.#aliases.clear();
 		this.#owed.clear();
 		this.#peers.clear();
+		this.#seen.clear();
 		this.#devices = [];
 		this.#vouched = true;
 		this.#landed = { items: [], at: 0 };
@@ -615,6 +619,9 @@ export class Mesh {
 				break;
 			case "presence":
 				this.#peers.set(frame.project, frame.peers);
+				for (const { member, conversations } of frame.peers) {
+					if (member === this.#store?.settings.member) for (const { address } of conversations) this.#seen.set(address, frame.project);
+				}
 				this.#syncPeers();
 				this.#compareIssues();
 				break;
@@ -859,16 +866,22 @@ export class Mesh {
 	}
 
 	/**
-	 * Gives omp an agent for each `me@…` address a tool call is about to write to or read, so that every way of writing to
-	 * an address reaches it.
+	 * Gives omp an agent for each address a tool call is about to write to or read that it has none for, so that every way
+	 * of writing to it reaches the relay: `me@…`, and a conversation of the person's that is no longer listed, because it is
+	 * closed or was cut off.
 	 */
 	alias(input: Record<string, unknown>): void {
 		const member = this.#store?.settings.member;
 		if (!member) return;
 		for (const text of [input.path, input.command, input.code]) {
 			if (typeof text !== "string") continue;
-			for (const [, written] of text.matchAll(OWN_IN_CALL)) {
-				if (!this.#standIns.has(this.#real(written))) continue;
+			for (const [, written] of text.matchAll(ADDRESS_IN_CALL)) {
+				const real = this.#real(written);
+				if (!this.#standIns.has(real)) {
+					if (!this.#seen.has(real) || real === this.#address) continue;
+					this.#standIns.add(real);
+				}
+				if (written === real) continue;
 				this.#aliases.add(written);
 				this.#standIns.add(written);
 			}
@@ -883,8 +896,14 @@ export class Mesh {
 		const member = this.#store?.settings.member;
 		if (!member) return written.startsWith(OWN) || parseAddress(written) ? `omp-mesh: not sent: ${NOT_CONNECTED}.` : undefined;
 		const real = this.#real(written);
-		if (!parseAddress(real) || reachable(real, member)) return undefined;
-		return `omp-mesh: not sent: ${SWITCHED_OFF}. Read agent://peers for the addresses you can write to.`;
+		const parsed = parseAddress(real);
+		if (!parsed) return undefined;
+		if (!reachable(real, member)) return `omp-mesh: not sent: ${SWITCHED_OFF}. Read agent://peers for the addresses you can write to.`;
+		// Without a connection yet, or on a worker thread, nothing was ever listed: that says nothing about an address.
+		if (this.#joined.length === 0) return undefined;
+		if (parsed.kind !== "conversation" || real === this.#address || this.#seen.has(real) || this.#standIns.has(real)) return undefined;
+		// It takes only what is signed for a project it serves, and which that is nobody here knows.
+		return `omp-mesh: not sent: ${neverSeenText(written, this.#joined.map(project => `${member}@${project}`))}`;
 	}
 
 	/** What to answer in place of a `read` of a teammate's conversation. */
@@ -960,7 +979,7 @@ export class Mesh {
 		const project =
 			parsed && parsed.kind !== "conversation"
 				? parsed.project
-				: (question?.project ?? this.#joined.find(one => this.#peers.get(one)?.some(peer => peer.conversations.some(there => there.address === real))) ?? this.#joined[0] ?? this.#projects[0]);
+				: (question?.project ?? this.#joined.find(one => this.#peers.get(one)?.some(peer => peer.conversations.some(there => there.address === real))) ?? this.#seen.get(real) ?? this.#joined[0] ?? this.#projects[0]);
 		if (!project) throw new Error("not sent: this conversation is on no project of the relay");
 		const state = await this.#deliver(
 			{
