@@ -24,6 +24,12 @@ export const isMemberName = (text: string): boolean => NAME.test(text) && RESERV
 export const isUuid = (text: string): boolean => UUID.test(text);
 export const isBranch = (text: string): boolean => BRANCH.test(text);
 
+/** A file or folder in a repository, from its top and with `/`; `.` is the whole repository. */
+export function isRepoPath(text: string): boolean {
+	if (text === ".") return true;
+	return text.length <= 200 && text.isWellFormed() && !/[\p{Cc}\p{Cf}\\`]/u.test(text) && text.split("/").every(part => part !== "" && part !== "." && part !== "..");
+}
+
 export type Address =
 	| { kind: "person"; member: string; project: string }
 	| { kind: "anyone"; project: string }

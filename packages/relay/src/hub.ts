@@ -6,6 +6,7 @@ import {
 	GRACE_MS,
 	HOUR,
 	type Issue,
+	type WorkItem,
 	type KeyPair,
 	MAX_FRAME_BYTES,
 	MAX_WAITING_ITEMS,
@@ -112,6 +113,10 @@ export interface Conversation {
 	state: "idle" | "busy";
 	branch?: string;
 	issue?: Issue;
+	/** What it works on, for its own person's conversations only. `since` is a time here. */
+	work: (Omit<WorkItem, "since_s"> & { since: number })[];
+	/** Since when it has been in this state. */
+	stateSince: number;
 	typedAt?: number;
 	activeAt: number;
 	openedAt: number;
@@ -641,7 +646,7 @@ export class Hub {
 		});
 		// A change everyone sees reaches every conversation: what they have in common is made once.
 		const catalogs = new Map<string, RelayFrameOf<"catalog">>();
-		const presence = new Map<string, RelayFrameOf<"presence"> | undefined>();
+		const presence = this.#presenceFrames();
 		for (const conversation of this.live.values()) {
 			const { conn, memberId } = conversation;
 			const payload = payloads.get(memberId);
@@ -657,8 +662,7 @@ export class Hub {
 			// Who is there changes only with somebody's access; what else changed of a project is marked below.
 			if (!theirs || !conversation.vouched) continue;
 			for (const project of joined) {
-				if (!presence.has(project)) presence.set(project, this.#presenceFrame(project));
-				const frame = presence.get(project);
+				const frame = presence(project, memberId);
 				if (frame) this.send(conn, frame);
 			}
 		}
@@ -666,28 +670,48 @@ export class Hub {
 		this.route();
 	}
 
-	#presenceFrame(name: string): RelayFrameOf<"presence"> | undefined {
+	/** Each list made once: the same for everybody, but for a person whose own conversations show what they work on. */
+	#presenceFrames(): (project: string, memberId: string) => RelayFrameOf<"presence"> | undefined {
+		const made = new Map<string, RelayFrameOf<"presence"> | undefined>();
+		const working = new Set([...this.live.values()].filter(c => c.work.length > 0).map(c => c.memberId));
+		return (project, memberId) => {
+			const viewer = working.has(memberId) ? memberId : undefined;
+			const key = `${viewer ?? ""} ${project}`;
+			if (!made.has(key)) made.set(key, this.#presenceFrame(project, viewer));
+			return made.get(key);
+		};
+	}
+
+	/** `viewer`: the person it is for, who alone is shown what their conversations work on. */
+	#presenceFrame(name: string, viewer: string | undefined): RelayFrameOf<"presence"> | undefined {
 		const db = this.store.db;
 		const project = projectByName(db, name);
 		if (!project) return undefined;
 		const remotes = remotesOf(db, project.id);
+		const now = this.store.now();
+		const ago = (time: number) => Math.max(0, Math.floor((now - time) / 1000));
 		const peers: RelayFrameOf<"presence">["peers"] = projectMembers(db, project.id)
 			.slice(0, 256)
 			.map(member => {
 				const conversations: RelayFrameOf<"presence">["peers"][number]["conversations"] = [];
 				for (const c of this.live.values()) {
 					if (c.memberId !== member.id || !c.vouched || !c.declared.includes(name) || conversations.length === 64) continue;
+					const work = c.memberId === viewer ? c.work.filter(({ repo }) => remotes.includes(repo)) : [];
 					conversations.push({
 						address: c.address,
 						state: c.conn ? c.state : "away",
 						branch: c.branch,
 						issue: c.issue && remotes.includes(c.issue.repo) ? c.issue : undefined,
-						typed_ago_s: c.typedAt === undefined ? undefined : Math.max(0, Math.floor((this.store.now() - c.typedAt) / 1000)),
+						typed_ago_s: c.typedAt === undefined ? undefined : ago(c.typedAt),
+						...(work.length > 0
+							? { work: work.map(({ since, ...item }) => ({ ...item, since_s: ago(since) })), ...(c.state === "idle" ? { idle_s: ago(c.stateSince) } : {}) }
+							: {}),
 					});
 				}
 				return { member: member.name, conversations };
 			});
 		const frame: RelayFrameOf<"presence"> = { t: "presence", project: name, peers };
+		if (Buffer.byteLength(JSON.stringify(frame)) > MAX_FRAME_BYTES) for (const peer of peers) for (const c of peer.conversations) c.work = undefined;
 		if (Buffer.byteLength(JSON.stringify(frame)) > MAX_FRAME_BYTES) {
 			for (const peer of peers) for (const c of peer.conversations) c.branch = c.issue = undefined;
 			while (Buffer.byteLength(JSON.stringify(frame)) > MAX_FRAME_BYTES) peers.pop();
@@ -697,8 +721,9 @@ export class Hub {
 
 	sendPresenceTo(conversation: Conversation): void {
 		if (!conversation.conn || !conversation.vouched) return;
+		const presence = this.#presenceFrames();
 		for (const project of this.joined(conversation)) {
-			const frame = this.#presenceFrame(project);
+			const frame = presence(project, conversation.memberId);
 			if (frame) this.send(conversation.conn, frame);
 		}
 	}
@@ -712,6 +737,7 @@ export class Hub {
 	flushPresence(): void {
 		if (this.#dirty.size === 0) return;
 		const now = this.store.now();
+		const presence = this.#presenceFrames();
 		for (const project of this.#dirty) {
 			if (now - (this.#presenceSent.get(project) ?? -PRESENCE_INTERVAL_MS) < PRESENCE_INTERVAL_MS) continue;
 			this.#dirty.delete(project);
@@ -719,10 +745,10 @@ export class Hub {
 			const id = projectByName(this.store.db, project)?.id;
 			if (id === undefined) continue;
 			const listeners = [...this.live.values()].filter(c => c.conn && c.vouched && c.declared.includes(project) && isOnProject(this.store.db, c.memberId, id));
-			if (listeners.length === 0) continue;
-			const frame = this.#presenceFrame(project);
-			if (!frame) continue;
-			for (const listener of listeners) if (listener.conn) this.send(listener.conn, frame);
+			for (const listener of listeners) {
+				const frame = presence(project, listener.memberId);
+				if (frame && listener.conn) this.send(listener.conn, frame);
+			}
 		}
 	}
 
