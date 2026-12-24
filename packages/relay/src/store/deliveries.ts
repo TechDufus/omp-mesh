@@ -74,7 +74,8 @@ export interface Candidate {
 	want_agent: string | null;
 	deadline: number | null;
 	passed_agent: string | null;
-	from_device: string;
+	/** Both null for one between two people, whose envelope routing does not read. */
+	from_device: string | null;
 	own_at: number | null;
 }
 
@@ -163,7 +164,7 @@ export function candidates(db: Database, members: readonly string[], now: number
 	return db
 		.query<Candidate, (string | number)[]>(
 			`SELECT d.envelope_id, d.from_member, d.from_agent, d.to_member, d.anyone, d.project_id, d.want_agent, d.deadline, d.passed_agent, e.from_device,
-			 CASE WHEN d.to_member = d.from_member THEN e.accepted_at END AS own_at FROM deliveries d JOIN envelopes e ON e.id = d.envelope_id
+			 e.accepted_at AS own_at FROM deliveries d LEFT JOIN envelopes e ON d.to_member = d.from_member AND e.id = d.envelope_id
 			 WHERE d.state = 'pending' AND d.expires_at > ? AND (d.to_member IS NULL OR d.to_member IN (${members.map(() => "?").join(",")})) ORDER BY d.rowid`,
 		)
 		.all(now, ...members);
@@ -217,7 +218,7 @@ export function openSends(db: Database, memberId: string, agentId: string): Deli
  * Whether a person's message to their other agents would come back to the machine it left: the conversation was opened
  * there afterwards, so it takes the place of the one that wrote it.
  */
-export function returnsHome({ from_device, own_at }: Pick<DeliveryRow, "from_device" | "own_at">, { deviceId, openedAt }: Pick<Holder, "deviceId" | "openedAt">): boolean {
+export function returnsHome({ from_device, own_at }: Pick<Candidate, "from_device" | "own_at">, { deviceId, openedAt }: Pick<Holder, "deviceId" | "openedAt">): boolean {
 	return own_at !== null && deviceId === from_device && openedAt > own_at;
 }
 
