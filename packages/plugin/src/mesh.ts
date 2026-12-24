@@ -85,7 +85,7 @@ import {
 	waitingText,
 	waitsHereText,
 } from "./wording";
-import { type Claim, type Other, Work } from "./work";
+import { type Change, type Claim, type Other, Work } from "./work";
 
 /** How long a send waits for the relay to say that it stored the message, and `/mesh take` for what it fetches. */
 const ACCEPT_MS = 5_000;
@@ -100,7 +100,7 @@ const ADDRESS_IN_CALL = /\b(?:agent|history):\/\/([a-z0-9-]+@[a-z0-9-]+(?:\.[0-9
 const REMOTE_READ = /^\s*(?:agent|history):\/\/([^/?#:\s]+@[^/?#:\s]+)/;
 
 /** What the plugin writes into the conversation itself, so that a resumed or copied one still knows it. */
-type Note = { record: SessionRecord } | { asked: string; to: string; by: string } | { answered: string } | { claims: readonly Claim[]; by: string };
+type Note = { record: SessionRecord } | { asked: string; to: string; by: string } | { answered: string } | { claims: readonly Claim[]; by: string } | { changed: readonly Change[]; by: string };
 
 /** What a `write` that omp calls delivered did: the words for it, and what its card may say. */
 export interface Sent {
@@ -166,7 +166,7 @@ export class Mesh {
 	#announced: string | undefined;
 	/** When the list of who is on a project last came: ages in it are of then. */
 	readonly #peersAt = new Map<string, number>();
-	/** The issue others see this conversation on, and the conversations it was said of that they are on it too. */
+	/** The issue its branch names, which others see unless it is held, and the conversations it was said of that they are on it too. */
 	#issue: Issue | undefined;
 	/** Since when the issue is seen here: it may have been worked on for longer. */
 	#issueSince = 0;
@@ -443,7 +443,13 @@ export class Mesh {
 		this.#showWaiting();
 	}
 
+	/** The files it changed are noted when it is left, for the time it is resumed, and not with every edit. */
+	noteChanges(): void {
+		if (this.#doing.changes.length > 0) this.#note({ changed: this.#doing.changes, by: this.#sessionId });
+	}
+
 	close(farewell: "bye" | "retire"): void {
+		this.noteChanges();
 		this.#turn++;
 		this.#leave(farewell);
 		this.locals.withdraw();
@@ -471,9 +477,13 @@ export class Mesh {
 			// A copy of the conversation did not ask what the original did: the relay would not know it.
 			if ("asked" in note && note.by === this.#sessionId) this.#asked.set(note.asked, note.to);
 			if ("answered" in note) this.#asked.delete(note.answered);
-			// Nor does a copy have what the original claimed.
-			if ("claims" in note && note.by === this.#sessionId) this.#doing.restore(note.claims);
 		}
+		// Nor does a copy have what the original claimed and changed.
+		const mine = notes.filter(note => "by" in note && note.by === this.#sessionId);
+		this.#doing.restore(
+			mine.findLast((note): note is Extract<Note, { claims: unknown }> => "claims" in note)?.claims ?? [],
+			mine.findLast((note): note is Extract<Note, { changed: unknown }> => "changed" in note)?.changed,
+		);
 		const stores = RelayStore.all(this.#root, key => this.notice(`omp-mesh: the settings of relay ${key.slice(0, 8)} are damaged; join it again with /mesh connect.`, "warning"));
 		const cwd = sessionManager.getCwd();
 		const checkout = await checkoutOf(cwd);
@@ -851,7 +861,9 @@ export class Mesh {
 
 	/** Tells of a claim somebody else made on what this conversation is at work on. It starts no run. */
 	#compareWork(): void {
-		for (const meeting of this.#doing.learn(this.#others(), this.#issue && { ...this.#issue, since: this.#issueSince }, this.#address)) {
+		// Nobody sees the issue of a held conversation, so whoever claims it does not know to ask: this one has to.
+		const since = this.#record.held ? Number.POSITIVE_INFINITY : this.#issueSince;
+		for (const meeting of this.#doing.learn(this.#others(), this.#issue && { ...this.#issue, since }, this.#address)) {
 			const text = claimMetText(meeting, this.known(meeting.item));
 			this.#tell(text);
 			this.notice(`omp-mesh: ${text}`);
@@ -982,7 +994,7 @@ export class Mesh {
 	 */
 	#issueElsewhere(): Issue | undefined {
 		const work = this.#work;
-		if (!work?.branch || work.root === this.#checkout?.root || this.#record.held) return undefined;
+		if (!work?.branch || work.root === this.#checkout?.root) return undefined;
 		const repo = work.repos.find(one => Object.hasOwn(this.#store?.scope().repos ?? {}, one));
 		return repo === undefined ? undefined : issueOf(work.branch, repo);
 	}
@@ -1019,14 +1031,14 @@ export class Mesh {
 		const typed_ago_s = this.#typedAt === undefined ? undefined : Math.max(0, Math.floor((Date.now() - this.#typedAt) / 1000));
 		const branch = this.#checkout?.branch;
 		const repo = this.#checkout?.repos.find(one => Object.hasOwn(this.#store?.scope().repos ?? {}, one));
-		// A branch is free text an agent can choose, so a held conversation publishes none. Nor is it what the agent works on
-		// while that is in another checkout, whether or not the branch there names an issue.
-		const shown = branch && repo && !this.#record.held && isBranch(branch) && (!this.#work || this.#work.root === this.#checkout?.root);
+		// The branch is not what the agent works on while that is in another checkout, whether or not the branch there names an issue.
+		const here = branch && repo && isBranch(branch) && (!this.#work || this.#work.root === this.#checkout?.root);
 		const elsewhere = this.#issueElsewhere();
-		const work: { branch?: string; issue?: Issue } = elsewhere ? { issue: elsewhere } : shown ? { branch, issue: issueOf(branch, repo) } : {};
+		const work: { branch?: string; issue?: Issue } = elsewhere ? { issue: elsewhere } : here ? { branch, issue: issueOf(branch, repo) } : {};
 		this.#doing.forget(root => !existsSync(root));
 		const doing = this.work();
-		if (this.#link?.send({ t: "status", state, typed_ago_s, ...(this.#record.held ? { private: true } : {}), ...work, ...(doing.length > 0 ? { work: doing } : {}) })) this.#inbound?.statusSent();
+		// A branch is free text an agent can choose, so a held conversation publishes neither it nor its issue.
+		if (this.#link?.send({ t: "status", state, typed_ago_s, ...(this.#record.held ? { private: true } : work), ...(doing.length > 0 ? { work: doing } : {}) })) this.#inbound?.statusSent();
 		if (work.issue?.repo !== this.#issue?.repo || work.issue?.number !== this.#issue?.number) {
 			this.#sameIssue.clear();
 			this.#issueSince = Date.now();

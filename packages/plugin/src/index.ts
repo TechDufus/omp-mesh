@@ -1,4 +1,5 @@
 import type { ExtensionAPI, ExtensionContext, ToolResultEvent } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
+import type { EditToolDetails } from "@oh-my-pi/pi-coding-agent/tools/details/edit";
 import { getAgentDir } from "@oh-my-pi/pi-utils";
 import { HEARTBEAT_MS } from "@omp-mesh/protocol";
 import { registerCommands } from "./commands";
@@ -34,6 +35,7 @@ export default function ompMesh(pi: ExtensionAPI): void {
 			ctx.setInterval(() => mesh.heartbeat(), HEARTBEAT_MS);
 		}),
 	);
+	pi.on("session_before_switch", main(() => mesh.noteChanges()));
 	pi.on("session_switch", async (event, ctx) => {
 		if (ctx.agent.kind === "main") mesh.bind(pi, ctx, { left: event.reason === "new" ? "retire" : "bye" });
 	});
@@ -141,12 +143,13 @@ function guard(pi: ExtensionAPI, mesh: Mesh): void {
 		const main = ctx.agent.kind === "main";
 		// omp drops what is said beside a call made from `eval`: a result of the main agent's own says it.
 		const nested = event.parentToolCallId !== undefined;
-		const files = event.isError && !inPart(event.details) ? [] : filesOf(event.toolName, event.input);
+		const files = changedBy(event);
 		let facts = files.length > 0 ? await mesh.changedFiles(files, ctx.cwd, main || nested) : undefined;
 		if (main) {
 			mesh.toolEnded(event.toolCallId);
-			// What became of a message reaches the run that waits for it at its next step.
-			if (!nested) facts = mesh.takeFacts();
+			// What became of a message reaches the run that waits for it at its next step. A call without a run is from a cell
+			// the person runs, and its result reaches no agent.
+			if (!nested && !ctx.isIdle()) facts = mesh.takeFacts();
 		}
 		const result = replaced(mesh, event, main);
 		return result || facts ? { ...result, ...(facts ? { additionalContext: facts } : {}) } : undefined;
@@ -159,8 +162,14 @@ function filesOf(toolName: string, input: Record<string, unknown>): string[] {
 	return toolName === "write" && typeof input.path === "string" ? [input.path] : [];
 }
 
-/** Whether an `edit` that failed was applied to some of its files: omp gives the diff of what it did. */
-const inPart = (details: unknown): boolean => typeof details === "object" && details !== null && "diff" in details && typeof details.diff === "string" && details.diff !== "";
+/** The files a call changed. omp calls an `edit` failed that it applied in part, and gives the diff of what it did to each file. */
+function changedBy(event: ToolResultEvent): string[] {
+	if (!event.isError) return filesOf(event.toolName, event.input);
+	// Another extension may bring an `edit` of its own, with other details or none.
+	const { diff, perFileResults }: Partial<EditToolDetails> = event.toolName === "edit" && typeof event.details === "object" ? (event.details ?? {}) : {};
+	if (!diff) return [];
+	return Array.isArray(perFileResults) ? perFileResults.filter(file => file.diff).map(file => file.path) : filesOf(event.toolName, event.input);
+}
 
 /** Why the call may not be made. Marks the conversation that made it when it reads something outside the relay. */
 async function check(mesh: Mesh, toolName: string, input: Record<string, unknown>, cwd: string, ready: Promise<void>): Promise<string | undefined> {

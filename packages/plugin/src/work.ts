@@ -21,6 +21,15 @@ export interface Claim {
 	at: number;
 }
 
+/** A file that was changed here, in the checkout at `root`. `since`: when it was changed first. */
+export interface Change {
+	repo: string;
+	path: string;
+	root: string;
+	since: number;
+	at: number;
+}
+
 /** Another conversation of the same person, as the relay lists it. */
 export interface Other {
 	address: string;
@@ -65,8 +74,8 @@ const period = (before: number): number => Math.floor(Math.log2(Math.max(0, befo
 const add = (names: Set<string>, name: string): boolean => names.size < names.add(name).size;
 
 export class Work {
-	/** The files changed here, the latest last. `root`: the checkout each is in. `since`: when it was changed first. */
-	readonly #changed = new Map<string, { repo: string; path: string; root: string; since: number; at: number }>();
+	/** The files changed here, the latest last. */
+	readonly #changed = new Map<string, Change>();
 	#claims: Claim[] = [];
 	#others: readonly Other[] = [];
 	/** Repositories in which the agent was told that it can claim. */
@@ -82,9 +91,14 @@ export class Work {
 		return this.#claims;
 	}
 
-	/** What was claimed before omp was closed. */
-	restore(claims: readonly Claim[]): void {
+	get changes(): readonly Change[] {
+		return [...this.#changed.values()];
+	}
+
+	/** What was claimed and changed before omp was closed. */
+	restore(claims: readonly Claim[], changes: readonly Change[] = []): void {
 		this.#claims = [...claims];
+		for (const change of changes) this.#changed.set(`${change.root}/${change.path}`, change);
 	}
 
 	/** The checkouts of a repository in which files were changed. */

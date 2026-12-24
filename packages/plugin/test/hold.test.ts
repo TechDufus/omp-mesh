@@ -260,11 +260,31 @@ describe("the hooks around a tool call", () => {
 			},
 			registerCommand: () => {},
 		} as unknown as ExtensionAPI);
-		const ctx = { cwd: own, agent: { kind: "main" } };
+		const ctx = { cwd: own, agent: { kind: "main" }, isIdle: () => false };
 		const call = async (toolName: string, input: Record<string, unknown>) => hooks.tool_call({ toolName, input, toolCallId: "1" }, ctx);
-		const result = (event: object) => hooks.tool_result({ toolCallId: "1", isError: false, ...event }, ctx);
+		const result = (event: object, during: object = {}) => hooks.tool_result({ toolCallId: "1", isError: false, input: {}, content: [], ...event }, { ...ctx, ...during });
 		return { call, result, held };
 	}
+
+	test("what waits for the agent goes with a result that reaches it, not with a call inside a cell or one the person made", async () => {
+		const { result } = guarded({ toolEnded: () => {}, takeFacts: () => "a fact", remoteRead: () => undefined });
+		expect(await result({ toolName: "bash", parentToolCallId: "0" })).toBeUndefined();
+		expect(await result({ toolName: "bash" }, { isIdle: () => true })).toBeUndefined();
+		expect(await result({ toolName: "bash" })).toEqual({ additionalContext: "a fact" });
+	});
+
+	test("only files that a call really changed count as changed", async () => {
+		const seen: string[][] = [];
+		const { result } = guarded({ toolEnded: () => {}, takeFacts: () => undefined, remoteRead: () => undefined, changedFiles: async (files: string[]) => void seen.push(files) });
+		const input = { input: "@@:open a.md\n@@:find\nx\n@@:rep\ny\n@@:open b.md\n@@:find\nx\n@@:rep\ny\n" };
+		const file = (path: string, diff: string) => ({ path, diff });
+		await result({ toolName: "edit", input, details: { diff: "+y" } });
+		await result({ toolName: "edit", input, isError: true, details: { diff: "+y", perFileResults: [file("a.md", "+y"), file("b.md", "")] } });
+		for (const details of [undefined, "failed", { diff: "" }]) await result({ toolName: "edit", input, isError: true, details });
+		await result({ toolName: "write", input: { path: "c.md" }, isError: true, details: { diff: "+y" } });
+		await result({ toolName: "write", input: { path: "c.md" } });
+		expect(seen).toEqual([["a.md", "b.md"], ["a.md"], ["c.md"]]);
+	});
 
 	test("a write to a teammate is told and drawn in the plugin's words, not omp's", async () => {
 		const { result } = guarded({

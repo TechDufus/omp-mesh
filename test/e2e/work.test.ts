@@ -56,11 +56,12 @@ test("a file changed in another checkout is seen without a claim, and whoever ch
 	await file(laptop, join(code("laptop", "changes"), "notes.md"));
 	expect(await peers(laptop)).toContain("`lib/only-there.ts`");
 
-	// omp calls an edit failed that it applied in part.
+	// omp calls an edit failed that it applied to one of two files.
 	await laptop.tool("bash", { command: "echo one > half.md && echo two > none.md" });
-	const edit = (path: string, ...olds: string[]) => laptop.tool("edit", { input: `@@:open ${path}\n${olds.map(old => `@@:find\n${old}\n@@:rep\nchanged\n`).join("")}` });
-	const failed = [await edit("none.md", "not in there"), await edit("half.md", "one", "not in there")];
-	expect([failed.map(({ isError }) => isError), await readFile(join(code("laptop", "changes"), "half.md"), "utf8")]).toEqual([[true, true], "changed\n"]);
+	const edit = (files: Record<string, string>) => laptop.tool("edit", { input: Object.entries(files).map(([path, old]) => `@@:open ${path}\n@@:find\n${old}\n@@:rep\nchanged\n`).join("") });
+	const failed = [await edit({ "none.md": "not in there" }), await edit({ "none.md": "not in there", "half.md": "one" })];
+	const now = await Promise.all(["none.md", "half.md"].map(name => readFile(join(code("laptop", "changes"), name), "utf8")));
+	expect([failed.map(({ isError }) => isError), now]).toEqual([[true, true], ["two\n", "changed\n"]]);
 	await shows(desktop, "half.md");
 	// It drops what is said beside a call that is made from `eval`: the result of the cell has to say it.
 	await file(desktop, join(copy, "nested/one.md"));
@@ -145,12 +146,14 @@ test("a claim is seen until omp closes, outlives a restart of the relay, is back
 	await connected(desktop);
 	await shows(desktop, "claimed #12: src");
 
+	await file(first, "docs/mine.md");
+	await shows(desktop, "docs/mine.md");
 	await first.close();
 	relay.ahead += 2 * 60_000;
-	await shows(desktop, "claimed #12: src", false);
+	for (const what of ["claimed #12: src", "docs/mine.md"]) await shows(desktop, what, false);
 	const laptop = await world.omp("laptop", code("laptop", "claims"), { args: ["--continue"] });
 	expect(await connected(laptop)).toBe(lap);
-	await shows(desktop, "claimed #12: src");
+	for (const what of ["claimed #12: src", "docs/mine.md"]) await shows(desktop, what);
 	expect(await peers(laptop)).toContain("What the others see of your work:\n- claimed issue 12, `src`");
 	await until("both see each other again", async () => ((await command(laptop, "/mesh")).includes(desk) ? true : undefined));
 	const released = await laptop.tool("mesh", { op: "release" });
@@ -181,5 +184,17 @@ test("a claim is seen until omp closes, outlives a restart of the relay, is back
 		await laptop.turn([], "go on\n").done();
 		return heard(laptop).includes(`\`${desk}\` claimed issue 15`) ? true : undefined;
 	}, 40_000);
-	expect(heard(laptop)).toMatch(/claimed issue 15 [^\n]*They were there first: before you go on, ask them/);
+	expect(heard(laptop)).toMatch(/claimed issue 15 [^\n]*Before you go on, ask them/);
+
+	// One that read something outside the relay shows nobody its issue, and hears of a claim on it all the same.
+	const foreign = await world.checkout("laptop", "client", "git@github.com:other/client.git");
+	await laptop.tool("read", { path: join(foreign, "README.md") });
+	await laptop.tool("bash", { command: "git switch -q -c issue-16" });
+	await laptop.turn([], "go on\n").done();
+	expect((await desktop.tool("mesh", { op: "claim", issue: 16 })).text).toContain("Nobody else is at work on it");
+	await until("the held one is told", async () => {
+		await laptop.turn([], "go on\n").done();
+		return heard(laptop).includes(`\`${desk}\` claimed issue 16`) ? true : undefined;
+	}, 40_000);
+	expect(heard(laptop)).toMatch(/claimed issue 16 [^\n]*Before you go on, ask them/);
 }, 180_000);

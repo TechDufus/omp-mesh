@@ -242,7 +242,7 @@ export const claimFirstText =
 
 /** When somebody claims what this conversation is at work on. Only the later one is to ask, or both would wait or both go on. */
 export const claimMetText = ({ address, item, later }: Meeting & { later: boolean }, known: Known): string =>
-	`\`${address}\` ${workText(item, known)}, which this conversation is at work on too. ${later ? "They came after you: go on unless you hear from them." : `They were there first: before you go on, ${askText([address])}.`}`;
+	`\`${address}\` ${workText(item, known)}, which this conversation is at work on too. ${later ? "They came after you: go on unless you hear from them." : `Before you go on, ${askText([address])}.`}`;
 
 const claimText = ({ repo, issue, paths }: Pick<Claim, "repo" | "issue" | "paths">): string => `${[...(issue === undefined ? [] : [`issue ${issue}`]), ...paths.map(path => (path === "." ? "the whole repository" : `\`${path}\``))].join(", ")} in ${repo}`;
 
