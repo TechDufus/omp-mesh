@@ -82,6 +82,9 @@ describe("delivery", () => {
 		await laptop.turn([], "something to resume\n").done();
 		await laptop.close();
 		await until("it is no longer listed", async () => ((await command(desktop, "/mesh")).split("\n").some(line => line.startsWith(`    ${lap}`)) ? undefined : true));
+		// The list of who is there arrives again while the command runs, without this address.
+		const slow = await desktop.tool("bash", { command: `sleep 4; echo "JUST-NEWS BY-SHELL" > agent://${lap}` });
+		expect(slow.text).not.toContain("Unknown agent");
 		for (const [address, mark] of [[lap, "BY-NAME"], [lap.replace(/^alice@/, "me@"), "BY-ME"]]) {
 			const sent = await desktop.tool("write", { path: `agent://${address}`, content: `JUST-NEWS ${mark}` });
 			expect(sent).toMatchObject({ isError: false, text: expect.stringContaining("Stored for") });
@@ -89,7 +92,7 @@ describe("delivery", () => {
 		const never = await desktop.tool("write", { path: `agent://${lap.replace(/\d+$/, "99")}`, content: "JUST-NEWS to nobody" });
 		expect(never).toMatchObject({ isError: true, text: expect.stringContaining("Write to alice@unlisted instead") });
 		const resumed = await world.omp("laptop", join(world.root, "laptop/code/unlisted"), { args: ["--continue"] });
-		await until("both", () => (["BY-NAME", "BY-ME"].every(mark => heard(resumed).includes(mark)) ? true : undefined));
+		await until("all of them", () => (["BY-SHELL", "BY-NAME", "BY-ME"].every(mark => heard(resumed).includes(mark)) ? true : undefined));
 		await resumed.close();
 	}, 90_000);
 
