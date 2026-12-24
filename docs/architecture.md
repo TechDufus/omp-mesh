@@ -131,7 +131,7 @@ Rules that hold in every lane:
 
 ### Loop and cost limits
 
-The recipient pays for the tokens their agent uses, so the recipient's plugin enforces the limits. omp's own wake budget covers only its local mesh; plugin delivery bypasses it.
+The recipient pays for the tokens their agent uses. Between one person's own agents there is no limit unless the person sets one on the machine it is to hold on, whose plugin enforces it (D56). The table is for messages of other people. omp's own wake budget covers only its local mesh; plugin delivery bypasses it.
 
 | Limit | Default |
 |---|---|

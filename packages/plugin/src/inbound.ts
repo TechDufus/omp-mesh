@@ -6,24 +6,28 @@
  * - the answer to an open question of this conversation enters it, and wakes it if need be;
  * - another message, while a run is going on, joins that run at its next step, as omp does for its local agents;
  * - another message, while idle, wakes the agent, which decides what to do about it (D53);
- * - what is over a limit waits at the relay, and its sender is told: over a rate until there is room again, after too many
- *   replies in a row until the person types or releases it. However long one waited, it says how old it is (D54).
+ * - a progress note nobody is at work on, and what no model can read, wait at the relay for the person's next prompt.
+ *
+ * Nothing waits for how many came before it, unless the person set a limit on this machine: then it goes in by itself once
+ * there is room (D56). However long one waited, it says how old it is (D54).
  *
  * Only messages of the person's own machines get here at all. What the agent then may do is up to omp's own approvals.
  */
-import { type ClientFrame, type ClientFrameOf, type Envelope, MAX_HELD_BYTES, MAX_HOPS, MESSAGE_TTL_MS, parseAddress, type Reason, type RelayFrameOf, RUNS_PER_SENDER, RUNS_PER_SENDER_WINDOW_MS, RUNS_TOTAL, RUNS_TOTAL_WINDOW_MS, verifyStatement, type WaitingItem, type WaitWhy } from "@omp-mesh/protocol";
+import { type ClientFrame, type ClientFrameOf, type Envelope, HOUR, MAX_HELD_BYTES, MESSAGE_TTL_MS, parseAddress, type Reason, type RelayFrameOf, verifyStatement, type WaitingItem } from "@omp-mesh/protocol";
 import type { Journal, JournalEntry } from "./journal";
 import { framed, LATE_MS } from "./wording";
 
 type Offer = RelayFrameOf<"offer">;
 type Grant = RelayFrameOf<"grant">;
 type AckState = ClientFrameOf<"ack">["state"];
-/** How a message that may act by itself does so. Otherwise it waits, for the {@link Reason} decided. */
+/** How a message that may act by itself does so. */
 type Lane = "answer" | "aside" | "wake";
+/** Otherwise it waits: for the person, or for room in the limit they set here. */
+type Wait = "waiting" | "limit";
 /** How it entered the conversation: by itself, into a run already going on, or along with a prompt. */
 export type Entry = Lane | "prompt";
 
-const isLane = (decision: Lane | Reason): decision is Lane => decision === "answer" || decision === "aside" || decision === "wake";
+const isLane = (decision: Lane | Wait): decision is Lane => decision !== "waiting" && decision !== "limit";
 
 /** A grant that took longer than this was held up by a sleeping laptop: its age is no longer known. */
 const GRANT_MS = 10_000;
@@ -92,6 +96,8 @@ export interface InboundHost {
 	readonly member: string;
 	readonly sessionId: string;
 	readonly sessionFile: string | undefined;
+	/** How many runs an hour messages may start or join here, where the person set that. */
+	readonly maxRunsPerHour: number | undefined;
 	/** This conversation's address once the relay gave one. */
 	readonly address: string | undefined;
 	/** The projects this conversation is in. */
@@ -117,8 +123,8 @@ export interface InboundHost {
 	queued(from: string): boolean;
 	recorded(): ReadonlySet<string>;
 	persist(): Promise<void>;
-	/** A message that may be what a question from here waits for is here, and waits for the person. */
-	heldHere(message: Pick<Envelope, "id" | "reply_to" | "sender" | "project">, reason: Reason, why?: WaitWhy): void;
+	/** A message is here and has to wait. True when it may be what a question from here waits for, and the agent was told. */
+	heldHere(message: Pick<Envelope, "id" | "reply_to" | "sender" | "project">, wait: Wait): boolean;
 	/** Tells the person. Never a message's text: omp keeps a notice for good, and shows the message itself once it enters. */
 	notice(text: string): void;
 	/** Something started or stopped to wait for the person. */
@@ -131,21 +137,19 @@ export interface Pending {
 	from: string;
 	text: string;
 	age_s: number;
-	because?: string;
+	/** It waits for room in the limit the person set here. */
+	limited: boolean;
 }
 
 interface Item {
 	envelope: Envelope;
 	attempt: number;
-	/** Why it waits for the person, and which limit that was. */
-	reason?: Reason;
-	why?: WaitWhy;
+	/** What it waits for, once it has to. */
+	wait?: Wait;
 	/** When it was sent, by the relay's count or by the signed time, whichever is longer ago. */
 	since: number;
 	/** It did not go in when it came. */
 	waited: boolean;
-	/** The person let it in past the count of replies in a row. */
-	released: boolean;
 	handedAt?: number;
 	/** Set from the hand-over until the model has it: it asks something back. */
 	owes?: { late: boolean };
@@ -153,20 +157,17 @@ interface Item {
 
 /** What decides a lane, from an offer or from a signed message. */
 interface Traits {
-	member: string;
 	kind: Envelope["kind"];
 	reply_to?: string;
-	hops: number;
 	/** How far the signed time is from now. An offer does not have it. */
 	offMs: number;
-	released: boolean;
 }
 
 export class Inbound {
 	readonly #host: InboundHost;
 	readonly #journal: Journal;
-	/** `lane`: what it was taken to do; a reason when it is only fetched, to show the person and give back. */
-	readonly #taking = new Map<string, { lane: Lane | Reason; at: number; offer: Offer; released: boolean }>();
+	/** `lane`: what it was taken to do, or why it is only fetched, to show the person and give back. */
+	readonly #taking = new Map<string, { lane: Lane | Wait; at: number; offer: Offer }>();
 	/** Granted, to join the run going on at its next step. */
 	readonly #ready = new Map<string, Item>();
 	/** Granted, to enter with the person's next prompt. */
@@ -182,18 +183,19 @@ export class Inbound {
 	readonly #waits = new Set<string>();
 	/** The conversation was left: nothing is kept for it any more. */
 	#left = false;
-	readonly #runs: { at: number; member: string }[] = [];
+	/** When messages started or joined a run here, in the last hour; kept only where a limit is set. */
+	readonly #runs: number[] = [];
+	/**
+	 * Fetched once and over the limit here: the relay offers them again every minute, which needs no text a second time.
+	 * `told`: the agent knows of it.
+	 */
+	readonly #over = new Map<string, { item: Item; told: boolean }>();
 	/** The newest messages the model has read. */
 	readonly #read: Origin[] = [];
 	/** Messages that wait for this person at the relay, as it last said, and the oldest of them. */
 	#held = 0;
 	#atRelay: readonly WaitingItem[] = [];
 	#atRelayAt = 0;
-	/**
-	 * Messages the relay said were released, taken past the count of replies since the person was last here. The relay's
-	 * word is not signed, so it gets no more of them than the count itself allows.
-	 */
-	#releases = 0;
 	/** Every delivery the relay has listed as waiting: when it comes, it has waited. */
 	readonly #wasHeld = new Set<string>();
 	/** Progress notes the relay still holds that are not to be shown: their answer has been read. */
@@ -227,16 +229,13 @@ export class Inbound {
 		const line = (text: string) => shown(text, 200).replaceAll("\n", " ");
 		return [...this.#due(), ...this.#parked.values()]
 			.sort((a, b) => a.envelope.sent_at - b.envelope.sent_at)
-			.map(({ envelope, reason, why, since }) => {
-				const because = reason === "limit" ? BECAUSE[why === "replies" ? "replies" : "rate"] : undefined;
-				return {
-					delivery: envelope.id,
-					from: envelope.sender.address,
-					text: line(envelope.body),
-					age_s: Math.max(0, Math.floor((Date.now() - since) / 1000)),
-					...(because ? { because } : {}),
-				};
-			});
+			.map(({ envelope, since, wait }) => ({
+				delivery: envelope.id,
+				from: envelope.sender.address,
+				text: line(envelope.body),
+				age_s: Math.max(0, Math.floor((Date.now() - since) / 1000)),
+				limited: wait === "limit",
+			}));
 	}
 
 	/** The relay's count of messages held for this person, and the oldest of them. */
@@ -257,9 +256,10 @@ export class Inbound {
 		const entry = this.#journal.get(delivery);
 		if (entry?.done) return this.#ack(delivery, attempt, entry.done);
 		if (this.#tracked(delivery)) return this.#ack(delivery, attempt, "queued");
-		const released = offer.released === true;
-		const lane = this.#lane({ member: sender.member, kind: offer.kind, reply_to: offer.reply_to, hops: offer.hops, offMs: 0, released });
-		this.#taking.set(delivery, { lane, at: Date.now(), offer, released });
+		const lane = this.#lane({ kind: offer.kind, reply_to: offer.reply_to, offMs: 0 });
+		const over = this.#over.get(delivery);
+		if (lane === "limit" && over) return this.#park({ ...over.item, attempt }, "limit");
+		this.#taking.set(delivery, { lane, at: Date.now(), offer });
 		// One that may not act is fetched all the same, without a run: the person is shown what waits for them.
 		this.#host.send({ t: "take", delivery, attempt, run: isLane(lane) && offer.kind === "message" });
 	}
@@ -269,24 +269,25 @@ export class Inbound {
 	}
 
 	/** The one place that decides what a message may do by itself. */
-	#lane({ member, kind, reply_to, hops, offMs, released }: Traits): Lane | Reason {
+	#lane({ kind, reply_to, offMs }: Traits): Lane | Wait {
 		const answers = reply_to !== undefined && this.#host.asked(reply_to) !== undefined;
 		// Progress is for whoever is at work on it; an idle conversation is not woken for it.
 		if (kind === "progress") return answers && !this.#host.idle() ? "answer" : "waiting";
-		if ((hops > MAX_HOPS && !(released && this.#releases < MAX_HOPS)) || !this.#withinBudget(member)) return "limit";
 		// No relay keeps a message longer than this: one that comes later all the same was kept back, to be acted on now.
 		if (offMs > MESSAGE_TTL_MS) return "waiting";
+		if (this.#full()) return "limit";
 		if (answers) return "answer";
 		if (!this.#host.able()) return "waiting";
 		// An answer nobody here waits for is a message like any other: its question may have been closed here long ago.
 		return this.#host.idle() ? "wake" : "aside";
 	}
 
-	/** The relay counts for all of the person's machines; this count holds even if the relay does not. */
-	#withinBudget(member: string): boolean {
-		const now = Date.now();
-		while (this.#runs.length > 0 && now - this.#runs[0].at > RUNS_TOTAL_WINDOW_MS) this.#runs.shift();
-		return this.#runs.length < RUNS_TOTAL && this.#runs.filter(run => run.member === member && now - run.at < RUNS_PER_SENDER_WINDOW_MS).length < RUNS_PER_SENDER;
+	/** Whether the limit the person set here has no room. */
+	#full(): boolean {
+		const limit = this.#host.maxRunsPerHour;
+		if (limit === undefined) return false;
+		while (this.#runs.length > 0 && Date.now() - this.#runs[0] >= HOUR) this.#runs.shift();
+		return this.#runs.length >= limit;
 	}
 
 	grant({ delivery, attempt, envelope, age_s, may_run }: Grant): void {
@@ -302,28 +303,26 @@ export class Inbound {
 		if (taking && Date.now() - taking.at > GRANT_MS) return this.#ack(delivery, attempt, "released");
 		if (this.#past.has(delivery) || this.#read.some(one => supersedes(one, envelope))) return this.#discard(delivery, attempt);
 		this.#journal.set(delivery, this.#entry(attempt, false));
-		const { kind, reply_to, hops, sent_at, sender } = envelope;
+		const { kind, reply_to, sent_at } = envelope;
 		const now = Date.now();
-		const released = taking?.released ?? false;
-		const waited = released || parked !== undefined || this.#wasHeld.has(delivery);
-		const item: Item = { envelope, attempt, since: Math.min(now - age_s * 1000, sent_at), waited, released };
+		const waited = taking?.offer.released === true || parked !== undefined || this.#over.has(delivery) || this.#wasHeld.has(delivery);
+		const item: Item = { envelope, attempt, since: Math.min(now - age_s * 1000, sent_at), waited };
 		if (!taking) {
 			// What a prompt asked for, or text nobody asked for: either way it is read only with a prompt.
-			this.#waiting.set(delivery, { ...item, reason: parked?.reason, why: parked?.why });
+			this.#waiting.set(delivery, { ...item, wait: parked?.wait });
+			this.#over.delete(delivery);
 			if (this.#fetching) this.#prompted.add(delivery);
 			this.#host.waits();
 			return;
 		}
 		if (!isLane(taking.lane)) return this.#park(item, taking.lane);
 		// The signed time is what a relay cannot change. One from the future is no better than an old one.
-		const lane = this.#lane({ member: sender.member, kind, reply_to, hops, offMs: Math.abs(now - sent_at), released });
+		const lane = this.#lane({ kind, reply_to, offMs: Math.abs(now - sent_at) });
 		if (!isLane(lane)) return this.#park(item, lane);
 		// What was offered as the answer to a question has to be signed as that. The question may have closed meanwhile.
 		if (taking.offer.reply_to !== reply_to || !this.#mayRun(envelope, may_run)) return this.#park(item, "waiting");
-		if (kind === "message") {
-			this.#runs.push({ at: now, member: sender.member });
-			if (released && hops > MAX_HOPS) this.#releases++;
-		}
+		if (kind === "message" && this.#host.maxRunsPerHour !== undefined) this.#runs.push(now);
+		this.#over.delete(delivery);
 		if (lane === "aside") {
 			this.#ready.set(delivery, item);
 			// A `wait` in progress ends for it, as for a local agent's message; any other tool finishes first.
@@ -335,13 +334,9 @@ export class Inbound {
 		return granted || (envelope.kind === "progress" && !this.#host.idle());
 	}
 
+	/** Taken by another conversation, or taken back: nothing of it waits here. */
 	gone(delivery: string): void {
-		const taking = this.#taking.get(delivery);
 		this.#taking.delete(delivery);
-		// The relay holds what it will not let run, which may be what a question from here waits for, marked so or not.
-		if (!taking || !isLane(taking.lane) || taking.offer.kind !== "message") return;
-		const { reply_to, sender } = taking.offer;
-		this.#host.heldHere({ id: delivery, reply_to, sender, project: sender.project }, "limit");
 	}
 
 	#genuine(envelope: Envelope): boolean {
@@ -405,18 +400,21 @@ export class Inbound {
 		if (dropped) this.#host.waits();
 	}
 
-	/** Leaves a granted message to the relay, which tells its sender and gives it again with a prompt. */
-	#park(item: Item, reason: Reason): void {
+	/** Leaves a granted message to the relay, which tells its sender and gives it again: with a prompt, or over a limit also in a while. */
+	#park(item: Item, wait: Wait): void {
 		const { envelope, attempt } = item;
 		this.#ready.delete(envelope.id);
-		const why: WaitWhy | undefined = reason !== "limit" ? undefined : envelope.hops > MAX_HOPS && !item.released ? "replies" : "rate";
-		// A progress note is not what anyone waits for.
-		if (envelope.kind === "message") this.#host.heldHere(envelope, reason, why);
+		// A progress note is not what anyone waits for, and a further try is no news once the agent knows.
+		const told = this.#over.get(envelope.id)?.told || (envelope.kind === "message" && this.#host.heldHere(envelope, wait));
+		if (wait === "limit") {
+			for (const [id, { item: old }] of this.#over) if (old.envelope.expires_at < Date.now()) this.#over.delete(id);
+			this.#over.set(envelope.id, { item: { ...item, waited: true }, told });
+		} else this.#over.delete(envelope.id);
 		// Without a connection to say so, it stays here.
-		if (this.#host.send({ t: "ack", delivery: envelope.id, attempt, state: "held", reason })) {
+		if (this.#host.send({ t: "ack", delivery: envelope.id, attempt, state: "held", reason: wait })) {
 			this.#journal.delete(envelope.id);
-			this.#parked.set(envelope.id, { ...item, reason, why, waited: true });
-		} else this.#waiting.set(envelope.id, { ...item, reason, why, waited: true });
+			this.#parked.set(envelope.id, { ...item, wait, waited: true });
+		} else this.#waiting.set(envelope.id, { ...item, wait, waited: true });
 		this.#host.waits();
 	}
 
@@ -496,7 +494,6 @@ export class Inbound {
 	 * {@link MAX_HELD_BYTES} of them. Resolves with how many went.
 	 */
 	async prompted(waitMs = PROMPT_WAIT_MS): Promise<number> {
-		this.#releases = 0;
 		const idle = this.#host.idle();
 		await this.settle();
 		let bytes = 0;
@@ -626,12 +623,6 @@ export class Inbound {
 		};
 	}
 }
-
-/** What the person reads in `/mesh` after "waits" for a limit; news and old mail need no reason. */
-const BECAUSE = {
-	rate: "for room in a limit on messages between agents",
-	replies: `for you: agents wrote more than ${MAX_HOPS} replies in a row`,
-};
 
 /**
  * Someone else's text as the person's terminal shows it: nothing that could move the cursor, change colours or turn the

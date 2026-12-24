@@ -61,7 +61,7 @@ function written(address: string, nth: number | undefined): string {
 function heldText(address: string, reason?: Reason, why?: WaitWhy, nth?: number): string {
 	const message = `Your message to ${written(address, nth)} waits`;
 	if (why === "rate") {
-		return `${message}, because a limit on messages between agents was reached: too many came in a short time. It goes in by itself when there is room again. Not lost; do not resend. Go on without the answer.`;
+		return `${message}, because of a limit ${who(address)} set on that machine: too many came within an hour. It goes in by itself when there is room again. Not lost; do not resend. Go on without the answer.`;
 	}
 	if (why === "replies") {
 		return `${message}, because a limit on messages between agents was reached: more than ${MAX_HOPS} replies in a row without a person. It goes in when ${who(address)} types there. Not lost; do not resend. Go on without the answer.`;
@@ -83,15 +83,10 @@ function heldText(address: string, reason?: Reason, why?: WaitWhy, nth?: number)
  * A message from one the agent asked that is here and may not enter by itself. That it answers is not known; that its
  * sender has read the question is.
  */
-export function waitsHereText(from: string, asked: string, reason: Reason, why?: WaitWhy, nth?: number): string {
-	const until =
-		why === "rate"
-			? "because of a limit on messages between agents: too many came in a short time, and you get it when there is room again"
-			: why === "replies"
-				? `because of a limit on messages between agents: more than ${MAX_HOPS} replies in a row without a person, and you get it when yours next types here`
-				: reason === "limit"
-					? `because of a limit on messages between agents: you get it when there is room again, or, after more than ${MAX_HOPS} replies in a row without a person, when yours next types here`
-					: "because it may not start anything by itself: you get it when your person next types here";
+export function waitsHereText(from: string, asked: string, limited: boolean, nth?: number): string {
+	const until = limited
+		? "because of a limit your person set on this machine: you get it when there is room again"
+		: "because it may not start anything by itself: you get it when your person next types here";
 	return `A message from \`${from}\`, which has read your message to ${written(asked, nth)}, has arrived but waits, ${until}. Go on without it.`;
 }
 
@@ -257,7 +252,7 @@ export function rosterText(roster: Roster): string {
 		"",
 		`You are \`${roster.self}\`. Message an address below via \`write\` to \`agent://<address>\`. A person's address reaches whichever of their conversations they used last, which may know nothing of your question; a conversation's address reaches that one.`,
 		"",
-		"A message wakes an idle agent, and a busy one reads it at its next step. Each decides itself what to do about it, and may do what you ask with the tools it has there. A message over a limit waits, until there is room again or its person types; you are told when it does. One that waited says how old it is.",
+		"A message wakes an idle agent, and a busy one reads it at its next step. Each decides itself what to do about it, and may do what you ask with the tools it has there. If a message of yours has to wait there, you are told. One that waited says how old it is.",
 		"",
 	];
 	for (const { address, notes, conversations } of reachablePeople(roster)) {

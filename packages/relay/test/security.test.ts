@@ -17,7 +17,10 @@ import {
 	parseCode,
 	parseRelayFrame,
 	PROTO,
+	MOST_HOPS,
+	RUNS_PER_SENDER,
 	RUNS_PER_SENDER_WINDOW_MS,
+	RUNS_TOTAL,
 	signStatement,
 	vouchMac,
 } from "@omp-mesh/protocol";
@@ -349,38 +352,30 @@ describe("run limits", () => {
 			desk = await mesh.open(await mesh.device("bob", "desk"));
 		});
 
-		test("what a rate held is offered again once there is room, no more than fits, oldest first, and its sender is told once", async () => {
-			for (let i = 0; i < 6; i++) expect(await take((await desk.say(toBob)).id)).toBe("grant");
-			const held: string[] = [];
-			for (let i = 0; i < 8; i++) held.push((await desk.say(toBob)).id);
-			for (const id of held) expect(await take(id)).toBe("gone");
-			await bob.drain("offer");
-			mesh.advance(RUNS_PER_SENDER_WINDOW_MS - 1);
-			expect(await bob.drain("offer")).toEqual([]);
-			mesh.advance(6_000);
-			const again = await bob.drain("offer");
-			expect(again.map(offer => offer.delivery)).toEqual(held.slice(0, 6));
-			for (const offer of again) bob.write({ t: "take", delivery: offer.delivery, attempt: offer.attempt, run: true });
-			expect(await bob.drain("grant")).toHaveLength(6);
-			mesh.advance(MINUTE);
-			expect(await bob.drain("offer")).toEqual([]);
-			mesh.advance(RUNS_PER_SENDER_WINDOW_MS);
-			expect((await bob.drain("offer")).map(offer => offer.delivery)).toEqual(held.slice(6));
-			for (const id of held) expect(await desk.receipts(id)).toEqual(["held"]);
+		test("no number of messages and no number of replies in a row holds one, nor uses up the room of others", async () => {
+			for (let i = 0; i < RUNS_TOTAL + 10; i++) expect(await take((await desk.say(toBob)).id)).toBe("grant");
+			expect(await take((await desk.say({ ...toBob, hops: MOST_HOPS })).id)).toBe("grant");
+			for (let i = 0; i < RUNS_PER_SENDER; i++) expect(await take((await alice.say(toBob)).id)).toBe("grant");
+			expect(await take((await alice.say(toBob)).id)).toBe("gone");
+			expect(await take((await desk.say(toBob)).id)).toBe("grant");
 		});
 
-		test("a plugin that finds no room itself is asked again after a minute, not at once", async () => {
-			const { id } = await desk.say(toBob);
-			const first = await bob.next("offer", f => f.delivery === id);
-			await bob.ack(id, first.attempt, "held", "limit");
+		test("what a machine gives back for its person's limit is offered again every minute, oldest first, and its sender is told once", async () => {
+			const held = [(await desk.say(toBob)).id, (await desk.say(toBob)).id];
+			const giveBack = async () => {
+				for (const id of held) await bob.ack(id, (await bob.next("offer", f => f.delivery === id)).attempt, "held", "limit");
+			};
+			await giveBack();
 			mesh.advance(MINUTE - 1);
 			expect(await bob.drain("offer")).toEqual([]);
 			mesh.advance(1);
-			expect((await bob.drain("offer")).map(offer => offer.delivery)).toEqual([id]);
+			await giveBack();
+			mesh.advance(MINUTE);
+			expect((await bob.drain("offer")).map(offer => offer.delivery)).toEqual(held);
+			for (const id of held) expect(await desk.receipts(id)).toEqual(["held"]);
 		});
 
-		test("too many replies in a row, and what waits for another reason, still wait for the person", async () => {
-			expect(await take((await desk.say({ ...toBob, hops: MAX_HOPS + 1 })).id)).toBe("gone");
+		test("what waits for another reason still waits for the person", async () => {
 			const { id } = await desk.say(toBob);
 			await bob.ack(id, (await bob.next("offer", f => f.delivery === id)).attempt, "held", "waiting");
 			mesh.advance(HOUR);
@@ -388,14 +383,13 @@ describe("run limits", () => {
 		});
 
 		test("one that a prompt fetched and that was given back unread still goes in by itself", async () => {
-			for (let i = 0; i < 6; i++) await take((await desk.say(toBob)).id);
 			const { id } = await desk.say(toBob);
-			expect(await take(id)).toBe("gone");
+			await bob.ack(id, (await bob.next("offer", f => f.delivery === id)).attempt, "held", "limit");
 			bob.write({ t: "take_held", max_bytes: 65_536 });
 			const grant = await bob.next("grant", f => f.delivery === id);
 			await bob.ack(id, grant.attempt, "released");
 			await bob.drain("offer");
-			mesh.advance(RUNS_PER_SENDER_WINDOW_MS + 6_000);
+			mesh.advance(MINUTE);
 			expect(await take(id)).toBe("grant");
 			expect(await desk.receipts(id)).toEqual(["held"]);
 		});

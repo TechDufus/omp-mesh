@@ -6,8 +6,9 @@
  * pair; once the script is spent, and for any other input, it replies `ACK`. A newest message holding `SIDEQ` and no
  * script is answered `SIDE-ANSWER`, one holding `JUST-NEWS` is answered `NOTED`; one holding `STALL:<ms>` and no script
  * streams `MAIN-START`, waits, then `MAIN-END` (chat completions only). What another agent asks with `SIDEQ` or `STALL` is
- * answered as an agent does, with a `write` to it. Of a prompt that sets a message apart between two `----------` lines,
- * as the probes' side turns do, only that message counts, not what is quoted ahead of it.
+ * answered as an agent does, with a `write` to it; its `COUNT:<n>:<last>` with the next number, up to the last. Of a
+ * prompt that sets a message apart between two `----------` lines, as the probes' side turns do, only that message
+ * counts, not what is quoted ahead of it.
  *
  * Every chat completion reports usage of its own, recorded on the request as `served`, so that a call counted twice or
  * not at all shows in the sums. A newest message holding `FAULT:<kind>:<tag>` fails the first request with that tag:
@@ -127,8 +128,11 @@ export function startFakeProvider() {
 			const scripted = SCRIPT.test(newest);
 			const side = newest.includes("SIDEQ") && !scripted;
 			const stall = !scripted && /STALL:(\d+)/.exec(newest);
-			const asker = (side || stall) && body.tools?.length ? SENDER.exec(newest)?.[1] : undefined;
-			const reply: [string, object] | undefined = asker ? ["write", { path: `agent://${asker}`, content: side ? "SIDE-ANSWER" : "MAIN-END" }] : undefined;
+			const [, count, last] = (!scripted && /COUNT:(\d+):(\d+)/.exec(newest)) || [];
+			const counts = Number(count) < Number(last);
+			const asker = (side || stall || counts) && body.tools?.length ? SENDER.exec(newest)?.[1] : undefined;
+			const content = side ? "SIDE-ANSWER" : stall ? "MAIN-END" : `COUNT:${Number(count) + 1}:${last}`;
+			const reply: [string, object] | undefined = asker ? ["write", { path: `agent://${asker}`, content }] : undefined;
 			const step = reply ?? (side || stall ? undefined : scriptedStep(messages));
 			let fault = FAULT.exec(newest) ?? undefined;
 			if (fault && faulted.has(fault[2])) fault = undefined;

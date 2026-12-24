@@ -51,8 +51,6 @@ export interface DeliveryRow {
 	held_at: number | null;
 	/** Its person let it in past the count of replies in a row, and, from somebody else, past its age. */
 	released: number;
-	/** A plugin gave it back as over a limit, since it was last released. */
-	turned_down: number;
 	from_member: string;
 	from_agent: string;
 	from_device: string;
@@ -156,15 +154,13 @@ const OWN_AT = `CASE WHEN d.anyone = 0 AND d.to_member = d.from_member
 
 /** No body: whoever hands one over loads it by id. The fingerprint comes before it in the row and is erased with it. */
 const SELECT = `SELECT d.envelope_id, d.to_member, d.anyone, d.project_id, d.want_agent, d.agent_id, d.device_id, d.instance, d.attempt,
-	d.state, d.was_held, d.side_answered, e.fingerprint = '' AS erased, d.reason, d.deadline, d.passed_agent, d.expires_at, d.bytes, d.held_at, d.released, d.turned_down, d.from_member, d.from_agent, e.from_device, e.from_address,
+	d.state, d.was_held, d.side_answered, e.fingerprint = '' AS erased, d.reason, d.deadline, d.passed_agent, d.expires_at, d.bytes, d.held_at, d.released, d.from_member, d.from_agent, e.from_device, e.from_address,
 	e.from_project, e.on_project, e.issue, e.kind, e.to_text, e.project, e.reply_to, e.hops, e.accepted_at,
 	${OWN_AT}
 	FROM deliveries d JOIN envelopes e ON e.id = d.envelope_id`;
 const OPEN_STATES = "'pending','offered','held','granted','unsure'";
 const OPEN = `d.state IN (${OPEN_STATES})`;
-/** The plugin counts runs too, from a moment later on: what is freed at the very end of a window it would hold again. */
-const RATE_SLACK_MS = 5_000;
-/** Soonest another try of a message held for its rate, should the plugin's own count have no room yet. */
+/** How long until a message is offered again that a plugin gave back for a limit set there. */
 const RATE_RETRY_MS = MINUTE;
 /** Most grants one prompt yields, however small the messages: they all go down one socket at once. */
 const MAX_HELD_GRANTS = 256;
@@ -223,10 +219,14 @@ export function envelopeOf(db: Database, row: DeliveryRow): Envelope {
 	};
 }
 
-/** Which rule holds a waiting message: the replies in a row, a rate that has room again in time, or something else. */
+/**
+ * Which rule holds a waiting message: the replies in a row, a rate that has room again in time, or something else. For
+ * their own agents only a rate the person set on the machine it is for, which that machine counts (D56).
+ */
 export function whyWaits(row: Pick<DeliveryRow, "hops" | "released" | "reason" | "to_member" | "from_member" | "side_answered">): WaitWhy {
-	if (row.hops > MAX_HOPS && !row.released) return "replies";
-	return row.reason === "limit" && row.to_member === row.from_member && !row.side_answered ? "rate" : "other";
+	const own = row.to_member === row.from_member;
+	if (!own && row.hops > MAX_HOPS && !row.released) return "replies";
+	return own && row.reason === "limit" && !row.side_answered ? "rate" : "other";
 }
 
 /** Which conversation, or which person, a waiting message is for: a conversation that ended leaves it to its person. */
@@ -376,9 +376,11 @@ export function offer(db: Database, id: string, holder: Holder, now: number): nu
 	return row?.attempt;
 }
 
-/** How many more model runs for this person, caused by this sender, stay within the rates. */
+/** How many more model runs for this person, caused by this other person, stay within the rates. Their own agents' do not count. */
 function room(db: Database, to: string, from: string, now: number): number {
-	const total = db.query<{ n: number }, [string, number]>("SELECT count(*) AS n FROM deliveries WHERE to_member = ? AND run_at > ?").get(to, now - RUNS_TOTAL_WINDOW_MS);
+	const total = db
+		.query<{ n: number }, [string, number]>("SELECT count(*) AS n FROM deliveries d JOIN envelopes e ON e.id = d.envelope_id WHERE d.to_member = ? AND e.from_member <> d.to_member AND d.run_at > ?")
+		.get(to, now - RUNS_TOTAL_WINDOW_MS);
 	const sender = db
 		.query<{ n: number }, [string, string, number]>("SELECT count(*) AS n FROM deliveries d JOIN envelopes e ON e.id = d.envelope_id WHERE d.to_member = ? AND e.from_member = ? AND d.run_at > ?")
 		.get(to, from, now - RUNS_PER_SENDER_WINDOW_MS);
@@ -386,31 +388,22 @@ function room(db: Database, to: string, from: string, now: number): number {
 }
 
 /**
- * Whether this may start a model run now. Between one person's own machines age does not matter (D54). What a person
- * released is past the replies in a row and past its age, never past the rates.
+ * Whether this may start a model run now. Between one person's own machines always (D54, D56). What a person released is
+ * past the replies in a row and past its age, never past the rates.
  */
 function mayRun(db: Database, row: DeliveryRow, now: number): boolean {
-	if (!row.released && (row.hops > MAX_HOPS || (row.to_member !== row.from_member && row.accepted_at <= now - MAX_RUN_AGE_MS))) return false;
+	if (row.to_member === row.from_member) return true;
+	if (!row.released && (row.hops > MAX_HOPS || row.accepted_at <= now - MAX_RUN_AGE_MS)) return false;
 	return room(db, row.to_member ?? "", row.from_member, now) > 0;
 }
 
 /**
- * What a rate held between one person's own machines is free again once there is room, oldest first and no more than fits
- * (D54). Too many replies in a row still wait for the person, unless the person released the message.
+ * The relay holds nothing one's own agents write to each other (D56). What a machine gave back for the limit its person
+ * set there is offered again, oldest first, until that machine has room.
  */
 export function freeLimited(db: Database, fx: Effects, now: number): void {
-	const left = new Map<string, number>();
-	const due = "d.state = 'held' AND d.reason = 'limit' AND d.to_member = d.from_member AND d.side_answered = 0 AND (e.hops <= ? OR d.released) AND d.expires_at > ? AND coalesce(d.deadline, 0) <= ?";
-	for (const row of rows(db, due, MAX_HOPS, now, now)) {
-		const member = row.from_member;
-		let n = left.get(member);
-		if (n === undefined) {
-			const offered = db.query<{ n: number }, [string]>("SELECT count(*) AS n FROM deliveries WHERE to_member = ? AND state = 'offered'").get(member);
-			n = room(db, member, member, now - RATE_SLACK_MS) - (offered?.n ?? 0);
-		}
-		if (n > 0) back(db, fx, row, now, {});
-		left.set(member, n - 1);
-	}
+	const due = "d.state = 'held' AND d.reason = 'limit' AND d.to_member = d.from_member AND d.side_answered = 0 AND d.expires_at > ? AND coalesce(d.deadline, 0) <= ?";
+	for (const row of rows(db, due, now, now)) back(db, fx, row, now, {});
 }
 
 /** The granted row, or undefined when there is nothing to grant: not this offer any more, or over a limit and so held. */
@@ -481,19 +474,11 @@ export function ack(db: Database, fx: Effects, holder: Holder, frame: ClientFram
 	const offeredHere = row.state === "offered" && row.agent_id === holder.agentId && row.instance === holder.instance;
 	const taken = row.state === "granted" || row.state === "unsure";
 	switch (frame.state) {
-		case "held": {
+		case "held":
 			if (!offeredHere && !taken) return;
-			let held = frame.reason ?? "waiting";
-			// Turned down for a rate a second time while there is room: what holds it there is no rate, such as an older
-			// plugin's lower count of replies, and no further try would end it. It waits for the person.
-			if (held === "limit" && row.to_member === row.from_member) {
-				if (row.turned_down && room(db, row.from_member, row.from_member, now - RATE_SLACK_MS) > 0) held = "waiting";
-				else db.query("UPDATE deliveries SET turned_down = 1 WHERE envelope_id = ?").run(row.envelope_id);
-			}
-			back(db, fx, row, now, { held });
+			back(db, fx, row, now, { held: frame.reason ?? "waiting" });
 			if (taken) fx.landed.add(holder.memberId);
 			return;
-		}
 		case "side_answered":
 			if (!taken) return;
 			// Whichever conversation of that machine says so has it now, after a restart included.
@@ -562,7 +547,7 @@ export function withdrawOffers(db: Database, fx: Effects, agentId: string, keep:
 export function release(db: Database, id: string, now: number): boolean {
 	return (
 		db
-			.query("UPDATE deliveries SET state = 'pending', reason = NULL, deadline = NULL, held_at = NULL, released = 1, turned_down = 0 WHERE envelope_id = ? AND state = 'held' AND side_answered = 0 AND expires_at > ?")
+			.query("UPDATE deliveries SET state = 'pending', reason = NULL, deadline = NULL, held_at = NULL, released = 1 WHERE envelope_id = ? AND state = 'held' AND side_answered = 0 AND expires_at > ?")
 			.run(id, now).changes > 0
 	);
 }

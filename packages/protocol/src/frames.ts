@@ -1,4 +1,4 @@
-import { MAX_BODY_BYTES, MAX_FRAME_BYTES, MAX_WAITING_ITEMS } from "./limits";
+import { MAX_BODY_BYTES, MAX_FRAME_BYTES, MAX_WAITING_ITEMS, MOST_HOPS } from "./limits";
 import { isBranch, isMemberName, isName, isUuid, parseAddress } from "./names";
 import { parseRepo } from "./remotes";
 import { AGENT_KINDS, TOOL_KINDS } from "./usage";
@@ -94,7 +94,7 @@ const sendEnvelope = {
 	project: name,
 	body,
 	reply_to: optional(uuid),
-	hops: int(0, 1000),
+	hops: int(0, MOST_HOPS),
 	sent_at: time,
 	sig: signature,
 };
@@ -103,7 +103,7 @@ const signed = object(sendEnvelope);
 const sender = object({ member, address: conversation, device: uuid, project: name, on_project: bool });
 const envelope = object({ ...sendEnvelope, sender, accepted_at: time, expires_at: time });
 
-/** `held` means that nothing happens until the recipient types, or, between one person's own machines, until a rate has room again. */
+/** `held` means that nothing happens until the recipient types, or, between one person's own machines, until a limit set there has room. */
 const deliveryState = oneOf("pending", "offered", "held", "granted", "unsure", "recorded", "answered", "refused", "expired", "unconfirmed", "unknown");
 const reason = oneOf("not_member", "untrusted", "own_devices_only", "held_conversation", "limit", "waiting", "restored", "revoked", "unsupported");
 /**
@@ -295,7 +295,7 @@ const relayFrames = {
 	/** `why` comes with `held`. */
 	receipt: object({ id: uuid, state: deliveryState, reason: optional(reason), why: optional(waitWhy) }),
 	/** `released`: its person let it in past the count of replies in a row. */
-	offer: object({ delivery: uuid, attempt, kind, sender, to: address, reply_to: optional(uuid), hops: int(0, 1000), age_s: int(0, 1_000_000_000), released: optional(bool) }),
+	offer: object({ delivery: uuid, attempt, kind, sender, to: address, reply_to: optional(uuid), hops: int(0, MOST_HOPS), age_s: int(0, 1_000_000_000), released: optional(bool) }),
 	grant: object({ delivery: uuid, attempt, envelope, age_s: int(0, 1_000_000_000), may_run: bool }),
 	gone: object({ delivery: uuid }),
 	/** What was sent to this person in the last day, and which of their conversations took it: how a stolen key shows. */

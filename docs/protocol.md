@@ -202,7 +202,7 @@ A device trusts the devices it knows and those they vouch for. When a listed dev
 
 ### What the sender hears
 
-A `receipt` follows when a message becomes `held`, `unsure`, `recorded`, `answered`, `refused`, `expired` or `unconfirmed`. None says `pending`, `offered` or `granted`, so `queued` and `side_answered` reach no sender, and a message held again for a rate is not reported twice. For anything else, `query`. After `welcome` come the receipts of your sends that are still under way, and of those a restore gave up on, for 24 hours from sending.
+A `receipt` follows when a message becomes `held`, `unsure`, `recorded`, `answered`, `refused`, `expired` or `unconfirmed`. None says `pending`, `offered` or `granted`, so `queued` and `side_answered` reach no sender, and a message held again for a limit is not reported twice. For anything else, `query`. After `welcome` come the receipts of your sends that are still under way, and of those a restore gave up on, for 24 hours from sending.
 
 A new `welcome.epoch` means the relay was restored from a backup. What was under way then is `unconfirmed` (`restored`) and will not be delivered; what was sent after the backup is `unknown` and no receipt comes for it. Ask with `query` about every message you still follow, and send what was lost under a new id: the old one is answered with `accepted` and the state it has.
 
@@ -210,7 +210,7 @@ In the console, the person a message waits for can release it, and either side c
 
 ### What a prompt brings in
 
-`held` means that nothing happens by itself. Between one person's own machines, what was held for a rate is offered again once there is room, at the soonest a minute after it was held, oldest first and no more than fits. Everything else waits for `take_held`, or expires 24 hours after it was sent.
+`held` means that nothing happens by itself. Between one person's own machines, what a client held with `limit`, for one its person set there, is offered again a minute later, oldest first, for as long as that client turns it down. Everything else waits for `take_held`, or expires 24 hours after it was sent.
 
 `take_held` gives the conversation that sends it, oldest first and without an `offer`, what is held or not yet offered and is:
 
@@ -229,8 +229,8 @@ On a `held` receipt and in `waiting.items`, `why` says what ends the wait: `rate
 
 | `reason` | On | Why |
 |---|---|---|
-| `limit` | `held` | A rate of runs, more than 30 replies in a row, or, from another person, older than 10 minutes |
-| `waiting` | `held` | The recipient left it for its person, or gave no reason: a progress note, a conversation without a model, a message signed more than a day ago. Also one between a person's own machines that was taken as held for a `limit` a second time while the relay had room: it is not offered again |
+| `limit` | `held` | From another person: a rate of runs, more than 30 replies in a row, or older than 10 minutes. Between one person's own machines: a limit the person set on the one it is for |
+| `waiting` | `held` | The recipient left it for its person, or gave no reason: a progress note, a conversation without a model, a message signed more than a day ago |
 | `not_member` | `refused` | The recipient is no longer on the project, or the project is gone |
 | `untrusted` | `refused` | The recipient cannot check the signature against a machine it trusts, or it was written for a project the recipient does not serve |
 | `own_devices_only` | `refused` | The recipient delivers only from its own person's machines |
@@ -295,10 +295,11 @@ A refused `hi`, `enroll`, `catalog_get`, `leave` or `hello` closes after the `er
 | Devices per member; unused join codes | 16; 10 |
 | Failed joins from one address | 10 a minute |
 | Lifetime of a message | 24 hours |
-| Runs one person's messages start or join at a recipient | 6 in 10 minutes |
-| Runs a person's conversations take from all messages | 30 an hour |
-| Replies in a row (`hops`) | 30 |
+| Runs another person's messages start or join at a recipient | 6 in 10 minutes |
+| Runs a person's conversations take from all messages of others | 30 an hour |
+| Replies in a row (`hops`) after which another person's message no longer starts a run | 30 |
+| Highest `hops`; a longer exchange stays there | 1000 |
 | Age at which a message of another person no longer starts a run | 10 minutes |
 | Offers one conversation has not answered | 32 |
 
-The limits on runs, replies and age apply to `take` with `run: true`, and are counted per person, over all their machines. A message that is under way counts against its sender, held ones included, until it is read, refused or expires ([why they are held](phase-1.md#limits-d19)).
+The limits on runs, replies and age apply to `take` with `run: true` of another person's message, and are counted per person, over all their machines. A person's own agents have none here (D56). A client whose person set a limit of its own answers an offer over it with `held` and `limit`; between a person's own machines the relay then offers it again a minute later. A message that is under way counts against its sender, held ones included, until it is read, refused or expires ([why they are held](phase-1.md#limits-d19)).

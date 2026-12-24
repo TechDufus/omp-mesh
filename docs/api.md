@@ -248,7 +248,7 @@ Returns: `{items: [Delivery], next?: string}`
 
 #### me.releaseDelivery
 
-`POST /me/deliveries/{delivery}/release` — Offers a message that waits for your agents to them again, past the count of replies in a row. The limits on how often messages start work still hold.
+`POST /me/deliveries/{delivery}/release` — Offers a message that waits for your agents to them again, past the count of replies in a row. A limit on how often messages start work still holds.
 
 who: member.
 

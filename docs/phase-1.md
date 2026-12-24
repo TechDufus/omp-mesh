@@ -27,9 +27,9 @@ Status: **built**, and run between two real machines ([what three testers found]
 | A message comes while your agent works | It joins that run at the next step, as a message of a local agent does (D44) |
 | A message comes while your agent is idle | It wakes the agent, which judges what is asked and does it if it makes sense, with the tools and approvals omp has there (D53) |
 | A message arrives five minutes or more after it was sent | It says how long ago that was, since what it asks for may be long done |
-| A message is over a rate | It waits at the relay and goes in by itself once there is room (D54) |
-| A message waits for you: after too many replies in a row, or a progress note | The line above the composer says how many wait. `/mesh` lists every one with who sent it, how long ago and why it waits, and its text, shortened, where this machine has it. `/mesh take` lets them in without a prompt. The text itself appears only as omp's message card, once it enters the conversation. What a prompt in this conversation would not bring in is not counted, its own messages above all. In the console you can release one for your agents, or drop it |
-| Agents answer each other in circles | The limits hold it, and the sender is told why |
+| Agents write to each other a lot | Nothing holds it up: there is no limit between your own agents, unless you [set one](#a-limit-of-your-own) (D56) |
+| A message waits for you: a progress note, or one for a conversation without a model | The line above the composer says how many wait. `/mesh` lists every one with who sent it, how long ago and why it waits, and its text, shortened, where this machine has it. `/mesh take` lets them in without a prompt. The text itself appears only as omp's message card, once it enters the conversation. What a prompt in this conversation would not bring in is not counted, its own messages above all. In the console you can release one for your agents, or drop it |
+| Agents answer each other in circles | Nothing stops it but you, or a limit you [set](#a-limit-of-your-own) (D56) |
 | Old mail arrives, as when a laptop is opened in the morning | It goes in like new mail, wakes an idle agent too, and says how old it is (D54) |
 
 You are asked in three cases, all of them setup: joining, a repository owner you have not accepted, and a checkout that belongs partly to something else. No message asks you anything.
@@ -60,12 +60,12 @@ Deterministic: decided by code from typed values, where the act happens, failing
 | 3. Who may talk | collab's write token | The relay checks device, member and project on every frame; the recipient checks again |
 | 4. Where it leaves | URL writes are refused inside the URL layer | The stand-in session is the only door out: right relay, no secret, sent by the main agent. Subagents ask their main agent, as omp already does for broadcasts |
 | 5. What it may start | omp's approval settings | Only a message signed by a machine of yours enters a conversation at all. It wakes an idle agent, or joins the run of a working one, and the agent decides what to do (D53). What it may do is up to omp's approval settings there. Messages of other people are refused until the [team gate](roadmap.md#team-gate) |
-| 6. What it may cost | the local mesh's wake budget | D19, counted by the relay per person across all their machines, and again by the plugin; the stricter wins. That a message was released is the relay's unsigned word: the plugin lets in at most 30 such messages past its own count of replies until you type or `/mesh take` there |
+| 6. What it may cost | the local mesh's wake budget | Between your own agents nothing, unless you set a [limit](#a-limit-of-your-own), which the plugin on that machine counts itself (D56). For messages of other people D19, counted by the relay per person across all their machines |
 | 7. When in doubt | a crashed or slow `tool_call` handler blocks the call | No mesh, or nothing shown to others |
 | 8. The wall | `--profile` | Optional pin per relay (D35) |
 | 9. Seatbelt | restricted folders | Exact targets for file tools and omp URLs, a text scan for `bash` and `eval`. It only decides what others see and what is counted |
 
-What this cannot promise: a path or process id assembled inside a script escapes layer 9, and any process running as you can read your files and your device key. Layer 8 closes the first for transcripts, memory and local messages. **A stolen or misled device can speak as you until it is removed, and your agents act on what it asks**, idle ones too, with whatever omp allows there without asking; by default that is everything. **What a conversation read elsewhere can leave through its messages**, and whoever runs the relay can read those. You accept both by joining (D53). What limits them: omp's approval settings, the limits below, branch protection, and a profile per relay for what must never mix.
+What this cannot promise: a path or process id assembled inside a script escapes layer 9, and any process running as you can read your files and your device key. Layer 8 closes the first for transcripts, memory and local messages. **A stolen or misled device can speak as you until it is removed, and your agents act on what it asks**, idle ones too, with whatever omp allows there without asking; by default that is everything. **What a conversation read elsewhere can leave through its messages**, and whoever runs the relay can read those. You accept both by joining (D53). What limits them: omp's approval settings, branch protection, a limit of your own on runs, and a profile per relay for what must never mix.
 
 ## Which conversations connect
 
@@ -128,8 +128,8 @@ stateDiagram-v2
   pending --> offered: a conversation is chosen
   offered --> pending: not taken in 10 s, or gone
   offered --> granted: taken
-  offered --> held: over a limit
-  held --> pending: a rate has room again, or released
+  offered --> held: waits for the person, or over a limit
+  held --> pending: a set limit is tried again, or released
   held --> granted: you type, or /mesh take
   held --> refused: dropped
   granted --> recorded: in the session file
@@ -148,29 +148,45 @@ stateDiagram-v2
 - After a rewind, `/clear` or a session switch, omp may drop a queued message without a word. The plugin compares its open grants with the session and returns what was lost.
 - Before taking a message the plugin notes it in a local journal, so any omp on that machine can settle it after a crash.
 - A message joins a run only after its last running tool has ended, or when the agent waits. One that is still queued when a run ends or is aborted starts the next one.
-- **Held** mail enters with a prompt, or `/mesh take`, in the conversation it is for. What is for `bob@web-app`, or for a conversation that has ended, enters with one in any of your conversations on that project ([protocol](protocol.md#what-a-prompt-brings-in)). At most 64 KiB at a time. The plugin asks on omp's `input` event and waits up to 300 ms for the relay, so that the model reads the mail in the same run as your prompt. What only a rate held does not need one: the relay offers it again once there is room, oldest first and no more than fits (D54). In the console the recipient releases one that waits, past the count of replies in a row, or either side drops one nobody has taken.
+- **Held** mail enters with a prompt, or `/mesh take`, in the conversation it is for. What is for `bob@web-app`, or for a conversation that has ended, enters with one in any of your conversations on that project ([protocol](protocol.md#what-a-prompt-brings-in)). At most 64 KiB at a time. The plugin asks on omp's `input` event and waits up to 300 ms for the relay, so that the model reads the mail in the same run as your prompt. What a limit you set holds does not need one: the relay offers it again every minute, oldest first, until that machine has room (D56). In the console the recipient releases one that waits, or either side drops one nobody has taken.
 - A send made while the relay is down fails at once. A lost answer is retried with the same id for two minutes, then queried.
-- Removing a machine gives back to its person everything it took in the last day, whatever it said about it. It goes to their other conversations within the limits below; the rest waits. The person may read something twice then; that is the one exception to "once".
+- Removing a machine gives back to its person everything it took in the last day, whatever it said about it. It goes to their other conversations, what other people wrote only within the limits below. The person may read something twice then; that is the one exception to "once".
 - Handles are never reused. A database restored from backup starts a new epoch: everything open becomes `unconfirmed` and is not sent again. Its sender is told when it connects; its recipient hears nothing.
 
-What the asking agent reads: a `write` answers "Sent" or "Stored for alice, who is not there now. Do not resend." only after the relay accepted the message, and otherwise that the relay has not answered yet. After a write from `eval` or the shell, omp shows only "Delivered", and the plugin tells the real state as a fact when that tool ends. When a message is held, the asking agent is told whether a rate or the count of replies holds it, and which message it is when several are open, and its `wait` ends; the notice is dropped if the message is read after all. A progress note still waiting is dropped once a later message of the same agent is read, and its sender sees it as read. omp's card for a `write` says sent, stored, held or unconfirmed. A message back that is not marked as an answer closes the oldest question open to that agent; others it had read stay open until your agent's run ends. If one message answered several, a `wait` for one of the others can say that no reply came.
+What the asking agent reads: a `write` answers "Sent" or "Stored for alice, who is not there now. Do not resend." only after the relay accepted the message, and otherwise that the relay has not answered yet. After a write from `eval` or the shell, omp shows only "Delivered", and the plugin tells the real state as a fact when that tool ends. When a message is held, the asking agent is told whether a limit set there holds it or it waits for the person, and which message it is when several are open, and its `wait` ends; the notice is dropped if the message is read after all. A progress note still waiting is dropped once a later message of the same agent is read, and its sender sees it as read. omp's card for a `write` says sent, stored, held or unconfirmed. A message back that is not marked as an answer closes the oldest question open to that agent; others it had read stay open until your agent's run ends. If one message answered several, a `wait` for one of the others can say that no reply came.
 
 What the reading agent gets is the teammate's text, every line marked `> `, and then that it is from an agent on your own machine `laptop`, that this agent works for the same person, and that the reader should judge a request itself, since the other can be wrong or pass on what it read elsewhere. The plugin never claims that one message answers another: at most it says that the agent there had read yours when it wrote. That mark is set only when the writer had read exactly one message from there since it last wrote there, in the run going on, and that message had not waited.
 
 ## Limits (D19)
 
-| Limit | Value | Beyond it |
-|---|---|---|
-| Model runs caused by one person | 6 per 10 minutes | held until there is room |
-| Model runs caused by the mesh, per person | 30 per hour | held until there is room |
-| Replies between agents without a person | 30 | held until you type, `/mesh take` or release it in the console |
-| Age of a message that may start a run, by the signed time | a day | held until you type |
+Between your own agents there is no limit on model runs, on how fast they write or on replies in a row, neither at the relay nor in the plugin (D56). Two agents that never stop answering each other cost runs until you stop them. One thing holds: a message signed more than a day ago starts nothing and waits until you type.
 
-These are for one person's own machines. A message of somebody else would be held until its recipient types in all of these cases, and after ten minutes already; none is delivered yet.
+### A limit of your own
 
-Joining a run that is going counts like starting one, and an answer like a question. Your own prompt starts the count of replies again. A release lets that one message in and does not start the count again. At these rates 30 replies in a row take most of an hour at least.
+To have a limit on a machine, add this by hand to `relay.json` in the relay's folder there ([where it is](#repository)), and restart omp:
 
-A message that waits counts against the 500 messages and 8 MiB a person may have under way, for up to 24 hours. What a rate holds drains by itself; what is past 30 replies, a progress note and another person's message wait for a prompt or `/mesh take`, or for their recipient to release them in the console, or else expire; dropping one makes room. None of these limits is a setting.
+```json
+"maxRunsPerHour": 60
+```
+
+- It is how many runs messages may start or join in an hour, in each conversation on that machine by itself. Joining a run that is going counts like starting one, and an answer like a question. Your own prompts do not count.
+- It is off unless you set it. Only a whole number from 1 sets it; `/mesh` shows the limit when there is one.
+- Only that machine counts and enforces it; the relay knows nothing of it. The other machines of yours have none unless you set it there too.
+- A message over it waits at the relay and is tried again every minute, so it goes in by itself once there is room. Its sender is told that it waits. A prompt or `/mesh take` lets it in at once. Those that wait go in oldest first, but one sent just when there is room again can get in before them.
+- Leaving the relay deletes the folder, and the limit with it.
+
+### Messages of other people
+
+| Limit | Value |
+|---|---|
+| Model runs caused by one person | 6 per 10 minutes |
+| Model runs caused by other people, per person | 30 per hour |
+| Replies between agents without a person | 30 |
+| Age of a message that may start a run | 10 minutes |
+
+The relay counts these, and your own agents do not use up the room. Beyond them a message waits until its recipient types, uses `/mesh take` or releases it in the console; a release goes past the replies and the age, never past the runs. No message of another person is delivered yet. None of these is a setting.
+
+A message that waits counts against the 500 messages and 8 MiB a person may have under way, for up to 24 hours; dropping one makes room.
 
 A message holds 32 KiB of text and, encoded as JSON with what the relay adds, at most 64 KiB: a newline or a quote takes two bytes there and most other control characters six, so text full of them fits less.
 
@@ -204,7 +220,7 @@ Copied from omp-cloud, which stays unchanged: opening and migrating the store, b
 <omp agent dir>/omp-mesh/
   sessions.json.d/             binding and hold by session id, "none" included
   relays/<relay key>/
-    relay.json                 address, trusted device keys, accepted owners, optional pin
+    relay.json                 address, trusted device keys, accepted owners, optional pin and limit on runs
     device.key                 mode 0600
     catalog.json, journal/     projects of the relay; what became of each message
   join-code                    the last code made here, mode 0600, for ten minutes

@@ -169,7 +169,7 @@ function Release({ delivery, onClose }: { delivery: Delivery; onClose: () => voi
 			onClose={onClose}
 			effects={async () => [
 				`The message from ${delivery.sender.address} to ${delivery.to} is offered to your agents again.`,
-				"The limits on how often messages start work still hold: over one, it waits until there is room.",
+				"A limit on how often messages start work still holds: over one, it waits again.",
 				...(delivery.waiting?.rule === "other" ? ["If what held it has not changed, as for a progress note, it waits again."] : []),
 			]}
 			onConfirm={async () => {

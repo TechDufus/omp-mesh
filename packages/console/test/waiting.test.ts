@@ -7,8 +7,9 @@ import { Browser, chrome } from "./browser";
 describe.skipIf(!chrome)("messages that wait", () => {
 	let mesh: Mesh;
 	let browser: Browser;
-	/** Writes to alice's conversation on her desk; `second` is another conversation of the same machine. */
+	/** Bob's, whom the limits are for: writes to alice's conversation on her desk. */
 	let first: Peer;
+	/** Alice's own, on another machine of hers. */
 	let second: Peer;
 	let desk: Peer;
 	/** Past the replies in a row. */
@@ -29,15 +30,14 @@ describe.skipIf(!chrome)("messages that wait", () => {
 
 	beforeAll(async () => {
 		mesh = await Mesh.team();
-		const laptop = await mesh.device("alice");
-		first = await mesh.open(laptop);
-		second = await mesh.open(laptop);
+		first = await mesh.open(await mesh.device("bob"));
+		second = await mesh.open(await mesh.device("alice"));
 		desk = await mesh.open(await mesh.device("alice", "desk"));
 		other = await leaveWaiting(second, desk, 0);
 		replies = await leaveWaiting(first, desk, MAX_HOPS + 1);
 		// Somebody else's, between their own machines: alice sees it and may do nothing about it.
 		const theirs = await mesh.open(await mesh.device("bob", "desk"));
-		await leaveWaiting(await mesh.open(await mesh.device("bob")), theirs, 0);
+		await leaveWaiting(first, theirs, 0);
 		browser = await Browser.open();
 		await browser.signIn((await mesh.admin({ cmd: "console", name: "alice" })).message ?? "");
 	}, 30_000);
@@ -71,7 +71,7 @@ describe.skipIf(!chrome)("messages that wait", () => {
 
 	test("My mesh reaches every message of one's own that is under way, not only the newest page", async () => {
 		// The one released above is still under way, and older than a full page of these.
-		for (let i = 0; i < 100; i++) await first.say({ to: desk.address, project: "web-app" });
+		for (let i = 0; i < 100; i++) await second.say({ to: desk.address, project: "web-app" });
 		const rows = `document.querySelectorAll('table[aria-label="My messages under way"] tbody tr').length`;
 		await browser.go("#/me");
 		await browser.until(`${rows} === 100`, "a full page of messages");

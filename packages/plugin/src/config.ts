@@ -23,6 +23,8 @@ export interface RelaySettings {
 	/** Set by hand to keep this relay to one omp profile and daemon directory. */
 	profile?: string;
 	daemonDir?: string;
+	/** Set by hand: how many runs in an hour messages may start or join in each conversation on this machine. Absent: no limit (D56). */
+	maxRunsPerHour?: number;
 	/** Absent until the person was told that this relay records numbers. */
 	numbers?: NumbersSettings;
 }
@@ -97,6 +99,11 @@ export class RelayStore {
 	}
 	get settings(): RelaySettings {
 		return this.#settings;
+	}
+	/** The person's own limit on runs from messages, if they set one; what is no whole number from 1 sets none. */
+	get maxRunsPerHour(): number | undefined {
+		const limit = this.#settings.maxRunsPerHour;
+		return limit !== undefined && Number.isInteger(limit) && limit > 0 ? limit : undefined;
 	}
 	get deviceKey(): KeyPair {
 		return this.#key;
