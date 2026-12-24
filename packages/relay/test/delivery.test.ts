@@ -95,6 +95,13 @@ describe("offer and grant", () => {
 		expect(await bob.drain("offer")).toEqual([]);
 	});
 
+	test("a refusal repeated without its reason is not told as a person's drop", async () => {
+		const bob = await mesh.open(laptop);
+		const sent = await alice.say(toBob);
+		await bob.ack(sent.id, (await bob.next("offer")).attempt, "refused");
+		expect(await alice.next("receipt", r => r.id === sent.id)).toMatchObject({ state: "refused", reason: "untrusted" });
+	});
+
 	test("an answered question is told to the sender", async () => {
 		const bob = await mesh.open(laptop);
 		const sent = await alice.say(toBob);

@@ -24,7 +24,7 @@ export interface ChatMessage {
 export interface Captured {
 	at: number;
 	messages: ChatMessage[];
-	tools?: { type?: string }[];
+	tools?: { type?: string; function?: { name: string } }[];
 	tool_choice?: unknown;
 	max_tokens?: number;
 	max_completion_tokens?: number;
@@ -53,7 +53,9 @@ const isToolResult = (m: ChatMessage) => m.role === "tool" || (Array.isArray(m.c
 function scriptedStep(messages: ChatMessage[]): [string, object] | undefined {
 	const start = messages.findLastIndex(m => m.role === "user" && SCRIPT.test(textOf(m.content)));
 	if (start < 0) return undefined;
-	const steps = JSON.parse(SCRIPT.exec(textOf(messages[start].content))![1]) as [string, object][];
+	// omp breaks up what looks like a header of its edit tool wherever a prompt has one.
+	const script = SCRIPT.exec(textOf(messages[start].content))![1].replaceAll("@@\u200b:", "@@:");
+	const steps = JSON.parse(script) as [string, object][];
 	return steps[messages.slice(start + 1).filter(isToolResult).length];
 }
 

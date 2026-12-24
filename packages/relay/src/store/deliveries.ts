@@ -493,7 +493,9 @@ export function ack(db: Database, fx: Effects, holder: Holder, frame: ClientFram
 			return;
 		case "refused":
 			if (!offeredHere && !taken) return;
-			end(db, fx, row.envelope_id, "refused", frame.reason ?? null);
+			// A plugin that repeats a refusal it remembers gives no reason, and this is the only one it remembers. Without
+			// any, a person dropped the message.
+			end(db, fx, row.envelope_id, "refused", frame.reason ?? "untrusted");
 			fx.landed.add(holder.memberId);
 			return;
 		case "released":

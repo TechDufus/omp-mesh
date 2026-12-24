@@ -186,7 +186,7 @@ The relay serves its own admin console ([design](docs/console.md)): who is conne
 
 ```sh
 bun run check && bun test packages     # about 75 seconds; the console's tests need Chrome or Chromium
-bun run test:e2e                       # about four minutes: isolated omps with a real relay, and omp in Tern if installed
+bun run test:e2e --parallel            # isolated omps with a real relay, and omp in Tern if installed: about three minutes with many cores; with few, leave out --parallel, which takes ten or more
 MESH_LAPTOP=<ssh host> MESH_LAPTOP_OMP=<its omp> bun run test:e2e   # the same between two real machines; MESH_REAL_OUTAGE=1 waits out ten minutes
 cd spikes/native-refs && bun install && bun run probe     # about nine minutes: what the plugin relies on in omp
 ```

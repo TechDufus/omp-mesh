@@ -45,7 +45,8 @@ jobs:
         with:
           bun-version: 1.4.5
       - run: bun install --frozen-lockfile
-      # With the omp the types come from, the version facts about omp are pinned to. A newer one is tried by hand.
+      # With the omp the types come from, the version facts about omp are pinned to. A newer one is tried by hand. One file
+      # after the other: with --parallel, omp takes longer to start on these runners than the tests wait for it.
       - name: End to end
         run: bun run test:e2e
         env:
