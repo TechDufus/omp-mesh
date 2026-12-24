@@ -206,10 +206,21 @@ export function openSends(db: Database, memberId: string, agentId: string): Deli
 	return rows(db, `d.from_member = ? AND ${OPEN} AND d.from_agent = ?`, memberId, agentId);
 }
 
-/** How many messages wait at the relay for each person to type. */
-export function waitingCounts(db: Database, now: number): Map<string, number> {
-	const counts = db.query<{ to_member: string; n: number }, [number]>("SELECT to_member, count(*) AS n FROM deliveries WHERE state = 'held' AND expires_at > ? GROUP BY to_member").all(now);
-	return new Map(counts.map(row => [row.to_member, row.n]));
+/** What decides in which conversation of its person a prompt brings a message in. */
+type Place = Pick<DeliveryRow, "from_agent" | "project_id" | "want_agent">;
+
+/** Whether a prompt in this conversation, which declares the projects with these ids, brings that in. */
+export function comesWithPrompt({ from_agent, project_id, want_agent }: Place, agentId: string, projects: ReadonlySet<string>, ended: (agentId: string) => boolean): boolean {
+	return from_agent !== agentId && (want_agent === agentId || (projects.has(project_id) && (want_agent === null || ended(want_agent))));
+}
+
+/** The messages that wait at the relay, counted for each person and place. */
+export function heldByPlace(db: Database, now: number): (Place & { to_member: string; n: number })[] {
+	return db
+		.query<Place & { to_member: string; n: number }, [number]>(
+			"SELECT to_member, from_agent, project_id, want_agent, count(*) AS n FROM deliveries WHERE state = 'held' AND expires_at > ? GROUP BY to_member, from_agent, project_id, want_agent",
+		)
+		.all(now);
 }
 
 /** Granted messages this device still has to settle. */
@@ -340,9 +351,8 @@ export function takeHeld(db: Database, fx: Effects, holder: Holder, projects: Re
 	const limit = Math.min(maxBytes, MAX_HELD_BYTES);
 	const granted: DeliveryRow[] = [];
 	let bytes = 0;
-	for (const row of rows(db, "d.state IN ('held','pending') AND d.to_member = ? AND d.expires_at > ? AND d.from_agent <> ?", holder.memberId, now, holder.agentId)) {
-		const mine = row.want_agent === holder.agentId || (projects.has(row.project_id) && (row.want_agent === null || ended(row.want_agent)));
-		if (!mine) continue;
+	for (const row of rows(db, "d.state IN ('held','pending') AND d.to_member = ? AND d.expires_at > ?", holder.memberId, now)) {
+		if (!comesWithPrompt(row, holder.agentId, projects, ended)) continue;
 		bytes += row.bytes;
 		if (bytes > limit || granted.length === MAX_HELD_GRANTS) break;
 		db.query(
@@ -412,7 +422,8 @@ export function ack(db: Database, fx: Effects, holder: Holder, frame: ClientFram
 			return;
 		case "released":
 			if (offeredHere) back(db, fx, row, now, { passed: holder.agentId });
-			else if (taken) back(db, fx, row, now, row.was_held ? { held: frame.reason ?? "waiting" } : { passed: holder.agentId });
+			// Between one person's own machines it is decided anew whether it may go in by itself.
+			else if (taken) back(db, fx, row, now, row.was_held && row.to_member !== row.from_member ? { held: frame.reason ?? "waiting" } : { passed: holder.agentId });
 			return;
 		case "queued":
 			if (row.state === "unsure" && row.agent_id === holder.agentId && row.instance === holder.instance) {

@@ -25,7 +25,7 @@ Status: **built**, and run between two real machines ([what three testers found]
 | A message comes while your agent is idle | It wakes the agent, which judges what is asked and does it if it makes sense, with the tools and approvals omp has there (D53) |
 | A message arrives five minutes or more after it was sent | It says how long ago that was, since what it asks for may be long done |
 | A message is over a rate | It waits at the relay and goes in by itself once there is room (D54) |
-| A message waits for you: after too many replies in a row, or a progress note | The line above the composer says how many wait. `/mesh` shows their text, shortened, and why one waits. The text itself appears only as omp's message card, once it enters the conversation. What waited at the relay while this machine was off, or waits in another conversation of yours, shows only as a number |
+| A message waits for you: after too many replies in a row, or a progress note | The line above the composer says how many wait. `/mesh` shows their text, shortened, and why one waits. The text itself appears only as omp's message card, once it enters the conversation. What waited at the relay while this machine was off shows only as a number. What a prompt in this conversation would not bring in is not counted, its own messages above all |
 | Agents answer each other in circles | The limits hold it, and the sender is told why |
 | Old mail arrives, as when a laptop is opened in the morning | It goes in like new mail, wakes an idle agent too, and says how old it is (D54) |
 

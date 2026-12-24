@@ -386,6 +386,26 @@ describe("run limits", () => {
 			expect(await bob.drain("offer")).toEqual([]);
 		});
 
+		test("one that a prompt fetched and that was given back unread still goes in by itself", async () => {
+			for (let i = 0; i < 6; i++) await take((await desk.say(toBob)).id);
+			const { id } = await desk.say(toBob);
+			expect(await take(id)).toBe("gone");
+			bob.write({ t: "take_held", max_bytes: 65_536 });
+			const grant = await bob.next("grant", f => f.delivery === id);
+			await bob.ack(id, grant.attempt, "released");
+			await bob.drain("offer");
+			mesh.advance(RUNS_PER_SENDER_WINDOW_MS + 6_000);
+			expect(await take(id)).toBe("grant");
+			expect(await desk.receipts(id)).toEqual(["held"]);
+		});
+
+		test("each conversation is told only of what a prompt there would bring in", async () => {
+			const { id } = await desk.say(toBob);
+			await bob.ack(id, (await bob.next("offer", f => f.delivery === id)).attempt, "held", "waiting");
+			expect((await bob.drain("waiting")).at(-1)?.count).toBe(1);
+			expect((await desk.drain("waiting")).at(-1)?.count ?? 0).toBe(0);
+		});
+
 		test("an old message may start a run", async () => {
 			const { id } = await desk.say(toBob);
 			const offer = await bob.next("offer", f => f.delivery === id);

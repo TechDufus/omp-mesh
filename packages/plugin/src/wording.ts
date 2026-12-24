@@ -44,7 +44,7 @@ export function sentText(address: string, state: DeliveryState | "unanswered", o
 	if (!online) return `Stored for ${who(address)}, who is not there now. It arrives when they next work${where}, within 24 hours. Do not resend${progress ? "" : "; go on without the answer"}.`;
 	// Whether it is held is only known once the other side has it, which this answer does not wait for.
 	if (progress) return `Sent to ${address}. A progress note waits there until ${who(address)} types, unless it answers a question their agent is working on.`;
-	return `Sent to ${address}. An answer arrives as a message.`;
+	return `Sent to ${address}. An answer arrives as a message; if yours has to wait there, you are told.`;
 }
 
 /** Added to what a `wait` reads when the one asked has gone meanwhile, of which omp can only say that it waits on a person. */

@@ -102,12 +102,12 @@ const signed = object(sendEnvelope);
 const sender = object({ member, address: conversation, device: uuid, project: name, on_project: bool });
 const envelope = object({ ...sendEnvelope, sender, accepted_at: time, expires_at: time });
 
-/** `held` always means that nothing happens until the recipient types. */
+/** `held` means that nothing happens until the recipient types, or, between one person's own machines, until a rate has room again. */
 const deliveryState = oneOf("pending", "offered", "held", "granted", "unsure", "recorded", "answered", "refused", "expired", "unconfirmed", "unknown");
 const reason = oneOf("not_member", "untrusted", "own_devices_only", "held_conversation", "limit", "waiting", "restored", "revoked", "unsupported");
 /**
- * `held`: it waits for the person, at the relay; after a grant the plugin forgets its copy and gets it again with
- * `take_held`. `side_answered`: a side turn answered it but the text has not entered a conversation yet; the grant
+ * `held`: it waits at the relay, for the person or for room in a rate; after a grant the plugin forgets its copy and gets
+ * it again with `take_held` or a new offer. `side_answered`: a side turn answered it but the text has not entered a conversation yet; the grant
  * stays open, and `recorded` once it has entered ends it as `answered`.
  */
 const ackState = oneOf("held", "recorded", "answered", "side_answered", "released", "queued", "refused");

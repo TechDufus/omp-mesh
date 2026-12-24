@@ -279,7 +279,7 @@ describe("delivery", () => {
 
 	test("over the limit the question is held, and the asker's wait ends at once saying why", async () => {
 		const { desktop } = await pair(world, "limits");
-		const held = await askUntilHeld(desktop, "alice@limits", "types there, because the limit on messages between agents was reached");
+		const held = await askUntilHeld(desktop, "alice@limits", "waits, because a limit on messages between agents was reached");
 		expect(held.ms).toBeLessThan(10_000);
 		expect(held.wait).not.toContain("without replying");
 	}, 90_000);
@@ -290,7 +290,7 @@ describe("delivery", () => {
 		const from = laptop.requests.length;
 		await write(desktop, lap, "JUST-NEWS one run more");
 		await until("it is read", () => (heard(laptop, from).includes("one run more") ? true : undefined));
-		const held = await askUntilHeld(desktop, "alice@answers", "has arrived but waits, because of the limit on messages between agents");
+		const held = await askUntilHeld(desktop, "alice@answers", "has arrived but waits, because of a limit on messages between agents");
 		expect(held.ms).toBeLessThan(10_000);
 		expect(held.wait).not.toContain("without replying");
 		const typed = desktop.requests.length;
