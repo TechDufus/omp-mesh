@@ -6,8 +6,7 @@
  * - the answer to an open question of this conversation enters it, and wakes it if need be;
  * - another message, while a run is going on, joins that run at its next step, as omp does for its local agents;
  * - another message, while idle, wakes the agent, which decides what to do about it (D53);
- * - what is over a limit, old, or answers what an earlier conversation asked waits at the relay for the person, and its
- *   sender is told.
+ * - what is over a limit or old waits at the relay for the person, and its sender is told.
  *
  * Only messages of the person's own machines get here at all. What the agent then may do is up to omp's own approvals.
  */
@@ -169,8 +168,9 @@ export class Inbound {
 		if (hops > MAX_HOPS || !this.#withinBudget(member)) return "limit";
 		if (ageMs > MAX_RUN_AGE_MS) return "waiting";
 		if (answers) return "answer";
-		// The answer to what some earlier conversation asked: nobody here waits for it.
-		if (reply_to !== undefined || !this.#host.able()) return "waiting";
+		if (!this.#host.able()) return "waiting";
+		// An answer nobody here waits for is a message like any other: a sender marks what it writes as the answer to what
+		// it read last, which may have been closed here long ago.
 		return this.#host.idle() ? "wake" : "aside";
 	}
 
@@ -207,8 +207,8 @@ export class Inbound {
 		const ageMs = Math.max(age_s * 1000, Math.abs(Date.now() - sent_at));
 		const lane = this.#lane({ member: sender.member, kind, reply_to, hops, ageMs });
 		if (!isLane(lane)) return this.#park(item, lane);
-		// What was offered as the answer to an open question has to be that, and the other way round.
-		if ((lane === "answer") !== (taking.lane === "answer") || !this.#mayRun(envelope, may_run)) return this.#park(item, "waiting");
+		// What was offered as the answer to a question has to be signed as that. The question may have closed meanwhile.
+		if (taking.reply_to !== reply_to || !this.#mayRun(envelope, may_run)) return this.#park(item, "waiting");
 		if (kind === "message") this.#runs.push({ at: Date.now(), member: sender.member });
 		if (lane === "aside") {
 			this.#ready.set(delivery, { ...item, freshUntil: Date.now() + MAX_RUN_AGE_MS - ageMs });
@@ -295,7 +295,7 @@ export class Inbound {
 		this.#handed.set(id, { ...item, handedAt: Date.now() });
 		const answers = reply_to === undefined ? undefined : this.#host.asked(reply_to);
 		const sentTo = parseAddress(to)?.kind === "conversation" && to !== this.#host.address ? to : undefined;
-		const text = framed(body, { from: sender.address, project: envelope.project, member: this.#host.member, answers, sentTo });
+		const text = framed(body, { from: sender.address, project: envelope.project, member: this.#host.member, answers, sentTo, ageMs: Date.now() - envelope.sent_at });
 		this.#host.entering(envelope, how);
 		await this.#host.hand(envelope, text);
 		this.#host.entered(envelope);

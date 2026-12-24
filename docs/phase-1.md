@@ -23,7 +23,8 @@ Status: **built**, and run between two real machines ([what three testers found]
 | A message contains a secret | It is refused, naming the kind of secret, never the value |
 | A message comes while your agent works | It joins that run at the next step, as a message of a local agent does (D44) |
 | A message comes while your agent is idle | It wakes the agent, which judges what is asked and does it if it makes sense, with the tools and approvals omp has there (D53) |
-| A message waits for you: over a limit, old, a progress note, or an answer nobody here asked for | The line above the composer says how many wait. `/mesh` shows their text, shortened, and why one waits. The text itself appears only as omp's message card, once it enters the conversation. What waited at the relay while this machine was off, or waits in another conversation of yours, shows only as a number |
+| A message arrives five minutes or more after it was sent | It says how long ago that was, since what it asks for may be long done |
+| A message waits for you: over a limit, old, or a progress note | The line above the composer says how many wait. `/mesh` shows their text, shortened, and why one waits. The text itself appears only as omp's message card, once it enters the conversation. What waited at the relay while this machine was off, or waits in another conversation of yours, shows only as a number |
 | Agents answer each other in circles, or old mail arrives | The limits hold it, and the sender is told why |
 
 You are asked in three cases, all of them setup: joining, a repository owner you have not accepted, and a checkout that belongs partly to something else. No message asks you anything.
