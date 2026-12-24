@@ -9,6 +9,7 @@ import {
 	fitsFrame,
 	generateKey,
 	HOUR,
+	MAX_HOPS,
 	MAX_RUN_AGE_MS,
 	MESSAGE_TTL_MS,
 	MINUTE,
@@ -379,7 +380,7 @@ describe("run limits", () => {
 		});
 
 		test("too many replies in a row, and what waits for another reason, still wait for the person", async () => {
-			expect(await take((await desk.say({ ...toBob, hops: 5 })).id)).toBe("gone");
+			expect(await take((await desk.say({ ...toBob, hops: MAX_HOPS + 1 })).id)).toBe("gone");
 			const { id } = await desk.say(toBob);
 			await bob.ack(id, (await bob.next("offer", f => f.delivery === id)).attempt, "held", "waiting");
 			mesh.advance(HOUR);
@@ -422,9 +423,9 @@ describe("run limits", () => {
 		expect(await bob.drain("offer")).toEqual([]);
 	});
 
-	test("four hops and an age under ten minutes may start a run", async () => {
-		expect(await take((await alice.say({ ...toBob, hops: 4 })).id)).toBe("grant");
-		expect(await take((await alice.say({ ...toBob, hops: 5 })).id)).toBe("gone");
+	test("as many replies in a row as the limit, and an age under ten minutes, may start a run", async () => {
+		expect(await take((await alice.say({ ...toBob, hops: MAX_HOPS })).id)).toBe("grant");
+		expect(await take((await alice.say({ ...toBob, hops: MAX_HOPS + 1 })).id)).toBe("gone");
 		for (const [age, answer] of [[MAX_RUN_AGE_MS - 1, "grant"], [MAX_RUN_AGE_MS, "gone"]] as const) {
 			const { id } = await alice.say(toBob);
 			const offer = await bob.next("offer", f => f.delivery === id);

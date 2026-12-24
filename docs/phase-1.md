@@ -152,12 +152,12 @@ What the asking agent reads: a `write` answers "Sent" or "Stored for alice, who 
 |---|---|---|
 | Model runs caused by one person | 6 per 10 minutes | held until there is room |
 | Model runs caused by the mesh, per person | 30 per hour | held until there is room |
-| Replies between agents without a person | 4 | held until you type |
+| Replies between agents without a person | 30 | held until you type |
 | Age of a message that may start a run, by the signed time | a day | held until you type |
 
 These are for one person's own machines. A message of somebody else would be held until its recipient types in all of these cases, and after ten minutes already; none is delivered yet.
 
-Joining a run that is going counts like starting one, and an answer like a question. Your own prompt starts the count of replies again.
+Joining a run that is going counts like starting one, and an answer like a question. Your own prompt starts the count of replies again. At these rates 30 replies in a row take most of an hour at least.
 
 ## Repository
 
