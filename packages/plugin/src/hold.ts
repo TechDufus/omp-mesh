@@ -472,6 +472,9 @@ export async function readReason(toolName: string, input: Record<string, unknown
 	if (recalls(toolName)) return scope.memoryIsLocal ? undefined : { kind: "memory", what: toolName };
 	const paths = [...stringsOf(input.path), ...stringsOf(input.paths)];
 	switch (toolName) {
+		case "mesh":
+			// It names what is to be worked on, and reads none of it.
+			return undefined;
 		case "read":
 			return firstReason(paths, scope, LISTING);
 		case "grep":

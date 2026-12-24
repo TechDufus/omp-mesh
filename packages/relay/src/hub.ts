@@ -6,6 +6,7 @@ import {
 	GRACE_MS,
 	HOUR,
 	type Issue,
+	type WorkItem,
 	type KeyPair,
 	MAX_FRAME_BYTES,
 	MAX_WAITING_ITEMS,
@@ -112,6 +113,10 @@ export interface Conversation {
 	state: "idle" | "busy";
 	branch?: string;
 	issue?: Issue;
+	/** What it works on, for its own person's conversations only. `since` is a time here. */
+	work: (Omit<WorkItem, "since_s"> & { since: number })[];
+	/** Since when it has been in this state. */
+	stateSince: number;
 	typedAt?: number;
 	activeAt: number;
 	openedAt: number;
@@ -177,7 +182,8 @@ export class Hub {
 	#unlinked = new Set<string>();
 	#passkeys = new Set<string>();
 	#refusals = { since: Number.NEGATIVE_INFINITY, n: 0 };
-	#dirty = new Set<string>();
+	/** Projects whose list is to be sent again: to everybody, or only to the people whose own work changed. */
+	#dirty = new Map<string, "all" | Set<string>>();
 	#presenceSent = new Map<string, number>();
 	/** Text was erased that the write-ahead log still holds. */
 	#erased = false;
@@ -641,7 +647,7 @@ export class Hub {
 		});
 		// A change everyone sees reaches every conversation: what they have in common is made once.
 		const catalogs = new Map<string, RelayFrameOf<"catalog">>();
-		const presence = new Map<string, RelayFrameOf<"presence"> | undefined>();
+		const presence = this.#presenceFrames();
 		for (const conversation of this.live.values()) {
 			const { conn, memberId } = conversation;
 			const payload = payloads.get(memberId);
@@ -657,13 +663,54 @@ export class Hub {
 			// Who is there changes only with somebody's access; what else changed of a project is marked below.
 			if (!theirs || !conversation.vouched) continue;
 			for (const project of joined) {
-				if (!presence.has(project)) presence.set(project, this.#presenceFrame(project));
-				const frame = presence.get(project);
+				const frame = presence(project, memberId);
 				if (frame) this.send(conn, frame);
 			}
 		}
 		this.markPresence(projects);
 		this.route();
+	}
+
+	/** Each list is made once, for everybody. Only a person whose conversations are at work gets one of their own, with that. */
+	#presenceFrames(): (project: string, memberId: string) => RelayFrameOf<"presence"> | undefined {
+		const lists = new Map<string, { frame: RelayFrameOf<"presence">; bytes: number } | undefined>();
+		const own = new Map<string, RelayFrameOf<"presence">>();
+		const working = Map.groupBy([...this.live.values()].filter(c => c.work.length > 0), c => c.memberId);
+		return (project, memberId) => {
+			if (!lists.has(project)) {
+				const frame = this.#presenceFrame(project);
+				lists.set(project, frame && { frame, bytes: Buffer.byteLength(JSON.stringify(frame)) });
+			}
+			const list = lists.get(project);
+			const at = working.get(memberId);
+			if (!list || !at) return list?.frame;
+			const key = `${memberId} ${project}`;
+			let frame = own.get(key);
+			if (!frame) own.set(key, (frame = this.#withWork(list.frame, list.bytes, at)));
+			return frame;
+		};
+	}
+
+	/** The list as this person's own conversations get it: with what each of them works on, as far as a frame holds it. */
+	#withWork(list: RelayFrameOf<"presence">, bytes: number, working: readonly Conversation[]): RelayFrameOf<"presence"> {
+		const db = this.store.db;
+		const project = projectByName(db, list.project);
+		const remotes = project ? remotesOf(db, project.id) : [];
+		const now = this.store.now();
+		const ago = (time: number) => Math.max(0, Math.floor((now - time) / 1000));
+		let left = MAX_FRAME_BYTES - bytes;
+		const work = new Map<string, Pick<RelayFrameOf<"presence">["peers"][number]["conversations"][number], "work" | "idle_s">>();
+		for (const c of working) {
+			const items = c.work.filter(({ repo }) => remotes.includes(repo)).map(({ since, ...item }) => ({ ...item, since_s: ago(since) }));
+			if (items.length === 0) continue;
+			const shown = { work: items, ...(c.state === "idle" ? { idle_s: ago(c.stateSince) } : {}) };
+			left -= Buffer.byteLength(JSON.stringify(shown));
+			if (left < 0) break;
+			work.set(c.address, shown);
+		}
+		const member = working[0].member;
+		const peers = list.peers.map(peer => (peer.member === member ? { member, conversations: peer.conversations.map(c => ({ ...c, ...work.get(c.address) })) } : peer));
+		return { ...list, peers };
 	}
 
 	#presenceFrame(name: string): RelayFrameOf<"presence"> | undefined {
@@ -697,14 +744,21 @@ export class Hub {
 
 	sendPresenceTo(conversation: Conversation): void {
 		if (!conversation.conn || !conversation.vouched) return;
+		const presence = this.#presenceFrames();
 		for (const project of this.joined(conversation)) {
-			const frame = this.#presenceFrame(project);
+			const frame = presence(project, conversation.memberId);
 			if (frame) this.send(conversation.conn, frame);
 		}
 	}
 
-	markPresence(projects: readonly string[]): void {
-		for (const project of projects) this.#dirty.add(project);
+	/** `memberId`: only what this person's conversations work on changed, which nobody else is shown. */
+	markPresence(projects: readonly string[], memberId?: string): void {
+		for (const project of projects) {
+			const to = this.#dirty.get(project);
+			if (memberId === undefined) this.#dirty.set(project, "all");
+			else if (to === undefined) this.#dirty.set(project, new Set([memberId]));
+			else if (to !== "all") to.add(memberId);
+		}
 		this.flushPresence();
 	}
 
@@ -712,17 +766,18 @@ export class Hub {
 	flushPresence(): void {
 		if (this.#dirty.size === 0) return;
 		const now = this.store.now();
-		for (const project of this.#dirty) {
+		const presence = this.#presenceFrames();
+		for (const [project, to] of this.#dirty) {
 			if (now - (this.#presenceSent.get(project) ?? -PRESENCE_INTERVAL_MS) < PRESENCE_INTERVAL_MS) continue;
 			this.#dirty.delete(project);
 			this.#presenceSent.set(project, now);
 			const id = projectByName(this.store.db, project)?.id;
 			if (id === undefined) continue;
-			const listeners = [...this.live.values()].filter(c => c.conn && c.vouched && c.declared.includes(project) && isOnProject(this.store.db, c.memberId, id));
-			if (listeners.length === 0) continue;
-			const frame = this.#presenceFrame(project);
-			if (!frame) continue;
-			for (const listener of listeners) if (listener.conn) this.send(listener.conn, frame);
+			const listeners = [...this.live.values()].filter(c => c.conn && c.vouched && (to === "all" || to.has(c.memberId)) && c.declared.includes(project) && isOnProject(this.store.db, c.memberId, id));
+			for (const listener of listeners) {
+				const frame = presence(project, listener.memberId);
+				if (frame && listener.conn) this.send(listener.conn, frame);
+			}
 		}
 	}
 
@@ -921,7 +976,7 @@ export class Hub {
 			if (conversation.conn || now - conversation.lostAt < GRACE_MS) continue;
 			const joined = this.joined(conversation);
 			this.live.delete(conversation.agentId);
-			for (const project of joined) this.#dirty.add(project);
+			for (const project of joined) this.#dirty.set(project, "all");
 		}
 		this.route();
 		this.flushPresence();

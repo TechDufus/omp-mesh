@@ -236,6 +236,8 @@ function hello(hub: Hub, conn: Conn, frame: ClientFrameOf<"hello">): void {
 		state: same?.state ?? "idle",
 		branch: same?.branch,
 		issue: same?.issue,
+		work: same?.work ?? [],
+		stateSince: same?.stateSince ?? hub.store.now(),
 		typedAt: same?.typedAt,
 		activeAt: hub.store.now(),
 		openedAt: agent.opened_at,

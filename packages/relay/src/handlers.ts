@@ -326,22 +326,32 @@ function accept(hub: Hub, conversation: Conversation, envelope: SendEnvelope, no
 function status(hub: Hub, conversation: Conversation, frame: ClientFrameOf<"status">): void {
 	const db = hub.store.db;
 	const now = hub.store.now();
-	let issue = frame.issue;
-	if (issue) {
-		const listed = conversation.declared.some(name => {
-			const project = projectByName(db, name);
-			return project !== undefined && remotesOf(db, project.id).includes(issue?.repo ?? "");
-		});
-		if (!listed) issue = undefined;
-	}
+	const listed = new Set(
+		frame.issue || frame.work?.length
+			? conversation.declared.flatMap(name => {
+					const project = projectByName(db, name);
+					return project ? remotesOf(db, project.id) : [];
+				})
+			: [],
+	);
+	const issue = frame.issue && listed.has(frame.issue.repo) ? frame.issue : undefined;
+	// How long ago shifts by a second with every status: what counts as a change is what it works on.
+	const work = (frame.work ?? []).filter(({ repo }) => listed.has(repo)).map(({ since_s, ...item }) => ({ ...item, since: now - since_s * 1000 }));
+	const named = (items: Conversation["work"]) => JSON.stringify(items.map(({ since: _since, ...item }) => item));
 	const changed =
-		conversation.state !== frame.state || conversation.branch !== frame.branch || (conversation.issue && issueText(conversation.issue)) !== (issue && issueText(issue));
+		conversation.state !== frame.state ||
+		conversation.branch !== frame.branch ||
+		(conversation.issue && issueText(conversation.issue)) !== (issue && issueText(issue));
+	const worked = named(conversation.work) !== named(work);
+	if (conversation.state !== frame.state) conversation.stateSince = now;
+	conversation.work = work;
 	conversation.state = frame.state;
 	conversation.branch = frame.branch;
 	conversation.issue = issue;
 	if (frame.typed_ago_s !== undefined) conversation.typedAt = now - frame.typed_ago_s * 1000;
 	conversation.activeAt = now;
 	if (changed) hub.markPresence(hub.joined(conversation));
+	else if (worked) hub.markPresence(hub.joined(conversation), conversation.memberId);
 	conversation.private = frame.private === true;
 	if (conversation.private || !conversation.vouched) return;
 	hub.meter.heartbeat(conversation, frame.state === "busy", frame.typed_ago_s);

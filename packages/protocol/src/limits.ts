@@ -10,6 +10,9 @@ export const MAX_FRAME_BYTES = 64 * 1024;
 export const MAX_BODY_BYTES = 32 * 1024;
 /** Most held text that enters a conversation with one prompt. */
 export const MAX_HELD_BYTES = 64 * 1024;
+/** Most entries of what one conversation works on, and most paths in one of them. */
+export const MAX_WORK = 20;
+export const MAX_WORK_PATHS = 50;
 /** Most waiting messages a `waiting` names; its `count` counts all of them. */
 export const MAX_WAITING_ITEMS = 20;
 
