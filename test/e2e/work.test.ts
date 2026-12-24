@@ -2,6 +2,7 @@
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { textOf } from "../harness/fake-provider";
 import { type Omp, until } from "../harness/omp";
 import { command, connected, heard, pair, World } from "./world";
 
@@ -17,6 +18,9 @@ const file = (omp: Omp, path: string, content = "x\n") => omp.tool("write", { pa
 const peers = async (omp: Omp) => (await omp.tool("read", { path: "agent://peers" })).text;
 const shows = (omp: Omp, what: string, there = true) => until(`${what} ${there ? "shown" : "gone"}`, async () => ((await command(omp, "/mesh")).includes(what) === there ? true : undefined), 30_000);
 const code = (machine: string, project: string) => join(world.root, machine, "code", project);
+/** The names of the tools the model was offered with this request. */
+const offered = (request: Omp["requests"][number] | undefined) => (request?.tools ?? []).map(tool => tool.function?.name);
+const withTools = (request: Omp["requests"][number]) => (request.tools ?? []).length > 0;
 
 test("a file changed in another checkout is seen without a claim, and whoever changes it too is told, a subagent as well", async () => {
 	const { desktop, laptop, desk } = await pair(world, "changes");
@@ -49,6 +53,43 @@ test("a file changed in another checkout is seen without a claim, and whoever ch
 	await until("the subagent's note", () => (heard(laptop, before).includes("tell your main agent, which can ask them") ? true : undefined));
 	expect(await readFile(here, "utf8")).toBe("theirs\n");
 }, 120_000);
+
+test("the tool is offered only where it works: on a relay from the first prompt on, after a resume as before, also when joined later, and to no subagent", async () => {
+	const { desktop } = await pair(world, "offer");
+	const task = `do it\nSCRIPT:${JSON.stringify([["bash", { command: "true" }]])}`;
+	await desktop.turn([["task", { context: "probe", i: "x", tasks: [{ name: "Probe", solutionSpace: "one", task }] }], ["wait", {}]]).done(60_000);
+	// The main agent's own prompt holds the task too, but as JSON, without a line break.
+	const probe = desktop.requests.find(request => withTools(request) && request.messages.some(message => textOf(message.content).includes("do it\nSCRIPT:")));
+	expect(offered(probe)).toContain("bash");
+	expect(offered(probe)).not.toContain("mesh");
+	const joinCode = /ompm1:\S+/.exec(await command(desktop, "/mesh connect"))?.[0];
+	await desktop.close();
+
+	// Nothing is waited for between the start and the prompt.
+	const again = await world.omp("desktop", code("desktop", "offer"));
+	await again.turn([], "at once\n").done();
+	const first = again.requests.find(withTools);
+	expect(offered(first)).toContain("mesh");
+	await again.close();
+	// The provider has this conversation cached with these tools: a resume that sent others would pay for all of it again.
+	const resumed = await world.omp("desktop", code("desktop", "offer"), { args: ["--continue"] });
+	await resumed.turn([], "and on\n").done();
+	const next = resumed.requests.find(withTools);
+	expect(heard(resumed)).toContain("at once");
+	expect(next?.tools).toEqual(first?.tools);
+	expect(next?.messages[0]).toEqual(first?.messages[0]);
+	expect(heard(resumed)).not.toContain("Tool availability changed");
+
+	const tower = await world.omp("tower", await world.checkout("tower", "offer", "git@github.com:acme/offer.git"));
+	await tower.turn([], "hello\n").done();
+	expect(offered(tower.requests.findLast(withTools))).toContain("bash");
+	expect(offered(tower.requests.findLast(withTools))).not.toContain("mesh");
+	await command(tower, `/mesh connect ${joinCode}`);
+	await tower.rpc("new_session");
+	await connected(tower);
+	await tower.turn([], "hello again\n").done();
+	expect(offered(tower.requests.findLast(withTools))).toContain("mesh");
+}, 180_000);
 
 test("a claim is seen until omp closes, outlives a restart of the relay, is back on a resume, and its release names who ran into it", async () => {
 	const { relay, desktop, laptop: first, desk, lap } = await pair(world, "claims");

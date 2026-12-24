@@ -223,9 +223,6 @@ describe("git push", () => {
 	});
 });
 
-/** Stands for omp's schema builder: every call on it gives it back. */
-const anySchema: object = new Proxy(() => {}, { get: () => anySchema, apply: () => anySchema });
-
 test("saying what is to be worked on reads nothing, whatever lies there", async () => {
 	for (const paths of [["."], ["../elsewhere/secret"], ["/etc"]]) expect(await readReason("mesh", { op: "claim", paths }, scope())).toBeUndefined();
 });
@@ -262,8 +259,6 @@ describe("the hooks around a tool call", () => {
 				if (name === "tool_call" || name === "tool_result") hooks[name] = handler;
 			},
 			registerCommand: () => {},
-			registerTool: () => {},
-			zod: anySchema,
 		} as unknown as ExtensionAPI);
 		const ctx = { cwd: own, agent: { kind: "main" } };
 		const call = async (toolName: string, input: Record<string, unknown>) => hooks.tool_call({ toolName, input, toolCallId: "1" }, ctx);
