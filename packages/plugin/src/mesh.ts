@@ -810,7 +810,7 @@ export class Mesh {
 				if (address === this.#address) continue;
 				const other: Seen = others.get(address) ?? { work: new Map() };
 				for (const item of work) other.work.set(JSON.stringify([item.repo, item.claimed, item.issue, item.paths]), item);
-				if (issue && !this.#onThisMachine(address) && !work.some(item => item.claimed && item.repo === issue.repo && item.issue === issue.number)) other.work.set(`${issue.repo} ${issue.number}`, { repo: issue.repo, claimed: false, issue: issue.number, since_s: 0, paths: [] });
+				if (issue && !work.some(item => item.claimed && item.repo === issue.repo && item.issue === issue.number)) other.work.set(`${issue.repo} ${issue.number}`, { repo: issue.repo, claimed: false, issue: issue.number, since_s: 0, paths: [] });
 				if (idle_s !== undefined) other.idle_s = idle_s;
 				others.set(address, other);
 			}
@@ -1019,20 +1019,13 @@ export class Mesh {
 		this.#compareIssues();
 	}
 
-	/** Two omps open in one folder are on the same branch, whatever each of them does. */
-	#onThisMachine(address: string): boolean {
-		const { member, deviceName } = this.#store?.settings ?? {};
-		const parsed = parseAddress(address);
-		return parsed?.kind === "conversation" && parsed.member === member && parsed.device === deviceName;
-	}
-
 	/**
 	 * Tells the person and the agent of a conversation on the same issue, once until either works on something else. It
 	 * starts no run. One that is gone may come back to the issue, which is no news; one on this machine is in plain sight.
 	 */
 	#compareIssues(): void {
 		const own = this.#issue;
-		const member = this.#store?.settings.member;
+		const { member, deviceName } = this.#store?.settings ?? {};
 		if (!own || member === undefined) return;
 		const there = [...this.#peers.values()].flatMap(peers => peers.flatMap(peer => peer.conversations));
 		// A project that does not have the repository shows the conversation without its issue, and so does the relay for a
@@ -1040,7 +1033,8 @@ export class Mesh {
 		const same = new Set(there.filter(({ issue }) => issue?.repo === own.repo && issue.number === own.number).map(({ address }) => address));
 		for (const { address, branch, issue } of there) if ((branch || issue) && !same.has(address)) this.#sameIssue.delete(address);
 		for (const address of same) {
-			if (parseAddress(address)?.kind !== "conversation" || this.#onThisMachine(address) || this.#sameIssue.has(address)) continue;
+			const parsed = parseAddress(address);
+			if (parsed?.kind !== "conversation" || (parsed.member === member && parsed.device === deviceName) || this.#sameIssue.has(address)) continue;
 			this.#sameIssue.add(address);
 			const text = sameIssueText(address, member, own);
 			this.#tell(text);

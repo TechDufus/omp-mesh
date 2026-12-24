@@ -99,7 +99,10 @@ export class Work {
 	 */
 	note(repo: string, path: string, main: boolean): { met: Meeting[]; hint: boolean } {
 		const met: Meeting[] = [];
+		const first = Math.min(...[...this.#changed.values()].filter(file => file.repo === repo && file.path === path).map(({ since }) => since));
 		for (const { address, item, idle_s } of this.#others.flatMap(other => this.#meetings(other, { repo, paths: [path] }))) {
+			// Whoever claimed it after it was changed here is the one to ask, and `learn` says so.
+			if (item.claimed && first < Date.now() - item.since_s * 1000) continue;
 			const paths = item.paths.filter(theirs => add(this.#noted, named({ repo, paths: [theirs] }, address)));
 			if (paths.length === 0) continue;
 			met.push({ address, item: { ...item, paths }, idle_s });

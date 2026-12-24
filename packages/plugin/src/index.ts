@@ -139,13 +139,14 @@ function guard(pi: ExtensionAPI, mesh: Mesh): void {
 
 	pi.on("tool_result", async (event, ctx) => {
 		const main = ctx.agent.kind === "main";
+		// omp drops what is said beside a call made from `eval`: a result of the main agent's own says it.
+		const nested = event.parentToolCallId !== undefined;
 		const files = event.isError && !inPart(event.details) ? [] : filesOf(event.toolName, event.input);
-		let facts = files.length > 0 ? await mesh.changedFiles(files, ctx.cwd, main) : undefined;
+		let facts = files.length > 0 ? await mesh.changedFiles(files, ctx.cwd, main || nested) : undefined;
 		if (main) {
 			mesh.toolEnded(event.toolCallId);
-			// What became of a message reaches the run that waits for it at its next step. omp drops what is said beside a call
-			// made from `eval`: the result of the cell says it.
-			if (event.parentToolCallId === undefined) facts = mesh.takeFacts();
+			// What became of a message reaches the run that waits for it at its next step.
+			if (!nested) facts = mesh.takeFacts();
 		}
 		const result = replaced(mesh, event, main);
 		return result || facts ? { ...result, ...(facts ? { additionalContext: facts } : {}) } : undefined;

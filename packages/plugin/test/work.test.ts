@@ -56,6 +56,14 @@ describe("the note beside a change", () => {
 		expect(work.learn([theirs], undefined)).toEqual([]);
 	});
 
+	test("does not tell to ask about a claim that came after the file was first changed here, only about other files in it", () => {
+		work.changed(REPO, "src/api.ts", "/a");
+		later(MINUTE);
+		const theirs = other(item({ claimed: true, since_s: 10, paths: ["src"] }));
+		expect(work.learn([theirs], undefined, TOWER)[0].later).toBe(true);
+		expect([noted("src/api.ts"), noted("src/new.ts")]).toEqual([[], [["src"]]]);
+	});
+
 	test("says once that one can claim, to the main agent, where somebody else is at work and nothing is claimed", () => {
 		const hint = (main = true, repo = REPO) => work.note(repo, "src/x.ts", main).hint;
 		work.learn([other(item({ repo: API }))], undefined);
@@ -76,13 +84,14 @@ describe("a changed file", () => {
 		later(2 * HOUR);
 		work.changed(REPO, "src/0.ts", "/b");
 		work.changed(REPO, "src/3.ts", "/b");
+		later(MINUTE);
 		work.changed(REPO, "src/0.ts", "/b");
-		expect(work.items()[0].paths).toEqual(["src/0.ts", "src/3.ts"]);
+		expect(work.items()[0]).toEqual(item({ since_s: 0, paths: ["src/0.ts", "src/3.ts"] }));
 		work.forget(root => root === "/b");
 		expect(work.items()[0].paths[0]).toBe(`src/${MAX_WORK_PATHS + 1}.ts`);
 		work.changed(REPO, "src/0.ts", "/b");
 		const [last, before, ...more] = work.items();
-		expect([last, before.since_s, before.paths.length, before.paths[0], more]).toEqual([item({ since_s: 0, paths: ["src/0.ts"] }), 7200, MAX_WORK_PATHS, `src/${MAX_WORK_PATHS + 1}.ts`, []]);
+		expect([last, before.since_s, before.paths.length, before.paths[0], more]).toEqual([item({ since_s: 0, paths: ["src/0.ts"] }), 7260, MAX_WORK_PATHS, `src/${MAX_WORK_PATHS + 1}.ts`, []]);
 		work.forget(root => root === "/a");
 		expect(work.items()).toEqual([item({ since_s: 0, paths: ["src/0.ts"] })]);
 		later(5 * HOUR);
