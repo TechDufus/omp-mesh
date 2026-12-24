@@ -306,10 +306,22 @@ describe("/mesh on a conversation of a relay", () => {
 		expect(existsSync(file)).toBe(false);
 	});
 
+	test("names the limit on runs only where the person set one, and takes only a whole number from 1 for one", async () => {
+		const ctx = await connected("limited");
+		expect(await command("", ctx)).not.toContain("run(s) an hour");
+		for (const [set, limit] of [[20, 20], [1, 1], [0, undefined], [-3, undefined], [2.5, undefined], ["20", undefined]] as const) {
+			mesh.store?.update({ maxRunsPerHour: set as number });
+			expect(mesh.store?.maxRunsPerHour).toBe(limit);
+			const said = await command("", ctx);
+			if (limit) expect(said).toContain(`at most ${limit} run(s) an hour in a conversation here, as you set in ${path.join(mesh.store?.dir ?? "", "relay.json")}`);
+			else expect(said).not.toContain("run(s) an hour");
+		}
+	});
+
 	test("lists as many messages as it counts, with what the relay says of those that are not here", async () => {
 		const ctx = await connected("waiting");
 		const [here, there] = [Bun.randomUUIDv7(), Bun.randomUUIDv7()];
-		spyOn(mesh, "pending").mockReturnValue([{ delivery: here, from: "alice@web-app.2", age_s: 90, text: "ready?", because: "for you" }]);
+		spyOn(mesh, "pending").mockReturnValue([{ delivery: here, from: "alice@web-app.2", age_s: 90, text: "ready?", limited: true }]);
 		spyOn(mesh, "waitingAtRelay").mockReturnValue([
 			{ delivery: here, from: "alice@web-app.2", age_s: 90, why: "other" },
 			{ delivery: there, from: "alice@web-app.3", age_s: 7200, why: "rate" },
@@ -317,9 +329,9 @@ describe("/mesh on a conversation of a relay", () => {
 		Object.defineProperty(mesh, "waiting", { get: () => 4 });
 		expect(await command("", ctx)).toContain(
 			[
-				"4 message(s) wait for your next prompt, or for room in a limit. /mesh take lets them in now.",
-				"  from alice@web-app.3, 2 h ago (waits for room in a limit on messages between agents), still at the relay",
-				"  from alice@web-app.2, 1 min ago (waits for you): ready?",
+				"4 message(s) wait for your next prompt. /mesh take lets them in now.",
+				"  from alice@web-app.3, 2 h ago (waits for room in the limit you set), still at the relay",
+				"  from alice@web-app.2, 1 min ago (waits for room in the limit you set): ready?",
 				"  and 2 more at the relay",
 			].join("\n"),
 		);

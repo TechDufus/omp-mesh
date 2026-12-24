@@ -15,6 +15,7 @@ import {
 	isUuid,
 	type Issue,
 	MAX_BODY_BYTES,
+	MOST_HOPS,
 	type MeshDevice,
 	newSecret,
 	formatCode,
@@ -1055,7 +1056,7 @@ export class Mesh {
 		// The relay counts for all of the person's conversations, and lists only the oldest.
 		const listed = new Set([...this.pending(), ...this.waitingAtRelay()].map(one => one.delivery));
 		const shows = listed.size >= waiting ? ". /mesh shows them" : "";
-		const text = waiting > 0 ? `mesh: ${waiting} message(s) wait for your next prompt, or for room in a limit${shows}` : undefined;
+		const text = waiting > 0 ? `mesh: ${waiting} message(s) wait for your next prompt${shows}` : undefined;
 		if (text === this.#widget || !this.#ctx?.hasUI) return;
 		this.#widget = text;
 		this.#ctx.ui.setWidget(ENTRY, text === undefined ? undefined : [text]);
@@ -1100,7 +1101,7 @@ export class Mesh {
 				// Half a character, as a cut emoji leaves behind, cannot be signed and checked as written.
 				body: message.body.toWellFormed(),
 				reply_to: owed?.id,
-				hops: this.#cause === undefined ? 0 : this.#cause + 1,
+				hops: this.#cause === undefined ? 0 : Math.min(this.#cause + 1, MOST_HOPS),
 			},
 			to,
 		);
@@ -1276,14 +1277,14 @@ export class Mesh {
 	}
 
 	/** What may answer an own question is here and waits for the person: whoever waits for it must hear of that. */
-	#heldHere(message: Pick<Envelope, "id" | "reply_to" | "sender" | "project">, reason: Reason, why?: WaitWhy): void {
+	#heldHere(message: Pick<Envelope, "id" | "reply_to" | "sender" | "project">, limited: boolean): void {
 		const { id, reply_to } = message;
 		const marked = reply_to === undefined ? undefined : this.#asked.get(reply_to);
 		const questions = reply_to !== undefined && marked !== undefined ? [[reply_to, marked]] : this.#readBy(message);
 		if (questions.length === 0) return;
 		for (const [question] of questions) this.#held.set(question, "here");
 		const [[question, to]] = questions;
-		this.#tell(waitsHereText(message.sender.address, to, reason, why, this.#nth(question)), id);
+		this.#tell(waitsHereText(message.sender.address, to, limited, this.#nth(question)), id);
 		for (const [, other] of questions) this.#expect(other);
 	}
 
@@ -1321,6 +1322,7 @@ export class Mesh {
 			relayKey: key,
 			member,
 			sessionId: this.#sessionId,
+			maxRunsPerHour: store.maxRunsPerHour,
 			get sessionFile() {
 				return sessionManager?.getSessionFile();
 			},
@@ -1400,7 +1402,7 @@ export class Mesh {
 			},
 			recorded: () => this.#recorded(),
 			persist: async () => sessionManager?.ensureOnDisk(),
-			heldHere: (message, reason, why) => this.#heldHere(message, reason, why),
+			heldHere: (message, wait) => this.#heldHere(message, wait === "limit"),
 			notice: text => this.notice(text),
 			waits: () => this.#showStatus(),
 		};

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { ApiError, createClient } from "@omp-mesh/api";
-import { DAY, HOUR, MAX_HOPS, MAX_OPEN_BYTES, MAX_WAITING_ITEMS, MINUTE, newSecret, OFFER_MS, RUNS_PER_SENDER, RUNS_PER_SENDER_WINDOW_MS, sha256 } from "@omp-mesh/protocol";
+import { DAY, HOUR, MAX_HOPS, MAX_OPEN_BYTES, MAX_WAITING_ITEMS, MINUTE, newSecret, OFFER_MS, RUNS_PER_SENDER, sha256 } from "@omp-mesh/protocol";
 import { restoreBackup } from "../src/store/backup";
 import { type Device, Mesh, type Peer } from "./harness";
 
@@ -14,6 +14,8 @@ let desk: Device;
 /** Writes to the person's other conversations; `bob` is the one that reads. */
 let sender: Peer;
 let bob: Peer;
+/** Somebody else, whom the limits are for. */
+let alice: Peer;
 
 beforeEach(async () => {
 	mesh = await Mesh.team();
@@ -21,6 +23,7 @@ beforeEach(async () => {
 	desk = await mesh.device("bob", "desk");
 	sender = await mesh.open(laptop);
 	bob = await mesh.open(desk);
+	alice = await mesh.open(await mesh.device("alice"));
 });
 afterEach(() => mesh.stop());
 
@@ -35,9 +38,17 @@ async function take(peer: Peer, id: string): Promise<"grant" | "gone"> {
 	return answer.t === "grant" ? "grant" : "gone";
 }
 
-/** Uses up the runs this sender may cause for bob in ten minutes. */
+/** To the conversation that reads, by its own address. */
+const toDesk = () => ({ to: bob.address, project: "web-app" });
+
+/** Uses up the runs alice may cause for bob in ten minutes. */
 async function spendRuns(): Promise<void> {
-	for (let i = 0; i < RUNS_PER_SENDER; i++) expect(await take(bob, (await sender.say(toBob)).id)).toBe("grant");
+	for (let i = 0; i < RUNS_PER_SENDER; i++) expect(await take(bob, (await alice.say(toDesk())).id)).toBe("grant");
+}
+
+/** Gives the offer of `id` back, as a machine does whose person set a limit. */
+async function overItsLimit(id: string): Promise<void> {
+	await bob.ack(id, (await bob.next("offer", f => f.delivery === id)).attempt, "held", "limit");
 }
 
 /** A signed-in browser of this person. */
@@ -58,14 +69,13 @@ const refusal = (promise: Promise<unknown>) =>
 
 describe("which rule holds it", () => {
 	test("sender, recipient, API, status and log tell a rate, the replies in a row and anything else apart", async () => {
-		await spendRuns();
 		const rated = (await sender.say({ ...toBob, body: "PRIVATE one" })).id;
-		expect(await take(bob, rated)).toBe("gone");
+		await overItsLimit(rated);
 		expect(await sender.next("receipt", r => r.id === rated)).toMatchObject({ state: "held", reason: "limit", why: "rate" });
 		mesh.advance(1000);
-		const replied = (await sender.say({ ...toBob, hops: MAX_HOPS + 1, body: "PRIVATE two" })).id;
+		const replied = (await alice.say({ ...toDesk(), hops: MAX_HOPS + 1, body: "PRIVATE two" })).id;
 		expect(await take(bob, replied)).toBe("gone");
-		expect(await sender.next("receipt", r => r.id === replied)).toMatchObject({ state: "held", why: "replies" });
+		expect(await alice.next("receipt", r => r.id === replied)).toMatchObject({ state: "held", why: "replies" });
 		mesh.advance(1000);
 		const other = (await sender.say({ ...toBob, body: "PRIVATE three" })).id;
 		await bob.ack(other, (await bob.next("offer", f => f.delivery === other)).attempt, "held", "waiting");
@@ -78,7 +88,7 @@ describe("which rule holds it", () => {
 			count: 3,
 			items: [
 				{ delivery: rated, from: sender.address, age_s: 2, why: "rate" as const },
-				{ delivery: replied, from: sender.address, age_s: 1, why: "replies" as const },
+				{ delivery: replied, from: alice.address, age_s: 1, why: "replies" as const },
 				{ delivery: other, from: sender.address, age_s: 0, why: "other" as const },
 			],
 		});
@@ -86,14 +96,14 @@ describe("which rule holds it", () => {
 		const { items } = await browser("bob")("me.deliveries", { state: "held" });
 		expect(items.map(each => [each.id, each.waiting?.rule, each.waiting?.for, each.waiting?.since])).toEqual([
 			[other, "other", "bob", mesh.time - 3000],
-			[replied, "replies", "bob", mesh.time - 4000],
+			[replied, "replies", bob.address, mesh.time - 4000],
 			[rated, "rate", "bob", mesh.time - 5000],
 		]);
 
 		const open = (await mesh.admin({ cmd: "status" })).status?.open ?? [];
 		expect(open.filter(each => each.state === "held").map(each => [each.id, each.waiting])).toEqual([
 			[rated, { rule: "rate", for_s: 5, for: "bob" }],
-			[replied, { rule: "replies", for_s: 4, for: "bob" }],
+			[replied, { rule: "replies", for_s: 4, for: bob.address }],
 			[other, { rule: "other", for_s: 3, for: "bob" }],
 		]);
 
@@ -104,16 +114,12 @@ describe("which rule holds it", () => {
 	});
 
 	test("a wait that starts over after a further try is not logged or told again, and keeps its beginning", async () => {
-		await spendRuns();
 		const id = (await sender.say(toBob)).id;
-		expect(await take(bob, id)).toBe("gone");
+		await overItsLimit(id);
 		expect(await sender.receipts(id)).toEqual(["held"]);
 		const since = mesh.time;
 		mesh.advance(MINUTE);
-		await bob.drain("offer");
-		mesh.time += RUNS_PER_SENDER_WINDOW_MS;
-		mesh.advance(0);
-		await bob.ack(id, (await bob.next("offer", f => f.delivery === id)).attempt, "held", "limit");
+		await overItsLimit(id);
 		expect(await sender.receipts(id)).toEqual([]);
 		expect(mesh.logged.filter(line => line.includes(id))).toHaveLength(1);
 		expect((await browser("bob")("me.deliveries", { state: "held" })).items[0].waiting?.since).toBe(since);
@@ -130,7 +136,6 @@ describe("which rule holds it", () => {
 	});
 
 	test("each person connected is told of what waits for them, and one who comes later is told then", async () => {
-		const alice = await mesh.open(await mesh.device("alice"));
 		for (const [from, to, at] of [[sender, "bob@web-app", bob], [bob, "alice@web-app", alice]] as const) {
 			const id = (await from.say({ to, project: "web-app" })).id;
 			await at.ack(id, (await at.next("offer", f => f.delivery === id)).attempt, "held", "waiting");
@@ -156,35 +161,6 @@ describe("which rule holds it", () => {
 	});
 });
 
-test("a further try that is turned down for a rate while there is room waits for the person", async () => {
-	/** Fetched without a run and given back as over a limit, as a plugin does that finds no room by its own count. */
-	async function turnDown(id: string): Promise<void> {
-		const offer = await bob.next("offer", f => f.delivery === id);
-		bob.write({ t: "take", delivery: id, attempt: offer.attempt, run: false });
-		await bob.ack(id, (await bob.next("grant", f => f.delivery === id)).attempt, "held", "limit");
-	}
-	// An older plugin allows fewer replies in a row and calls that a limit, which no time ends.
-	const id = (await sender.say({ ...toBob, hops: 5 })).id;
-	await turnDown(id);
-	expect(await sender.next("receipt", r => r.id === id)).toMatchObject({ reason: "limit", why: "rate" });
-	mesh.advance(MINUTE);
-	await turnDown(id);
-	expect(await sender.next("receipt", r => r.id === id)).toMatchObject({ state: "held", reason: "waiting", why: "other" });
-	mesh.advance(HOUR);
-	expect(await bob.drain("offer")).toEqual([]);
-
-	// With no room left by the time of the answer, the rate it says is the relay's too: it is tried again.
-	const rated = (await sender.say(toBob)).id;
-	await turnDown(rated);
-	mesh.advance(MINUTE);
-	const again = await bob.next("offer", f => f.delivery === rated);
-	await spendRuns();
-	bob.write({ t: "take", delivery: rated, attempt: again.attempt, run: false });
-	await bob.ack(rated, (await bob.next("grant", f => f.delivery === rated)).attempt, "held", "limit");
-	mesh.advance(RUNS_PER_SENDER_WINDOW_MS + MINUTE);
-	expect((await bob.drain("offer")).map(offer => offer.delivery)).toEqual([rated]);
-});
-
 describe("a question for anyone", () => {
 	let asker: Peer;
 	const question = { to: "anyone@web-app", project: "web-app" };
@@ -192,6 +168,8 @@ describe("a question for anyone", () => {
 	beforeEach(async () => {
 		// Not on web-app, so who is there is not hers to know. Bob has one conversation to be asked in.
 		asker = await mesh.open(await mesh.device("carol"));
+		alice.write({ t: "bye" });
+		await alice.closed;
 		sender.write({ t: "bye" });
 		await sender.closed;
 	});
@@ -251,7 +229,7 @@ describe("what was dropped", () => {
 
 describe("release", () => {
 	test("lets a message in past the replies in a row, audited", async () => {
-		const id = (await sender.say({ ...toBob, hops: MAX_HOPS + 1 })).id;
+		const id = (await alice.say({ ...toDesk(), hops: MAX_HOPS + 1 })).id;
 		expect(await take(bob, id)).toBe("gone");
 		const mine = browser("bob");
 		await mine("me.releaseDelivery", { delivery: id });
@@ -265,19 +243,16 @@ describe("release", () => {
 		expect(audit.items).toEqual([expect.objectContaining({ actor: "bob", target: id, result: "ok" })]);
 	});
 
-	test("stays within the rates: with no room it waits for the window, then goes in by itself", async () => {
+	test("of somebody else's message stays within the rates: with no room it waits for the person", async () => {
 		await spendRuns();
-		const id = (await sender.say({ ...toBob, hops: MAX_HOPS + 1 })).id;
+		const id = (await alice.say({ ...toDesk(), hops: MAX_HOPS + 1 })).id;
 		expect(await take(bob, id)).toBe("gone");
 		await browser("bob")("me.releaseDelivery", { delivery: id });
 		expect(await take(bob, id)).toBe("gone");
-		expect((await bob.drain("waiting")).at(-1)?.items).toEqual([expect.objectContaining({ delivery: id, why: "rate" })]);
-		mesh.advance(RUNS_PER_SENDER_WINDOW_MS + MINUTE);
-		expect(await take(bob, id)).toBe("grant");
+		expect((await bob.drain("waiting")).at(-1)?.items).toEqual([expect.objectContaining({ delivery: id, why: "other" })]);
 	});
 
 	test("release and cancel are for a person's own messages, and release for whom it is to", async () => {
-		const alice = await mesh.open(await mesh.device("alice"));
 		const id = (await alice.say({ to: bob.address, project: "web-app" })).id;
 		await bob.ack(id, (await bob.next("offer", f => f.delivery === id)).attempt, "held", "waiting");
 		expect(await refusal(browser("carol")("me.releaseDelivery", { delivery: id }))).toBe("not_found");
@@ -314,32 +289,34 @@ describe("what a waiting message costs its sender", () => {
 		db.close();
 	}
 
-	test("its place is free again once a rate lets it in, or somebody cancels it", async () => {
-		await spendRuns();
+	test("its place is free again once a limit lets it in, or somebody cancels it", async () => {
 		const rated = (await sender.say(toBob)).id;
-		expect(await take(bob, rated)).toBe("gone");
+		await overItsLimit(rated);
 		fill(rated);
 		expect(await sender.say(toBob)).toMatchObject({ error: "too_many_open" });
-		mesh.advance(RUNS_PER_SENDER_WINDOW_MS + MINUTE);
+		mesh.advance(MINUTE);
 		const offer = await bob.next("offer", f => f.delivery === rated);
 		bob.write({ t: "take", delivery: rated, attempt: offer.attempt, run: true });
 		await bob.ack(rated, (await bob.next("grant", f => f.delivery === rated)).attempt, "recorded");
 		expect((await sender.say(toBob)).error).toBeUndefined();
 
-		const replied = (await sender.say({ ...toBob, hops: MAX_HOPS + 1 })).id;
-		expect(await take(bob, replied)).toBe("gone");
-		fill(replied);
+		const waiting = (await sender.say(toBob)).id;
+		await bob.ack(waiting, (await bob.next("offer", f => f.delivery === waiting)).attempt, "held", "waiting");
+		fill(waiting);
 		expect(await sender.say(toBob)).toMatchObject({ error: "too_many_open" });
-		await browser("bob")("me.cancelDelivery", { delivery: replied });
+		await browser("bob")("me.cancelDelivery", { delivery: waiting });
 		expect((await sender.say(toBob)).error).toBeUndefined();
 	});
 });
 
 test("what a removed machine leaves behind starts no more runs than the rates allow", async () => {
 	const tower = await mesh.device("bob", "tower");
+	// Of all of bob's, only the conversation on the tower is left to go to.
+	sender.write({ t: "bye" });
+	await sender.closed;
 	const ids: string[] = [];
 	for (let i = 0; i < RUNS_PER_SENDER + 2; i++) {
-		const id = (await sender.say(toBob)).id;
+		const id = (await alice.say(toDesk())).id;
 		// Read without a run, as far as the machine says.
 		await bob.ack(id, (await bob.accept(id, false)).attempt, "recorded");
 		ids.push(id);
@@ -349,7 +326,7 @@ test("what a removed machine leaves behind starts no more runs than the rates al
 	const runs: string[] = [];
 	for (const id of ids) runs.push(await take(next, id));
 	expect(runs.filter(answer => answer === "grant")).toHaveLength(RUNS_PER_SENDER);
-	expect((await next.drain("waiting")).at(-1)?.items?.map(item => item.why)).toEqual(["rate", "rate"]);
+	expect((await next.drain("waiting")).at(-1)?.items?.map(item => item.why)).toEqual(["other", "other"]);
 });
 
 test("a body with half a surrogate pair is a bad frame, not a forged message", async () => {

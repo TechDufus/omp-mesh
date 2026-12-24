@@ -78,6 +78,7 @@ Nobody else is enrolled until all of these hold:
 - Backup and restore have been exercised.
 - Automatic answers to other people are built (D8, D23). The side turns that gave them were removed with D53, and are in the history before it. An answer must quote earlier messages only to the person who wrote them.
 - Joining a run that is going (D44) is decided again for messages of other people.
+- The plugin counts runs and replies of other people's messages itself again, beside the relay, whose word is not signed. It stopped when one's own agents lost their limits (D56), and refuses other people's messages until then.
 - Somebody from another project who answers an `anyone@` question can ask back before answering. Today the first reply ends their right to write.
 - Whoever owns the work content has approved where the relay runs.
 

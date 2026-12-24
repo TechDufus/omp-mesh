@@ -4,7 +4,7 @@ import path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
 import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
 import type { AgentSessionHandle } from "@oh-my-pi/pi-coding-agent/session/agent-session-handle";
-import { type ClientFrame, type Envelope, generateKey, type KeyPair, MAX_HOPS, MINUTE, newNonce, parseClientFrame, type RelayFrame, type SendEnvelope, signStatement, verifyStatement } from "@omp-mesh/protocol";
+import { type ClientFrame, type Envelope, generateKey, HOUR, type KeyPair, MINUTE, MOST_HOPS, newNonce, parseClientFrame, type RelayFrame, type SendEnvelope, signStatement, verifyStatement } from "@omp-mesh/protocol";
 import { RelayStore } from "../src/config";
 import { Mesh } from "../src/mesh";
 import { createWorld, type World } from "./git-fixture";
@@ -189,7 +189,7 @@ describe("what the agent is told of a message that waits", () => {
 
 	test("not that an answer waits here once it has come in", async () => {
 		const question = await write("which port?");
-		await arrive({ reply_to: question.id, hops: MAX_HOPS + 1 });
+		await arrive({ reply_to: question.id, sent_at: Date.now() - 25 * HOUR });
 		await mesh.typed();
 		expect(mesh.takeFacts()).toBeUndefined();
 	});
@@ -238,8 +238,13 @@ describe("a question answered without a mark", () => {
 });
 
 test("a message the relay calls released does not start the count of replies again", async () => {
-	await arrive({ hops: MAX_HOPS + 1 }, true);
-	expect((await write("next")).hops).toBe(MAX_HOPS + 2);
+	await arrive({ hops: 7 }, true);
+	expect((await write("next")).hops).toBe(8);
+});
+
+test("an exchange longer than replies are counted goes on, and is still a frame the relay reads", async () => {
+	await arrive({ hops: MOST_HOPS });
+	expect((await write("next")).hops).toBe(MOST_HOPS);
 });
 
 describe("a write no `write` result shows", () => {

@@ -248,7 +248,7 @@ export const operations = {
 		method: "POST",
 		path: "/me/deliveries/{delivery}/release",
 		role: "member",
-		about: "Offers a message that waits for your agents to them again, past the count of replies in a row. The limits on how often messages start work still hold.",
+		about: "Offers a message that waits for your agents to them again, past the count of replies in a row. A limit on how often messages start work still holds.",
 		input: object({ delivery: t.id }),
 		output: done,
 	}),

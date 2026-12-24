@@ -53,7 +53,7 @@ describe("the roster", () => {
 	test("says what a message to an idle or a busy agent does", () => {
 		const text = rosterText(roster([person("alice")]));
 		expect(text).toContain("A message wakes an idle agent, and a busy one reads it at its next step");
-		expect(text).toContain("A message over a limit waits, until there is room again or its person types");
+		expect(text).toContain("If a message of yours has to wait there, you are told");
 	});
 
 	test("says when nobody has typed in a conversation, and never 0 minutes", () => {
@@ -97,21 +97,19 @@ describe("answers of the relay", () => {
 describe("what holds a message", () => {
 	test("is told as the rule the relay or the plugin names, to sender and reader", () => {
 		const sender = (why?: "rate" | "replies" | "other") => receiptText("alice@laptop.1", "held", "limit", why) ?? "";
-		expect(sender("rate")).toContain("too many came in a short time. It goes in by itself when there is room again");
+		expect(sender("rate")).toContain("because of a limit alice set on that machine: too many came within an hour. It goes in by itself when there is room again");
 		expect(sender("rate")).not.toContain("replies");
 		expect(sender("replies")).toContain("30 replies in a row without a person. It goes in when alice types there");
 		expect(sender("replies")).not.toContain("room again");
 		// An older relay names none, and both are said.
 		for (const text of [sender(), sender("other")]) expect(text).toContain("when there is room again; after more than 30 replies");
-		const reader = (why?: "rate" | "replies") => waitsHereText("alice@laptop.1", "alice@web-app", "limit", why);
-		expect(reader("rate")).toContain("you get it when there is room again");
-		expect(reader("rate")).not.toContain("replies");
-		expect(reader("replies")).toContain("30 replies in a row without a person, and you get it when yours next types here");
-		expect(reader()).toContain("or, after more than 30 replies");
+		const reader = (limited: boolean) => waitsHereText("alice@laptop.1", "alice@web-app", limited);
+		expect(reader(true)).toContain("because of a limit your person set on this machine: you get it when there is room again");
+		expect(reader(false)).toContain("you get it when your person next types here");
 	});
 
 	test("never calls what waits the answer", () => {
-		for (const why of ["rate", "replies", undefined] as const) expect(waitsHereText("alice@laptop.1", "alice@web-app", "waiting", why)).not.toMatch(/answer/i);
+		for (const limited of [true, false]) expect(waitsHereText("alice@laptop.1", "alice@web-app", limited)).not.toMatch(/answer/i);
 	});
 
 	test("names which message only when told that others are under way", () => {

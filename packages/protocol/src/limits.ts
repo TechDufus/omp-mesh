@@ -31,13 +31,15 @@ export const RETRY_MS = 2 * MINUTE;
 export const CODE_TTL_MS = 10 * MINUTE;
 export const RETENTION_MS = 30 * DAY;
 
-/** D19: model runs one person may cause, and all people together, for one recipient. */
+/** D19: model runs another person may cause, and all others together, for one recipient. One's own agents have none, unless the person sets one on their machine (D56). */
 export const RUNS_PER_SENDER = 6;
 export const RUNS_PER_SENDER_WINDOW_MS = 10 * MINUTE;
 export const RUNS_TOTAL = 30;
 export const RUNS_TOTAL_WINDOW_MS = HOUR;
-/** Replies between agents without a person in between. It ends an exchange that has no end of its own; the rates pace it. */
+/** Replies between agents of different people without a person in between. It ends an exchange that has no end of its own. */
 export const MAX_HOPS = 30;
+/** Replies in a row are counted up to here; a longer exchange goes on and says this. */
+export const MOST_HOPS = 1000;
 /** An older message of somebody else waits for the person instead of starting a run. One of their own machines' does not (D54). */
 export const MAX_RUN_AGE_MS = 10 * MINUTE;
 

@@ -17,7 +17,7 @@ const HELP =
 
 /** What a message that only the relay still has waits for, by the relay's word for it. */
 const WHY: Record<WaitWhy, string> = {
-	rate: "for room in a limit on messages between agents",
+	rate: "for room in the limit you set",
 	replies: "for you: agents have answered each other too often in a row",
 	other: "for you",
 };
@@ -245,7 +245,7 @@ function waitingLines(mesh: Mesh): string[] {
 	const known = new Set(here.map(one => one.delivery));
 	const away = mesh.waitingAtRelay().filter(one => !known.has(one.delivery));
 	const listed = [
-		...here.map(({ from, age_s, text, because }) => ({ from, age_s, rest: `${because ? ` (waits ${because})` : ""}: ${text}` })),
+		...here.map(({ from, age_s, text, limited }) => ({ from, age_s, rest: `${limited ? ` (waits ${WHY.rate})` : ""}: ${text}` })),
 		...away.map(({ from, age_s, why }) => ({ from, age_s, rest: ` (waits ${WHY[why]}), still at the relay` })),
 	].sort((a, b) => b.age_s - a.age_s);
 	// The relay names only so many, and an older one names none.
@@ -253,7 +253,7 @@ function waitingLines(mesh: Mesh): string[] {
 	const count = listed.length + more;
 	if (count === 0) return [];
 	return [
-		`${count} message(s) wait for your next prompt, or for room in a limit. /mesh take lets them in now.`,
+		`${count} message(s) wait for your next prompt. /mesh take lets them in now.`,
 		...listed.map(({ from, age_s, rest }) => `  from ${from}, ${age_s < 3600 ? `${Math.floor(age_s / 60)} min` : `${Math.floor(age_s / 3600)} h`} ago${rest}`),
 		...(more ? [`  and ${more} more at the relay`] : []),
 	];
@@ -268,6 +268,7 @@ function describe(mesh: Mesh, store: RelayStore): string {
 	if (problem) lines.push(`${problem.charAt(0).toUpperCase()}${problem.slice(1)}${problem.endsWith(".") ? "" : "."}`);
 	if (!mesh.vouched) lines.push(`Not vouched for: ${UNVOUCHED}.`);
 	if (record.held) lines.push(`This conversation read ${record.held.what}, which is outside this relay: others see no branch or issue of it, and nothing of it is counted.`);
+	if (store.maxRunsPerHour !== undefined) lines.push(`Messages may start or join at most ${store.maxRunsPerHour} run(s) an hour in a conversation here, as you set in ${path.join(store.dir, "relay.json")}; more wait until there is room.`);
 	lines.push(...waitingLines(mesh));
 	const numbers = mesh.numbers();
 	if (numbers) lines.push(numbers);

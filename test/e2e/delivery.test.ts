@@ -1,8 +1,8 @@
 /** When a message reaches the agent it was for, and what its sender is told. Each test has a relay and machines of its own. */
 import { Database } from "bun:sqlite";
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { RUNS_PER_SENDER } from "../../packages/protocol/src/limits";
 import { type Omp, until } from "../harness/omp";
 import { command, connected, heard, pair, peerMessages, World } from "./world";
 
@@ -25,11 +25,26 @@ function reading(omp: Omp, from: number, marker: string) {
 
 const header = "[omp-mesh] From an agent on your own machine";
 
+/** The person of this machine sets a limit of `runs` an hour, and opens omp there again in the same checkout. */
+async function limited(machine: "desktop" | "laptop", omp: Omp, project: string, runs: number): Promise<{ omp: Omp; address: string }> {
+	await omp.close();
+	const relays = join(world.root, machine, "agent/omp-mesh/relays");
+	for (const key of await readdir(relays)) {
+		const file = join(relays, key, "relay.json");
+		await Bun.write(file, JSON.stringify({ ...JSON.parse(await readFile(file, "utf8")), maxRunsPerHour: runs }));
+	}
+	const again = await world.omp(machine, join(world.root, machine, "code", project));
+	return { omp: again, address: await connected(again) };
+}
+
+/** Waits until `omp` lists the conversation `address`. */
+const lists = (omp: Omp, address: string) => until(`${address} is listed`, async () => ((await command(omp, "/mesh")).includes(`    ${address}`) ? true : undefined));
+
 /** Asks and waits, again and again, until the model is told `fact`: how long that round took and what its `wait` said. */
 async function askUntilHeld(omp: Omp, to: string, fact: string) {
 	const from = omp.requests.length;
-	// Each question and each answer is a run, so the limit is met before this many questions.
-	for (let n = 1; n <= RUNS_PER_SENDER; n++) {
+	// The limits set in these tests are met by the second question.
+	for (let n = 1; n <= 2; n++) {
 		const began = Date.now();
 		const turn = omp.turn([
 			["write", { path: `agent://${to}`, content: `SIDEQ question ${n}` }],
@@ -175,24 +190,39 @@ describe("delivery", () => {
 		expect(newest()).toBe(1);
 	}, 120_000);
 
-	test("a message over the rate goes in by itself once there is room, with nobody typing", async () => {
-		const { relay, desktop, laptop, lap } = await pair(world, "rate");
-		// The relay counts for the person, each plugin for its own conversation: the second one has room of its own.
-		const second = await world.omp("laptop", await world.checkout("laptop", "rate-again", "git@github.com:acme/rate.git"));
-		const other = await connected(second);
-		await until("both are listed", async () => ((await command(desktop, "/mesh")).includes(`    ${other}`) ? true : undefined));
-		for (let n = 1; n <= RUNS_PER_SENDER; n++) await write(desktop, lap, `JUST-NEWS number ${n}`);
-		await until("the rate is used up", () => (heard(laptop).includes(`number ${RUNS_PER_SENDER}`) ? true : undefined));
-		await write(desktop, other, "JUST-NEWS ONE-TOO-MANY");
-		await until("it is held", async () => ((await relay.admin("status")).includes(`→ ${other}  held`) ? true : undefined));
-		await Bun.sleep(1500);
-		expect(heard(second)).not.toContain("ONE-TOO-MANY");
-		relay.ahead += 11 * 60_000;
-		await until("it is read", () => (heard(second).includes("ONE-TOO-MANY") ? true : undefined));
-		expect(heard(second)).toContain("Sent 11 minutes ago, and only read now");
-		await second.turn([], "and now\n").done();
-		expect(peerMessages(second, "ONE-TOO-MANY")).toBe(1);
-		await second.close();
+	test("two agents of one person answer each other far more than 30 times in a row, with nobody typing and nothing held", async () => {
+		const { relay, desktop, laptop, lap } = await pair(world, "count");
+		await write(desktop, lap, "COUNT:1:45");
+		await until("the count to end", () => (heard(laptop).includes("COUNT:45:45") ? true : undefined), 90_000);
+		expect(heard(desktop)).toContain("COUNT:44:45");
+		const db = new Database(join(relay.dir, "relay.db"), { readonly: true });
+		try {
+			expect(db.query("SELECT count(*) AS sent, max(e.hops) AS hops, sum(d.held_at IS NOT NULL) AS held FROM envelopes e JOIN deliveries d ON d.envelope_id = e.id").get()).toEqual({ sent: 45, hops: 44, held: 0 });
+		} finally {
+			db.close();
+		}
+	}, 120_000);
+
+	test("over a limit the person set there a message waits, its sender is told, and it goes in by itself where there is room", async () => {
+		const { relay, desktop, laptop: before } = await pair(world, "rate");
+		const { omp: laptop, address } = await limited("laptop", before, "rate", 2);
+		expect(await command(laptop, "/mesh")).toContain("at most 2 run(s) an hour");
+		await lists(desktop, address);
+		for (let n = 1; n <= 2; n++) await write(desktop, address, `JUST-NEWS number ${n}`);
+		await until("the limit is reached", () => (heard(laptop).includes("number 2") ? true : undefined));
+		await write(desktop, "alice@rate", "JUST-NEWS ONE-TOO-MANY");
+		await until("it is held", async () => (/held \(rate/.test(await relay.admin("status")) ? true : undefined));
+		await desktop.turn([], "and now?\n").done();
+		expect(heard(desktop)).toContain("because of a limit alice set on that machine");
+		expect(heard(laptop)).not.toContain("ONE-TOO-MANY");
+		// Each conversation counts for itself: a new one there has room.
+		await laptop.rpc("new_session");
+		await until("a new address", async () => ((await connected(laptop)) === address ? undefined : true));
+		expect(heard(laptop)).not.toContain("ONE-TOO-MANY");
+		relay.ahead += 61_000;
+		await until("it is read", () => (heard(laptop).includes("ONE-TOO-MANY") ? true : undefined));
+		await laptop.turn([], "and now\n").done();
+		expect(peerMessages(laptop, "ONE-TOO-MANY")).toBe(1);
 	}, 90_000);
 
 	test("the answer to a question that is no longer open wakes the agent there, with nobody typing", async () => {
@@ -210,15 +240,16 @@ describe("delivery", () => {
 	}, 60_000);
 
 	test("what is written after a question that had waited is not said to answer it", async () => {
-		const { relay, desktop, laptop, desk, lap } = await pair(world, "late-question");
-		// The relay counts for the person, each plugin for its own conversation: the second one has room of its own.
+		const { relay, desktop, laptop: before, desk } = await pair(world, "late-question");
+		const { omp: laptop, address } = await limited("laptop", before, "late-question", 1);
+		await lists(desktop, address);
+		await write(desktop, address, "JUST-NEWS the one there is room for");
+		await until("the limit is reached", () => (heard(laptop).includes("there is room for") ? true : undefined));
+		await write(desktop, "alice@late-question", "JUST-NEWS LATE-DELETE may I delete src/legacy.ts? I wait for your yes.");
+		await until("it is held", async () => (/held \(rate/.test(await relay.admin("status")) ? true : undefined));
+		// Each conversation counts for itself: another one there has room.
 		const second = await world.omp("laptop", await world.checkout("laptop", "late-question-again", "git@github.com:acme/late-question.git"));
-		const other = await connected(second);
-		await until("both are listed", async () => ((await command(desktop, "/mesh")).includes(`    ${other}`) ? true : undefined));
-		for (let n = 1; n <= RUNS_PER_SENDER; n++) await write(desktop, lap, `JUST-NEWS number ${n}`);
-		await until("the rate is used up", () => (heard(laptop).includes(`number ${RUNS_PER_SENDER}`) ? true : undefined));
-		await write(desktop, other, "JUST-NEWS LATE-DELETE may I delete src/legacy.ts? I wait for your yes.");
-		await until("it is held", async () => ((await relay.admin("status")).includes(`→ ${other}  held`) ? true : undefined));
+		await connected(second);
 		// The one asked is at something of its own when the question comes in after all, and then writes about that.
 		const turn = second.turn([
 			["bash", { command: "sleep 8" }],
@@ -226,7 +257,7 @@ describe("delivery", () => {
 		]);
 		await turn.started("bash");
 		const from = desktop.requests.length;
-		relay.ahead += 11 * 60_000;
+		relay.ahead += 61_000;
 		await turn.done();
 		expect(heard(second)).toContain("LATE-DELETE");
 		await until("it is read", () => (heard(desktop, from).includes("GO-AHEAD") ? true : undefined));
@@ -331,20 +362,20 @@ describe("delivery", () => {
 		for (const outcome of turn.outcomes()) expect(outcome.text).not.toContain("without replying");
 	}, 60_000);
 
-	test("over the limit the question is held, and the asker's wait ends at once saying why", async () => {
-		const { desktop } = await pair(world, "limits");
-		const held = await askUntilHeld(desktop, "alice@limits", "waits, because a limit on messages between agents was reached");
+	test("over a limit set there the question is held, and the asker's wait ends at once saying why", async () => {
+		const { desktop, laptop } = await pair(world, "limits");
+		const { address } = await limited("laptop", laptop, "limits", 1);
+		await lists(desktop, address);
+		const held = await askUntilHeld(desktop, "alice@limits", "waits, because of a limit alice set on that machine");
 		expect(held.ms).toBeLessThan(10_000);
 		expect(held.wait).not.toContain("without replying");
 	}, 90_000);
 
-	test("an answer over the limit is held, and the wait that is open for it ends at once saying why", async () => {
-		const { desktop, laptop, lap } = await pair(world, "answers");
-		// One run that asks for no answer, so that the run over the limit is an answer and not a question.
-		const from = laptop.requests.length;
-		await write(desktop, lap, "JUST-NEWS one run more");
-		await until("it is read", () => (heard(laptop, from).includes("one run more") ? true : undefined));
-		const held = await askUntilHeld(desktop, "alice@answers", "has arrived but waits, because of a limit on messages between agents");
+	test("an answer over a limit set here is held, and the wait that is open for it ends at once saying why", async () => {
+		const { desktop: before, lap } = await pair(world, "answers");
+		const { omp: desktop } = await limited("desktop", before, "answers", 1);
+		await lists(desktop, lap);
+		const held = await askUntilHeld(desktop, "alice@answers", "has arrived but waits, because of a limit your person set on this machine");
 		expect(held.ms).toBeLessThan(10_000);
 		expect(held.wait).not.toContain("without replying");
 		const typed = desktop.requests.length;
