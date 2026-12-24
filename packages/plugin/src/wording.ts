@@ -111,7 +111,7 @@ export const UNVOUCHED =
 
 /** A conversation's address that was not listed while this one was there. `projects`: addresses that reach whoever is there or opens next. */
 export function neverSeenText(address: string, projects: string[]): string {
-	return `${address} is not there now, and this conversation has never seen it.${projects.length ? ` Write to ${projects.join(" or ")} instead: whoever of your person's agents is there, or opens there next, gets it.` : ""}`;
+	return `${address} is not there now, and this conversation has never seen it. Write to ${projects.join(" or ")} instead: whoever of your person's agents is there, or opens there next, gets it.`;
 }
 
 /** Why nothing was sent; thrown, so omp reports the write as failed. */

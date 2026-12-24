@@ -899,6 +899,8 @@ export class Mesh {
 		const parsed = parseAddress(real);
 		if (!parsed) return undefined;
 		if (!reachable(real, member)) return `omp-mesh: not sent: ${SWITCHED_OFF}. Read agent://peers for the addresses you can write to.`;
+		// Without a connection yet, or on a worker thread, nothing was ever listed: that says nothing about an address.
+		if (this.#joined.length === 0) return undefined;
 		if (parsed.kind !== "conversation" || real === this.#address || this.#seen.has(real) || this.#standIns.has(real)) return undefined;
 		// It takes only what is signed for a project it serves, and which that is nobody here knows.
 		return `omp-mesh: not sent: ${neverSeenText(written, this.#joined.map(project => `${member}@${project}`))}`;
