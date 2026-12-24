@@ -40,11 +40,12 @@ async function results(requests: () => string, count = COUNT) {
 }
 
 interface Call {
+	agent: string;
 	worker: boolean;
 	tool: string;
 }
 
-/** Every tool call a subagent made: on which thread, and which tool. */
+/** Every tool call a subagent made: which one, on which thread, and which tool. */
 async function calls(log: string): Promise<Call[]> {
 	return (await readFile(log, "utf8")).split("\n").filter(Boolean).map((line): Call => JSON.parse(line));
 }
@@ -97,7 +98,8 @@ describe("subagents on worker threads", () => {
 			["read", { path: "agent://peers" }],
 		];
 		await laptop.turn([spawn(steps)]).done(60_000);
-		await until("subagents at work", async () => ((await calls(log).catch(() => [])).filter(call => call.tool === "bash").length === COUNT ? true : undefined));
+		// Not the calls: on a busy machine the first subagent makes its second before the last one makes its first.
+		await until("subagents at work", async () => (new Set((await calls(log).catch(() => [])).map(call => call.agent)).size === COUNT ? true : undefined), 60_000);
 		const second = await world.omp("desktop", dir);
 		const joined = await connected(second);
 		await until("the laptop sees the newcomer", async () => ((await lists(laptop, joined)) ? true : undefined));

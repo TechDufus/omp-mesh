@@ -55,6 +55,13 @@ describe("delivery", () => {
 		expect(peerMessages(laptop, "staging port changed")).toBe(1);
 	}, 60_000);
 
+	test("a question to me@ a conversation is answered, and the answer comes back", async () => {
+		const { desktop, lap } = await pair(world, "own-name");
+		const from = desktop.requests.length;
+		await desktop.turn([["write", { path: `agent://${lap.replace(/^alice@/, "me@")}`, content: "SIDEQ to my own" }], ["wait", {}]]).done();
+		await until("the answer", () => (heard(desktop, from).includes("SIDE-ANSWER") ? true : undefined));
+	}, 60_000);
+
 	test("me@ a project reaches one of two open conversations, the one its person typed in last; me@ a conversation reaches that one", async () => {
 		const { desktop, laptop, lap } = await pair(world, "choice");
 		const second = await world.omp("laptop", await world.checkout("laptop", "choice-again", "git@github.com:acme/choice.git"));

@@ -44,6 +44,18 @@ describe("offer and grant", () => {
 		expect(grants).toHaveLength(1);
 	});
 
+	test("a question to anyone gets one offer and one grant when two people open at once", async () => {
+		const sent = await alice.say({ to: "anyone@api", project: "api" });
+		expect(sent.state).toBe("pending");
+		const carols = await mesh.device("carol");
+		const [bob, carol] = await Promise.all([mesh.open(laptop, { projects: ["api"] }), mesh.open(carols, { projects: ["api"] })]);
+		const offers = [...(await bob.drain("offer")), ...(await carol.drain("offer"))];
+		expect(offers).toHaveLength(1);
+		for (const peer of [bob, carol]) peer.write({ t: "take", delivery: sent.id, attempt: offers[0].attempt, run: true });
+		const grants = [...(await bob.drain("grant")), ...(await carol.drain("grant"))];
+		expect(grants).toHaveLength(1);
+	});
+
 	test("an offer not taken in time moves to another conversation, and the old attempt is void", async () => {
 		const first = await mesh.open(laptop);
 		const sent = await alice.say(toBob);

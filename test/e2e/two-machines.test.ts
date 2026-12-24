@@ -447,8 +447,15 @@ describe("two relays", () => {
 		const from = desktop.requests.length;
 		const crossed = await garden.tool("write", { path: `agent://${desktop.pid}`, content: "CROSSED" });
 		expect(crossed.text).toContain("does not belong to the same relay");
+		// Nor does an address of the other relay lead there, a project's or a conversation's.
+		const fromLaptop = laptop.requests.length;
+		for (const address of ["alice@web-app", "me@web-app", lap]) {
+			expect(await garden.tool("write", { path: `agent://${address}`, content: "CROSSED" })).toMatchObject({ isError: true });
+		}
 		await Bun.sleep(1000);
 		expect(heard(desktop, from)).not.toContain("CROSSED");
+		expect(heard(laptop, fromLaptop)).not.toContain("CROSSED");
+		for (const host of [relay, other]) expect(await host.admin("status")).toContain("open deliveries: 0");
 		expect(gardenAddress).toContain("alice@");
 		await garden.close();
 		await plain.close();
