@@ -67,6 +67,11 @@ describe("automatic", () => {
 	test("agent://peers lists teammates", async () => {
 		expect((await desktop.tool("read", { path: "agent://peers" })).text).toContain("alice@web-app");
 	});
+
+	test("agent://peers?json lists them however often it is read", async () => {
+		// From the third identical result on omp adds a remark to it.
+		for (let i = 0; i < 5; i++) expect((await desktop.tool("read", { path: "agent://peers?json" })).text).toContain(`"address":"${lap}"`);
+	});
 });
 
 describe("messages", () => {
