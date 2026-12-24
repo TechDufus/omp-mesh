@@ -294,7 +294,7 @@ describe("a claim", () => {
 		}
 	});
 
-	test("made while the relay could not be asked is answered once it can, but for those who claimed it too, which is told anyway", () => {
+	test("made while the relay could not be asked is answered once it can, but for whom its answer named or who claimed it too, which is told anyway", () => {
 		const claim = { repo: REPO, paths: ["src/api.ts"] };
 		const theirs = other(item(), item({ claimed: true, paths: ["src"] }));
 		work.claim(claim, false);
@@ -306,6 +306,10 @@ describe("a claim", () => {
 		// Made again when the relay answers: that answer says it.
 		work.learn([theirs], undefined);
 		expect([work.claim(claim).length, work.answers(), work.claims.length]).toEqual([2, [], 1]);
+		const tower: Other = { address: TOWER, work: [item()] };
+		expect(addresses(work.claim({ repo: REPO, paths: ["src"] }, false))).toEqual([LAPTOP, LAPTOP]);
+		work.learn([theirs, tower], undefined);
+		expect(addresses(work.answers())).toEqual([TOWER]);
 	});
 
 	test("of two is the older one's to go on with, also when it was made while that one was out of sight", () => {

@@ -19,8 +19,8 @@ export interface Claim {
 	issue?: number;
 	paths: string[];
 	at: number;
-	/** The relay could not be asked who else is at work on it: that is to be told once it can. */
-	unanswered?: true;
+	/** The relay could not be asked who else is at work on it: once it can, that is to be told, but for these, whom the answer named. */
+	unanswered?: string[];
 }
 
 /** A file that was changed here, in the checkout at `root`, last at that time. */
@@ -169,10 +169,10 @@ export class Work {
 	 * since the relay last said it, and {@link answers} has the rest.
 	 */
 	claim(claim: Omit<Claim, "at" | "unanswered">, current = true): Meeting[] {
-		const made = this.#claims.findIndex(one => same(one, claim));
-		const one: Claim = { ...claim, at: this.#claims[made]?.at ?? Date.now(), ...(current ? {} : { unanswered: true }) };
-		this.#claims.splice(made < 0 ? this.#claims.length : made, 1, one);
 		const met = this.#others.flatMap(other => this.#meetings(other, claim));
+		const made = this.#claims.findIndex(one => same(one, claim));
+		const one: Claim = { ...claim, at: this.#claims[made]?.at ?? Date.now(), ...(current ? {} : { unanswered: met.map(({ address }) => address) }) };
+		this.#claims.splice(made < 0 ? this.#claims.length : made, 1, one);
 		// The answer names them: no need to tell the same again.
 		for (const { address, item } of met) if (item.claimed) for (const part of parts(item)) this.#told.add(named(part, address));
 		return met;
@@ -183,9 +183,10 @@ export class Work {
 	 * claimed it themselves: of them `learn` tells.
 	 */
 	answers(): Meeting[] {
-		const late = this.#claims.filter(({ unanswered }) => unanswered);
+		const late = (address: string) => this.#claims.filter(({ unanswered }) => unanswered && !unanswered.includes(address));
+		const met = this.#others.flatMap(other => late(other.address).flatMap(claim => this.#meetings(other, claim))).filter(({ item }) => !item.claimed);
 		this.#claims = this.#claims.map(({ unanswered: _, ...claim }) => claim);
-		return this.#others.flatMap(other => late.flatMap(claim => this.#meetings(other, claim))).filter(({ item }) => !item.claimed);
+		return met;
 	}
 
 	/**

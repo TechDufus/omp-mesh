@@ -543,13 +543,14 @@ export class Inbound {
 		return promise;
 	}
 
-	/** The relay answered a status. */
-	pong(): void {
+	/** The relay answered a status. Returns whether that was the last one sent. */
+	pong(): boolean {
 		this.#heartbeats++;
 		if (this.#heartbeats >= this.#fetching) this.#fetching = 0;
 		const answered = this.#awaited.filter(({ at }) => at <= this.#heartbeats);
 		this.#awaited.splice(0, answered.length);
 		for (const { resolve } of answered) resolve(true);
+		return this.#heartbeats >= this.#statuses;
 	}
 
 	/**

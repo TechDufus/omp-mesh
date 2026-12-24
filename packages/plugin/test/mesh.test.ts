@@ -7,6 +7,7 @@ import type { AgentSessionHandle } from "@oh-my-pi/pi-coding-agent/session/agent
 import { type ClientFrame, type Envelope, generateKey, HOUR, type KeyPair, MINUTE, MOST_HOPS, newNonce, parseClientFrame, type RelayFrame, type SendEnvelope, signStatement, verifyStatement } from "@omp-mesh/protocol";
 import { RelayStore } from "../src/config";
 import { Mesh } from "../src/mesh";
+import { MAX_CLAIMS } from "../src/work";
 import { createWorld, type World } from "./git-fixture";
 import { ompApi } from "./omp-api";
 
@@ -344,9 +345,15 @@ test("a claim the relay does not answer says that it does not know who else is a
 	const changed = () => say({ t: "presence", project: "web", peers: [{ member: "alice", conversations: [{ address: PEER, state: "idle", work: [{ repo: "github.com/acme/web", claimed: false, since_s: 60, paths: ["docs/plan.md"] }] }] }] });
 	expect(await mesh.claim(undefined, ["lib"], cwd)).toContain("Nobody else is at work on it");
 	stalled = 0;
+	mesh.heartbeat();
+	await until(() => (stalled ?? 0) > 0);
 	const answer = await mesh.claim(undefined, ["docs/plan.md"], cwd);
 	expect(answer).toContain("who else is at work on it is not known");
 	expect(answer).not.toContain("Nobody else is at work on it");
+	// What was under way already says nothing of the time since.
+	say({ t: "pong" });
+	stalled--;
+	await heardOut();
 	changed();
 	await heardOut();
 	expect(mesh.takeFacts()).toBeUndefined();
@@ -359,6 +366,11 @@ test("a claim the relay does not answer says that it does not know who else is a
 	expect(await mesh.claim(undefined, ["docs"], cwd)).toMatch(/Also at work on it: `alice@desktop\.1` changed .*Before you start, ask them/);
 	await heardOut();
 	expect(mesh.takeFacts()).toBeUndefined();
+});
+
+test("claims made at once are no more than a conversation can have", async () => {
+	const answers = await Promise.all(Array.from({ length: MAX_CLAIMS + 2 }, (_, n) => mesh.claim(undefined, [`part-${n}`], cwd)));
+	expect(answers.filter(text => text.startsWith("Claimed"))).toHaveLength(MAX_CLAIMS);
 });
 
 describe("a write that reaches nobody says which form would", () => {

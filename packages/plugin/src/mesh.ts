@@ -791,8 +791,8 @@ export class Mesh {
 				this.#code?.resolve(frame);
 				break;
 			case "pong":
-				this.#inbound?.pong();
-				this.#answerClaims();
+				// One that answers an earlier status says nothing of what the relay learned since.
+				if (this.#inbound?.pong()) this.#answerClaims();
 				break;
 		}
 	}
@@ -960,9 +960,9 @@ export class Mesh {
 		const claims = await this.#named(issue, files, cwd);
 		if (turn !== this.#turn) return LEFT_MEANWHILE;
 		if (typeof claims === "string") return claims;
-		if (!this.#doing.fits(claims)) return TOO_MANY_CLAIMS;
 		const current = await this.#current();
 		if (turn !== this.#turn) return LEFT_MEANWHILE;
+		if (!this.#doing.fits(claims)) return TOO_MANY_CLAIMS;
 		this.#compareWork();
 		const met = claims.flatMap(claim => this.#doing.claim(claim, current));
 		this.#keepClaims();
