@@ -23,14 +23,20 @@ test("two paths meet when one is the other, holds it, or is the whole repository
 });
 
 describe("changing a file", () => {
-	test("names who else changed or claimed it, once a run, and says nothing about other files or repositories", () => {
-		work.learn([other(item(), item({ claimed: true, paths: ["docs"] }))], undefined);
-		expect(work.changing(REPO, "src/other.ts", "/a").met).toEqual([]);
+	test("names who else changed or claimed it, once a run for each file and claimed folder, and says nothing about other files or repositories", () => {
+		work.learn([other(item({ paths: ["src/api.ts", "src/app.ts"] }), item({ claimed: true, issue: 12, paths: ["docs", "README.md"] }))], undefined);
+		const met = (path: string) => work.changing(REPO, path, "/a").met;
+		expect(met("src/other.ts")).toEqual([]);
 		expect(work.changing("github.com/acme/api", "src/api.ts", "/a").met).toEqual([]);
-		expect(addresses(work.changing(REPO, "src/api.ts", "/a").met)).toEqual([LAPTOP]);
-		expect(work.changing(REPO, "docs/index.md", "/a").met).toEqual([]);
-		work.runStarted();
-		expect(work.changing(REPO, "docs/index.md", "/a").met).toEqual([{ address: LAPTOP, item: item({ claimed: true, paths: ["docs"] }), idle_s: 5 }]);
+		const docs = [{ address: LAPTOP, item: item({ claimed: true, issue: 12, paths: ["docs"] }), idle_s: 5 }];
+		for (const run of [1, 2]) {
+			expect([run, met("src/api.ts").map(({ item }) => item.paths)]).toEqual([run, [["src/api.ts"]]]);
+			expect(met("src/app.ts").map(({ item }) => item.paths)).toEqual([["src/app.ts"]]);
+			expect(met("docs/index.md")).toEqual(docs);
+			expect(met("README.md").map(({ item }) => item.paths)).toEqual([["README.md"]]);
+			for (const again of ["src/api.ts", "src/app.ts", "docs/index.md", "docs/more.md", "README.md"]) expect(met(again)).toEqual([]);
+			work.runStarted();
+		}
 	});
 
 	test("that failed is not shown as changed, and the next try says again who else is at work on it", () => {
@@ -68,13 +74,44 @@ describe("changing a file", () => {
 		for (let n = 0; n <= MAX_WORK_PATHS; n++) work.changing(REPO, `src/${n}.ts`, "/a");
 		setSystemTime(Date.now() + 2 * HOUR);
 		work.changing(REPO, "src/0.ts", "/b");
-		const [files, ...more] = work.items();
-		expect([files.claimed, files.since_s, files.paths.length, files.paths[0], more]).toEqual([false, 0, MAX_WORK_PATHS, "src/0.ts", []]);
+		const [last, before, ...more] = work.items();
+		expect([last, before.since_s, before.paths.length, before.paths[0], more]).toEqual([item({ since_s: 0, paths: ["src/0.ts"] }), 7200, MAX_WORK_PATHS, `src/${MAX_WORK_PATHS}.ts`, []]);
 		work.forget(root => root === "/a");
 		expect(work.items()).toEqual([item({ since_s: 0, paths: ["src/0.ts"] })]);
 		setSystemTime(Date.now() + 5 * HOUR);
 		work.forget(() => false);
 		expect(work.items()).toEqual([]);
+	});
+
+	test("is told with a time that is about its own, however much else was changed since", () => {
+		for (let minute = 0; minute < 4 * 60; minute++) {
+			work.changing(REPO, `src/${minute}.ts`, "/a");
+			setSystemTime(Date.now() + 60_000);
+		}
+		const items = work.items();
+		expect(items).toHaveLength(5);
+		for (const { since_s, paths } of items) {
+			for (const path of paths) {
+				const age = (4 * 60 - Number(/\d+/.exec(path)?.[0])) * 60;
+				expect(age).toBeGreaterThanOrEqual(since_s);
+				expect(age).toBeLessThanOrEqual(2 * since_s + 600);
+			}
+		}
+	});
+
+	test("in two checkouts is told once, and stays when one of them is gone", () => {
+		for (const root of ["/a", "/b"]) work.changing(REPO, "src/api.ts", root);
+		expect([work.items(), work.roots(REPO), work.roots("github.com/acme/api")]).toEqual([[item({ since_s: 0 })], ["/a", "/b"], []]);
+		work.forget(root => root === "/b");
+		expect([work.items(), work.roots(REPO)]).toEqual([[item({ since_s: 0 })], ["/a"]]);
+	});
+
+	test("that failed after a later one worked is told with the time of its change before", () => {
+		work.changing(REPO, "src/old.ts", "/a");
+		setSystemTime(Date.now() + HOUR);
+		work.changing(REPO, "src/new.ts", "/a");
+		work.changing(REPO, "src/old.ts", "/a").undo();
+		expect(work.items()).toEqual([item({ since_s: 0, paths: ["src/new.ts"] }), item({ since_s: 3600, paths: ["src/old.ts"] })]);
 	});
 
 	test("asks for a claim only before the first change, where somebody else is at work and nothing is claimed", () => {
@@ -100,9 +137,38 @@ describe("a claim", () => {
 		expect(work.claims).toHaveLength(MAX_CLAIMS);
 	});
 
-	test("of an issue is released by its number alone, whatever repository it is in", () => {
-		work.claim({ repo: "github.com/acme/api", issue: 12, paths: [] });
-		expect(work.release({ issue: 12, paths: [] }).released).toHaveLength(1);
+	test("is told of what meets it and nothing else, a change as well as a claim", () => {
+		const theirs = other(item({ paths: ["docs/a.md", "src/api.ts"] }), item({ since_s: 900, paths: ["docs/b.md"] }), item({ claimed: true, issue: 12, paths: ["docs", "lib"] }));
+		work.learn([theirs], undefined);
+		expect(work.claim({ repo: REPO, paths: ["docs/a.md"] }).map(({ item }) => item)).toEqual([item({ claimed: true, issue: 12, paths: ["docs"] }), item({ paths: ["docs/a.md"] })]);
+		expect(work.claim({ repo: REPO, issue: 12, paths: [] }).map(({ item }) => item)).toEqual([item({ claimed: true, issue: 12, paths: [] })]);
+	});
+
+	test("of an issue is released by its number alone, whatever repository it is in, with the paths beside it", () => {
+		work.claim({ repo: "github.com/acme/api", issue: 12, paths: ["src"] });
+		expect(work.release({ issue: 12, paths: [] }).released.map(({ paths }) => paths)).toEqual([["src"]]);
+		expect(work.claims).toEqual([]);
+	});
+
+	test("of several paths keeps those that a release does not name, and the issue it is for", () => {
+		work.claim({ repo: REPO, paths: ["src", "docs"] });
+		work.claim({ repo: REPO, issue: 3, paths: ["lib"] });
+		work.learn([other(item())], undefined);
+		const left = () => work.claims.map(({ issue, paths }) => [issue, paths]);
+		const docs = work.release({ repo: REPO, paths: ["docs"] });
+		expect([docs.released.map(({ paths }) => paths), docs.ran, left()]).toEqual([[["docs"]], [], [[undefined, ["src"]], [3, ["lib"]]]]);
+		expect(work.release({ repo: REPO, paths: ["src", "lib"] }).ran).toEqual([LAPTOP]);
+		expect(left()).toEqual([[3, []]]);
+		expect(work.release({ repo: REPO, paths: ["src"] }).released).toEqual([]);
+	});
+
+	test("of somebody else is no news again when they release a part of it, and is when another part of it meets work here", () => {
+		work.claim({ repo: REPO, paths: ["src"] });
+		const theirs = (...paths: string[]) => [other(item({ claimed: true, issue: 12, paths }))];
+		expect(work.learn(theirs("src/api.ts", "docs", "lib"), undefined).map(({ item }) => item.paths)).toEqual([["src/api.ts"]]);
+		expect(work.learn(theirs("src/api.ts", "docs"), undefined)).toEqual([]);
+		work.claim({ repo: REPO, paths: ["tests"] });
+		expect(work.learn(theirs("src/api.ts", "tests/api.ts"), undefined).map(({ item }) => item.paths)).toEqual([["src/api.ts", "tests/api.ts"]]);
 	});
 
 	test("of somebody else is told once when it meets work here, also when both claim at the same moment", () => {

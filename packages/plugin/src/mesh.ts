@@ -819,13 +819,16 @@ export class Mesh {
 	}
 
 	/**
-	 * What a model may read of an entry: those of its paths that exist in a checkout of the repository here, since names
-	 * somebody else made up would be text of theirs, and the repository where there is more than one, from the signed list.
+	 * What a model may read of an entry: those of its paths that this conversation claimed itself or that exist in a
+	 * checkout of the repository it works in, since names somebody else made up would be text of theirs, and the repository
+	 * where there is more than one, from the signed list.
 	 */
 	known({ repo, paths }: Pick<WorkItem, "repo" | "paths">): Known {
-		const roots = [this.#work, this.#checkout].filter(checkout => checkout?.repos.includes(repo)).map(checkout => checkout?.root ?? "");
+		const roots = new Set([...[this.#work, this.#checkout].flatMap(checkout => (checkout?.repos.includes(repo) ? [checkout.root] : [])), ...this.#doing.roots(repo)]);
+		const own = this.#doing.claims.filter(claim => claim.repo === repo).flatMap(claim => claim.paths);
+		const here = (path: string) => path === "." || own.some(mine => mine === path || mine.startsWith(`${path}/`)) || [...roots].some(root => existsSync(join(root, path)));
 		const listed = Object.keys(this.#store?.scope().repos ?? {});
-		return { paths: paths.filter(path => path === "." || roots.some(root => existsSync(join(root, path)))), ...(listed.length > 1 && listed.includes(repo) ? { repo } : {}) };
+		return { paths: paths.filter(here), ...(listed.length > 1 && listed.includes(repo) ? { repo } : {}) };
 	}
 
 	/** What the others see of this conversation's work. */

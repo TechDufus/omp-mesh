@@ -43,6 +43,15 @@ test("a file changed in another checkout is seen without a claim, and whoever ch
 	expect(await readFile(here, "utf8")).toBe("mine\n");
 	expect(await peers(laptop)).toContain("changed `src/api.ts`");
 
+	// Every checkout this conversation has changed files in counts, not only the last one.
+	await file(desktop, join(copy, "lib/only-there.ts"));
+	const second = await world.checkout("laptop", "changes-second", "git@github.com:acme/changes.git");
+	await laptop.tool("bash", { command: `mkdir -p ${second}/lib && echo x > ${second}/lib/only-there.ts` });
+	await shows(laptop, "lib/only-there.ts");
+	await file(laptop, join(second, "notes.md"));
+	await file(laptop, join(code("laptop", "changes"), "notes.md"));
+	expect(await peers(laptop)).toContain("`lib/only-there.ts`");
+
 	const before = laptop.requests.length;
 	const task = `do it\nSCRIPT:${JSON.stringify([["write", { path: here, content: "theirs\n" }]])}`;
 	await laptop.turn([["task", { context: "probe", i: "x", tasks: [{ name: "Probe", solutionSpace: "one", task }] }], ["wait", {}]]).done(60_000);
@@ -58,7 +67,7 @@ test("a claim is seen until omp closes, outlives a restart of the relay, is back
 	await shows(desktop, "claimed #12: src");
 	const from = desktop.requests.length;
 	await file(desktop, join(code("desktop", "claims"), "src/new.ts"));
-	expect(heard(desktop, from)).toContain(`\`src/new.ts\` is not only yours. Another of your person's agents: \`${lap}\` claimed it`);
+	expect(heard(desktop, from)).toContain(`\`src/new.ts\` is not only yours. Another of your person's agents: \`${lap}\` claimed the folder \`src\` less than a minute ago`);
 	expect(heard(desktop, from)).toContain("for issue 12");
 	expect((await desktop.tool("mesh", { op: "claim", issue: 12 })).text).toContain(`Also at work on it: \`${lap}\` claimed issue 12`);
 	await until("the laptop's agent is told", async () => {
@@ -67,6 +76,9 @@ test("a claim is seen until omp closes, outlives a restart of the relay, is back
 	});
 	expect(heard(first)).toContain("They came after you and are told to ask you: go on unless you hear from them.");
 	expect((await first.tool("mesh", { op: "claim", paths: ["src", "/etc/hosts"] })).text).toBe("Nothing was done: `/etc/hosts` is in no repository of this conversation's projects.");
+	// As the first note says: a conversation that was not offered the tool yet calls it there.
+	expect((await first.tool("eval", { language: "js", code: 'console.log((await tool.mesh({"op": "claim", "paths": ["docs"]})).text)' })).text).toContain("Claimed: `docs` in github.com/acme/claims.");
+	expect((await first.tool("mesh", { op: "release", paths: ["docs"] })).text).toContain("Released: `docs` in github.com/acme/claims.");
 
 	await relay.stop();
 	await Bun.sleep(500);

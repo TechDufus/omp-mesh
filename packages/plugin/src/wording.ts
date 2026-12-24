@@ -214,18 +214,27 @@ const idleText = (idle_s: number | undefined): string => (idle_s === undefined |
 
 const askText = (addresses: readonly string[]): string => `ask them with \`write\` to ${addresses.map(address => `\`agent://${address}\``).join(", ")}`;
 
+/** What of a claim holds `path`: a folder above it is the agent's own word as well. The others in it are not named again. */
+function holding(path: string, paths: readonly string[]): string {
+	const folder = paths.find(one => path.startsWith(`${one}/`));
+	if (paths.includes(path) || (!folder && !paths.includes("."))) return "it";
+	return folder ? `the folder \`${folder}\`` : "the whole repository";
+}
+
 /**
  * Beside an `edit` or `write` of `path`: who else changed or claimed it. `path` is the agent's own word. A change may be
  * merged by now, which only the agent can tell.
  */
 export function changingText(path: string, met: readonly Meeting[], main: boolean): string {
-	const who = met.map(({ address, item, idle_s }) => `\`${address}\` ${item.claimed ? "claimed" : "changed"} it ${agoText(item.since_s * 1000)}${item.issue === undefined ? "" : `, for issue ${item.issue}`}${idleText(idle_s)}`);
+	const who = met.map(({ address, item, idle_s }) => `\`${address}\` ${item.claimed ? "claimed" : "changed"} ${holding(path, item.paths)} ${agoText(item.since_s * 1000)}${item.issue === undefined ? "" : `, for issue ${item.issue}`}${idleText(idle_s)}`);
 	const unless = met.some(({ item }) => item.claimed) ? "Before you go on with it" : "If their change is not in your branch yet, then before you go on";
 	const ask = main ? askText(met.map(({ address }) => address)) : "tell your main agent, which can ask them";
 	return `omp-mesh: \`${path}\` is not only yours. Another of your person's agents: ${who.join("; ")}. Your change is made all the same. ${unless}, ${ask}.`;
 }
 
-export const claimFirstText = "omp-mesh: another of your person's agents is at work in this repository; agent://peers says on what. Claim what you are going to work on with the `mesh` tool, so that it is not done twice. The files you change are shown to them by themselves.";
+/** omp declares a new tool to a conversation it resumed only at its next context refresh, but runs it from `eval` before that. */
+export const claimFirstText =
+	"omp-mesh: another of your person's agents is at work in this repository; agent://peers says on what. Claim what you are going to work on with the `mesh` tool, so that it is not done twice. If it is not among your tools yet, call it in `eval`: `await tool.mesh({\"op\": \"claim\", \"issue\": 12})`, or with `\"paths\": [\"…\"]`. The files you change are shown to them by themselves.";
 
 /** When somebody claims what this conversation is at work on. Only the later one is to ask, or both would wait or both go on. */
 export const claimMetText = ({ address, item, later }: Meeting & { later: boolean }, known: Known): string =>
@@ -261,7 +270,7 @@ export const MAIN_CLAIMS = "Only the main agent claims and releases. Tell it wha
 export const MESH_TOOL = [
 	"Tell your person's other agents, on their other machines too, what you are going to work on, so that none does it twice. Call it before you start on an issue, or on a change of more than a few edits.",
 	"`claim` an `issue`, or `paths`: a file, a folder with everything in it, or a checkout's folder for all of it; they need not exist yet. The answer says who else is at work on them. A claim is advice: it blocks nobody.",
-	"`release` it when the work is merged or given up; without an issue or paths, all of it. The answer says who worked on the same meanwhile.",
+	"`release` it when the work is merged or given up: an `issue` with the paths claimed beside it, only the `paths` you name, or without either all of it. The answer says who worked on the same meanwhile.",
 	"The files you change with `edit` or `write` are shown to the others without a claim. Read agent://peers for what everybody has.",
 ].join("\n");
 
@@ -396,7 +405,8 @@ const LINE_BREAK = /\r\n|[\n\v\f\r\u0085\u2028\u2029]/;
 
 function agoText(ms: number): string {
 	const minutes = Math.floor(ms / MINUTE);
-	return minutes < 120 ? `${minutes} minutes ago` : `${Math.floor(minutes / 60)} hours ago`;
+	if (minutes < 1) return "less than a minute ago";
+	return minutes < 120 ? `${count(minutes, "minute")} ago` : `${Math.floor(minutes / 60)} hours ago`;
 }
 
 /**

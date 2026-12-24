@@ -129,7 +129,7 @@ A field with `?` may be left out or be `null`.
 | `vouch` | `code`, `mac` | `vouch`: the join code and the vouching MAC, until that code's maker has checked it |
 | `peer` | `member`, `conversations` | `presence.peers` |
 | `conversation` | `address`, `state`, `branch?`, `issue?`, `typed_ago_s?`, `work?`, `idle_s?` | `conversations`. The last two only for conversations of the same person as the one they are sent to |
-| `work` | `repo`, `claimed`, `since_s`, `issue?`, `paths` | `work`, at most 20, for repositories of the project. `claimed`: its agent said that it will work on this; otherwise the files it has changed. `paths`: at most 50, from the top of the repository, a folder with all under it, `.` for all of it |
+| `work` | `repo`, `claimed`, `since_s`, `issue?`, `paths` | `work`, at most 20, for repositories of the project. `claimed`: its agent said that it will work on this; otherwise the files it has changed, in one entry for all changed about as long ago. `since_s`: since the claim, or since the latest change to one of the files. `paths`: at most 50, from the top of the repository, a folder with all under it, `.` for all of it |
 | `issue` | `repo`, `number` | `issue` |
 | `item` | `delivery`, `from`, `by`, `sent_ago_s`, `outcome` | `landed.items` |
 | `waiting item` | `delivery`, `from`, `age_s`, `why` | `waiting.items`, oldest first |

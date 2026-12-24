@@ -205,7 +205,7 @@ function replaced(mesh: Mesh, event: ToolResultEvent, main: boolean): Pick<ToolR
 	}
 	const roster = event.toolName === "read" && /^agent:\/\/peers(?=$|[?:])/.test(path) ? mesh.roster() : undefined;
 	if (!roster) return undefined;
-	const text = path.includes("json") ? withJson(part.text, rosterJson(roster)) : `${part.text}\n\n${rosterText(roster, mesh.work(), item => mesh.known(item))}`;
+	const text = path.includes("json") ? withJson(part.text, rosterJson(roster)) : `${part.text.replace(SAME_AGAIN, "")}\n\n${rosterText(roster, mesh.work(), item => mesh.known(item))}`;
 	return text === undefined ? undefined : reworded(text);
 }
 
@@ -215,9 +215,12 @@ function writtenTo(toolName: string, input: Record<string, unknown>): string | u
 	return path.startsWith("agent://") ? path.slice("agent://".length).split("?", 1)[0] : undefined;
 }
 
+/** From the third identical result on omp ends it with this remark, and it knows nothing of what is added here. */
+const SAME_AGAIN = /\n\n\[You have received this identical output [^\n]*\]$/;
+
 function withJson(text: string, more: object[]): string | undefined {
 	try {
-		// From the third identical result on omp adds a remark after a blank line, and it knows nothing of `more`.
+		// The same remark, after a blank line.
 		const list: unknown = JSON.parse(text.split("\n\n", 1)[0]);
 		return Array.isArray(list) ? JSON.stringify([...list, ...more]) : undefined;
 	} catch {
