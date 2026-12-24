@@ -12,11 +12,11 @@ import {
 	type Envelope,
 	type ErrorCode,
 	fitsFrame,
+	HEARTBEAT_MS,
 	isBranch,
 	isRepoPath,
 	isUuid,
 	type Issue,
-	LEASE_MS,
 	MAX_BODY_BYTES,
 	MOST_HOPS,
 	type MeshDevice,
@@ -56,6 +56,7 @@ import {
 	CLAIM_WHAT,
 	type Known,
 	LEFT_MEANWHILE,
+	claimAnsweredText,
 	claimedText,
 	claimFirstText,
 	claimMetText,
@@ -92,6 +93,10 @@ import { type Change, type Claim, type Other, Work } from "./work";
 const ACCEPT_MS = 5_000;
 /** An agent does not wait longer than this for the result of an edit to hear who else is at work on the file. */
 const NOTE_MS = 2_000;
+/** How long a claim waits for the relay to answer, before it says that it does not know who else is at work on it. */
+const ANSWER_MS = 2_000;
+/** The relay answers every heartbeat: after a longer silence than this, what it was told meanwhile came late or not at all. */
+const SILENCE_MS = HEARTBEAT_MS + 5_000;
 const ENTRY = "omp-mesh";
 /** The person's own name in an address, as the agent may write it: `me@web-app`, `me@laptop.1`. */
 const OWN = "me@";
@@ -168,7 +173,7 @@ export class Mesh {
 	#announced: string | undefined;
 	/** When the list of who is on a project last came: ages in it are of then. */
 	readonly #peersAt = new Map<string, number>();
-	/** When the relay last said something to this conversation. */
+	/** When the relay last said something to this conversation, while it showed it to others. */
 	#heardAt = 0;
 	/** The issue its branch names, which others see unless it is held, and the conversations it was said of that they are on it too. */
 	#issue: Issue | undefined;
@@ -706,9 +711,9 @@ export class Mesh {
 
 	#frame(frame: RelayFrame): void {
 		const now = Date.now();
-		// After a silence this long the relay may have given this conversation up, and one that restarted shows nobody until they are back.
-		if (frame.t === "welcome" || now - this.#heardAt > LEASE_MS) this.#doing.unseen(this.#heardAt, now);
-		this.#heardAt = now;
+		// A relay that restarted shows nobody until they are back, and it shows no machine that is not vouched for.
+		if (frame.t === "welcome" || now - this.#heardAt > SILENCE_MS) this.#doing.unseen(this.#heardAt, now);
+		if (frame.t === "welcome" ? frame.vouched : this.#vouched) this.#heardAt = now;
 		switch (frame.t) {
 			case "welcome": {
 				const left = this.#joined.filter(project => !frame.joined.includes(project));
@@ -787,6 +792,7 @@ export class Mesh {
 				break;
 			case "pong":
 				this.#inbound?.pong();
+				this.#answerClaims();
 				break;
 		}
 	}
@@ -955,10 +961,31 @@ export class Mesh {
 		if (turn !== this.#turn) return LEFT_MEANWHILE;
 		if (typeof claims === "string") return claims;
 		if (!this.#doing.fits(claims)) return TOO_MANY_CLAIMS;
+		const current = await this.#current();
+		if (turn !== this.#turn) return LEFT_MEANWHILE;
 		this.#compareWork();
-		const met = claims.flatMap(claim => this.#doing.claim(claim));
+		const met = claims.flatMap(claim => this.#doing.claim(claim, current));
 		this.#keepClaims();
-		return claimedText(claims, met.map(meeting => ({ meeting, known: this.known(meeting.item) })), this.linkState === "up" && this.#vouched);
+		return claimedText(claims, met.map(meeting => ({ meeting, known: this.known(meeting.item) })), current);
+	}
+
+	/** Whether the relay answers now, and so what is known of the others is what it knows. A connection can be dead for a while before that shows. */
+	async #current(): Promise<boolean> {
+		if (this.linkState !== "up" || !this.#vouched || !this.#inbound) return false;
+		this.#publishStatus();
+		return (await within(this.#inbound.answered(), ANSWER_MS)) === true;
+	}
+
+	/** The relay answers: says what the answer to a claim could not say without it. */
+	#answerClaims(): void {
+		if (!this.#vouched || !this.#doing.claims.some(({ unanswered }) => unanswered)) return;
+		this.#compareWork();
+		const met = this.#doing.answers();
+		this.#keepClaims();
+		if (met.length === 0) return;
+		const text = claimAnsweredText(met.map(meeting => ({ meeting, known: this.known(meeting.item) })));
+		this.#tell(text);
+		this.notice(`omp-mesh: ${text}`);
 	}
 
 	async release(issue: number | undefined, files: readonly string[], cwd: string): Promise<string> {

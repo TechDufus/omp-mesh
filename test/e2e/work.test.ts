@@ -169,9 +169,15 @@ test("a claim is seen until omp closes, outlives a restart of the relay, is back
 
 	await relay.stop();
 	await Bun.sleep(500);
+	expect((await first.tool("mesh", { op: "claim", paths: ["src/new.ts"] })).text).toContain("who else is at work on it is not known");
 	await relay.start();
 	await connected(desktop);
 	await shows(desktop, "claimed #12: src");
+	await until("the laptop's agent is told who is at work on it", async () => {
+		await first.turn([], "go on\n").done();
+		return heard(first).includes(`Also at work on it: \`${desk}\` changed \`src/new.ts\``) ? true : undefined;
+	});
+	await first.tool("mesh", { op: "release", paths: ["src/new.ts"] });
 
 	await file(first, "docs/mine.md");
 	await shows(desktop, "docs/mine.md");

@@ -19,6 +19,8 @@ export interface Claim {
 	issue?: number;
 	paths: string[];
 	at: number;
+	/** The relay could not be asked who else is at work on it: that is to be told once it can. */
+	unanswered?: true;
 }
 
 /** A file that was changed here, in the checkout at `root`, last at that time. */
@@ -65,7 +67,7 @@ const named = ({ repo, issue, paths }: About, address = ""): string => JSON.stri
 
 /**
  * Files changed about as long ago are told together, by how long before the latest that was: up to 10 minutes, 30, 70 and
- * so on. So the time beside a file is about its own, and five entries hold all of a repository.
+ * so on. So the time beside a file is about its own, and a few entries hold all of a repository.
  */
 const period = (before: number): number => Math.floor(Math.log2(Math.max(0, before) / (10 * MINUTE) + 1));
 
@@ -104,7 +106,10 @@ export class Work {
 
 	/** The others may not have seen this conversation between these times: it was closed or asleep, or there was no connection. */
 	unseen(from: number, to: number): void {
-		this.#unseen.push({ from, to });
+		const last = this.#unseen.at(-1);
+		// Still not seen since the same moment.
+		if (last?.from === from) last.to = to;
+		else this.#unseen.push({ from, to });
 	}
 
 	/**
@@ -159,13 +164,28 @@ export class Work {
 		return this.#claims.length + claims.filter(claim => !this.#claims.some(one => same(one, claim))).length <= MAX_CLAIMS;
 	}
 
-	/** Adds a claim, unless it is there already, and says who else is at work on the same. */
-	claim(claim: Omit<Claim, "at">): Meeting[] {
-		if (!this.#claims.some(one => same(one, claim))) this.#claims.push({ ...claim, at: Date.now() });
+	/**
+	 * Adds a claim, or makes one again, and says who else is at work on the same. Without `current` that may have changed
+	 * since the relay last said it, and {@link answers} has the rest.
+	 */
+	claim(claim: Omit<Claim, "at" | "unanswered">, current = true): Meeting[] {
+		const made = this.#claims.findIndex(one => same(one, claim));
+		const one: Claim = { ...claim, at: this.#claims[made]?.at ?? Date.now(), ...(current ? {} : { unanswered: true }) };
+		this.#claims.splice(made < 0 ? this.#claims.length : made, 1, one);
 		const met = this.#others.flatMap(other => this.#meetings(other, claim));
 		// The answer names them: no need to tell the same again.
 		for (const { address, item } of met) if (item.claimed) for (const part of parts(item)) this.#told.add(named(part, address));
 		return met;
+	}
+
+	/**
+	 * Who else is at work on what was claimed while the relay could not be asked, once, for when it can. Not those who
+	 * claimed it themselves: of them `learn` tells.
+	 */
+	answers(): Meeting[] {
+		const late = this.#claims.filter(({ unanswered }) => unanswered);
+		this.#claims = this.#claims.map(({ unanswered: _, ...claim }) => claim);
+		return this.#others.flatMap(other => late.flatMap(claim => this.#meetings(other, claim))).filter(({ item }) => !item.claimed);
 	}
 
 	/**
@@ -205,20 +225,26 @@ export class Work {
 	items(): WorkItem[] {
 		const ago = (at: number) => Math.max(0, Math.floor((Date.now() - at) / 1000));
 		const files = [...this.#changed.values()].reverse();
-		const changed = new Map<string, { repo: string; paths: string[]; at: number }>();
+		const changed: { repo: string; paths: string[]; at: number }[] = [];
+		/** Of each repository and period, the entry that has room. */
+		const open = new Map<string, (typeof changed)[number]>();
 		const listed = new Set<string>();
 		for (const { repo, path, at } of files) {
 			const name = named({ repo, paths: [path] });
 			if (listed.has(name)) continue;
 			listed.add(name);
 			const key = `${repo} ${period(files[0].at - at)}`;
-			const together = changed.get(key) ?? { repo, paths: [], at };
-			if (together.paths.length < MAX_WORK_PATHS) together.paths.push(path);
-			changed.set(key, together);
+			let together = open.get(key);
+			if (!together || together.paths.length === MAX_WORK_PATHS) {
+				together = { repo, paths: [], at };
+				open.set(key, together);
+				changed.push(together);
+			}
+			together.paths.push(path);
 		}
 		const items: WorkItem[] = [
 			...this.#claims.map(({ repo, issue, paths, at }) => ({ repo, claimed: true, since_s: ago(at), ...(issue === undefined ? {} : { issue }), paths })),
-			...[...changed.values()].map(({ repo, paths, at }) => ({ repo, claimed: false, since_s: ago(at), paths })),
+			...changed.map(({ repo, paths, at }) => ({ repo, claimed: false, since_s: ago(at), paths })),
 		].slice(0, MAX_WORK);
 		let left = WORK_BYTES;
 		return items.flatMap(item => {

@@ -200,13 +200,13 @@ export class Inbound {
 	readonly #wasHeld = new Set<string>();
 	/** Progress notes the relay still holds that are not to be shown: their answer has been read. */
 	readonly #past = new Set<string>();
-	/** `take_held` was sent for the prompt: what is granted now comes with it. */
-	#fetching = false;
+	/** `take_held` was sent for the prompt: what is granted now comes with it, up to this heartbeat. */
+	#fetching = 0;
 	/** Statuses sent and heartbeats received on this connection; the relay answers each status with one, in order. */
 	#statuses = 0;
 	#heartbeats = 0;
-	/** Resolves with the heartbeat that is the `at`th. */
-	#awaited: { at: number; resolve: () => void } | undefined;
+	/** Who waits for which heartbeat, the first one first. */
+	readonly #awaited: { at: number; resolve: (answered: boolean) => void }[] = [];
 
 	constructor(host: InboundHost, journal: Journal) {
 		this.#host = host;
@@ -479,7 +479,7 @@ export class Inbound {
 	runEnded(): void {
 		this.stepStarted();
 		this.#prompted.clear();
-		this.#fetching = false;
+		this.#fetching = 0;
 		for (const item of [...this.#ready.values()]) this.#hand(item, "wake").catch(() => this.#putBack(item));
 	}
 
@@ -504,13 +504,10 @@ export class Inbound {
 			this.#prompted.add(envelope.id);
 		}
 		if (bytes < MAX_HELD_BYTES && (this.#held > 0 || idle) && this.#host.send({ t: "take_held", max_bytes: MAX_HELD_BYTES - bytes })) {
-			this.#fetching = true;
-			const answered = Promise.withResolvers<void>();
-			// The relay answers in order: the heartbeat of a status sent from here on follows all that was fetched. One of
-			// an earlier status, still on its way, must not be taken for it.
+			// The heartbeat of a status sent from here on follows all that was fetched.
 			this.#host.publishStatus();
-			this.#awaited = { at: this.#statuses, resolve: answered.resolve };
-			await Promise.race([answered.promise, Bun.sleep(waitMs)]);
+			this.#fetching = this.#statuses;
+			await Promise.race([this.answered(), Bun.sleep(waitMs)]);
 		} else this.#host.publishStatus();
 		return this.handWaiting();
 	}
@@ -536,13 +533,23 @@ export class Inbound {
 		this.#statuses++;
 	}
 
-	/** The relay answered a status, and so everything asked before it. */
+	/**
+	 * Resolves with true once the relay has answered the status sent last, and so everything asked before it: it answers in
+	 * order. That of an earlier status, still on its way, is not taken for it. False when the connection is gone first.
+	 */
+	answered(): Promise<boolean> {
+		const { promise, resolve } = Promise.withResolvers<boolean>();
+		this.#awaited.push({ at: this.#statuses, resolve });
+		return promise;
+	}
+
+	/** The relay answered a status. */
 	pong(): void {
 		this.#heartbeats++;
-		if (!this.#awaited || this.#heartbeats < this.#awaited.at) return;
-		this.#awaited.resolve();
-		this.#awaited = undefined;
-		this.#fetching = false;
+		if (this.#heartbeats >= this.#fetching) this.#fetching = 0;
+		const answered = this.#awaited.filter(({ at }) => at <= this.#heartbeats);
+		this.#awaited.splice(0, answered.length);
+		for (const { resolve } of answered) resolve(true);
 	}
 
 	/**
@@ -578,9 +585,8 @@ export class Inbound {
 	/** The connection is gone: what was asked for over it will not come. */
 	disconnected(): void {
 		this.#taking.clear();
-		this.#fetching = false;
-		this.#awaited?.resolve();
-		this.#awaited = undefined;
+		this.#fetching = 0;
+		for (const { resolve } of this.#awaited.splice(0)) resolve(false);
 		this.#statuses = 0;
 		this.#heartbeats = 0;
 	}
