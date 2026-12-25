@@ -3,7 +3,7 @@
  * holds, each call once, and nothing but numbers.
  */
 import { Database } from "bun:sqlite";
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type Captured, textOf } from "../harness/fake-provider";
@@ -14,6 +14,7 @@ let world: World;
 beforeAll(async () => {
 	world = await World.create({ here: true });
 });
+afterEach(() => world.tell());
 afterAll(() => world?.close());
 
 /** What omp does not report: it tries a model's thinking levels out when the model is first chosen. */
@@ -188,7 +189,7 @@ describe("numbers", () => {
 		expect(activity(relay)).toMatchObject({ prompts: 1, tool_shell: 0, tool_read: 0, tool_task: 0, agent_task: 0, runs: 0 });
 		expect(await command(laptop, "/mesh")).toContain("none while this conversation is held");
 		expect(served(desktop).calls).toBe(0);
-	}, 120_000);
+	});
 
 	test("nothing is counted before the person was told, also on a machine that joined earlier", async () => {
 		const { relay, desktop, laptop } = await pair(world, "told");
@@ -214,7 +215,7 @@ describe("numbers", () => {
 		await seen.turn([]).done();
 		await arrived(relay, () => served(seen));
 		expect(activity(relay)).toMatchObject({ prompts: 1, runs: 1, tool_shell: 0 });
-	}, 120_000);
+	});
 
 	test("no prompt, command, file, branch, task or model name of one's own leaves the machine", async () => {
 		const mark = "ZQX7MARK";

@@ -40,7 +40,7 @@ describe("a run that is going on", () => {
 		await until("the end of the run", async () => ((await laptop.rpc("get_state")).isStreaming ? undefined : true), 40_000);
 		await laptop.turn([], "and now?\n").done(40_000);
 		expect(peerMessages(laptop, "SIDE-ANSWER")).toBe(1);
-	}, 120_000);
+	});
 
 	test("a message to a busy agent joins its run at the next step, and makes nobody approve what it does then", async () => {
 		const { desktop, laptop, lap } = await pair(world, "busy");
@@ -59,7 +59,7 @@ describe("a run that is going on", () => {
 		expect(laptop.frames.slice(turn.mark).filter(frame => frame.type === "extension_ui_request" && frame.method === "confirm")).toEqual([]);
 		expect(reading(laptop, from, "BUSY-MARK").without).toHaveLength(0);
 		expect(peerMessages(laptop, "BUSY-MARK")).toBe(1);
-	}, 60_000);
+	});
 
 	test("a message that arrives as a run ends wakes the agent again, once", async () => {
 		const { desktop, laptop, lap } = await pair(world, "ending");
@@ -72,7 +72,7 @@ describe("a run that is going on", () => {
 		await until("the answer", () => (heard(desktop, asked).includes("SIDE-ANSWER") ? true : undefined));
 		await laptop.turn([], "anything new?\n").done();
 		expect(peerMessages(laptop, "RACE-MARK")).toBe(1);
-	}, 60_000);
+	});
 
 	test("a message omp still holds when the person presses Esc is read after it, once", async () => {
 		// The person's Esc, at the worst moment: the message has been given to omp and no step of the run has read it.
@@ -92,7 +92,7 @@ describe("a run that is going on", () => {
 		await until("the message to be read", () => (heard(laptop, from).includes("ESC-MARK") ? true : undefined));
 		await laptop.turn([], "anything new?\n").done();
 		expect(peerMessages(laptop, "ESC-MARK")).toBe(1);
-	}, 60_000);
+	});
 
 	test("an open wait ends on the reply, though it comes from another address than the one asked", async () => {
 		const { desktop } = await pair(world, "waiting");
@@ -108,7 +108,7 @@ describe("a run that is going on", () => {
 		// One question, read and replied to at once: the one asked had read it, and that much is said.
 		expect(heard(desktop, from)).toContain("had read your message to `alice@waiting`");
 		for (const outcome of turn.outcomes()) expect(outcome.text).not.toContain("without replying");
-	}, 60_000);
+	});
 
 	test("over a limit set there the question is held, and the asker's wait ends at once saying why", async () => {
 		const { desktop, laptop } = await pair(world, "limits");
@@ -117,7 +117,7 @@ describe("a run that is going on", () => {
 		const held = await askUntilHeld(desktop, "alice@limits", "waits, because of a limit alice set on that machine");
 		expect(held.ms).toBeLessThan(10_000);
 		expect(held.wait).not.toContain("without replying");
-	}, 90_000);
+	});
 
 	test("an answer over a limit set here is held, and the wait that is open for it ends at once saying why", async () => {
 		const { desktop: before, lap } = await pair(world, "answers");
@@ -129,7 +129,7 @@ describe("a run that is going on", () => {
 		const typed = desktop.requests.length;
 		await desktop.turn([], "and the answer?\n").done();
 		expect(heard(desktop, typed)).toContain("SIDE-ANSWER");
-	}, 90_000);
+	});
 
 	test("a write to another person fails saying that this is switched off, in omp's own words nowhere", async () => {
 		const { relay, desktop } = await pair(world, "people");
@@ -144,7 +144,7 @@ describe("a run that is going on", () => {
 		const outside = await world.omp("desktop", await world.checkout("desktop", "elsewhere"));
 		const out = await write(outside, "alice@people", "hello");
 		expect(out.text).toContain("not connected to a relay");
-	}, 60_000);
+	});
 
 	test("a teammate's history is said to be remote, to the model and on the person's screen", async () => {
 		const { desktop, lap } = await pair(world, "screen");
@@ -156,7 +156,7 @@ describe("a run that is going on", () => {
 			// omp's card draws what `details` hold in place of the text where they can.
 			expect(JSON.stringify(shown.details ?? {})).not.toContain("parked");
 		}
-	}, 60_000);
+	});
 
 	test("after sending an answer, a wait does not say that the one answered finished without replying", async () => {
 		const { relay, desktop, laptop, desk, lap } = await pair(world, "followup");
@@ -171,7 +171,7 @@ describe("a run that is going on", () => {
 		await until("the laptop has it", async () => ((await relay.admin("status")).includes(`→ ${lap}  granted`) ? true : undefined));
 		await turn.done();
 		expect(turn.outcomes()[2].text).toContain("No reply within");
-	}, 60_000);
+	});
 
 	test("when the one asked goes away, what the wait says comes with the truth about it", async () => {
 		const { desktop, laptop, lap } = await pair(world, "gone");
@@ -186,7 +186,7 @@ describe("a run that is going on", () => {
 		await laptop.kill();
 		await turn.done();
 		expect(heard(desktop, from)).toContain(`\`${lap}\` is not connected at the moment`);
-	}, 60_000);
+	});
 
 	test("a progress note that waits is not reported as delivered", async () => {
 		const { desktop, lap } = await pair(world, "progress");
@@ -198,7 +198,7 @@ describe("a run that is going on", () => {
 			await desktop.turn([], "and?\n").done();
 			return heard(desktop, from).includes(`Your message to ${lap} waits until alice types there`) ? true : undefined;
 		});
-	}, 60_000);
+	});
 
 	test("a message too large once encoded is refused at once, and the connection stays", async () => {
 		const { desktop, lap } = await pair(world, "large");
@@ -208,5 +208,5 @@ describe("a run that is going on", () => {
 		expect(out.text).toContain("too large once encoded");
 		expect((await write(desktop, lap, "JUST-NEWS still connected")).text).toContain(`Sent to ${lap}`);
 		expect(await command(desktop, "/mesh")).toContain(": connected as ");
-	}, 60_000);
+	});
 });
