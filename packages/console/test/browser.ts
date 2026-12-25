@@ -171,7 +171,7 @@ export class Browser {
 			const scope = [...document.querySelectorAll("dialog[open]")].at(-1) ?? document.querySelector("main");
 			window.before = [...scope.querySelectorAll("a, button, input")].filter(each => each.checkVisibility({ visibilityProperty: true })).map(each => {
 				const { left, top, width, height } = each.getBoundingClientRect();
-				return { each, name: each.textContent.trim() || each.labels?.[0]?.textContent, x: left + scrollX + width / 2, y: top + scrollY + height / 2 };
+				return { each, name: each.textContent.trim() || each.ariaLabel || each.labels?.[0]?.textContent, x: left + scrollX + width / 2, y: top + scrollY + height / 2 };
 			});
 			return window.before.map(({ name }) => name);
 		})`);

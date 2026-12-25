@@ -255,10 +255,12 @@ describe.skipIf(!chrome)("sign-in with GitHub in a browser", () => {
 		const elsewhere = await new Visitor(mesh).console("alice");
 		await elsewhere.call("sessions.endAll", {});
 		await elsewhere.call("me.endOtherSessions", {});
-		await browser.staysPut("/api/v1/session", async () => {
+		// Nothing can be pressed before: with a wide font the third button takes a second line, and the dialog grows both ways.
+		const early = await browser.staysPut("/api/v1/session", async () => {
 			await browser.send();
 			await arrive("What you typed as alice is still here.");
 		});
+		expect(early).toEqual([]);
 		await browser.click("I have signed in");
 		await arrive("You are not signed in yet.");
 		// Signing in in another tab of this browser.
