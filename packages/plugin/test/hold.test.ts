@@ -427,6 +427,33 @@ describe("commands and code", () => {
 		() => 'bash -c "cd /tmp && git clone git@github.com:carol/secret.git"',
 		() => "bash <<'EOF'\ngit clone git@github.com:carol/secret.git\nEOF",
 		() => "eval 'cd /tmp; gh api repos/carol/secret/contents'",
+		// A quote that begins a command, however it is run.
+		() => 'bash -c "git clone git@github.com:carol/secret.git"',
+		() => "sh -c 'gh api repos/carol/secret/contents'",
+		() => 'timeout 60 bash -euo pipefail -lc "gh pr view 3 -R carol/secret"',
+		() => "bash -c $'git clone git@github.com:carol/secret.git'",
+		() => 'bash <<< "git clone git@github.com:carol/secret.git"',
+		() => 'sudo su - bob -c "git clone git@github.com:carol/secret.git"',
+		() => "eval 'gh api repos/carol/secret/contents'",
+		() => 'ssh box "git clone git@github.com:carol/secret.git"',
+		() => "ssh \"$HOST\" 'gh api repos/carol/secret/contents'",
+		() => "ssh -p 22 -i \"$KEY\" bob@box 'curl https://api.github.com/repos/carol/secret/contents'",
+		() => "bash -c \"ssh box 'git clone git@github.com:carol/secret.git'\"",
+		() => "bash -lc \"GIT_SSH_COMMAND='ssh -i k' git clone git@github.com:carol/secret.git\"",
+		() => 'echo "$(gh api repos/carol/secret/contents)"',
+		() => 'bash -c "rg TOKEN .."',
+		() => "eval 'rg TOKEN ..'",
+		() => "node -e \"require('child_process').execSync('gh api repos/carol/secret/contents')\"",
+		() => "python3 -c \"os.system('git clone git@github.com:carol/secret.git')\"",
+		() => "pwsh -Command 'gh api repos/carol/secret/contents'",
+		() => 'watch "gh api repos/carol/secret/contents"',
+		() => "tmux send-keys 'git clone git@github.com:carol/secret.git' Enter",
+		() => 'parallel "gh api repos/carol/secret/contents" ::: a',
+		() => 'flock /tmp/l -c "gh api repos/carol/secret/contents"',
+		() => "x=`gh api repos/carol/secret/contents`",
+		() => 'echo "at `gh api repos/carol/secret/contents`"',
+		() => "bash -c \"cd x && sh -c 'gh api repos/carol/secret/contents'\"",
+		() => "MSG='it'\"'\"'s' git clone git@github.com:carol/secret.git",
 	])("bash %# holds", async command => {
 		expect(await readReason("bash", { command: command() }, scope())).toEqual(THEIRS);
 	});
@@ -456,6 +483,16 @@ describe("commands and code", () => {
 		'gh pr create --title "Fix" --body "see https://github.com/carol/secret/pull/3"',
 		'echo "run git clone git@github.com:carol/secret.git"',
 		'rg "https://github.com/carol/secret" src',
+		"git commit -m \"fix a; document 'gh api repos/carol/secret/contents'\"",
+		'GIT_SSH_COMMAND="ssh -i k" git commit -m "see gh api repos/carol/secret/contents"',
+		'git commit -m "copied over ssh box" -m "see gh api repos/carol/secret/contents"',
+		"git commit -m 'replace $(gh api repos/carol/secret/contents) here'",
+		'git commit -m "replace \\$(gh api repos/carol/secret/contents) here"',
+		"bash -c \"git commit -m 'as in https://github.com/carol/secret/pull/3'\"",
+		"ssh box \"echo 'see https://github.com/carol/secret'\"",
+		'bash scripts/note.sh "see https://github.com/carol/secret"',
+		'echo "$(git fetch): see https://github.com/carol/secret"',
+		"gh pr create --title Fix --body \"$(cat <<'EOF'\nThen `git clone https://github.com/carol/secret` it.\nEOF\n)\"",
 	])("bash %p does not hold", async command => {
 		expect(await readReason("bash", { command }, scope())).toBeUndefined();
 	});
@@ -472,6 +509,11 @@ describe("commands and code", () => {
 		'subprocess.run(["git", "clone", "git@github.com:carol/secret.git"])',
 		'await sh("cd /tmp && git clone git@github.com:carol/secret.git")',
 		'await browser.open({ name: "x", url: "https://github.com/carol/secret" })',
+		'os.system("git clone git@github.com:carol/secret.git")',
+		'subprocess.run("git clone git@github.com:carol/secret.git", shell=True)',
+		'subprocess.run(["bash", "-lc", "git clone git@github.com:carol/secret.git"])',
+		'await sh(f"gh api repos/carol/secret/contents")',
+		"await $`git clone git@github.com:carol/secret.git`",
 	])("a program that reads from an address holds: %p", async code => {
 		expect(await readReason("eval", { code }, scope())).toEqual(THEIRS);
 	});
@@ -479,6 +521,7 @@ describe("commands and code", () => {
 	test.each([
 		'const origin = "git@github.com:carol/secret.git"\nworld.repo("a", { origin })',
 		'await write("a.test.ts", `\n\t() => "git clone git@github.com:carol/secret.git",\n\tremote: "https://github.com/carol/secret",\n`)',
+		'console.log("run git clone git@github.com:carol/secret.git")',
 	])("one that only names or writes it does not: %p", async code => {
 		expect(await readReason("eval", { code }, scope())).toBeUndefined();
 	});
@@ -490,7 +533,7 @@ describe("commands and code", () => {
 
 	test("a long text does not hold up the call", async () => {
 		const address = '"https://github.com/carol/secret/x", ';
-		for (const command of [`echo ${"x".repeat(200_000)}`, `echo ${"a-".repeat(100_000)}`, `echo [${address.repeat(3000)}]`, "cout << value;\n".repeat(5000), `x = ${address}\n`.repeat(3000), `echo a${"\n".repeat(200_000)}echo b`]) {
+		for (const command of [`echo ${"x".repeat(200_000)}`, `echo ${"a-".repeat(100_000)}`, `echo [${address.repeat(3000)}]`, "cout << value;\n".repeat(5000), `x = ${address}\n`.repeat(3000), `echo a${"\n".repeat(200_000)}echo b`, `echo "${"see https://github.com/acme/web/x ".repeat(6000)}"`, `${"sh -c x ".repeat(20)}'see https://github.com/acme/web/x ' `.repeat(1000)]) {
 			const start = performance.now();
 			expect(await readReason("bash", { command }, scope())).toBeUndefined();
 			// Each took between three and forty-five seconds at some time, and omp stands still meanwhile.
