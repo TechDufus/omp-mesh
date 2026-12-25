@@ -242,18 +242,25 @@ export const claimFirstText =
 
 /** When somebody claims what this conversation is at work on. Only the later one is to ask, or both would wait or both go on. */
 export const claimMetText = ({ address, item, later }: Meeting & { later: boolean }, known: Known): string =>
-	`\`${address}\` ${workText(item, known)}, which this conversation is at work on too. ${later ? "They came after you: go on unless you hear from them." : `They were there first: before you go on, ${askText([address])}.`}`;
+	`\`${address}\` ${workText(item, known)}, which this conversation is at work on too. ${later ? "They came after you: go on unless you hear from them." : `Before you go on, ${askText([address])}.`}`;
 
 const claimText = ({ repo, issue, paths }: Pick<Claim, "repo" | "issue" | "paths">): string => `${[...(issue === undefined ? [] : [`issue ${issue}`]), ...paths.map(path => (path === "." ? "the whole repository" : `\`${path}\``))].join(", ")} in ${repo}`;
 
-/** What the `mesh` tool answers to a claim. `seen`: the relay has a connection to tell others over. */
-export function claimedText(claims: readonly Pick<Claim, "repo" | "issue" | "paths">[], met: readonly { meeting: Meeting; known: Known }[], seen: boolean): string {
+type Met = readonly { meeting: Meeting; known: Known }[];
+const alsoText = (met: Met, before: string): string =>
+	`Also at work on it: ${met.map(({ meeting, known }) => `\`${meeting.address}\` ${workText(meeting.item, known)}${idleText(meeting.idle_s)}`).join("; ")}. Before you ${before}, ${askText([...new Set(met.map(({ meeting }) => meeting.address))])}.`;
+
+/** Once the relay can be asked who else is at work on what was claimed without it. */
+export const claimAnsweredText = (met: Met): string => `The relay answers again, and your person's other agents see what you claimed without it. ${alsoText(met, "go on")}`;
+
+/** What the `mesh` tool answers to a claim. `current`: the relay answered, so what it knows of the others is known here. */
+export function claimedText(claims: readonly Pick<Claim, "repo" | "issue" | "paths">[], met: Met, current: boolean): string {
 	return [
 		`Claimed: ${claims.map(claimText).join("; ")}.`,
-		seen ? "Your person's other agents see it." : "Nobody sees it yet, and who else is at work on it is not known: the relay is not connected, or does not count this machine as your person's yet. They see it once that has changed.",
-		met.length === 0
-			? (seen ? "Nobody else is at work on it, as far as the relay knows." : "")
-			: `Also at work on it: ${met.map(({ meeting, known }) => `\`${meeting.address}\` ${workText(meeting.item, known)}${idleText(meeting.idle_s)}`).join("; ")}. Before you start, ${askText([...new Set(met.map(({ meeting }) => meeting.address))])}.`,
+		current
+			? "Your person's other agents see it."
+			: "They may not see it yet, and who else is at work on it is not known: the relay does not answer, or does not count this machine as your person's yet. Once it does, they see it, and you are told when somebody else is at work on it.",
+		met.length === 0 ? (current ? "Nobody else is at work on it, as far as the relay knows." : "") : alsoText(met, "start"),
 		"It ends when you release it or this conversation is closed, whether or not the work is merged.",
 	].filter(Boolean).join(" ");
 }

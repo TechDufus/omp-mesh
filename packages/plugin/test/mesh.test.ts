@@ -1,5 +1,5 @@
 /** What a conversation writes to teammates and is told about it, against a relay that does as the test says. */
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
 import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
@@ -7,6 +7,7 @@ import type { AgentSessionHandle } from "@oh-my-pi/pi-coding-agent/session/agent
 import { type ClientFrame, type Envelope, generateKey, HOUR, type KeyPair, MINUTE, MOST_HOPS, newNonce, parseClientFrame, type RelayFrame, type SendEnvelope, signStatement, verifyStatement } from "@omp-mesh/protocol";
 import { RelayStore } from "../src/config";
 import { Mesh } from "../src/mesh";
+import { MAX_CLAIMS } from "../src/work";
 import { createWorld, type World } from "./git-fixture";
 import { ompApi } from "./omp-api";
 
@@ -31,10 +32,14 @@ let stored: Map<string, Envelope>;
 let entries: unknown[];
 /** What the plugin wrote into the conversation, which a resume reads back. */
 let notes: object[];
+/** While the connection is stalled, how many statuses the relay has yet to answer. */
+let stalled: number | undefined;
 let mesh: Mesh;
+let cwd: string;
 let count = 0;
 
 const say = (frame: RelayFrame) => void socket.send(JSON.stringify(frame));
+const welcome = (vouched = true) => say({ t: "welcome", address: SELF, member: "alice", joined: ["web"], visiting: [], open: [], epoch: Bun.randomUUIDv7(), vouched });
 const sends = (): SendEnvelope[] => heard.flatMap(frame => (frame.t === "send" ? [frame.envelope] : []));
 
 /** Polls, since what is awaited comes over a real socket, which no fake clock moves. */
@@ -46,7 +51,7 @@ async function until(done: () => boolean): Promise<void> {
 }
 
 beforeEach(async () => {
-	[relay, peer, device, heard, stored, entries, notes] = [generateKey(), generateKey(), Bun.randomUUIDv7(), [], new Map(), [], []];
+	[relay, peer, device, heard, stored, entries, notes, stalled] = [generateKey(), generateKey(), Bun.randomUUIDv7(), [], new Map(), [], [], undefined];
 	server = Bun.serve({
 		hostname: "127.0.0.1",
 		port: 0,
@@ -60,11 +65,13 @@ beforeEach(async () => {
 					const nonce = newNonce();
 					say({ t: "challenge", relay_key: relay.publicKey, nonce, owners: [], sig: signStatement(relay, ["challenge", relay.publicKey, frame.nonce, nonce, [], ""]) });
 				} else if (frame.t === "hello") {
-					say({ t: "welcome", address: SELF, member: "alice", joined: ["web"], visiting: [], open: [], epoch: Bun.randomUUIDv7(), vouched: true });
+					welcome();
 					say({ t: "devices", devices: [{ id: device, name: "desktop", key: peer.publicKey, certs: [] }] });
 					say({ t: "presence", project: "web", peers: [{ member: "alice", conversations: [{ address: PEER, state: "idle" }] }] });
-				} else if (frame.t === "status") say({ t: "pong" });
-				else if (frame.t === "send") say({ t: "accepted", id: frame.envelope.id, state: "pending" });
+				} else if (frame.t === "status") {
+					if (stalled === undefined) say({ t: "pong" });
+					else stalled++;
+				} else if (frame.t === "send") say({ t: "accepted", id: frame.envelope.id, state: "pending" });
 				else if (frame.t === "take") say({ t: "grant", delivery: frame.delivery, attempt: frame.attempt, envelope: stored.get(frame.delivery) as Envelope, age_s: 0, may_run: frame.run });
 				else if (frame.t === "take_held") {
 					for (const [delivery, envelope] of stored) {
@@ -95,7 +102,7 @@ beforeEach(async () => {
 	} as unknown as AgentSessionHandle;
 	AgentRegistry.global().register({ id: "Main", displayName: "Main", kind: "main", session, sessionFile: null, status: "running" });
 
-	const cwd = world.repo(`mesh-web-${count++}`, { origin: "https://github.com/acme/web" });
+	cwd = world.repo(`mesh-web-${count++}`, { origin: "https://github.com/acme/web" });
 	const sessionId = Bun.randomUUIDv7();
 	const sessionManager = { getSessionId: () => sessionId, getEntries: () => entries, getHeader: () => undefined, getCwd: () => cwd, getSessionFile: () => undefined, ensureOnDisk: async () => {} };
 	const ui = { confirm: async () => true, notify: () => {}, setStatus: () => {}, setWidget: () => {}, select: async () => undefined };
@@ -270,6 +277,100 @@ describe("a write no `write` result shows", () => {
 		expect(mesh.takeFacts()).toBeUndefined();
 		expect(mesh.takeSent(PEER)).toMatchObject({ outcome: "sent" });
 	});
+});
+
+describe("a file this conversation changed", () => {
+	/** The relay lists the desktop, with a claim on the file made so long ago. */
+	const claimed = async (ago?: number) => {
+		const work = ago === undefined ? [] : [{ repo: "github.com/acme/web", claimed: true, since_s: ago / 1000, paths: ["src/api.ts"] }];
+		say({ t: "presence", project: "web", peers: [{ member: "alice", conversations: [{ address: PEER, state: "idle", work }] }] });
+		await heardOut();
+	};
+	const back = async () => {
+		const before = heard.filter(({ t }) => t === "hello").length;
+		socket.close();
+		await until(() => heard.filter(({ t }) => t === "hello").length > before);
+		await heardOut();
+	};
+	beforeEach(() => mesh.changedFiles(["src/api.ts"], cwd, true));
+	afterEach(() => void setSystemTime());
+
+	test("is for the one who claimed it in sight of that to ask about", async () => {
+		setSystemTime(Date.now() + 15_000);
+		await claimed(1000);
+		expect(mesh.takeFacts()).toContain("They came after you: go on");
+	});
+
+	test("is for this one to ask about when it was claimed while the connection had stalled", async () => {
+		setSystemTime(Date.now() + 25_000);
+		await claimed(10_000);
+		expect(mesh.takeFacts()).toContain("Before you go on, ask them");
+	});
+
+	test("is for this one to ask about when it was claimed while nobody had vouched for this machine", async () => {
+		welcome(false);
+		for (let beat = 0; beat < 4; beat++) {
+			setSystemTime(Date.now() + 15_000);
+			say({ t: "pong" });
+			await heardOut();
+		}
+		welcome();
+		await claimed(20_000);
+		expect(mesh.takeFacts()).toContain("Before you go on, ask them");
+	});
+
+	for (const [what, read] of [["at once", false], ["after what it had sent before", true]] as const) {
+		test(`is for this one to ask about when it was claimed while the laptop slept, and the relay hangs up ${what}`, async () => {
+			setSystemTime(Date.now() + HOUR);
+			if (read) await claimed();
+			await back();
+			await claimed(HOUR / 2);
+			expect(mesh.takeFacts()).toContain("Before you go on, ask them");
+		});
+	}
+
+	test("is noted for a resume when a run ends and when the relay is left, and not again when nothing was changed since", async () => {
+		const noted = () => notes.flatMap(note => ("changed" in note ? [(note.changed as { path: string }[]).map(({ path }) => path)] : []));
+		mesh.runEnded(true);
+		expect(noted()).toEqual([]);
+		for (const _ of ["run", "another"]) mesh.runEnded(false);
+		expect(noted()).toEqual([["src/api.ts"]]);
+		await mesh.changedFiles(["src/app.ts"], cwd, true);
+		mesh.leaveRelay();
+		expect(noted()).toEqual([["src/api.ts"], ["src/api.ts", "src/app.ts"]]);
+	});
+});
+
+test("a claim the relay does not answer says that it does not know who else is at work on it, and tells once it does", async () => {
+	const changed = () => say({ t: "presence", project: "web", peers: [{ member: "alice", conversations: [{ address: PEER, state: "idle", work: [{ repo: "github.com/acme/web", claimed: false, since_s: 60, paths: ["docs/plan.md"] }] }] }] });
+	expect(await mesh.claim(undefined, ["lib"], cwd)).toContain("Nobody else is at work on it");
+	stalled = 0;
+	mesh.heartbeat();
+	await until(() => (stalled ?? 0) > 0);
+	const answer = await mesh.claim(undefined, ["docs/plan.md"], cwd);
+	expect(answer).toContain("who else is at work on it is not known");
+	expect(answer).not.toContain("Nobody else is at work on it");
+	// What was under way already says nothing of the time since.
+	say({ t: "pong" });
+	stalled--;
+	await heardOut();
+	changed();
+	await heardOut();
+	expect(mesh.takeFacts()).toBeUndefined();
+	for (; stalled > 0; stalled--) say({ t: "pong" });
+	stalled = undefined;
+	let told: string | undefined;
+	await until(() => (told = mesh.takeFacts()) !== undefined);
+	expect(told).toMatch(/Also at work on it: `alice@desktop\.1` changed `docs\/plan\.md` .*Before you go on, ask them/);
+	// Asked for on the spot, it is part of the answer.
+	expect(await mesh.claim(undefined, ["docs"], cwd)).toMatch(/Also at work on it: `alice@desktop\.1` changed .*Before you start, ask them/);
+	await heardOut();
+	expect(mesh.takeFacts()).toBeUndefined();
+});
+
+test("claims made at once are no more than a conversation can have", async () => {
+	const answers = await Promise.all(Array.from({ length: MAX_CLAIMS + 2 }, (_, n) => mesh.claim(undefined, [`part-${n}`], cwd)));
+	expect(answers.filter(text => text.startsWith("Claimed"))).toHaveLength(MAX_CLAIMS);
 });
 
 describe("a write that reaches nobody says which form would", () => {

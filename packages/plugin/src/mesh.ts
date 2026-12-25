@@ -12,6 +12,7 @@ import {
 	type Envelope,
 	type ErrorCode,
 	fitsFrame,
+	HEARTBEAT_MS,
 	isBranch,
 	isRepoPath,
 	isUuid,
@@ -55,6 +56,7 @@ import {
 	CLAIM_WHAT,
 	type Known,
 	LEFT_MEANWHILE,
+	claimAnsweredText,
 	claimedText,
 	claimFirstText,
 	claimMetText,
@@ -85,12 +87,16 @@ import {
 	waitingText,
 	waitsHereText,
 } from "./wording";
-import { type Claim, type Other, Work } from "./work";
+import { type Change, type Claim, type Other, Work } from "./work";
 
 /** How long a send waits for the relay to say that it stored the message, and `/mesh take` for what it fetches. */
 const ACCEPT_MS = 5_000;
 /** An agent does not wait longer than this for the result of an edit to hear who else is at work on the file. */
 const NOTE_MS = 2_000;
+/** How long a claim waits for the relay to answer, before it says that it does not know who else is at work on it. */
+const ANSWER_MS = 2_000;
+/** The relay answers every heartbeat: after a longer silence than this, what it was told meanwhile came late or not at all. */
+const SILENCE_MS = HEARTBEAT_MS + 5_000;
 const ENTRY = "omp-mesh";
 /** The person's own name in an address, as the agent may write it: `me@web-app`, `me@laptop.1`. */
 const OWN = "me@";
@@ -100,7 +106,7 @@ const ADDRESS_IN_CALL = /\b(?:agent|history):\/\/([a-z0-9-]+@[a-z0-9-]+(?:\.[0-9
 const REMOTE_READ = /^\s*(?:agent|history):\/\/([^/?#:\s]+@[^/?#:\s]+)/;
 
 /** What the plugin writes into the conversation itself, so that a resumed or copied one still knows it. */
-type Note = { record: SessionRecord } | { asked: string; to: string; by: string } | { answered: string } | { claims: readonly Claim[]; by: string };
+type Note = { record: SessionRecord } | { asked: string; to: string; by: string } | { answered: string } | { claims: readonly Claim[]; by: string } | { changed: readonly Change[]; by: string };
 
 /** What a `write` that omp calls delivered did: the words for it, and what its card may say. */
 export interface Sent {
@@ -159,14 +165,17 @@ export class Mesh {
 	#work: Checkout | undefined;
 	/** The omp session that was given the `mesh` tool. */
 	#offered: ExtensionAPI | undefined;
-	/** What this conversation and the person's others change and have claimed. */
+	/** What this conversation and the person's others change and have claimed, and the changed files as they were noted last. */
 	#doing = new Work();
+	#changesNoted = "[]";
 	/** The version of the plugin that waits for a restart, and the one the person was told of. */
 	#update: string | undefined;
 	#announced: string | undefined;
 	/** When the list of who is on a project last came: ages in it are of then. */
 	readonly #peersAt = new Map<string, number>();
-	/** The issue others see this conversation on, and the conversations it was said of that they are on it too. */
+	/** When the relay last said something to this conversation, while it showed it to others. */
+	#heardAt = 0;
+	/** The issue its branch names, which others see unless it is held, and the conversations it was said of that they are on it too. */
 	#issue: Issue | undefined;
 	/** Since when the issue is seen here: it may have been worked on for longer. */
 	#issueSince = 0;
@@ -298,6 +307,8 @@ export class Mesh {
 	 * one yet, so what was decided about it before does not count.
 	 */
 	bind(pi: ExtensionAPI, ctx: ExtensionContext, { left = "bye", unused = false }: { left?: "bye" | "retire"; unused?: boolean } = {}): void {
+		// The same conversation joins a relay once more.
+		if (ctx.sessionManager.getSessionId() === this.#sessionId) this.noteChanges();
 		this.#leave(left);
 		this.#pi = pi;
 		const turn = ++this.#turn;
@@ -436,6 +447,8 @@ export class Mesh {
 		this.#issue = undefined;
 		this.#sameIssue.clear();
 		this.#doing = new Work();
+		this.#changesNoted = "[]";
+		this.#heardAt = 0;
 		this.#link = undefined;
 		this.#inbound = undefined;
 		this.#store = undefined;
@@ -443,7 +456,18 @@ export class Mesh {
 		this.#showWaiting();
 	}
 
+	/** The files it changed are noted at the end of a run and when it is left, for the time it is resumed, and not with every edit. */
+	noteChanges(): void {
+		this.#doing.forget(root => !existsSync(root));
+		const { changes } = this.#doing;
+		const noted = JSON.stringify(changes);
+		if (noted === this.#changesNoted) return;
+		this.#changesNoted = noted;
+		this.#note({ changed: changes, by: this.#sessionId });
+	}
+
 	close(farewell: "bye" | "retire"): void {
+		this.noteChanges();
 		this.#turn++;
 		this.#leave(farewell);
 		this.locals.withdraw();
@@ -452,6 +476,7 @@ export class Mesh {
 
 	/** Forgets the relay. The conversation still holds what it heard there, so its guards stay as they were. */
 	leaveRelay(): void {
+		this.noteChanges();
 		const store = this.#store;
 		const record = this.#record;
 		this.#turn++;
@@ -471,9 +496,12 @@ export class Mesh {
 			// A copy of the conversation did not ask what the original did: the relay would not know it.
 			if ("asked" in note && note.by === this.#sessionId) this.#asked.set(note.asked, note.to);
 			if ("answered" in note) this.#asked.delete(note.answered);
-			// Nor does a copy have what the original claimed.
-			if ("claims" in note && note.by === this.#sessionId) this.#doing.restore(note.claims);
 		}
+		// Nor does a copy have what the original claimed and changed.
+		const mine = notes.filter(note => "by" in note && note.by === this.#sessionId);
+		const changed = mine.findLast((note): note is Extract<Note, { changed: unknown }> => "changed" in note)?.changed ?? [];
+		this.#doing.restore(mine.findLast((note): note is Extract<Note, { claims: unknown }> => "claims" in note)?.claims ?? [], changed);
+		this.#changesNoted = JSON.stringify(changed);
 		const stores = RelayStore.all(this.#root, key => this.notice(`omp-mesh: the settings of relay ${key.slice(0, 8)} are damaged; join it again with /mesh connect.`, "warning"));
 		const cwd = sessionManager.getCwd();
 		const checkout = await checkoutOf(cwd);
@@ -682,6 +710,10 @@ export class Mesh {
 	}
 
 	#frame(frame: RelayFrame): void {
+		const now = Date.now();
+		// A relay that restarted shows nobody until they are back, and it shows no machine that is not vouched for.
+		if (frame.t === "welcome" || now - this.#heardAt > SILENCE_MS) this.#doing.unseen(this.#heardAt, now);
+		if (frame.t === "welcome" ? frame.vouched : this.#vouched) this.#heardAt = now;
 		switch (frame.t) {
 			case "welcome": {
 				const left = this.#joined.filter(project => !frame.joined.includes(project));
@@ -759,7 +791,8 @@ export class Mesh {
 				this.#code?.resolve(frame);
 				break;
 			case "pong":
-				this.#inbound?.pong();
+				// One that answers an earlier status says nothing of what the relay learned since.
+				if (this.#inbound?.pong()) this.#answerClaims();
 				break;
 		}
 	}
@@ -851,7 +884,9 @@ export class Mesh {
 
 	/** Tells of a claim somebody else made on what this conversation is at work on. It starts no run. */
 	#compareWork(): void {
-		for (const meeting of this.#doing.learn(this.#others(), this.#issue && { ...this.#issue, since: this.#issueSince }, this.#address)) {
+		// Nobody sees the issue of a held conversation, so whoever claims it does not know to ask: this one has to.
+		const since = this.#record.held ? Number.POSITIVE_INFINITY : this.#issueSince;
+		for (const meeting of this.#doing.learn(this.#others(), this.#issue && { ...this.#issue, since }, this.#address)) {
 			const text = claimMetText(meeting, this.known(meeting.item));
 			this.#tell(text);
 			this.notice(`omp-mesh: ${text}`);
@@ -925,11 +960,32 @@ export class Mesh {
 		const claims = await this.#named(issue, files, cwd);
 		if (turn !== this.#turn) return LEFT_MEANWHILE;
 		if (typeof claims === "string") return claims;
+		const current = await this.#current();
+		if (turn !== this.#turn) return LEFT_MEANWHILE;
 		if (!this.#doing.fits(claims)) return TOO_MANY_CLAIMS;
 		this.#compareWork();
-		const met = claims.flatMap(claim => this.#doing.claim(claim));
+		const met = claims.flatMap(claim => this.#doing.claim(claim, current));
 		this.#keepClaims();
-		return claimedText(claims, met.map(meeting => ({ meeting, known: this.known(meeting.item) })), this.linkState === "up" && this.#vouched);
+		return claimedText(claims, met.map(meeting => ({ meeting, known: this.known(meeting.item) })), current);
+	}
+
+	/** Whether the relay answers now, and so what is known of the others is what it knows. A connection can be dead for a while before that shows. */
+	async #current(): Promise<boolean> {
+		if (this.linkState !== "up" || !this.#vouched || !this.#inbound) return false;
+		this.#publishStatus();
+		return (await within(this.#inbound.answered(), ANSWER_MS)) === true;
+	}
+
+	/** The relay answers: says what the answer to a claim could not say without it. */
+	#answerClaims(): void {
+		if (!this.#vouched || !this.#doing.claims.some(({ unanswered }) => unanswered)) return;
+		this.#compareWork();
+		const met = this.#doing.answers();
+		this.#keepClaims();
+		if (met.length === 0) return;
+		const text = claimAnsweredText(met.map(meeting => ({ meeting, known: this.known(meeting.item) })));
+		this.#tell(text);
+		this.notice(`omp-mesh: ${text}`);
 	}
 
 	async release(issue: number | undefined, files: readonly string[], cwd: string): Promise<string> {
@@ -982,7 +1038,7 @@ export class Mesh {
 	 */
 	#issueElsewhere(): Issue | undefined {
 		const work = this.#work;
-		if (!work?.branch || work.root === this.#checkout?.root || this.#record.held) return undefined;
+		if (!work?.branch || work.root === this.#checkout?.root) return undefined;
 		const repo = work.repos.find(one => Object.hasOwn(this.#store?.scope().repos ?? {}, one));
 		return repo === undefined ? undefined : issueOf(work.branch, repo);
 	}
@@ -1019,14 +1075,14 @@ export class Mesh {
 		const typed_ago_s = this.#typedAt === undefined ? undefined : Math.max(0, Math.floor((Date.now() - this.#typedAt) / 1000));
 		const branch = this.#checkout?.branch;
 		const repo = this.#checkout?.repos.find(one => Object.hasOwn(this.#store?.scope().repos ?? {}, one));
-		// A branch is free text an agent can choose, so a held conversation publishes none. Nor is it what the agent works on
-		// while that is in another checkout, whether or not the branch there names an issue.
-		const shown = branch && repo && !this.#record.held && isBranch(branch) && (!this.#work || this.#work.root === this.#checkout?.root);
+		// The branch is not what the agent works on while that is in another checkout, whether or not the branch there names an issue.
+		const here = branch && repo && isBranch(branch) && (!this.#work || this.#work.root === this.#checkout?.root);
 		const elsewhere = this.#issueElsewhere();
-		const work: { branch?: string; issue?: Issue } = elsewhere ? { issue: elsewhere } : shown ? { branch, issue: issueOf(branch, repo) } : {};
+		const work: { branch?: string; issue?: Issue } = elsewhere ? { issue: elsewhere } : here ? { branch, issue: issueOf(branch, repo) } : {};
 		this.#doing.forget(root => !existsSync(root));
 		const doing = this.work();
-		if (this.#link?.send({ t: "status", state, typed_ago_s, ...(this.#record.held ? { private: true } : {}), ...work, ...(doing.length > 0 ? { work: doing } : {}) })) this.#inbound?.statusSent();
+		// A branch is free text an agent can choose, so a held conversation publishes neither it nor its issue.
+		if (this.#link?.send({ t: "status", state, typed_ago_s, ...(this.#record.held ? { private: true } : work), ...(doing.length > 0 ? { work: doing } : {}) })) this.#inbound?.statusSent();
 		if (work.issue?.repo !== this.#issue?.repo || work.issue?.number !== this.#issue?.number) {
 			this.#sameIssue.clear();
 			this.#issueSince = Date.now();
@@ -1271,6 +1327,7 @@ export class Mesh {
 			this.#causeOver = true;
 			this.meter.tally.freeze();
 			this.#sendNumbers();
+			this.noteChanges();
 		}
 		this.#publishLocal();
 		// No `wait` asks about them any more.

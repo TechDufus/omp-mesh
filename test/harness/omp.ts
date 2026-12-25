@@ -72,6 +72,8 @@ export interface StartOptions {
 	control?: boolean;
 	/** Load what was installed with `omp plugin`, and not the extension's file. */
 	installed?: boolean;
+	/** The source of another extension, which omp loads before this one. */
+	ahead?: string;
 	/** More arguments, such as `--continue`. */
 	args?: string[];
 	/** Further models of the fake provider: YAML list entries as they stand under `models:`. */
@@ -107,7 +109,7 @@ export async function startOmp(
 	extension: string,
 	api = "openai-completions",
 	compat = "supportsDeveloperRole: true",
-	{ project = join(root, "project"), config = "", env: extraEnv = {}, ui = false, profile, control = true, installed = false, args = [], host, models }: StartOptions = {},
+	{ project = join(root, "project"), config = "", env: extraEnv = {}, ui = false, profile, control = true, installed = false, ahead, args = [], host, models }: StartOptions = {},
 ) {
 	const env: Record<string, string> = { ...isolatedEnv(root, path), ...extraEnv };
 	const agentDir = profile ? join(env.HOME, ".omp/profiles", profile, "agent") : env.PI_CODING_AGENT_DIR;
@@ -127,11 +129,13 @@ export async function startOmp(
 	const logFile = join(root, `${name}.log.jsonl`);
 	const portFile = join(root, `${name}.port`);
 	const pidFile = join(root, `${name}.pid`);
+	const aheadFile = join(root, `${name}.ahead.js`);
+	if (ahead) await write(aheadFile, ahead);
 	const full = { ...env, PROBE_LOG: logFile, PROBE_PORT_FILE: portFile };
 	const argv = [
 		...command,
 		...["--mode", "rpc", ...(ui ? [] : ["--no-ui"]), "--auto-approve", "--no-skills", "--no-rules"],
-		...["--model", "fake/fake-model", ...(installed ? [] : ["--no-extensions", "-e", extension])],
+		...["--model", "fake/fake-model", ...(installed ? [] : ["--no-extensions", ...(ahead ? ["-e", aheadFile] : []), "-e", extension])],
 		...args,
 	];
 	const proc = Bun.spawn(host ? host.argv(argv, project, full, pidFile) : argv, { ...(host ? {} : { cwd: project, env: full }), stdin: "pipe", stdout: "pipe", stderr: "pipe" });
@@ -174,7 +178,8 @@ export async function startOmp(
 		return (response.data ?? {}) as Record<string, unknown>;
 	};
 
-	await frame("ready", 0, f => f.type === "ready");
+	// Several start at once on a busy machine, and none of the tests is about how long that takes.
+	await frame("ready", 0, f => f.type === "ready", 90_000);
 	const port = control ? await until("extension port", async () => (existsSync(portFile) ? await readFile(portFile, "utf8") : undefined)) : "";
 	await rpc("get_state");
 

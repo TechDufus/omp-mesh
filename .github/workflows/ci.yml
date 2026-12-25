@@ -12,6 +12,11 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request replaces the run for the one before. Every commit of `main` is looked at.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ${{ github.event.repository.private && 'vmon' || 'ubuntu-latest' }}

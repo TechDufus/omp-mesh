@@ -91,7 +91,9 @@ describe("a changed file", () => {
 		expect(work.items()[0].paths[0]).toBe(`src/${MAX_WORK_PATHS + 1}.ts`);
 		work.changed(REPO, "src/0.ts", "/b");
 		const [last, before, ...more] = work.items();
-		expect([last, before.since_s, before.paths.length, before.paths[0], more]).toEqual([item({ since_s: 0, paths: ["src/0.ts"] }), 7260, MAX_WORK_PATHS, `src/${MAX_WORK_PATHS + 1}.ts`, []]);
+		expect([last, before.since_s, before.paths.length, before.paths[0]]).toEqual([item({ since_s: 0, paths: ["src/0.ts"] }), 7260, MAX_WORK_PATHS, `src/${MAX_WORK_PATHS + 1}.ts`]);
+		// Whoever claims one that is not told hears of nobody.
+		expect(more).toEqual([item({ since_s: 7260, paths: ["src/1.ts"] })]);
 		work.forget(root => root === "/a");
 		expect(work.items()).toEqual([item({ since_s: 0, paths: ["src/0.ts"] })]);
 		later(5 * HOUR);
@@ -105,7 +107,7 @@ describe("a changed file", () => {
 			later(MINUTE);
 		}
 		const items = work.items();
-		expect(items).toHaveLength(5);
+		expect(items.flatMap(({ paths }) => paths)).toHaveLength(4 * 60);
 		for (const { since_s, paths } of items) {
 			for (const path of paths) {
 				const age = (4 * 60 - Number(/\d+/.exec(path)?.[0])) * 60;
@@ -258,12 +260,63 @@ describe("a claim", () => {
 		expect(work.release().ran).toEqual([LAPTOP]);
 	});
 
-	test("comes back as it was, with its age", () => {
+	test("comes back as it was, with its age, and so do the changed files, for as long as they say something", () => {
 		work.claim({ repo: REPO, issue: 3, paths: ["src"] });
-		const kept = JSON.parse(JSON.stringify(work.claims));
+		for (const [path, root] of [["a.ts", "/a"], ["b.ts", "/b"], ["a.ts", "/a"]]) work.changed(REPO, path, root);
+		const kept = JSON.parse(JSON.stringify([work.claims, work.changes]));
 		later(HOUR);
 		const resumed = new Work();
-		resumed.restore(kept);
-		expect(resumed.items()).toEqual([item({ claimed: true, issue: 3, paths: ["src"], since_s: 3600 })]);
+		resumed.restore(kept[0], kept[1]);
+		expect(resumed.items()).toEqual([item({ claimed: true, issue: 3, paths: ["src"], since_s: 3600 }), item({ since_s: 3600, paths: ["a.ts", "b.ts"] })]);
+		resumed.forget(root => root === "/b");
+		expect(resumed.items()[1].paths).toEqual(["a.ts"]);
+		later(4 * HOUR);
+		resumed.forget(() => false);
+		expect(resumed.items()).toHaveLength(1);
+	});
+
+	test("is theirs to ask about only when it was made in sight of the change or the branch, whichever address comes first", () => {
+		const start = Date.now();
+		// The minute of the claim: at once, in sight, while nobody saw this conversation, just when it was back, and after that.
+		for (const [minute, theirs] of [[0, false], [1, true], [25, false], [30, false], [31, true]] as const) {
+			for (const self of [TOWER, "alice@desk.1"]) {
+				for (const about of [{ paths: ["src/api.ts"] }, { issue: 7, paths: [] }]) {
+					setSystemTime(start);
+					work = new Work();
+					work.changed(REPO, "src/api.ts", "/a");
+					work.unseen(start + 20 * MINUTE, start + 30 * MINUTE);
+					later(HOUR);
+					const [met] = work.learn([other(item({ claimed: true, since_s: 3600 - 60 * minute, ...about }))], { repo: REPO, number: 7, since: start }, self);
+					expect([minute, self, about, met.later]).toEqual([minute, self, about, theirs]);
+					if (about.issue === undefined) expect(noted("src/api.ts")).toEqual(theirs ? [] : [["src/api.ts"]]);
+				}
+			}
+		}
+	});
+
+	test("made while the relay could not be asked is answered once it can, but for whom its answer named or who claimed it too, which is told anyway", () => {
+		const claim = { repo: REPO, paths: ["src/api.ts"] };
+		const theirs = other(item(), item({ claimed: true, paths: ["src"] }));
+		work.claim(claim, false);
+		const resumed = new Work();
+		resumed.restore(JSON.parse(JSON.stringify(work.claims)));
+		expect(pathsOf(resumed.learn([theirs], undefined))).toEqual([["src"]]);
+		expect(resumed.answers()).toEqual([{ address: LAPTOP, item: item(), idle_s: 5 }]);
+		expect(resumed.answers()).toEqual([]);
+		// Made again when the relay answers: that answer says it.
+		work.learn([theirs], undefined);
+		expect([work.claim(claim).length, work.answers(), work.claims.length]).toEqual([2, [], 1]);
+		const tower: Other = { address: TOWER, work: [item()] };
+		expect(addresses(work.claim({ repo: REPO, paths: ["src"] }, false))).toEqual([LAPTOP, LAPTOP]);
+		work.learn([theirs, tower], undefined);
+		expect(addresses(work.answers())).toEqual([TOWER]);
+	});
+
+	test("of two is the older one's to go on with, also when it was made while that one was out of sight", () => {
+		work.claim({ repo: REPO, paths: ["src"] });
+		work.changed(REPO, "src/api.ts", "/a");
+		later(HOUR);
+		work.unseen(0, Date.now());
+		expect(work.learn([other(item({ claimed: true, since_s: 600 }))], undefined, TOWER)[0].later).toBe(true);
 	});
 });
