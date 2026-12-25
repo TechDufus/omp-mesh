@@ -296,13 +296,50 @@ function cliRepo(name: string, host: string): string | undefined {
 	return parts.length > 2 && parts[0].includes(".") ? parseRepo(parts.join("/")) : undefined;
 }
 
+/** The quote that is still open at the end of `text`. */
+function openQuote(text: string): { sign: string; at: number } | undefined {
+	let open: { sign: string; at: number } | undefined;
+	for (const { 0: sign, index } of text.matchAll(/\\[^]|["'`]/g)) {
+		if (sign.length > 1) continue;
+		if (open === undefined) open = { sign, at: index };
+		else if (open.sign === sign) open = undefined;
+	}
+	return open;
+}
+
+/** Whether the quote `sign` after `before` begins a command or a program that is run, not a text. */
+function runs(before: string, sign: string): boolean {
+	const bare = before.replace(/"[^"]*"|'[^']*'/g, "_");
+	// `bash -lc "…"`, `su bob -c "…"`, `sh <<< "…"`, `pwsh -Command '…'`
+	if (/(?:^|[\s(/])(?:(?:ba|da|fi|k|z|pw)?sh|su|script|flock)\s/.test(bare) && /\s(?:-\w*c|-[cC]ommand|<<<)\s*\$?$/.test(bare)) return true;
+	if (/(?:^|[\s(])(?:ssh\s+\S|watch\s|tmux\s|parallel\s|eval\s+\$?$)/.test(bare)) return true;
+	// `["bash", "-c", "…"]`, `os.system("…")`, `sh(f"…")`, a program's `` $`…` ``, and a shell's `` x=`…` ``
+	if (/["'/](?:ba|da|fi|k|z)?sh["'],\s*\[?["']-\w*c["'],\s*$/.test(before)) return true;
+	if (/\b(?:system|popen|exec(?:Sync)?|spawn(?:Sync)?|run|call|check_call|check_output|get(?:status)?output|sh)\s*\(\s*[a-zA-Z]{0,2}(?:""|'')?$/.test(before)) return true;
+	return sign === "`" && /(?:\bsh|\$|\w=)$/.test(before);
+}
+
+/** Whether something in `command` reads from an address that follows it. */
+const hasReader = (command: string): boolean => READERS.test(command.replace(/["'`,[\]]/g, " ")) || CALLS.test(command);
+
+/** The same for a command that is itself given to something in quotes that runs it, or stands in a substitution. */
+function readsWithin(text: string): boolean {
+	const from = text.lastIndexOf("$(");
+	// In '…' a shell substitutes nothing, and one that is closed has nothing to do with what follows.
+	if (from >= 0 && text[from - 1] !== "\\" && !text.includes(")", from) && openQuote(text.slice(0, from))?.sign !== "'" && readsWithin(text.slice(from + 2))) return true;
+	const quote = openQuote(text);
+	const inside = quote ? text.slice(quote.at + 1) : "";
+	if (!quote || inside.trim() === "") return hasReader(text);
+	return runs(text.slice(0, quote.at), quote.sign) && readsWithin(inside);
+}
+
 /** Whether the command or the call that stands before `at` reads from the address there, instead of only naming it. */
 function isRead(text: string, at: number): boolean {
 	const statement = text.slice(Math.max(0, at - STATEMENT_LIMIT), at).split(/[\n;|&]/).at(-1) ?? "";
-	// In the middle of a longer quoted text it is only mentioned.
+	// In the middle of a longer quoted text it is only mentioned, unless something runs that text.
 	const quotes = statement.split(/["'`]/);
-	if (quotes.length % 2 === 0 && quotes.at(-1)?.trim() !== "") return false;
-	return READERS.test(statement.replace(/["'`,[\]]/g, " ")) || CALLS.test(statement);
+	const mentioned = quotes.length % 2 === 0 && quotes.at(-1)?.trim() !== "";
+	return (!mentioned && hasReader(statement)) || readsWithin(statement);
 }
 
 /** What a command or a program's source would read, as far as its text says. It only ever adds holds. */
@@ -352,7 +389,7 @@ async function textReason(source: string, scope: HoldScope): Promise<HoldReason 
 	if (foreign) return foreign;
 
 	// Blanks only: with line breaks among them, many empty lines would be gone through anew from each.
-	const searches = /(?:^|[;&|(\n`]|\$\()[^\S\n]*(?:sudo\s+)?(?:rg|ag|find|fd|tree)\b|\bgrep\s+(?:-\S+\s+)*(?:-[a-zA-Z]*[rR]|--recursive)/.test(text);
+	const searches = /(?:^|[;&|(\n`]|\$\(|\s-\w*c\s+["']|\beval\s+["'])[^\S\n]*(?:sudo\s+)?(?:rg|ag|find|fd|tree)\b|\bgrep\s+(?:-\S+\s+)*(?:-[a-zA-Z]*[rR]|--recursive)/.test(text);
 	const bases = [scope.cwd];
 	for (const match of text.matchAll(/(?:\bcd|\bpushd|\s-C|--git-dir(?:=|\s)|--work-tree(?:=|\s)|\bchdir\()\s*["']?([^\s'"`;|&)]+)/g)) {
 		const target = resolveFrom(scope.cwd, match[1]);
