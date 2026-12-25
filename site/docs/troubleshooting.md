@@ -8,7 +8,7 @@ In omp, type `/mesh` first. It says whether this conversation is connected, and 
 
 ### /mesh does not exist
 
-omp loads plugins only when it starts, and does not say that one is missing. Check with `omp plugin list`, then type `/restart` in every open omp. omp-mesh needs omp 19.8 or later.
+omp loads plugins only when it starts, and does not say that one is missing. Check with `omp plugin list`. If omp-mesh is not listed, [install it](./machines.md#install-the-plugin). Then type `/restart` in every open omp. omp-mesh needs omp 19.8 or later.
 
 ### omp-mesh is off here
 
@@ -16,7 +16,7 @@ The plugin could not start, and the message says why. Fix that and `/restart`. M
 
 ### the settings of relay … are damaged
 
-`relay.json` or the key beside it cannot be read, often after an edit by hand. Repair the JSON, or join again with `/mesh connect <code>`.
+`relay.json` or the key beside it cannot be read, often after an edit by hand. Repair the JSON, then `/restart`. If it cannot be repaired, have this machine removed on the relay (`omp-mesh-relay revoke`, or in the console), and join again with a new code. Without that, the old entry stays, and the new one may get no messages.
 
 ### omp-mesh 0.3.2 is installed, and this omp still runs 0.3.1
 
@@ -30,7 +30,7 @@ Or `that is not a complete code`. Copy the whole line, from `ompm1:` to the end 
 
 ### the code points at ws://…, and a relay on another machine has to be reached over wss://
 
-Make a new code with the relay's public address: `omp-mesh-relay invite --member alice --url wss://mesh.example.org`, or start the relay with `--public-url`.
+Make a new code with the relay's public address: `omp-mesh-relay invite --member alice --url wss://mesh.example.org`, or start the relay with `--public-url`. A code that ends in `@ws://127.0.0.1:…` works only on the relay's own machine; anywhere else omp says that the relay is not reachable.
 
 ### the relay does not take this code
 
@@ -38,7 +38,7 @@ It was used before, is older than ten minutes or was not copied whole. Get a new
 
 ### that code had already been used on another machine
 
-The relay removed that machine and did not let this one in, since one of the two is not you. Join each again with a code of its own.
+The relay removed that machine and did not let this one in, since one of the two may not be you. Join each again with a code of its own.
 
 ### the relay is refusing codes from this address after too many wrong ones
 
@@ -59,11 +59,15 @@ The machine joined with a code from the relay although you have others, so it ge
 - run `/mesh connect` on a machine that is already in, and paste that code here, or
 - remove the old machines (`/mesh leave` there, or ask whoever runs the relay).
 
-If this machine joined with a code from one of yours, just open omp there. It clears by itself.
+If this machine joined with a code from one of yours, just open omp there, in a repository of a project on that relay. It clears by itself.
+
+If it joined with a code from the console, and you had machines before, removing the old ones does not help, even when none is left. Remove this one too, and join with a code from `omp-mesh-relay invite`.
 
 ### Join mesh.example.org as somebody else?
 
 `Join mesh.example.org as bob?` when you are Alice means the code is Bob's. Say no: your machine would count as his.
+
+`Join mesh.example.org?` without a name means that the code was used before. Say no, unless your own first try with it broke off: going on removes the machine that used it.
 
 ## Not connected
 
@@ -74,8 +78,8 @@ If this machine joined with a code from one of yours, just open omp there. It cl
 | `This machine has not joined a relay.` | Get a code and run `/mesh connect <code>` |
 | `This folder is not a git checkout.` | Open omp in a checkout of a listed repository |
 | `This checkout has no remote a relay could list.` | Add the remote, then `/new` |
-| `No relay of this machine lists this folder's repositories (…)` | Ask whoever runs the relay to add the repository to a project. An SSH host alias in the remote does not match: use the real host name |
-| `You said No to …` | `/mesh connect` asks again |
+| `No relay of this machine lists this folder's repositories (…)` | Ask whoever runs the relay to add the repository to a project you are on, then `/new`. An SSH host alias in the remote does not match: use the real host name |
+| `You said No to …` | `/mesh connect` asks again, in a conversation that has messages after the next `/new` |
 | `This conversation was decided before this folder could connect` | A conversation keeps its relay, or none, for life. Type `/new` |
 | `… pinned to another omp profile or daemon directory` | Open the folder in the omp that [relay.json](./configuration.md#profile-and-daemondir) names |
 | `This conversation belongs to a relay this machine is no longer on.` | `/mesh connect <code>` of that relay |
@@ -86,7 +90,7 @@ omp asks when a folder belongs only partly to a relay. The question starts with 
 
 | Reason | Meaning |
 |---|---|
-| `… is neither a repository of … nor verified public` | A second remote is private, for example a private fork |
+| `… is neither a repository of … nor verified public` | A second remote is private, for example a private fork, or on a host other than github.com, gitlab.com, bitbucket.org and codeberg.org, or that host could not be asked |
 | `it pushes to …, which is neither …` | The same, for a push address |
 | `its remotes belong to several relays: …` | Choose one |
 | `it pushes to an address that names no repository` | A local folder or a push rewrite |
@@ -96,15 +100,17 @@ Yes connects the folder, and what the conversation knows can then be asked about
 
 ## Connection
 
-The status line says `reconnecting`, and `/mesh` gives the reason. omp keeps trying by itself.
+The status line says `reconnecting`, and `/mesh` gives the reason. omp keeps trying by itself, but not when this machine was removed or the versions differ: join again or update first, then `/restart`.
 
 ### the relay at mesh.example.org is not reachable
 
 Also `did not answer`, and after a minute `has been out of reach for a minute`. Check that the relay runs (`https://mesh.example.org/healthz` answers `ok`), and that this machine reaches it: network, VPN, firewall, and a proxy that forwards WebSockets.
 
+If the relay answers there and `/mesh` names no reason, you may be suspended on it. Ask an admin.
+
 ### the certificate of the relay at mesh.example.org is not trusted
 
-Give the relay a certificate from a public authority, or start omp with `NODE_EXTRA_CA_CERTS` set to the file of the authority that signed it. If the message mentions the clock, set this machine's time.
+Give the relay a certificate from a public authority, or start omp with `NODE_EXTRA_CA_CERTS` set to the file of the authority that signed it. `/restart` does not pick up a variable you just set: close omp, and start it in a new terminal. If the message mentions the clock, set this machine's time.
 
 ### what answers at mesh.example.org is not an omp-mesh relay
 
@@ -112,7 +118,7 @@ The address leads elsewhere, or a proxy answers for the relay. Check it with who
 
 ### the relay could not prove that it is the one this machine joined
 
-Its key changed, or something else answers there. Ask whoever runs it. If the key did change, get a new code.
+Its key changed, or something else answers there. Ask whoever runs it. If the key did change, type `/mesh leave` in this conversation first, then join with a new code and go on with `/new`. Otherwise this machine is on two relays of the same name, and new conversations ask which one to use.
 
 ### the relay at mesh.example.org and this plugin speak different versions
 
@@ -130,7 +136,15 @@ The relay may have been restored from an older backup. Get a new code.
 
 The other one has the connection. Type here to take it back.
 
+### omp-mesh had a problem and may miss messages here
+
+Type `/restart`. If it comes back, report it with the rest of the line.
+
 ## Messages
+
+### not sent: the relay … is not reachable
+
+Nothing was stored. See [Connection](#connection), and send again when `/mesh` says connected.
 
 ### A message of mine waits
 
@@ -142,7 +156,7 @@ The sender is told that it waits, except in omp's plan mode. In the other conver
 | A limit set there | It goes in by itself when there is room |
 | omp's plan mode there | It enters the conversation but wakes nobody. Type there |
 
-In the console you can release it, or drop it.
+In the console, whoever it is for can release it, except from a limit, and either side can drop it.
 
 ### messages between different people are switched off
 
@@ -184,9 +198,16 @@ Somebody removed it in the console before it was read. Do not send it again unle
 
 `it is not signed by a machine you added`, or `it was written for another project`. Nothing entered the conversation. If it names a machine you do not know, have it removed.
 
-### omp-mesh: … does not message a session that is on the mesh
+### omp-mesh: … they do not message each other
 
-This is about two omp sessions on one machine (`agent://<pid>`). They are on different relays, or one worked in somebody else's repository, or what it worked in is unknown: start that one again with `/new`. For `cannot be told from the command`, write the number plainly.
+This is about two omp sessions on one machine (`agent://<pid>`).
+
+| It says | What to do |
+|---|---|
+| `… does not belong to the same relay as this one` | Nothing: sessions of two relays stay apart |
+| `… what the other works in is not known` | Start a new conversation there with `/new` |
+| `… somebody else's and not public, so it does not message a session that is on the mesh` | `/new` in the one that worked there |
+| `… cannot be told from the command` | Write the number plainly: `agent://<pid>` |
 
 ### it could not be told in time which relay this conversation belongs to
 
@@ -224,7 +245,7 @@ Its branch and issue are now hidden. See [privacy](./privacy.md#when-a-conversat
 
 ### the proxy sent Host …, not mesh.example.org
 
-Or `the proxy sent no X-Forwarded-For`. The relay refuses requests that the proxy does not mark properly. Pass the public `Host` on and add `X-Forwarded-For`. The relay's log and the console's Health page say which is missing. See [run a relay](./relay.md).
+Or `the proxy sent no X-Forwarded-For`. The relay refuses requests that the proxy does not mark properly. Pass the public `Host` on and add `X-Forwarded-For`. The answer to the refused request and the relay's log say which is missing. The console does not open through the proxy either until it is right. See [run a relay](./relay.md#tls-with-a-proxy).
 
 ### passkeys are required here for owners and admins, and there is no address they work at
 
@@ -246,7 +267,7 @@ Check that it runs on its machine, then press **Try again**.
 
 ### I only see My mesh
 
-As an owner or admin you have not confirmed with a passkey, or you are a member. Sign in again and confirm, or use a one-time link (owners).
+As an owner or admin you have not confirmed with a passkey, or you are a member. Sign in again and confirm, or use a one-time link (owners). An admin who has no passkey yet needs a code from an owner to register the first.
 
 ### This needs your passkey to have confirmed you in the last 15 minutes
 
@@ -269,4 +290,4 @@ Nothing was changed. Confirm, then press the button again.
 
 ### A page shows no numbers
 
-With [groups only](./console.md#metrics), no person has numbers, and a group of fewer than five shows none.
+With [groups only](./console.md#metrics), no person has numbers, and a group of fewer than five shows none. Otherwise nothing was counted yet: that happens only while a conversation is connected.

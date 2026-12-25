@@ -16,7 +16,7 @@ Every command and option of `omp-mesh-relay`, with defaults and an example of ea
 no relay is serving /var/lib/omp-mesh; start it with `serve`, or name its directory with --dir
 ```
 
-A command that fails prints why and exits with status 1. Names of members, projects, teams and machines have up to 24 small letters, digits and hyphens.
+A command that fails prints why and exits with status 1. Names of members, projects, teams and machines have up to 24 small letters, digits and hyphens, and begin and end with a letter or digit. A member or machine cannot be called `main`, `me`, `all`, `peers`, `parent` or `anyone`.
 
 ## serve
 
@@ -31,7 +31,7 @@ omp-mesh-relay serve --host <host> --port <port> [--tls-cert <file> --tls-key <f
 | `--port` | required | 0 to 65535. With 0, the system picks one and the log names it |
 | `--tls-cert`, `--tls-key` | none | Certificate and key files. They go together, and are read at start |
 | `--behind-proxy` | off | A proxy ends TLS. The client's address is taken from `X-Forwarded-For` |
-| `--public-url` | none | Where machines and browsers reach the relay. `https://`, or `http://` on loopback. Join codes and console links use it |
+| `--public-url` | none | Where machines and browsers reach the relay. `https://`, or `http://` on loopback, with a host and a port and no path. Join codes and console links use it |
 | `--time-zone` | this machine's | Names the days of the recorded numbers. Chosen at the first start; change it later with `api settings.update` |
 | `--github-url` | `https://github.com` | A GitHub Enterprise Server, for sign-in |
 
@@ -51,7 +51,7 @@ It stops cleanly on SIGTERM and SIGINT. Only one relay can serve a data director
 omp-mesh-relay console [<name>]
 ```
 
-Prints a link that signs a browser in as an owner, once, within a minute. Without a name it is the first owner. On a relay with no owner, `<name>` becomes the first, and is created if new.
+Prints a link that signs a browser in as an owner, once, within a minute. Without a name it is the first owner. On a relay with no owner, `<name>` becomes the first, and is created if new. Once there is an owner, `<name>` has to be one.
 
 ```sh
 omp-mesh-relay console alice
@@ -71,7 +71,7 @@ omp-mesh-relay invite --member <name> [--url wss://host[:port]]
 omp-mesh-relay invite --github <login> [--project <p>…] [--team <t>…] [--ends YYYY-MM-DD]
 ```
 
-With `--member`, prints a code that joins one machine of that member, once, within ten minutes. The member must exist. `--url` is the address the machine will use: by default `--public-url`, else the relay's own loopback address. It must be `wss://`, or `ws://` on loopback.
+With `--member`, prints a code that joins one machine of that member, once, within ten minutes. The member must exist. `--url` is the address the machine will use. By default it is `--public-url`, or the loopback address of a relay that only its own machine can reach. A relay behind a proxy or on a network address, started without `--public-url`, needs it. It must be `wss://`, or `ws://` on loopback.
 
 ```sh
 omp-mesh-relay invite --member alice --url wss://mesh.example.org
@@ -81,7 +81,7 @@ omp-mesh-relay invite --member alice --url wss://mesh.example.org
 ompm1:…@wss://mesh.example.org
 ```
 
-If alice has machines already, a warning follows: a machine that joins with this code gets no messages while they are active. See [join every other machine](./machines.md#join-every-other-machine).
+If alice has machines already, a warning follows: a machine that joins with this code gets no messages and can send none while they are active. See [join every other machine](./machines.md#join-every-other-machine).
 
 With `--github`, invites a GitHub account to sign in to the console; `--project` and `--team` can be given more than once, and `--ends` sets the last day of access. It prints an address to send to that person. It needs sign-in with GitHub set up, which is described under [The console](./console.md), and otherwise answers:
 
@@ -100,7 +100,7 @@ sign-in with GitHub is not set up on this relay
 | `project show <name>` | Lists it to everyone on the relay |
 | `project list` | The projects and their repositories |
 
-A `<remote>` is a clone URL. A new project is hidden unless you give `--open` or the relay's setting `new_projects_hidden` is off. Give at most one of `--hidden` and `--open`.
+A `<remote>` is a clone URL. A new project is hidden unless you give `--open` or the relay's setting `new_projects_hidden` is off. Give at most one of `--hidden` and `--open`. On a project that exists, either changes it.
 
 ```sh
 omp-mesh-relay project add web-app git@github.com:acme/web-app.git
@@ -264,14 +264,14 @@ It holds the relay's private key: keep it as safe as the data directory. `restor
 omp-mesh-relay restore <file>
 ```
 
-Puts a backup into the data directory. No relay may be serving it, and it must hold no `relay.db`. See [Restore](./operate.md#restore).
+Puts a backup into the data directory. No relay may be serving it, it must hold no `relay.db`, and a `relay.key` in it must be the one of the backup. [Restore](./operate.md#restore) has the steps, also for a relay that runs as a service.
 
 ```sh
-omp-mesh-relay restore mesh-backup.db --dir /var/lib/omp-mesh
+omp-mesh-relay restore mesh-backup.db
 ```
 
 ```text
-restored into /var/lib/omp-mesh; start the relay with `serve`
+restored into <home>/.local/share/omp-mesh-relay; start the relay with `serve`
 Sessions and service keys of the backup are void. A machine or person removed, suspended or lowered in role since it was made stays so only if the newer revoked.json is in this directory. If it was lost, do those again.
 ```
 
@@ -281,7 +281,7 @@ Sessions and service keys of the backup are void. A machine or person removed, s
 omp-mesh-relay api <operation> [<json input>]
 ```
 
-Runs any operation of the [HTTP API](../../docs/api.md) as the command line, which stands above every role, and prints the result. The input is `{}` by default.
+Runs an operation of the [HTTP API](../../docs/api.md) as the command line, which stands above every role, and prints the result. The input is `{}` by default. What belongs to a signed-in person, `me.…`, works only in the console.
 
 ```sh
 omp-mesh-relay api settings.get

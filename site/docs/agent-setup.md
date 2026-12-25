@@ -56,8 +56,8 @@ Installed, joined and connected already? Say so and go to [Check that it works](
 Ask everything you need in one message, with what you found. NEVER decide these yourself:
 
 - **Join or new relay**, if the prompt does not say.
-- **Who they are there.** Their member name on the relay, for example `alice`. Joining means this machine acts as that person. NEVER let a machine join as somebody else.
-- **The machine's name.** The default is the host name. The people on their projects can see it. `/mesh connect <code> as <name>` sets another: up to 24 letters, digits and hyphens, and not `main`, `all`, `peers`, `parent` or `anyone`.
+- **Who they are there**, only for a new relay or their first machine: a code from another machine of theirs already says it. Their member name on the relay, for example `alice`. Joining means this machine acts as that person. NEVER let a machine join as somebody else.
+- **The machine's name.** The default is the host name. The people on their projects can see it. `/mesh connect <code> as <name>` sets another: up to 24 letters, digits and hyphens, and not `main`, `me`, `all`, `peers`, `parent` or `anyone`.
 - **Automatic updates.** Yes or no. It counts for all their plugins from marketplaces.
 - **For a new relay:** which machine runs it, under which name (for example `mesh.example.org`), who provides TLS (a proxy that is already there, or a certificate), the member name, a project name, and which repositories belong to it.
 - **Anything that opens a port, needs root, installs a service, or changes a proxy, DNS or a firewall.** Show the exact command or change first and wait for a yes.
@@ -72,7 +72,7 @@ Ask your person for the relay's address if you do not know it. Then:
 curl -fsS https://mesh.example.org/healthz
 ```
 
-Good: `ok`. Otherwise the relay is down, or this machine cannot reach it: check the network, VPN and firewall with your person.
+Good: `ok`. Otherwise the relay is down, or this machine cannot reach it: check the network, VPN and firewall with your person. If curl says that it does not trust the certificate, the relay has one of an authority of their own: ask for that authority's certificate file, and add `--cacert <file>`. omp on this machine then has to be started with `NODE_EXTRA_CA_CERTS=<file>` set.
 
 ### A2. Install the plugin
 
@@ -117,6 +117,8 @@ Your turn:
    The code works once, for ten minutes. Do not paste it to me.
 2. On this machine, open omp in a checkout of a repository the relay lists.
    If omp is already open, type /restart and then /new.
+   (With NODE_EXTRA_CA_CERTS newly set: close omp and start it in a new
+   terminal instead. /restart keeps the old environment.)
 3. Type /mesh connect <code>        (or: /mesh connect <code> as laptop)
 4. omp asks "Join mesh.example.org as alice?". Say Yes only if that name is you.
 5. Type /mesh. It should say: connected as alice@laptop.1
@@ -136,7 +138,7 @@ A `/mesh connect` with no code, which makes a code, works only in a conversation
 | `… the relay does not take this code: it was used before, is older than ten minutes, or was not copied whole. …` | Get a new code. |
 | `… that code had already been used on another machine. …` | The relay removed the machine that used it first. Get a new code for each of the two. |
 | `… the relay at <host> is not reachable. …` | Check network, VPN, firewall and that the relay runs. |
-| `… the certificate of the relay at <host> is not trusted …` | Use a certificate from a public authority. For an authority of their own, omp is started with `NODE_EXTRA_CA_CERTS` set to its CA file. |
+| `… the certificate of the relay at <host> is not trusted …` | Use a certificate from a public authority. For an authority of their own, omp is started with `NODE_EXTRA_CA_CERTS` set to its CA file. `/restart` does not pick that up: close omp and start it in a terminal that has the variable. |
 | `… that is not a complete code. …` | Copy the whole line, from `ompm1:` to the end of the address. |
 
 A machine that joined with a code from one of your person's other machines is trusted once omp is open on the machine that made the code. Until then `/mesh` says it is not vouched for, and it gets and sends no messages.
