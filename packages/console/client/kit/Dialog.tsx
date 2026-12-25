@@ -5,8 +5,8 @@ import { type ReactNode, useEffect, useId, useRef } from "react";
 
 export interface DialogProps {
 	title: ReactNode;
-	/** Esc, the close button and a click beside the dialog. */
-	onClose: () => void;
+	/** Esc, the close button and a click beside the dialog. Without it there is no such button, and only what the dialog itself offers closes it. */
+	onClose?: () => void;
 	children: ReactNode;
 	className?: string;
 }
@@ -37,18 +37,20 @@ export function Dialog({ title, onClose, children, className }: DialogProps) {
 			aria-labelledby={titleId}
 			onCancel={event => {
 				event.preventDefault();
-				onClose();
+				onClose?.();
 			}}
 			onMouseDown={event => {
-				if (event.target === event.currentTarget) onClose();
+				if (event.target === event.currentTarget) onClose?.();
 			}}
 		>
 			<div className="dialog-box">
 				<header className="dialog-head">
 					<h2 id={titleId}>{title}</h2>
-					<button type="button" className="btn btn-ghost btn-icon" onClick={onClose} aria-label="Close">
-						<X size={16} aria-hidden />
-					</button>
+					{onClose && (
+						<button type="button" className="btn btn-ghost btn-icon" onClick={onClose} aria-label="Close">
+							<X size={16} aria-hidden />
+						</button>
+					)}
 				</header>
 				{children}
 			</div>

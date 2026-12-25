@@ -72,31 +72,6 @@ describe.skipIf(!chrome)("sign-in with GitHub in a browser", () => {
 		await as(login);
 	};
 
-	/** Where the buttons are that can be pressed in the dialog in front, from the left. */
-	const places = () =>
-		browser.view.evaluate<Record<string, number>>(`Object.fromEntries(
-			[...[...document.querySelectorAll("dialog[open]")].at(-1).querySelectorAll(".dialog-foot button")]
-				.filter(button => button.checkVisibility({ visibilityProperty: true }))
-				.map(button => [button.textContent.trim(), button.getBoundingClientRect().left])
-		)`);
-
-	/**
-	 * `open` brings up a dialog that asks the relay how one signs in here, and the answer is held back. What can be pressed
-	 * by then has to be in the same place afterwards, or a quick press opens GitHub instead.
-	 */
-	const staysPut = async (open: () => Promise<void>): Promise<void> => {
-		await browser.view.evaluate(`(real => {
-			const { promise, resolve } = Promise.withResolvers();
-			window.answer = () => ((window.fetch = real), resolve());
-			window.fetch = async (url, init) => (String(url).endsWith("/api/v1/session") && (await promise), real(url, init));
-		})(window.fetch.bind(window))`);
-		await open();
-		const before = await places();
-		await browser.view.evaluate("window.answer()");
-		await arrive("Sign in with GitHub");
-		expect(await places()).toEqual(expect.objectContaining(before));
-	};
-
 	const nothingWrong = () => {
 		for (const pattern of EXPECTED) browser.forgive(pattern);
 		expect(browser.errors).toEqual([]);
@@ -126,6 +101,11 @@ describe.skipIf(!chrome)("sign-in with GitHub in a browser", () => {
 		mesh.time += 10_000;
 		await press("Install on acme", "Install the app on acme");
 		await press("Install on acme", "Invented GitHub: install");
+		await arrive("The app is installed");
+		// Until an account is linked, My mesh offers it between the other parts.
+		await browser.staysPut("/api/v1/session", () => browser.go("#/me"));
+		await browser.see("Link your GitHub account");
+		await browser.go("#/settings");
 		await press("Test it", "The app is installed");
 		await as("alice");
 		await arrive("Your GitHub account is linked.");
@@ -204,7 +184,8 @@ describe.skipIf(!chrome)("sign-in with GitHub in a browser", () => {
 		github.user("mallory").name = `\u202Egpj.exe ${"m".repeat(200)}`;
 		await signInAs("alice");
 		await arrive("alice, owner");
-		await browser.go("#/people");
+		// “Invite a GitHub account” comes beside “Add a person” once the relay has said that one can.
+		await browser.staysPut("/api/v1/health", () => browser.go("#/people"));
 		await browser.click("Invite a GitHub account");
 		await browser.fill("GitHub username", "mallory");
 		await browser.click("Look up");
@@ -256,7 +237,7 @@ describe.skipIf(!chrome)("sign-in with GitHub in a browser", () => {
 		await browser.click("Look up");
 		await arrive("@eve");
 		mesh.time += 16 * MINUTE;
-		await staysPut(async () => {
+		await browser.staysPut("/api/v1/session", async () => {
 			await browser.click("Invite");
 			await arrive("Giving more access than before needs a sign-in");
 		});
@@ -274,10 +255,12 @@ describe.skipIf(!chrome)("sign-in with GitHub in a browser", () => {
 		const elsewhere = await new Visitor(mesh).console("alice");
 		await elsewhere.call("sessions.endAll", {});
 		await elsewhere.call("me.endOtherSessions", {});
-		await staysPut(async () => {
+		// Nothing can be pressed before: with a wide font the third button takes a second line, and the dialog grows both ways.
+		const early = await browser.staysPut("/api/v1/session", async () => {
 			await browser.send();
 			await arrive("What you typed as alice is still here.");
 		});
+		expect(early).toEqual([]);
 		await browser.click("I have signed in");
 		await arrive("You are not signed in yet.");
 		// Signing in in another tab of this browser.
@@ -429,8 +412,6 @@ describe.skipIf(!chrome)("sign-in with GitHub in a browser", () => {
 		await browser.until(`${rows} === 1`, "only this browser");
 		await new Visitor(mesh).console("alice");
 		await browser.go("#/settings");
-		// The card above arrives later and pushes the button down.
-		await arrive("Test it");
 		await browser.click("Sign everybody out");
 		await arrive("of every person");
 		await browser.click("Sign everybody out");

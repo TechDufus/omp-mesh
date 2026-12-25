@@ -188,7 +188,7 @@ export function SessionEnded({ me, ended: { why, other, passkey } }: { me: Me; e
 	}, []);
 	if (passkey) {
 		return (
-			<Dialog title={why} className="blocking" onClose={ignore}>
+			<Dialog title={why} className="blocking">
 				<div className="dialog-body">
 					<p>What you typed is still here.</p>
 				</div>
@@ -202,7 +202,7 @@ export function SessionEnded({ me, ended: { why, other, passkey } }: { me: Me; e
 		);
 	}
 	return (
-		<Dialog title={why} className="blocking" onClose={ignore}>
+		<Dialog title={why} className="blocking">
 			<div className="dialog-body">
 				<p>
 					What you typed as {me.name} is still here. Sign in as {me.name} again in a new tab, then come back.
@@ -227,7 +227,7 @@ export function SessionEnded({ me, ended: { why, other, passkey } }: { me: Me; e
 	);
 }
 
-/** For a dialog that only its buttons close. */
+/** Nothing is left to do once the new tab is open: the dialog looks by itself whether somebody signed in. */
 function ignore(): void {}
 
 /** Drops what was typed for the person it was typed as. */
