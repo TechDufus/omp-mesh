@@ -26,14 +26,22 @@ describe("delivery", () => {
 		expect(heard(laptop, asked)).toContain(header);
 		await laptop.turn([], "and again\n").done();
 		expect(peerMessages(laptop, "staging port changed")).toBe(1);
-	}, 60_000);
+
+		// A wait that runs out says what each side has seen, or a failure that comes once explains nothing.
+		const report = await until("what never comes", () => undefined, 1).catch((error: Error) => error.message);
+		expect(report).toStartWith("timed out waiting for what never comes\nWhat the relay has:\n");
+		expect(report).toMatch(/  message  recorded, attempt 1: SIDEQ the staging port changed/);
+		expect(report).toMatch(/ s ago  laptop \(\d+\): its model is asked: .*SIDEQ the staging port changed/);
+		expect(report).toMatch(/ s ago  desktop \(\d+\): a message enters: .*SIDE-ANSWER/);
+		expect(report).toMatch(/ s ago  relay: \S+ connected/);
+	});
 
 	test("a question to me@ a conversation is answered, and the answer comes back", async () => {
 		const { desktop, lap } = await pair(world, "own-name");
 		const from = desktop.requests.length;
 		await desktop.turn([["write", { path: `agent://${lap.replace(/^alice@/, "me@")}`, content: "SIDEQ to my own" }], ["wait", {}]]).done();
 		await until("the answer", () => (heard(desktop, from).includes("SIDE-ANSWER") ? true : undefined));
-	}, 60_000);
+	});
 
 	test("me@ a project reaches one of two open conversations, the one its person typed in last; me@ a conversation reaches that one", async () => {
 		const { desktop, laptop, lap } = await pair(world, "choice");
@@ -55,7 +63,7 @@ describe("delivery", () => {
 			expect(heard(passed)).not.toContain(`JUST-NEWS ${mark}`);
 		}
 		await second.close();
-	}, 90_000);
+	});
 
 	test("a closed conversation's own address takes mail from somebody who never wrote to it; one never seen is refused", async () => {
 		const { desktop, laptop, lap } = await pair(world, "unlisted");
@@ -74,7 +82,7 @@ describe("delivery", () => {
 		const resumed = await world.omp("laptop", join(world.root, "laptop/code/unlisted"), { args: ["--continue"] });
 		await until("all of them", () => (["BY-SHELL", "BY-NAME", "BY-ME"].every(mark => heard(resumed).includes(mark)) ? true : undefined));
 		await resumed.close();
-	}, 90_000);
+	});
 
 	test("a progress note a later message has overtaken is not shown after a restart, one that came after it is, and its sender is told once that each waits", async () => {
 		const { relay, desktop, laptop, lap } = await pair(world, "overtaken");
@@ -106,7 +114,7 @@ describe("delivery", () => {
 		expect(heard(resumed)).not.toContain("FIRST-NOTE");
 		await waiting(0);
 		await resumed.close();
-	}, 90_000);
+	});
 
 	test("mail for a closed conversation is written for a project it serves, not for the sender's first", async () => {
 		const relay = await world.relay("overlap");
@@ -129,7 +137,7 @@ describe("delivery", () => {
 		const resumed = await world.omp("laptop", dir, { args: ["--continue"] });
 		await until("the message", () => (heard(resumed).includes("SECOND-PROJECT") ? true : undefined));
 		await resumed.close();
-	}, 90_000);
+	});
 
 	test("a recent message for a closed laptop wakes the next conversation there, resumed or new", async () => {
 		const { desktop, laptop, lap } = await pair(world, "reopened");
@@ -150,7 +158,7 @@ describe("delivery", () => {
 			expect(heard(open).includes("something to resume")).toBe(how === "resumed");
 		}
 		await open.close();
-	}, 120_000);
+	});
 
 	test("a new question starts the count of replies again, at an agent nobody types at too", async () => {
 		const { relay, desktop, laptop, lap } = await pair(world, "counts");
@@ -177,7 +185,7 @@ describe("delivery", () => {
 		await until("its answer", () => (desktop.requests.length > from && answers() > before ? true : undefined));
 		expect(heard(laptop)).toContain("a new one");
 		expect(newest()).toBe(1);
-	}, 120_000);
+	});
 
 	test("two agents of one person answer each other far more than 30 times in a row, with nobody typing and nothing held", async () => {
 		const { relay, desktop, laptop, lap } = await pair(world, "count");
@@ -190,7 +198,7 @@ describe("delivery", () => {
 		} finally {
 			db.close();
 		}
-	}, 120_000);
+	});
 
 	test("over a limit the person set there a message waits, its sender is told, and it goes in by itself where there is room", async () => {
 		const { relay, desktop, laptop: before } = await pair(world, "rate");
@@ -212,7 +220,7 @@ describe("delivery", () => {
 		await until("it is read", () => (heard(laptop).includes("ONE-TOO-MANY") ? true : undefined));
 		await laptop.turn([], "and now\n").done();
 		expect(peerMessages(laptop, "ONE-TOO-MANY")).toBe(1);
-	}, 90_000);
+	});
 
 	test("the answer to a question that is no longer open wakes the agent there, with nobody typing", async () => {
 		const { relay, desktop, laptop, desk } = await pair(world, "late");
@@ -226,7 +234,7 @@ describe("delivery", () => {
 		await until("it is read", () => (heard(desktop, from).includes("LATE-ANSWER") ? true : undefined));
 		expect(heard(desktop, from)).not.toContain("had read your message");
 		expect(await relay.admin("status")).not.toContain("held");
-	}, 60_000);
+	});
 
 	test("what is written after a question that had waited is not said to answer it", async () => {
 		const { relay, desktop, laptop: before, desk } = await pair(world, "late-question");
@@ -252,7 +260,7 @@ describe("delivery", () => {
 		await until("it is read", () => (heard(desktop, from).includes("GO-AHEAD") ? true : undefined));
 		expect(heard(desktop, from)).not.toMatch(/had read your message|\(reply to /);
 		await second.close();
-	}, 90_000);
+	});
 
 	test("with two questions read at once, neither of two replies is said to answer either", async () => {
 		const { desktop, laptop, desk, lap } = await pair(world, "two-questions");
@@ -268,5 +276,5 @@ describe("delivery", () => {
 		await turn.done();
 		await until("both replies", () => (["REPLY-ONE", "REPLY-TWO"].every(mark => heard(desktop, from).includes(mark)) ? true : undefined));
 		expect(heard(desktop, from)).not.toMatch(/had read your message|\(reply to /);
-	}, 60_000);
+	});
 });
