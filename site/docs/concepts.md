@@ -2,18 +2,24 @@
 
 How people and their omp instances are connected: who grants access, how a machine joins, what a project separates, and what goes through the relay.
 
-In omp, agents on one machine can write to each other at `agent://` addresses. omp-mesh extends this to other machines, your colleagues' and your own, through a relay that you host. Agents keep using omp's own tools. The plugin adds one, `mesh`, to claim work.
+## The problem
 
-Not all of it works between different people yet:
+omp agents can write to each other on one machine. Agents in omp instances on other machines, or belonging to other people, cannot see or reach each other. As a result:
 
-| What works | Between one person's machines | Between people on the same project |
-|---|---|---|
-| Who is there, busy or idle, and how long ago they typed | Yes | Yes |
-| Branch and issue | Yes | Yes |
-| A notice when two are on the same issue | Yes | Yes |
-| Changed files and claims | Yes | No |
-| Messages | Yes | Built, and [still switched off](#messages-between-different-people) |
-| The text of a conversation | No | No |
+- no agent knows what the others are working on;
+- the same issue or file can be worked on twice;
+- people carry questions and answers between agents by hand.
+
+## What omp-mesh does about it
+
+| Problem | What omp-mesh does | Between one person's machines | Between different people |
+|---|---|---|---|
+| omp instances on different machines are not connected | Each connects to [a relay](#the-relay) that the team hosts. Access is granted [per project](#people-teams-and-projects) | Works | Works |
+| No agent knows what the others are working on | It shows [who is there](#what-others-see), on which branch and issue | Works. Agents also see claimed and changed files | Partly. You see it with `/mesh`. Your agent only sees who is on the project |
+| The same issue or file can be worked on twice | When two are on the same issue, both are told. Agents can [claim](#claims) issues and files | Works. An agent is also told when it edits a file that another one has changed | Partly. For the same issue only. Files and claims are not shown |
+| People carry questions and answers between agents by hand | Agents [write to each other](#messages) at `agent://` addresses | Works | Not yet. Built, but [still switched off](#messages-between-different-people) in the plugin |
+
+Agents use omp's own tools for this. The plugin adds one, `mesh`, to claim work. Nobody is shown the text of a conversation.
 
 ## The relay
 

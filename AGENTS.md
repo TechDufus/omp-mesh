@@ -46,6 +46,7 @@ omp-mesh lets omp agents on different machines, of one person or several, write 
 - A new attack or security finding: a test, and its row in `docs/phase-1.md` ("Attacks and their tests").
 - A command, option, default, limit or message that people or agents see: its page in `site/docs/`. Check with `bun run site:build && bun test ./site`. What the landing page quotes comes from `packages/plugin/src/wording.ts` by itself.
 - The sky of the landing page (`site/client/sky/`): `bun site/pictures.ts` draws `site/public/` anew.
+- What works between different people: the outline in `site/pages/problem.tsx` (landing page and overview), `site/docs/concepts.md` and `README.md`, and the status in `site/pages/Landing.tsx`.
 - A release of the plugin: `bun run release <version>`, in a pull request of its own, once the relay runs what it needs. NEVER edit `release/` by hand: CI compares it with a build of its source.
 
 ## Code rules

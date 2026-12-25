@@ -4,6 +4,7 @@ import { DOCS_INDEX_URL, EDIT_URL, markdownUrl, pageUrl, rootPrefix } from "../c
 import type { Page } from "../content";
 import type { Heading, RenderedDoc } from "../markdown";
 import { TASKS } from "../nav";
+import { POINTS } from "./problem";
 
 /** The documentation's frame: the sky the integrator draws, the navigation, and the columns. */
 function Shell({ url, active, pages, children }: { url: string; active?: Page; pages: readonly Page[]; children: ReactNode }) {
@@ -151,7 +152,7 @@ export function DocPage({ pages, page, doc }: { pages: readonly Page[]; page: Pa
 	);
 }
 
-/** The page at `docs/`: three ways in, then every page by what a reader wants to do. */
+/** The page at `docs/`: which problem this is about, the ways in, then every page by what a reader wants to do. */
 export function DocsIndex({ pages }: { pages: readonly Page[] }) {
 	const prefix = rootPrefix(DOCS_INDEX_URL);
 	const bySource = new Map(pages.map(page => [page.source, page]));
@@ -163,12 +164,43 @@ export function DocsIndex({ pages }: { pages: readonly Page[] }) {
 					<header className="doc-head">
 						<h1>Overview</h1>
 					</header>
-					<p className="doc-lede">
-						omp-mesh connects the omp instances of a team through a relay that you host. omp agents on one machine can already write to each other; omp-mesh extends this to other machines, your colleagues' and your own. Agents communicate within the projects each person has been given access to, and every project is separate from the others.
-					</p>
-					<p className="doc-lede">
-						Between one person's own machines, agents write to each other today. Between different people, those on the same project see who is there, on which branch and issue. Messages between their agents are built, but still switched off in the plugin.
-					</p>
+					<p className="doc-lede">omp-mesh connects the omp instances of a team through a relay that you host, so that their agents can communicate within the projects each person has been given access to.</p>
+					<div className="prose">
+						<h2 id="problem">The problem</h2>
+						<p>
+							omp agents can write to each other on one machine. Agents in omp instances on other machines, or belonging to other people, cannot see or reach each other. So no agent knows what the others are working on, the same issue or file can be worked on twice, and people carry questions and answers between agents by hand.
+						</p>
+						<h2 id="answer">What omp-mesh does about it</h2>
+						<div className="table-wrap" role="region" aria-labelledby="answer" tabIndex={0}>
+							<table>
+								<thead>
+									<tr>
+										<th scope="col">Problem</th>
+										<th scope="col">What omp-mesh does</th>
+										<th scope="col">Between one person's machines</th>
+										<th scope="col">Between different people</th>
+									</tr>
+								</thead>
+								<tbody>
+									{POINTS.map(({ problem, answer, own, people }) => (
+										<tr key={problem}>
+											<td>{problem}</td>
+											<td>{answer}</td>
+											<td>
+												{own.works}. {own.how}
+											</td>
+											<td>
+												{people.works}. {people.how}
+											</td>
+										</tr>
+									))}
+								</tbody>
+							</table>
+						</div>
+						<p>
+							How it works says what has to hold before <a href={`${prefix}${pageUrl("site/docs/concepts.md")}#messages-between-different-people`}>messages between different people</a> are switched on.
+						</p>
+					</div>
 					<ul className="doc-ways">
 						<li>
 							<a href={prefix + pageUrl("site/docs/concepts.md")}>
