@@ -460,6 +460,10 @@ html[data-theme="light"] .theme-to-dark {
 	box-decoration-break: clone;
 }
 
+.prose code.whole {
+	white-space: nowrap;
+}
+
 .note {
 	padding: 14px 18px;
 	border: 1px solid var(--line);

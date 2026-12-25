@@ -149,6 +149,11 @@ export function renderDoc(markdown: string, ctx: RenderContext): RenderedDoc {
 			h6: anchored("h6"),
 			a: ({ href: written, children }: { href: string; children?: ReactNode }) => <a href={href(written)}>{children}</a>,
 			img: ({ src, alt }: { src: string; alt?: string }) => <img src={href(src)} alt={alt ?? ""} loading="lazy" decoding="async" />,
+			// An option or a name stays whole; a browser would break it after a hyphen.
+			code: ({ children }: { children?: ReactNode }) => {
+				const text = textOf(children);
+				return <code className={text.length <= 24 && !/\s/.test(text) ? "whole" : undefined}>{children}</code>;
+			},
 			pre: ({ language, children }: { language?: string; children?: ReactNode }) => {
 				const text = textOf(children).replace(/\n$/, "");
 				if (language === "mermaid") {
