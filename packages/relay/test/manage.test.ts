@@ -334,21 +334,28 @@ describe("owners and names", () => {
 });
 
 describe("a machine joined with a browser's code", () => {
-	/** Joins with the code `me.createCode` gave and reports whether the machine counts as the person's own. */
-	async function join(browser: Call, name: string): Promise<boolean> {
-		const { code } = await browser("me.createCode", { id: id() });
-		const [, codeId, secret] = (code ?? "").split(":");
+	const codeOf = async (browser: Call): Promise<string> => (await browser("me.createCode", { id: id() })).code ?? "";
+	/** Joins with a code `me.createCode` gave and reports whether the machine counts as the person's own. */
+	async function join(code: string, name: string): Promise<boolean> {
+		const [, codeId, secret] = code.split(":");
 		const key = generateKey();
 		const client = await mesh.enroll({ id: codeId, secret }, key, name);
 		const { device } = await client.next("enrolled");
 		return (await mesh.open({ member: "olga", id: device, name, key }, { projects: [] })).welcome.vouched;
 	}
 
-	test("is trusted only as the person's first ever, even when no other is left", async () => {
-		expect(await join(owner, "first")).toBe(true);
-		const [first] = (await owner("me.machines", {})).items;
-		await owner("me.removeMachine", { machine: first.id });
-		expect(await join(owner, "second")).toBe(false);
+	test("is trusted only as the person's first ever, even when no other is left, and no code is made that leads to another", async () => {
+		expect(await owner("me.machines", {})).toEqual({ items: [], first: true });
+		const [one, two] = [await codeOf(owner), await codeOf(owner)];
+		expect(await join(one, "first")).toBe(true);
+		await expect(codeOf(owner)).rejects.toMatchObject({ code: "conflict", message: expect.stringContaining("run `/mesh connect` in omp on it") });
+		const { items, first } = await owner("me.machines", {});
+		expect(first).toBe(false);
+		await owner("me.removeMachine", { machine: items[0].id });
+		expect(await owner("me.machines", {})).toEqual({ items: [], first: false });
+		await expect(codeOf(owner)).rejects.toMatchObject({ code: "conflict", message: expect.stringContaining("`omp-mesh-relay invite --member olga`") });
+		// One made while there was no machine yet is no way around it.
+		expect(await join(two, "second")).toBe(false);
 	});
 });
 

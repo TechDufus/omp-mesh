@@ -308,6 +308,17 @@ describe.skipIf(!chrome)("the console under other people's hands", () => {
 		nothingWrong();
 	}, 20_000);
 
+	test("a join code is offered only for the first machine somebody ever had, and later the way that leads somewhere", async () => {
+		await browser.go("#/me");
+		await browser.see("Connect a machine");
+		const laptop = await mesh.device("alice");
+		await eventually("So these know that it is yours.");
+		await beside.call("me.removeMachine", { machine: laptop.id });
+		await eventually("omp-mesh-relay invite --member alice");
+		expect(await browser.view.evaluate<boolean>(`[...document.querySelectorAll("button")].some(button => button.textContent.trim() === "Connect a machine")`)).toBe(false);
+		nothingWrong();
+	}, 40_000);
+
 	test("Health says when the proxy in front is refused requests", async () => {
 		await browser.go("#/overview");
 		await browser.view.evaluate(`(real => {

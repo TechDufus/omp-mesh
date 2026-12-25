@@ -2158,7 +2158,7 @@
 		"/me/machines": {
 			"get": {
 				"operationId": "me.machines",
-				"summary": "Your machines.",
+				"summary": "Your machines. `first`: there never was one, so a code of `me.createCode` lets one in.",
 				"x-role": "member",
 				"security": [
 					{
@@ -2283,10 +2283,14 @@
 												],
 												"additionalProperties": false
 											}
+										},
+										"first": {
+											"type": "boolean"
 										}
 									},
 									"required": [
-										"items"
+										"items",
+										"first"
 									],
 									"additionalProperties": false
 								}
@@ -2727,7 +2731,7 @@
 		"/me/codes": {
 			"post": {
 				"operationId": "me.createCode",
-				"summary": "Makes a code that joins one more machine of yours; it works once, for ten minutes, and is shown once.",
+				"summary": "Makes a code that joins the first machine you ever had here; it works once, for ten minutes, and is shown once. Later ones take a code from a machine that is in (`/mesh connect`), or from the relay's command line.",
 				"x-role": "member",
 				"x-fresh-sign-in": true,
 				"security": [

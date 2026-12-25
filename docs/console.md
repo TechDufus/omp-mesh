@@ -80,7 +80,7 @@ Later through the same table: OIDC for Google, Microsoft and Okta.
 
 ## Connecting a machine
 
-"Connect a machine" makes a code for the person's **own** machines only; an admin who could make one for somebody else could speak as them. The join prompt names the person, "Join as alice?", so that a code slipped to you by somebody else is noticed.
+"Connect a machine" makes a code for the first machine a person ever had, and only for themselves: an admin who could make one for somebody else could speak as them. Later machines take a code from one that is in, or from the command line when none is left. Whoever stole a browser session could otherwise remove every machine and join their own. The join prompt names the person, "Join as alice?", so that a code slipped to you by somebody else is noticed.
 
 - **The first machine ever** is trusted because GitHub said who they are.
 - **Further ones** need `/mesh connect` on a machine that is already in, as today (D40). Until such a machine vouches, a new one gets no messages and does not appear to others. So a stolen browser session cannot collect anybody's mail.

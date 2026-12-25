@@ -84,7 +84,7 @@ export function MePage({ me }: { me: Me }) {
 		"me",
 		async () => {
 			const [access, machines] = await Promise.all([api("me.access", {}), api("me.machines", {})]);
-			return { access: access.items, machines: machines.items };
+			return { access: access.items, machines: machines.items, first: machines.first };
 		},
 		5000,
 	);
@@ -118,10 +118,10 @@ export function MePage({ me }: { me: Me }) {
 			</PageHead>
 			{problem && <Failed message={problem} />}
 			<Read from={mine}>
-				{({ access, machines }) => {
+				{({ access, machines, first }) => {
 					const live = machines.filter(machine => machine.removed_at === undefined);
-					// Only the first machine of a person is taken on the console's word; later ones are vouched for by one that is in.
-					const connectButton = live.length === 0 && (
+					// Only the first machine a person ever had is taken on the console's word; later ones are vouched for by one that is in.
+					const connectButton = first && (
 						<button type="button" className="btn btn-primary" onClick={connect} disabled={busy}>
 							<MonitorSmartphone size={15} aria-hidden /> {busy ? "Making a code…" : "Connect a machine"}
 						</button>
@@ -131,13 +131,19 @@ export function MePage({ me }: { me: Me }) {
 							<Section title="My machines" count={live.length}>
 								{live.length === 0 ? (
 									<Empty title="No machine of yours is connected" action={connectButton}>
-										A code joins the omp on one computer to this relay under your name. It works once, for ten minutes.
+										{first ? (
+											"A code joins the omp on one computer to this relay under your name. It works once, for ten minutes."
+										) : (
+											<>
+												You had one here before, and a code from this page lets in only the first. Whoever runs the relay makes you another, on its machine: <code>omp-mesh-relay invite --member {me.name}</code>
+											</>
+										)}
 									</Empty>
 								) : (
 									<>
 										<Machines machines={live} own remove={() => true} />
 										<p className="section-note">
-											To connect another computer, run <code>/mesh connect</code> in omp on one of these and paste what it gives you into omp on the new one. A code from here would not let it send or receive until one of these had vouched for it.
+											To connect another computer, run <code>/mesh connect</code> in omp on one of these and paste what it gives you into omp on the new one. So these know that it is yours.
 										</p>
 									</>
 								)}
