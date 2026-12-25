@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { join } from "node:path";
 import { type Omp, until } from "../harness/omp";
 import { command, heard, pair, type RelayHost, World } from "./world";
@@ -18,6 +18,7 @@ beforeAll(async () => {
 	deskDir = join(world.root, "desktop", "code", "web-app");
 }, 120_000);
 
+afterEach(() => world.tell());
 afterAll(() => world?.close());
 
 const shell = async (omp: Omp, line: string) => String((await omp.rpc("bash", { command: line })).output);

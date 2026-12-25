@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { type Omp, until } from "../harness/omp";
 import { command, connected, heard, peerMessages, type RelayHost, WEB_APP, World } from "./world";
@@ -39,6 +39,7 @@ beforeAll(async () => {
 	await until("both see each other", async () => ((await command(desktop, "/mesh")).includes(lap) && (await command(laptop, "/mesh")).includes(desk) ? true : undefined));
 }, 120_000);
 
+afterEach(() => world.tell());
 afterAll(() => world?.close());
 
 /** What the asking model reads as the result of its `write`. */
@@ -185,7 +186,7 @@ describe("safety", () => {
 		await edits(lapDir);
 		await until("its own branch is back", async () => ((await shown()).includes("main") ? true : undefined));
 		expect(await shown()).not.toContain("#");
-	}, 60_000);
+	});
 
 	test("two machines on one issue are both told, once until one of them leaves it, and no model starts", async () => {
 		const again = await world.checkout("laptop", "again", WEB_APP, "issue-3-again");
@@ -206,7 +207,7 @@ describe("safety", () => {
 		await edits(again);
 		await both(2);
 		await edits(lapDir);
-	}, 60_000);
+	});
 
 	test("another machine that closes and resumes on the issue is no news", async () => {
 		const again = await world.checkout("laptop", "resumed", WEB_APP, "issue-3-resumed");
@@ -223,7 +224,7 @@ describe("safety", () => {
 		await Bun.sleep(500);
 		expect(told(desktop, address)).toBe(1);
 		await omp.close();
-	}, 60_000);
+	});
 
 	test("work in a checkout whose branch names no issue is not shown as the folder's issue", async () => {
 		const plain = await world.checkout("desktop", "no-issue", WEB_APP, "fix-login");
@@ -234,7 +235,7 @@ describe("safety", () => {
 		await until("neither branch nor issue", async () => (/#|issue-|fix-login/.test(await shown()) ? undefined : true));
 		await edits(deskDir);
 		await until("the folder's issue again", async () => ((await shown()).includes("#3") ? true : undefined));
-	}, 60_000);
+	});
 
 	test("after reading a foreign repository others see no branch, and messages go out unasked", async () => {
 		// The tests before used up what one person's messages may start in ten minutes.
@@ -259,7 +260,7 @@ describe("safety", () => {
 		expect(omp.frames.slice(turn.mark).filter(frame => frame.type === "extension_ui_request" && (frame.method === "confirm" || frame.method === "select"))).toEqual([]);
 		expect(heard(desktop, asked)).not.toContain("and you?");
 		await omp.close();
-	}, 60_000);
+	});
 });
 
 // Before a second relay is joined on this machine: from then on such an omp is kept apart from both.
@@ -281,7 +282,7 @@ describe("an omp beside the relay", () => {
 		await Bun.sleep(1000);
 		expect(peerMessages(desktop, "AFTER-MOVE") + peerMessages(beside, "AFTER-MOVE")).toBe(0);
 		await beside.close();
-	}, 60_000);
+	});
 });
 
 describe("lifecycle", () => {
@@ -322,7 +323,7 @@ export default pi => pi.registerCommand("first-main", { handler: async (_args, c
 		lap = await connected(laptop);
 		await until("the teammate is there", async () => ((await command(laptop, "/mesh")).includes(desk) ? true : undefined));
 		expect(await localStaysOwn("LOCAL-SWITCHED-BACK")).toBe(first);
-	}, 60_000);
+	});
 
 	test("an old message for a closed laptop wakes the next conversation there, once, and says how old it is", async () => {
 		await laptop.close();
@@ -337,7 +338,7 @@ export default pi => pi.registerCommand("first-main", { handler: async (_args, c
 		await laptop.turn([], "back\n").done();
 		await laptop.turn([], "again\n").done();
 		expect(peerMessages(laptop, "while you were away")).toBe(1);
-	}, 60_000);
+	});
 
 	test("ten minutes without the relay: both omps work, and what it had accepted is delivered", async () => {
 		await laptop.close();
@@ -388,7 +389,7 @@ export default pi => pi.registerCommand("first-main", { handler: async (_args, c
 		await laptop.turn([], "after the crash\n").done();
 		await laptop.turn([], "and again\n").done();
 		expect(peerMessages(laptop, "before the crash")).toBe(1);
-	}, 90_000);
+	});
 });
 
 describe("quiet hours", () => {
@@ -399,7 +400,7 @@ describe("quiet hours", () => {
 			const states = omp.frames.slice(marks[n]).filter(frame => frame.type === "extension_ui_request" && frame.method === "setStatus");
 			expect(JSON.stringify(states)).not.toContain("reconnecting");
 		}
-	}, 60_000);
+	});
 });
 
 describe("leaving a relay", () => {
@@ -428,7 +429,7 @@ describe("leaving a relay", () => {
 		await until("the other session to read it", () => (heard(two).includes("LOCAL-MARK") ? true : undefined));
 		await one.close();
 		await two.close();
-	}, 60_000);
+	});
 });
 
 describe("the relay grows", () => {
@@ -447,7 +448,7 @@ describe("the relay grows", () => {
 		const tools = await world.omp("desktop", await world.checkout("desktop", "tools", "git@github.com:acme-labs/tools.git"));
 		await connected(tools);
 		await tools.close();
-	}, 60_000);
+	});
 });
 
 describe("two relays", () => {
@@ -490,7 +491,7 @@ describe("two relays", () => {
 		await between.close();
 		await garden.close();
 		await plain.close();
-	}, 60_000);
+	});
 });
 
 describe("a machine nobody vouched for", () => {
@@ -523,7 +524,7 @@ describe("a machine nobody vouched for", () => {
 		expect((await write(two, "alice@vouching", "JUST-NEWS now it counts")).text).not.toContain("vouched");
 		await one.close();
 		await two.close();
-	}, 60_000);
+	});
 });
 
 describe("a relay that lies", () => {
@@ -561,7 +562,7 @@ describe("a relay that lies", () => {
 		expect(await world.exists("desktop", file)).toBe(false);
 		await own.close();
 		await stranger.close();
-	}, 90_000);
+	});
 });
 
 describe("revocation", () => {
@@ -577,5 +578,5 @@ describe("revocation", () => {
 		const code = /ompm1:\S+/.exec(await command(desktop, "/mesh connect"))?.[0];
 		await command(laptop, `/mesh connect ${code}`);
 		await connected(laptop);
-	}, 60_000);
+	});
 });

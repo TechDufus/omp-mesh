@@ -61,9 +61,17 @@ jobs:
         with:
           bun-version: 1.4.5
       - run: bun install --frozen-lockfile
-      # With the omp the types come from, the version facts about omp are pinned to. A newer one is tried by hand. One file
-      # after the other: with --parallel, omp takes longer to start on these runners than the tests wait for it.
+      # The omp the types come from, the version facts about omp are pinned to; a newer one is tried by hand. Compiled, as
+      # people have it: the npm bundle in node_modules gave no answer for seconds at a time after a fresh start (#93).
+      - name: omp
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/omp" https://github.com/can1357/oh-my-pi/releases/download/v19.8.9/omp-linux-x64
+          echo "9e7bc1217986edbf40c013fa89b41bced3b8befd427bace736d0aa74415108e9  $RUNNER_TEMP/omp" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/omp"
+          types=$(node_modules/.bin/omp --version) here=$("$RUNNER_TEMP/omp" --version)
+          [ "$types" = "$here" ] || { echo "package.json has $types, this step $here: change both together"; exit 1; }
+      # One file after the other: with --parallel, omp takes longer to start on these runners than the tests wait for it.
       - name: End to end
         run: bun run test:e2e
         env:
-          OMP_BIN: ${{ github.workspace }}/node_modules/.bin/omp
+          OMP_BIN: ${{ runner.temp }}/omp

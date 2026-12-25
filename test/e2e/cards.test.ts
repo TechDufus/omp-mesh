@@ -36,7 +36,7 @@ describe("cards", () => {
 
 		await laptop.close();
 		await until("the laptop is gone", async () => ((await ask(desktop, "me@cards", "ARE-YOU-THERE")).outcome === "stored" ? true : undefined), 30_000);
-	}, 120_000);
+	});
 
 	test("wait ends when the teammate's run ended without an answer, and says so", async () => {
 		const { desktop, lap } = await pair(world, "silent");
@@ -45,7 +45,7 @@ describe("cards", () => {
 		expect(waited.join("\n")).toContain(`\`${lap}\` finished its turn without replying`);
 		// Not after omp's windows of five seconds and then four minutes.
 		expect(Date.now() - began).toBeLessThan(30_000);
-	}, 90_000);
+	});
 
 	test("wait never says that a teammate finished while it is still working", async () => {
 		const { desktop, lap } = await pair(world, "working");
@@ -53,5 +53,5 @@ describe("cards", () => {
 		const { waited } = await ask(desktop, lap, "STALL:8000 how long?", 2);
 		expect(waited.join("\n")).not.toContain("finished its turn");
 		await until("the answer", () => (JSON.stringify(desktop.requests.at(-1)?.messages).includes("MAIN-END") ? true : undefined), 20_000);
-	}, 90_000);
+	});
 });
