@@ -660,7 +660,7 @@ import { readFileSync as readFileSync2, realpathSync } from "fs";
 import { join as join2 } from "path";
 import { getPluginsNodeModules } from "@oh-my-pi/pi-utils";
 // packages/plugin/package.json
-var version2 = "0.3.1";
+var version2 = "0.3.2";
 
 // packages/plugin/src/version.ts
 var RUNNING = version2;
@@ -2964,8 +2964,11 @@ class Inbound {
     this.#held = count;
     this.#atRelay = items;
     this.#atRelayAt = Date.now();
-    for (const { delivery } of items)
+    for (const { delivery } of items) {
+      if (!this.#wasHeld.has(delivery) && this.#journal.get(delivery)?.done)
+        this.#past.add(delivery);
       this.#wasHeld.add(delivery);
+    }
     if (items.length < count)
       return;
     const listed = new Set(items.map((item) => item.delivery));
@@ -2977,12 +2980,12 @@ class Inbound {
     const { delivery, attempt, sender } = offer;
     if (sender.member !== this.#host.member)
       return this.#ack(delivery, attempt, "refused", "own_devices_only");
-    const entry = this.#journal.get(delivery);
-    if (entry?.done)
-      return this.#ack(delivery, attempt, entry.done);
+    const done = this.#journal.get(delivery)?.done;
+    if (done === "refused")
+      return this.#ack(delivery, attempt, done);
     if (this.#tracked(delivery))
       return this.#ack(delivery, attempt, "queued");
-    const lane = this.#lane({ kind: offer.kind, reply_to: offer.reply_to, offMs: 0 });
+    const lane = done ? "waiting" : this.#lane({ kind: offer.kind, reply_to: offer.reply_to, offMs: 0 });
     const over = this.#over.get(delivery);
     if (lane === "limit" && over)
       return this.#park({ ...over.item, attempt }, "limit");
@@ -3030,7 +3033,7 @@ class Inbound {
       return this.#refuse(envelope, attempt, delivery, "it was written for another project");
     if (taking && Date.now() - taking.at > GRANT_MS)
       return this.#ack(delivery, attempt, "released");
-    if (this.#past.has(delivery) || this.#read.some((one) => supersedes(one, envelope)))
+    if (this.#read.some((one) => supersedes(one, envelope)))
       return this.#discard(delivery, attempt);
     this.#journal.set(delivery, this.#entry(attempt, false));
     const { kind, reply_to, sent_at } = envelope;
@@ -3103,11 +3106,13 @@ class Inbound {
       this.#discard(envelope.id, attempt);
       dropped = true;
     }
-    for (const { envelope } of this.#parked.values()) {
-      if (!supersedes(answer, envelope))
+    for (const id of new Set([...this.#parked.keys(), ...this.#atRelay.map(({ delivery }) => delivery)])) {
+      const entry = this.#journal.get(id);
+      if (!entry?.left || !supersedes(answer, entry.left))
         continue;
-      this.#parked.delete(envelope.id);
-      this.#past.add(envelope.id);
+      this.#journal.set(id, this.#entry(entry.attempt, false, "recorded"));
+      this.#parked.delete(id);
+      this.#past.add(id);
       dropped = true;
     }
     if (dropped)
@@ -3125,7 +3130,11 @@ class Inbound {
     } else
       this.#over.delete(envelope.id);
     if (this.#host.send({ t: "ack", delivery: envelope.id, attempt, state: "held", reason: wait })) {
-      this.#journal.delete(envelope.id);
+      const { kind, sender, sent_at, reply_to } = envelope;
+      if (kind === "progress")
+        this.#journal.set(envelope.id, { ...this.#entry(attempt, false), left: { kind, sender, sent_at, reply_to } });
+      else
+        this.#journal.delete(envelope.id);
       this.#parked.set(envelope.id, { ...item, wait, waited: true });
     } else
       this.#waiting.set(envelope.id, { ...item, wait, waited: true });
@@ -3343,10 +3352,10 @@ class Journal {
   }
   verdict(id) {
     const entry = this.get(id);
-    if (!entry)
-      return "released";
-    if (entry.done)
+    if (entry?.done)
       return entry.done;
+    if (!entry || entry.left)
+      return "released";
     if (entry.pid !== process.pid && processStart(entry.pid) === entry.started)
       return "busy";
     if (entry.handed && entry.sessionFile && fileHolds(entry.sessionFile, id))
@@ -4345,6 +4354,7 @@ class Mesh {
   #there = new Set;
   #followUps = new Set;
   #replies = new Map;
+  #saidToWait = new Map;
   #aliases = new Set;
   #owed = new Owed;
   #sending = new Map;
@@ -4506,6 +4516,7 @@ class Mesh {
     this.#calls.clear();
     this.#asked.clear();
     this.#held.clear();
+    this.#saidToWait.clear();
     this.#read.clear();
     this.#repliedTo.clear();
     this.#there.clear();
@@ -5558,6 +5569,7 @@ Connect it to ${relay.label}? What this conversation knows can then be asked abo
     if (state === "recorded" || state === "answered") {
       this.#retract(id);
       this.#written.delete(id);
+      this.#saidToWait.delete(id);
       if (this.#held.get(id) === "there")
         this.#held.delete(id);
       if (state === "recorded" && this.#asked.has(id))
@@ -5568,10 +5580,14 @@ Connect it to ${relay.label}? What this conversation knows can then be asked abo
     if (!to)
       return;
     const text = receiptText(to, state, reason, why, this.#nth(id));
-    if (text)
+    const cause = `${reason} ${why}`;
+    const said = state === "held" && this.#saidToWait.get(id) === cause;
+    if (text && !said)
       this.#tell(text, id);
     if (state === "held") {
-      this.notice(`omp-mesh: ${text}`);
+      if (!said)
+        this.notice(`omp-mesh: ${text}`);
+      this.#saidToWait.set(id, cause);
       if (this.#asked.has(id)) {
         this.#held.set(id, "there");
         this.#expect(to);
@@ -5580,6 +5596,7 @@ Connect it to ${relay.label}? What this conversation knows can then be asked abo
     } else if (text) {
       this.#replies.delete(id);
       this.#written.delete(id);
+      this.#saidToWait.delete(id);
       this.#close(id, false);
     }
   }
