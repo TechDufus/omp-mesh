@@ -813,6 +813,10 @@
 	font-size: 15px;
 }
 
+.access p + p:not(.label) {
+	margin-top: 14px;
+}
+
 .access > .shown {
 	display: flex;
 	flex-wrap: wrap;

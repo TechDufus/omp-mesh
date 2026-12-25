@@ -78,7 +78,7 @@ function Facts({ facts }: { facts: readonly { name: string; text: ReactNode }[] 
 const BASICS = [
 	{ name: "Access", text: "An admin of the relay gives a person access to a project, directly or through a team." },
 	{ name: "Joining", text: "The person enters a one-time code in omp. Their machine creates its own key and connects by itself from then on." },
-	{ name: "Projects", text: "People see and reach only others on the same project. A project they are not on is not shown to them, unless an admin lists it for everyone." },
+	{ name: "Projects", text: "By default, people see and reach only others on the same project, and a project they are not on is not shown to them." },
 	{ name: "Connection", text: "Traffic goes through the relay over TLS, and each machine signs its messages. There is no end-to-end encryption: whoever runs the relay can read them." },
 ] as const;
 
@@ -270,6 +270,7 @@ function Projects({ prefix }: { prefix: string }) {
 					<p>
 						Alice sees Bob in <code>web-app</code> and Carol in <code>api</code>. Bob and Carol share no project. Neither sees the other, and the relay would answer a message between them as if the address did not exist.
 					</p>
+					<p>An admin can list a project for everyone on the relay. Others then see its name and repositories, not who is on it.</p>
 				</div>
 				<div className="panel not-yet">
 					<p className="label">
