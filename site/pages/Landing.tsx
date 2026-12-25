@@ -33,10 +33,17 @@ function Command({ sign = "$", text }: { sign?: string; text: string }) {
 				{sign}
 			</span>
 			<code>
-				{text.split(/(?<=\/)(?=\w)/).map((part, i) => (
+				{text.split(" ").map((word, i) => (
 					<Fragment key={i}>
-						{i > 0 && <wbr />}
-						{part}
+						{i > 0 && " "}
+						<span>
+							{word.split(/(?<=\/)(?=\w)/).map((part, j) => (
+								<Fragment key={j}>
+									{j > 0 && <wbr />}
+									{part}
+								</Fragment>
+							))}
+						</span>
 					</Fragment>
 				))}
 			</code>
@@ -345,7 +352,7 @@ function Close({ prefix, version }: LandingProps) {
 					<a href={REPO_URL}>GitHub</a>
 				</nav>
 				<p>
-					Made for <a href="https://omp.sh">omp</a>, not part of it.
+					Made for <a href="https://omp.sh">omp</a>, not part of it. <a href={`${REPO_URL}/blob/main/LICENSE`}>MIT license</a>
 				</p>
 			</footer>
 		</section>

@@ -242,6 +242,7 @@ Its branch and issue are now hidden. See [privacy](./privacy.md#when-a-conversat
 
 | It says | What to do |
 |---|---|
+| `error while loading shared libraries: libicu…` | It was built with a Bun from a distribution's packages, on a machine with other libraries. [Build it](./relay.md#build-it) with Bun from [bun.sh](https://bun.sh), or on the machine it runs on |
 | `refusing to listen on … without TLS` | Listen on `127.0.0.1`, give `--tls-cert` and `--tls-key`, or add `--behind-proxy` |
 | `a relay is already serving …; stop it first` | One relay for one data directory |
 | `no relay is serving …; start it with serve, or name its directory with --dir` | Start it, or give the `--dir` it was started with, as the same user |

@@ -208,6 +208,12 @@ samp {
 	overflow-wrap: anywhere;
 }
 
+/* A word breaks only when it is wider than its line, not after any hyphen. */
+.command code > span {
+	display: inline-block;
+	max-width: 100%;
+}
+
 .command [data-copy] {
 	display: grid;
 	flex: none;
