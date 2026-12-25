@@ -40,8 +40,8 @@ const RECHECK_MS = 2 * MINUTE;
 /** A new conversation waits this long to hear of projects added since; every tool call and prompt waits with it. */
 const REFRESH_MS = 2_000;
 
-/** Whether a relay exists for this process at all. */
-function reachable({ profile, daemonDir }: { profile?: string; daemonDir?: string }, env: Env): boolean {
+/** Whether a relay exists for this process at all: a pinned one does only in its own profile and daemon directory. */
+export function existsHere({ profile, daemonDir }: { profile?: string; daemonDir?: string }, env: Env): boolean {
 	if (profile !== undefined && profile !== env.profile) return false;
 	return daemonDir === undefined || (env.daemonDir !== undefined && path.resolve(daemonDir) === path.resolve(env.daemonDir));
 }
@@ -67,7 +67,7 @@ export async function askOwners(store: RelayStore, owners: string[], confirm: Co
  */
 export async function catchUp(stores: RelayStore[], checkout: Checkout | undefined, env: Env, confirm: Confirm, recent?: Map<string, number>): Promise<void> {
 	if (!checkout) return;
-	const here = stores.filter(store => reachable(store.settings, env));
+	const here = stores.filter(store => existsHere(store.settings, env));
 	if (checkout.repos.some(repo => !here.some(store => store.lists(repo)))) {
 		const asked = here
 			.filter(store => Date.now() - (recent?.get(store.dir) ?? 0) >= RECHECK_MS)
@@ -95,7 +95,7 @@ export function whyNot(stores: RelayStore[], checkout: Checkout | undefined, env
 	if (stores.length === 0) return "This machine has not joined a relay. Ask whoever runs one for a code, then: /mesh connect <code>";
 	if (!checkout) return "This folder is not a git checkout. omp connects by itself in a checkout of a repository a relay lists.";
 	if (checkout.repos.length === 0) return "This checkout has no remote a relay could list.";
-	const here = stores.filter(store => reachable(store.settings, env));
+	const here = stores.filter(store => existsHere(store.settings, env));
 	if (here.length === 0) return "Every relay this machine joined is pinned to another omp profile or daemon directory.";
 	const listing = here.filter(store => checkout.repos.some(repo => store.lists(repo)));
 	if (listing.length === 0) return `No relay of this machine lists this folder's repositories (${checkout.repos.join(", ")}). Whoever runs the relay can add them to a project.`;
@@ -159,7 +159,7 @@ export async function decide(input: {
 	if (!checkout) return { relay: null };
 	const matches: { scope: RelayScope; projects: string[]; repos: Set<string> }[] = [];
 	for (const scope of input.relays) {
-		if (!reachable(scope, input.env)) continue;
+		if (!existsHere(scope, input.env)) continue;
 		// Written as `ownerOf` writes an owner of the same host.
 		const owners = new Set(scope.owners.map(owner => (PUBLIC_HOSTS[owner.split("/", 1)[0].toLowerCase()] === true ? owner.toLowerCase() : owner)));
 		const projects = new Set<string>();

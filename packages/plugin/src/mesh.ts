@@ -35,7 +35,7 @@ import {
 	type WaitWhy,
 	type WorkItem,
 } from "@omp-mesh/protocol";
-import { askOwners, catchUp, currentEnv, decide, inheritedRecord, type RelayScope } from "./binding";
+import { askOwners, catchUp, currentEnv, decide, existsHere, inheritedRecord, type RelayScope } from "./binding";
 import { RelayStore } from "./config";
 import { type HoldScope, holdText, repoReason } from "./hold";
 import { Inbound, type InboundHost, Owed, type Pending } from "./inbound";
@@ -520,7 +520,7 @@ export class Mesh {
 		if (record) this.#save();
 		this.#publishLocal();
 		const store = stores.find(one => one.settings.key === this.#record.relay);
-		if (store && this.#here(store)) await this.#connect(store, turn);
+		if (store && existsHere(store.settings, currentEnv())) await this.#connect(store, turn);
 		this.#showStatus();
 	}
 
@@ -547,12 +547,6 @@ export class Mesh {
 			}
 		}
 		return decision.relay === null ? { relay: null, repos: [] } : { relay: decision.relay };
-	}
-
-	/** A pinned relay exists only in its own profile and daemon directory. */
-	#here({ settings }: RelayStore): boolean {
-		const env = currentEnv();
-		return (!settings.profile || settings.profile === env.profile) && (!settings.daemonDir || settings.daemonDir === env.daemonDir);
 	}
 
 	/** What another thread found stays. */

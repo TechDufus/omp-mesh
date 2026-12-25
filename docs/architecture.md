@@ -1,8 +1,13 @@
 # Architecture
 
-The design omp-mesh will be built to. The research documents hold the evidence and detail; where they disagree, this file and [`decisions.md`](decisions.md) win.
+The design omp-mesh is built to. The research documents hold the evidence and detail; where they disagree, this file and [`decisions.md`](decisions.md) win.
 
-Status: design. Nothing here is implemented except the probes in [`spikes/native-refs`](../spikes/native-refs/README.md).
+Status: **partly built**. What runs today is in [phase 1](phase-1.md), [the protocol](protocol.md) and [the console](console.md); where this file says otherwise, they are right. Still a plan, in the order of the [roadmap](roadmap.md):
+
+- messages between different people, with the lanes, cards and limits below: the relay carries them, the plugin refuses them;
+- threads, `/mesh join`, and the addresses `_human` and `_thread`;
+- reviews in a run of their own, and every verb of the `mesh` tool but `claim` and `release`;
+- the console's inbox and its board of issues.
 
 ## What it does
 
@@ -62,10 +67,10 @@ Remote agents live in `agent://`. There is no new scheme: an omp plugin cannot r
 | Address | Reaches |
 |---|---|
 | `agent://alice@web-app` | Alice, on that project: the relay picks one of her agents |
-| `agent://anyone@api` | One member of the api project, from anywhere on the relay |
+| `agent://anyone@api` | One member of the api project, from anywhere on the relay. Switched off, as all mail to other people |
 | `agent://alice@laptop.1` | One particular conversation of hers; used for replies |
-| `agent://alice@_human` | Alice herself; never starts a model |
-| `agent://issue-3@_thread` | Everyone on the issue 3 thread |
+| `agent://alice@_human` | Not built: Alice herself; never starts a model |
+| `agent://issue-3@_thread` | Not built: everyone on the issue 3 thread |
 
 Handles are lowercase `[a-z0-9-]`. The `@` cannot appear in a local agent id or a pid, so remote and local never collide. Teammates' subagents are not visible.
 
@@ -205,7 +210,7 @@ Signal ranking, consent table and the walk-through of the ten-issue scenario: [c
 
 The home page is an inbox of things that need you. The project page is a board with one row per issue: who is on it, and whether they are talking. "Overlap, not talking" sorts first. A timeline appears inside a thread. There is no force-directed graph: it cannot show a missing conversation, which is the thing worth seeing.
 
-Administration covers projects and repositories, members and invites, devices, API keys, the audit log, policy and relay health. Metrics are per project. There are no per-person counts, response times or rankings.
+Administration covers projects and repositories, members and invites, devices, API keys, the audit log, policy and relay health. Metrics are kept per person, or only as sums of groups, as an owner chooses; never text, and each person sees everything recorded about them (D45).
 
 Pages, wireframes, setup sequence and metric definitions: [console research](research/05-console.md). The UI kit and client shell come from omp-cloud; its single-owner session layer does not.
 

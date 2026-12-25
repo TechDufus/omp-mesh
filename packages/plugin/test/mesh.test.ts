@@ -254,6 +254,21 @@ describe("a question answered without a mark", () => {
 	});
 });
 
+test("a relay pinned to a daemon directory is connected to there, however its path is written, and nowhere else", async () => {
+	const before = process.env.OMP_DAEMON_DIR;
+	RelayStore.all(mesh.root, () => {})[0].update({ daemonDir: "/run/work/" });
+	try {
+		for (const [dir, connects] of [["/run/work", true], ["/run/other", false]] as const) {
+			process.env.OMP_DAEMON_DIR = dir;
+			await open(mesh, Bun.randomUUIDv7(), () => cwd);
+			expect(mesh.store !== undefined).toBe(connects);
+		}
+	} finally {
+		if (before === undefined) delete process.env.OMP_DAEMON_DIR;
+		else process.env.OMP_DAEMON_DIR = before;
+	}
+});
+
 test("a message the relay calls released does not start the count of replies again", async () => {
 	await arrive({ hops: 7 }, true);
 	expect((await write("next")).hops).toBe(8);

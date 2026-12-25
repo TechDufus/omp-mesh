@@ -89,7 +89,7 @@ const asker =
 export function joinArguments(text: string): { code: EnrollCode; name?: string } {
 	const as = /\s+as\s+(\S+)$/.exec(text);
 	const name = as?.[1].toLowerCase();
-	if (name !== undefined && !isMemberName(name)) throw new Error(`a machine cannot be called ${name}. Use up to 24 letters, digits and hyphens, and not main, all, peers, parent or anyone`);
+	if (name !== undefined && !isMemberName(name)) throw new Error(`a machine cannot be called ${name}. Use up to 24 letters, digits and hyphens, and not main, me, all, peers, parent or anyone`);
 	// A code holds no white space, so any there is came from copying it; the command may have been copied along.
 	const pasted = text
 		.slice(0, as?.index)

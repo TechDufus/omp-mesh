@@ -10,7 +10,7 @@ omp-mesh lets omp agents on different machines, of one person or several, write 
 
 ## Read first
 
-- `docs/phase-1.md`, `docs/console.md`, then `docs/decisions.md`. `docs/architecture.md` has the whole picture, `docs/roadmap.md` what comes next.
+- `docs/phase-1.md`, `docs/console.md`, then `docs/decisions.md`. `docs/architecture.md` is the whole design and says at its top what of it is built, `docs/roadmap.md` what comes next.
 - The "Overrides" column in `docs/decisions.md` names recommendations that lost. NEVER build one of those.
 - `docs/research/` is evidence and may be superseded; each file says where. Change a decision in `decisions.md`, not by editing research.
 

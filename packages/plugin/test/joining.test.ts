@@ -414,6 +414,6 @@ describe("what follows /mesh connect", () => {
 		expect(() => joinArguments("abc123")).toThrow("one starts with ompm1:");
 		expect(() => joinArguments(code.slice(0, 60))).toThrow("not a complete code. Copy it whole");
 		expect(() => joinArguments(code.replace("wss://relay.example.org", "ws://relay.example.org"))).toThrow("has to be reached over wss://");
-		expect(() => joinArguments(`${code} as main`)).toThrow("a machine cannot be called main");
+		expect(() => joinArguments(`${code} as me`)).toThrow("a machine cannot be called me. Use up to 24 letters, digits and hyphens, and not main, me, all, peers, parent or anyone");
 	});
 });
