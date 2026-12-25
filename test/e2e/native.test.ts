@@ -54,4 +54,4 @@ test.skipIf(!TERN)("omp stays up in Tern with a teammate there, draws no card fo
 		await native?.quit();
 		await world.close();
 	}
-}, 90_000);
+});

@@ -1,5 +1,5 @@
 /** The plugin as people get it: from this repository's own catalog, with omp's own commands. */
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { cp, mkdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { version } from "../../packages/plugin/package.json";
@@ -11,6 +11,7 @@ let world: World;
 beforeAll(async () => {
 	world = await World.create({ here: true });
 });
+afterEach(() => world.tell());
 afterAll(() => world?.close());
 
 test("installs from the catalog; a version installed under a running omp is announced there, and the next start loads it", async () => {
@@ -50,4 +51,4 @@ test("installs from the catalog; a version installed under a running omp is anno
 	const again = await world.omp("laptop", join(root, "code/install"), { installed: true });
 	await connected(again);
 	expect(await command(again, "/mesh")).toContain("\nomp-mesh 9.9.9.");
-}, 120_000);
+});

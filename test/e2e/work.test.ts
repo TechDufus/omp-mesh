@@ -78,7 +78,7 @@ test("a file changed in another checkout is seen without a claim, and whoever ch
 	await laptop.turn([["task", { context: "probe", i: "x", tasks: [{ name: "Probe", solutionSpace: "one", task }] }], ["wait", {}]]).done(60_000);
 	await until("the subagent's note", () => (heard(laptop, before).includes("tell your main agent, which can ask them") ? true : undefined));
 	expect(await readFile(here, "utf8")).toBe("theirs\n");
-}, 120_000);
+});
 
 test("the tool is offered only where it works: on a relay from the first prompt on, after a resume as before, also when joined later, and to no subagent", async () => {
 	const { desktop, laptop, lap } = await pair(world, "offer");
@@ -144,7 +144,7 @@ test("the files a conversation changed come back with it, also after omp was kil
 		await laptop.rpc("switch_session", { sessionPath: sessionFile });
 		expect(await connected(laptop)).toBe(lap);
 	}
-}, 120_000);
+});
 
 test("a claim is seen until omp closes, outlives a restart of the relay, is back on a resume, and its release names who ran into it", async () => {
 	const { relay, desktop, laptop: first, desk, lap } = await pair(world, "claims");

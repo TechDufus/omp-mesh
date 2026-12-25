@@ -3,13 +3,15 @@
  * MESH_LAPTOP names an ssh destination: then the machine called "laptop" is really there, running the omp at
  * MESH_LAPTOP_OMP, and reaches the relay through the ssh connection.
  */
+import { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { type Relay, startRelay } from "../../packages/relay/src/server";
 import { textOf } from "../harness/fake-provider";
-import { leftovers, type Omp, type StartOptions, startOmp, until } from "../harness/omp";
+import { leftovers, type Omp, type StartOptions, startOmp, unanswered, until, witnesses } from "../harness/omp";
+import { ago, type Seen, seenBy, short, timeline } from "../harness/report";
 import { SshHost } from "../harness/ssh";
 
 const LAPTOP = process.env.MESH_LAPTOP;
@@ -20,6 +22,7 @@ const REPO = join(import.meta.dir, "../..");
 export const PLUGIN = join(REPO, "packages/plugin/dist/index.js");
 /** `bun test` puts `node_modules/.bin` first, which would hide the installed omp. */
 export const PATH = (process.env.PATH ?? "").split(":").filter(dir => !dir.includes("node_modules")).join(":");
+/** The compiled omp, as people have it. The npm bundle in node_modules gave no answer for seconds at a time after a fresh start (#93). */
 export const OMP = process.env.OMP_BIN ?? Bun.which("omp", { PATH }) ?? "omp";
 
 export const WEB_APP = "git@github.com:acme/web-app.git";
@@ -30,6 +33,7 @@ export class RelayHost {
 	readonly dir: string;
 	/** Added to the relay's clock. */
 	ahead = 0;
+	readonly log: Seen[] = [];
 	#relay: Relay | undefined;
 	#port = 0;
 
@@ -42,7 +46,8 @@ export class RelayHost {
 	}
 
 	async start(): Promise<void> {
-		this.#relay = await startRelay({ dir: this.dir, host: "127.0.0.1", port: this.#port, now: () => Date.now() + this.ahead });
+		const log = (line: string) => void this.log.push({ at: Date.now(), who: "relay", what: short(line) });
+		this.#relay = await startRelay({ dir: this.dir, host: "127.0.0.1", port: this.#port, now: () => Date.now() + this.ahead, log });
 		this.#port = Number(new URL(this.#relay.url).port);
 	}
 	async stop(): Promise<void> {
@@ -51,6 +56,22 @@ export class RelayHost {
 	}
 	tick(): void {
 		this.#relay?.tick();
+	}
+	/** The newest messages it has, and what became of each. */
+	mail(now = Date.now()): string[] {
+		const db = new Database(join(this.dir, "relay.db"), { readonly: true });
+		try {
+			return db
+				.query<{ at: number; sender: string; to: string; kind: string; body: string; state: string; reason: string | null; attempt: number }, []>(
+					`SELECT e.accepted_at AS at, e.from_address AS sender, e.to_text AS "to", e.kind, e.body, d.state, d.reason, d.attempt
+					 FROM envelopes e JOIN deliveries d ON d.envelope_id = e.id ORDER BY e.rowid DESC LIMIT 12`,
+				)
+				.all()
+				.reverse()
+				.map(({ at, sender, to, kind, body, state, reason, attempt }) => `${ago(at - this.ahead, now)}  ${sender} → ${to}  ${kind}  ${state}${reason ? ` (${reason})` : ""}, attempt ${attempt}: ${short(body, 80)}`);
+		} finally {
+			db.close();
+		}
 	}
 	/** The administrator's command line, as a person would use it on the relay's machine. */
 	async admin(...args: string[]): Promise<string> {
@@ -69,6 +90,7 @@ export class RelayHost {
 export class World {
 	readonly root: string;
 	readonly #omps: Omp[] = [];
+	readonly #machines = new WeakMap<Omp, string>();
 	readonly #relays: RelayHost[] = [];
 	#started = 0;
 	/** The other machine, when there is one. */
@@ -77,7 +99,19 @@ export class World {
 	private constructor(root: string, laptop?: SshHost) {
 		this.root = root;
 		this.laptop = laptop;
+		witnesses.add(this.#seen);
 	}
+	readonly #seen = (): string => {
+		const now = Date.now();
+		const machine = (omp: Omp) => this.#machines.get(omp) ?? "omp";
+		const seen = this.#omps.flatMap(omp => seenBy(omp, `${machine(omp)} (${omp.pid})`, join(this.root, machine(omp), "home/.omp/logs")));
+		return [
+			"What the relay has:",
+			...this.#relays.flatMap(relay => relay.mail(now)),
+			"What each side has seen:",
+			...timeline([...seen, ...this.#relays.flatMap(relay => relay.log)], now),
+		].join("\n");
+	};
 	/** `here`: on this machine even when MESH_LAPTOP is set, for tests that read what an omp writes beside itself. */
 	static async create({ here = false } = {}): Promise<World> {
 		const root = await mkdtemp(join(tmpdir(), "mesh-e2e-"));
@@ -141,17 +175,26 @@ export class World {
 			? await startOmp([LAPTOP_OMP], root, name, LAPTOP_PATH, join(this.root, "plugin.js"), undefined, undefined, all)
 			: await startOmp([OMP], root, name, PATH, PLUGIN, undefined, undefined, all);
 		this.#omps.push(omp);
+		this.#machines.set(omp, machine);
 		return omp;
+	}
+
+	/** After each test: when its own limit struck while it waited, says for what, and what each side had seen. */
+	tell(): void {
+		const report = unanswered();
+		if (report) console.error(report);
 	}
 
 	/** Ends what a test started. An SSH server allows about ten sessions on one connection. */
 	async clear(): Promise<void> {
+		this.tell();
 		for (const omp of this.#omps.splice(0)) await omp.kill().catch(() => {});
 		for (const relay of this.#relays.splice(0)) await relay.stop();
 	}
 
 	async close(): Promise<void> {
 		await this.clear();
+		witnesses.delete(this.#seen);
 		await this.laptop?.clean(this.root);
 		await this.laptop?.close();
 		for (const { pid } of await leftovers(this.root)) process.kill(pid, "SIGKILL");
@@ -180,20 +223,24 @@ export async function pair(world: World, project: string, laptopOptions: StartOp
 /** Runs a slash command, answers its dialogs with `yes`, and returns what it told the person. */
 export async function command(omp: Omp, text: string, yes = true): Promise<string> {
 	const mark = omp.frames.length;
-	let answered = mark;
-	omp.send({ id: `cmd-${crypto.randomUUID()}`, type: "prompt", message: text });
-	return until(
-		`${text.slice(0, 20)} to answer`,
+	const id = `cmd-${crypto.randomUUID()}`;
+	let at = mark;
+	omp.send({ id, type: "prompt", message: text });
+	// Not the first notice: one that nobody asked for would pass for the answer, and every later answer would be off by one.
+	const end = await until(
+		`${text.slice(0, 20)} to end`,
 		() => {
-			for (; answered < omp.frames.length; answered++) {
-				const frame = omp.frames[answered];
+			for (; at < omp.frames.length; at++) {
+				const frame = omp.frames[at];
 				if (frame.type === "extension_ui_request" && frame.method === "confirm") omp.send({ type: "extension_ui_response", id: frame.id, confirmed: yes });
+				if (frame.type === "prompt_result" && frame.id === id) return at;
 			}
-			const notices = omp.frames.slice(mark).filter(frame => frame.type === "extension_ui_request" && frame.method === "notify");
-			return notices.length > 0 ? notices.map(frame => String(frame.message)).join("\n") : undefined;
+			return undefined;
 		},
 		15_000,
 	);
+	const notices = omp.frames.slice(mark, end).filter(frame => frame.type === "extension_ui_request" && frame.method === "notify");
+	return notices.map(frame => String(frame.message)).join("\n");
 }
 
 /** Waits until `/mesh` reports a connection and returns the conversation's address. */
@@ -204,7 +251,7 @@ export async function connected(omp: Omp): Promise<string> {
 		return /connected as (\S+@\S+\.\d+)/.exec(said)?.[1];
 	};
 	return until("a connection", address, 20_000).catch(error => {
-		throw new Error(`${error.message}; /mesh said: ${said || "nothing"}`);
+		throw new Error(`/mesh said: ${said || "nothing"}\n${error.message}`);
 	});
 }
 

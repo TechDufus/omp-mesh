@@ -28,13 +28,44 @@ export interface ToolOutcome {
 	details: unknown;
 }
 
+/** Each says what it has seen when a wait runs out. */
+export const witnesses = new Set<() => string>();
+
+/** What is being waited for at this moment. */
+const waits = new Set<{ what: string }>();
+
+function testimony(): string[] {
+	return [...witnesses].map(say => {
+		try {
+			return say();
+		} catch (error) {
+			// What was waited for matters more than the report on it.
+			return `no report: ${error instanceof Error ? error.message : error}`;
+		}
+	});
+}
+
+/** For the end of a test: what it was still waiting for, which is so when its own limit struck first. */
+export function unanswered(): string | undefined {
+	if (waits.size === 0) return undefined;
+	const what = [...waits].map(wait => wait.what).join(", and in that for ");
+	waits.clear();
+	return [`the test ended while it waited for ${what}`, ...testimony()].join("\n");
+}
+
 export async function until<T>(what: string, poll: () => T | undefined | Promise<T | undefined>, ms = 30_000): Promise<T> {
 	const end = Date.now() + ms;
-	for (;;) {
-		const value = await poll();
-		if (value !== undefined) return value;
-		if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
-		await Bun.sleep(25);
+	const wait = { what };
+	waits.add(wait);
+	try {
+		for (;;) {
+			const value = await poll();
+			if (value !== undefined) return value;
+			if (Date.now() > end) throw new Error([`timed out waiting for ${what}`, ...testimony()].join("\n"));
+			await Bun.sleep(25);
+		}
+	} finally {
+		waits.delete(wait);
 	}
 }
 
@@ -141,6 +172,7 @@ export async function startOmp(
 	const proc = Bun.spawn(host ? host.argv(argv, project, full, pidFile) : argv, { ...(host ? {} : { cwd: project, env: full }), stdin: "pipe", stdout: "pipe", stderr: "pipe" });
 
 	const frames: Frame[] = [];
+	const arrived: number[] = [];
 	const stderr = new Response(proc.stderr).text();
 	void (async () => {
 		let buffered = "";
@@ -149,7 +181,11 @@ export async function startOmp(
 			buffered += decoder.decode(bytes, { stream: true });
 			const lines = buffered.split("\n");
 			buffered = lines.pop()!;
-			for (const line of lines) if (line.trim()) frames.push(JSON.parse(line) as Frame);
+			for (const line of lines) {
+				if (!line.trim()) continue;
+				frames.push(JSON.parse(line) as Frame);
+				arrived.push(Date.now());
+			}
 		}
 	})();
 
@@ -186,6 +222,8 @@ export async function startOmp(
 	const omp = {
 		pid: proc.pid,
 		frames,
+		/** When each of `frames` came. */
+		arrived,
 		/** A raw frame to omp, for answers that are not commands. */
 		send,
 		requests: provider.requests as Captured[],

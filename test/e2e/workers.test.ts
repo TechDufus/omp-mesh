@@ -2,7 +2,7 @@
  * With nine subagents at work omp moves some to worker threads. Each of those reads this process's agent registry, a
  * teammate included, through a bridge, and loads its own copy of the plugin.
  */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isolatedEnv, type Omp, until } from "../harness/omp";
@@ -19,6 +19,7 @@ let world: World;
 beforeAll(async () => {
 	world = await World.create({ here: true });
 });
+afterEach(() => world.tell());
 afterAll(() => world?.close());
 
 /** One call of `task` that starts `count` subagents at once; each makes these calls and ends. */
@@ -86,7 +87,7 @@ describe("subagents on worker threads", () => {
 		expect(read).not.toContain("Ask it with `write`");
 		await Bun.sleep(1000);
 		expect(heard(desktop, from)).not.toContain("FROM-A-SUBAGENT");
-	}, 90_000);
+	});
 
 	test("twelve finish while a teammate joins and another leaves", async () => {
 		const { desktop, desk, laptop, log } = await machines("moving");
@@ -110,7 +111,7 @@ describe("subagents on worker threads", () => {
 		expect((await calls(log)).some(call => call.worker)).toBe(true);
 		expect(toolResults(laptop)).not.toContain("across threads");
 		await second.close();
-	}, 120_000);
+	});
 
 	test("what they read there hides the conversation's branch, and stops no message", async () => {
 		const { desk, laptop, log } = await machines("guarded");
@@ -137,7 +138,7 @@ describe("subagents on worker threads", () => {
 		await turn.done();
 		expect(turn.outcomes()[0].text).toContain(`Sent to ${desk}`);
 		expect(laptop.frames.filter(frame => frame.type === "extension_ui_request" && frame.method === "select")).toEqual([]);
-	}, 120_000);
+	});
 
 	test.skipIf(!TERN)("twelve finish in Tern, where omp draws them, with a teammate there", async () => {
 		const relay = await world.relay("native");
@@ -167,5 +168,5 @@ describe("subagents on worker threads", () => {
 		} finally {
 			await native?.quit();
 		}
-	}, 120_000);
+	});
 });
