@@ -32,6 +32,8 @@ jobs:
       - run: bun install --frozen-lockfile
       - name: Typecheck
         run: bun run check
+      - name: Website
+        run: bun run site:build && bun test ./site
       # Every machine runs that file, and nobody reads it.
       - name: A release is what its source builds
         run: bun run release --check "$BEFORE"

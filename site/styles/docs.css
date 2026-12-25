@@ -1,0 +1,806 @@
+/* The documentation, after omp.sh/docs: navigation on a hairline, a running head, a calm column, contents on the right.
+   The 900px and 1200px steps: below the first the navigation is a drawer (`client/sidebar.ts`), from the second the
+   contents stand beside the article. */
+
+/* What only works with scripts. */
+html:not([data-js]) :is(.js-only, [data-copy]) {
+	display: none;
+}
+
+.theme-to-dark,
+html[data-theme="light"] .theme-to-light {
+	display: none;
+}
+
+html[data-theme="light"] .theme-to-dark {
+	display: block;
+}
+
+.topbar-brand {
+	white-space: nowrap;
+}
+
+/* The landing page's bar still fits 360px. */
+@media (max-width: 400px) {
+	.topbar-actions .topbar-start {
+		padding-inline: 10px;
+		letter-spacing: 0.04em;
+	}
+}
+
+/* Frame ---------------------------------------------------------------------------------------------------- */
+
+.doc-shell {
+	position: relative;
+	/* The sky of `sky.css` lies behind the columns, but above the page's ground. */
+	isolation: isolate;
+	padding-inline: max(var(--gutter), (100% - 82rem) / 2);
+}
+
+.doc-nav,
+.doc-main,
+.doc-toc {
+	min-width: 0;
+}
+
+@media (min-width: 901px) {
+	.doc-shell {
+		display: grid;
+		grid-template-columns: 14.5rem minmax(0, 1fr);
+		column-gap: clamp(32px, 4vw, 64px);
+		align-items: start;
+	}
+}
+
+@media (min-width: 1200px) {
+	.doc-shell {
+		grid-template-columns: 14.5rem minmax(0, 1fr) 13rem;
+	}
+}
+
+/* Navigation ----------------------------------------------------------------------------------------------- */
+
+.doc-bar,
+.doc-nav-close {
+	display: none;
+}
+
+/* A popover in the markup, for the drawer; as a column it is taken out of everything a popover is. */
+.doc-nav {
+	display: block;
+	position: sticky;
+	inset: var(--topbar) auto auto;
+	width: auto;
+	height: calc(100dvh - var(--topbar));
+	margin: 0;
+	padding: 40px 8px 48px 0;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+	border: 0;
+	background: transparent;
+	color: inherit;
+}
+
+.doc-nav ul,
+.doc-toc ul,
+.doc-outline ul,
+.doc-ways,
+.search-results {
+	padding: 0;
+	list-style: none;
+}
+
+.doc-nav-group {
+	margin-bottom: 26px;
+}
+
+.doc-nav-group .label {
+	margin-bottom: 10px;
+	color: var(--magenta);
+}
+
+.doc-nav ul,
+.doc-toc ul {
+	border-left: 1px solid var(--line);
+}
+
+/* The page one is on colours its part of the hairline. */
+.doc-nav a,
+.doc-toc a {
+	display: block;
+	margin-left: -1px;
+	border-left: 1px solid transparent;
+	line-height: 1.45;
+	overflow-wrap: anywhere;
+}
+
+.doc-nav a {
+	padding: 7px 0 7px 14px;
+	font-size: 14px;
+	color: var(--ink-dim);
+}
+
+.doc-nav a:hover,
+.doc-toc a:hover,
+.doc-running a:hover,
+.doc-edit:hover {
+	color: var(--ink);
+}
+
+.doc-nav a[aria-current],
+.doc-toc a[aria-current] {
+	border-left-color: var(--magenta);
+	color: var(--ink);
+}
+
+.doc-nav a:focus-visible,
+.doc-toc a:focus-visible,
+.doc-outline a:focus-visible {
+	outline-offset: -2px;
+}
+
+@media (max-width: 900px) {
+	html:has(.doc-shell) {
+		scroll-padding-top: calc(var(--topbar) + 68px);
+	}
+
+	.doc-bar {
+		position: sticky;
+		top: var(--topbar);
+		z-index: 30;
+		display: flex;
+		width: calc(100% + 2 * var(--gutter));
+		min-height: 46px;
+		align-items: center;
+		gap: 8px;
+		margin-inline: calc(-1 * var(--gutter));
+		padding-inline: var(--gutter);
+		border-bottom: 1px solid var(--line);
+		background: var(--ground);
+		color: var(--ink);
+		text-align: left;
+	}
+
+	.doc-bar-docs {
+		color: var(--magenta);
+	}
+
+	.doc-bar-page {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.doc-bar:focus-visible {
+		outline-offset: -3px;
+	}
+
+	.doc-nav {
+		display: none;
+		position: fixed;
+		inset: 0 auto 0 0;
+		width: min(20rem, 86vw);
+		height: 100dvh;
+		max-height: none;
+		padding: 10px 20px 40px;
+		border-right: 1px solid var(--line-strong);
+		background: var(--ground);
+	}
+
+	.doc-nav:popover-open {
+		display: block;
+	}
+
+	.doc-nav::backdrop {
+		background: color-mix(in srgb, var(--ground) 72%, transparent);
+	}
+
+	.doc-nav-close {
+		display: flex;
+		margin: 0 -8px 8px auto;
+	}
+
+	.doc-nav-close[data-icon] {
+		width: 44px;
+		min-height: 44px;
+	}
+
+	.doc-nav a {
+		padding-block: 11px;
+		font-size: 15px;
+	}
+}
+
+/* Article -------------------------------------------------------------------------------------------------- */
+
+.doc-main {
+	padding-block: 40px 96px;
+}
+
+.doc-article {
+	max-width: 46rem;
+	margin-inline: auto;
+}
+
+@media (min-width: 901px) {
+	.doc-article {
+		margin-inline: 0;
+	}
+}
+
+@media (max-width: 900px) {
+	.doc-main {
+		padding-top: 24px;
+	}
+}
+
+.doc-running {
+	display: flex;
+	align-items: center;
+	gap: 16px;
+	margin-bottom: 18px;
+}
+
+.doc-running-rule {
+	flex: 1;
+	min-width: 24px;
+	border-top: 1px solid var(--line);
+}
+
+.doc-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	justify-content: space-between;
+	gap: 14px 24px;
+}
+
+.doc-head h1 {
+	min-width: 0;
+	font-size: clamp(2.125rem, 1.5rem + 2.4vw, 3.25rem);
+	overflow-wrap: break-word;
+}
+
+/* Quiet buttons have no edge, so their words line up with the column when they wrap below the title. */
+.doc-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 2px;
+	margin-inline: -8px;
+}
+
+.doc-actions .btn[data-variant="quiet"] {
+	gap: 8px;
+	padding-inline: 8px;
+}
+
+.doc-outline {
+	margin-top: 20px;
+	border: 1px solid var(--line);
+}
+
+.doc-outline summary {
+	min-height: 44px;
+	padding: 14px;
+	cursor: pointer;
+}
+
+.doc-outline ul {
+	padding: 0 14px 10px;
+}
+
+.doc-outline li[data-level="3"] {
+	padding-left: 16px;
+}
+
+.doc-outline a {
+	display: block;
+	padding-block: 7px;
+	font-size: 14px;
+	color: var(--ink-dim);
+	overflow-wrap: anywhere;
+}
+
+@media (min-width: 1200px) {
+	.doc-outline {
+		display: none;
+	}
+}
+
+/* Contents ------------------------------------------------------------------------------------------------- */
+
+.doc-toc {
+	display: none;
+}
+
+@media (min-width: 1200px) {
+	.doc-toc {
+		position: sticky;
+		top: var(--topbar);
+		display: block;
+		grid-column: 3;
+		max-height: calc(100dvh - var(--topbar));
+		padding-block: 44px 40px;
+		overflow-y: auto;
+		font-size: 13px;
+	}
+}
+
+.doc-toc p {
+	margin-bottom: 12px;
+}
+
+.doc-toc a {
+	padding: 5px 0 5px 12px;
+	color: var(--ink-faint);
+}
+
+.doc-toc li[data-level="3"] a {
+	padding-left: 24px;
+}
+
+/* Prose ---------------------------------------------------------------------------------------------------- */
+
+.prose {
+	margin-top: 22px;
+	color: var(--ink-dim);
+	line-height: 1.65;
+	overflow-wrap: break-word;
+}
+
+.prose > * + * {
+	margin-top: 18px;
+}
+
+/* About 70 characters of Geist; tables and code use the whole column. */
+.prose :where(p, ul, ol),
+.doc-lede,
+.doc-ways p {
+	max-width: 35em;
+}
+
+.prose > p:first-child,
+.doc-lede {
+	font-size: 1.1875rem;
+	line-height: 1.6;
+	max-width: 33em;
+}
+
+.doc-lede {
+	margin-top: 18px;
+	color: var(--ink-dim);
+}
+
+.prose :where(h2, h3, h4, h5, h6, strong, th) {
+	color: var(--ink);
+}
+
+.prose > h2 {
+	margin-top: 48px;
+	padding-top: 40px;
+	border-top: 1px solid var(--line);
+	font-size: clamp(1.5rem, 1.25rem + 0.9vw, 1.875rem);
+}
+
+.prose > h3 {
+	margin-top: 40px;
+	font-size: 1.25rem;
+}
+
+.prose > :where(h4, h5, h6) {
+	margin-top: 32px;
+	font-size: 1rem;
+	font-weight: 600;
+}
+
+.prose > h2 + * {
+	margin-top: 20px;
+}
+
+.heading-anchor {
+	margin-left: 0.4em;
+	color: var(--ink-faint);
+	font-weight: 400;
+	opacity: 0;
+}
+
+.doc-heading:hover .heading-anchor,
+.heading-anchor:focus-visible {
+	opacity: 1;
+}
+
+.prose a:not(.heading-anchor),
+.doc-tasks a {
+	color: var(--ink);
+	text-decoration: underline;
+	text-decoration-color: var(--magenta);
+	text-decoration-thickness: 1px;
+	text-underline-offset: 4px;
+}
+
+.prose a:not(.heading-anchor):hover {
+	text-decoration-thickness: 2px;
+}
+
+.prose :where(ul, ol) {
+	padding-left: 1.4em;
+}
+
+.prose li + li {
+	margin-top: 8px;
+}
+
+.prose li > * + * {
+	margin-top: 10px;
+}
+
+.prose li::marker {
+	color: var(--ink-faint);
+}
+
+.prose img {
+	border: 1px solid var(--line);
+	border-radius: var(--r-panel);
+}
+
+.prose hr {
+	border: 0;
+	border-top: 1px solid var(--line);
+}
+
+.prose :not(pre) > code {
+	padding: 1px 5px;
+	border: 1px solid var(--line);
+	background: var(--raise);
+	color: var(--ink);
+	font-size: 0.855em;
+	overflow-wrap: anywhere;
+	box-decoration-break: clone;
+}
+
+.note {
+	padding: 14px 18px;
+	border: 1px solid var(--line);
+	background: var(--sink);
+}
+
+.note > * + * {
+	margin-top: 10px;
+}
+
+/* Code: a square box, the language and the copy button at its top right. */
+.code {
+	border: 1px solid var(--line);
+	background: var(--raise);
+}
+
+.code-head {
+	display: flex;
+	min-height: 40px;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 6px;
+	padding: 2px 4px 0 16px;
+}
+
+html:not([data-js]) .code-head {
+	padding-right: 14px;
+}
+
+.code pre {
+	padding: 4px 16px 16px;
+	overflow-x: auto;
+	color: var(--ink);
+	font-size: 13.5px;
+	line-height: 1.7;
+	tab-size: 4;
+}
+
+.code pre:focus-visible,
+.table-wrap:focus-visible {
+	outline-offset: -2px;
+}
+
+/* Wide tables scroll by themselves. Words stay whole in their cells; the table grows instead. */
+.table-wrap {
+	overflow-x: auto;
+	border-bottom: 1px solid var(--line);
+	overflow-wrap: normal;
+}
+
+.prose table {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: 0.9rem;
+	line-height: 1.55;
+}
+
+.prose table:has(th:nth-child(3)) {
+	min-width: 34rem;
+}
+
+.prose :where(th, td) {
+	padding: 10px 18px 10px 0;
+	border-top: 1px solid var(--line);
+	text-align: left;
+	vertical-align: top;
+}
+
+.prose th {
+	border-top: 0;
+	font-family: var(--mono);
+	font-size: 11px;
+	font-weight: 500;
+	letter-spacing: 0.14em;
+	text-transform: uppercase;
+	color: var(--ink-faint);
+}
+
+.prose [data-align="center"] {
+	text-align: center;
+}
+
+.prose [data-align="right"] {
+	text-align: right;
+}
+
+.prose .table-wrap :not(pre) > code {
+	overflow-wrap: normal;
+}
+
+/* A diagram keeps the size it was drawn at, or a little more, and scrolls where the screen is narrower. */
+.prose > .diagram {
+	margin-top: 32px;
+	padding: 24px 12px 12px;
+}
+
+.diagram > div {
+	overflow-x: auto;
+}
+
+.diagram svg {
+	max-width: none;
+	min-width: min(24rem, 100%);
+	height: auto;
+	margin-inline: auto;
+}
+
+/* The overview --------------------------------------------------------------------------------------------- */
+
+.doc-ways {
+	margin-top: 40px;
+}
+
+.doc-ways li {
+	padding-block: 26px;
+	border-top: 1px solid var(--line);
+}
+
+.doc-ways li > a {
+	display: inline-flex;
+	align-items: center;
+	gap: 12px;
+	font-size: clamp(1.375rem, 1.1rem + 1.2vw, 1.875rem);
+	font-weight: 500;
+	letter-spacing: -0.03em;
+	line-height: 1.2;
+}
+
+.doc-ways li > a:hover {
+	text-decoration: underline;
+	text-decoration-color: var(--magenta);
+	text-decoration-thickness: 2px;
+	text-underline-offset: 6px;
+}
+
+.doc-ways p {
+	margin-top: 6px;
+	color: var(--ink-dim);
+}
+
+.doc-ways .btn {
+	margin-top: 14px;
+}
+
+.doc-tasks td:first-child {
+	width: 44%;
+}
+
+@media (max-width: 600px) {
+	.doc-tasks thead {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+	}
+
+	.doc-tasks :where(tbody, tr, td) {
+		display: block;
+	}
+
+	.doc-tasks tr {
+		padding-block: 14px;
+		border-top: 1px solid var(--line);
+	}
+
+	.prose .doc-tasks td {
+		width: auto;
+		padding: 2px 0;
+		border: 0;
+		line-height: 1.8;
+	}
+}
+
+/* Foot ----------------------------------------------------------------------------------------------------- */
+
+.doc-foot {
+	margin-top: 64px;
+}
+
+.doc-pager {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 12px;
+}
+
+.doc-pager a {
+	display: flex;
+	min-height: 56px;
+	flex: 1 1 15rem;
+	align-items: center;
+	gap: 12px;
+	padding: 12px 16px;
+	border: 1px solid var(--line);
+	font-weight: 500;
+}
+
+.doc-pager a:hover {
+	border-color: var(--line-strong);
+	background: var(--raise);
+}
+
+.doc-pager a[rel="next"] {
+	justify-content: flex-end;
+	text-align: right;
+}
+
+.doc-edit {
+	display: inline-flex;
+	min-height: 44px;
+	align-items: center;
+	gap: 8px;
+	margin-top: 16px;
+	color: var(--ink-faint);
+	font-size: 14px;
+}
+
+/* Search --------------------------------------------------------------------------------------------------- */
+
+.search {
+	width: min(40rem, 100vw - 24px);
+	max-height: min(36rem, 80dvh);
+	margin: 10dvh auto auto;
+	padding: 0;
+	overflow: hidden;
+	border: 1px solid var(--line-strong);
+	border-radius: var(--r-panel);
+	background: var(--raise);
+	color: var(--ink);
+}
+
+.search[open] {
+	display: flex;
+	flex-direction: column;
+}
+
+.search::backdrop {
+	background: color-mix(in srgb, var(--ground) 74%, transparent);
+}
+
+.search-field {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 6px 8px 6px 16px;
+	border-bottom: 1px solid var(--line);
+}
+
+.search-field:focus-within {
+	box-shadow: inset 0 0 0 2px var(--cyan);
+	border-radius: var(--r-panel) var(--r-panel) 0 0;
+}
+
+.search-field input {
+	min-width: 0;
+	min-height: 44px;
+	flex: 1;
+	border: 0;
+	outline: 0;
+	background: transparent;
+}
+
+.search-status {
+	padding: 16px;
+	color: var(--ink-faint);
+	font-size: 14px;
+}
+
+.search-status:empty {
+	padding: 0;
+}
+
+.search-results {
+	min-height: 0;
+	padding-inline: 6px;
+	overflow-y: auto;
+}
+
+.search-results li:first-child {
+	margin-top: 6px;
+}
+
+.search-results li:last-child {
+	margin-bottom: 6px;
+}
+
+.search-results a {
+	display: block;
+	padding: 10px 12px;
+	border-radius: var(--r-control);
+}
+
+.search-results [aria-selected="true"] a,
+.search-results a:hover {
+	background: light-dark(rgb(16 14 20 / 0.07), rgb(255 255 255 / 0.09));
+}
+
+.search-title,
+.search-snippet {
+	display: block;
+	overflow-wrap: anywhere;
+}
+
+.search-title {
+	font-weight: 500;
+}
+
+.search-snippet {
+	color: var(--ink-faint);
+	font-size: 13px;
+	line-height: 1.5;
+}
+
+.search mark {
+	background: transparent;
+	color: var(--magenta);
+}
+
+/* Not found ------------------------------------------------------------------------------------------------ */
+
+.not-found {
+	display: flex;
+	min-height: calc(100dvh - var(--topbar));
+	flex-direction: column;
+	justify-content: center;
+	gap: 18px;
+	width: min(36rem, 100%);
+	margin-inline: auto;
+	padding: 48px var(--gutter);
+}
+
+.not-found h1 {
+	font-size: clamp(2.25rem, 1.5rem + 3vw, 3.25rem);
+}
+
+.not-found p {
+	color: var(--ink-dim);
+}
+
+.not-found div {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 12px;
+}

@@ -2,9 +2,11 @@
 	"name": "omp-mesh",
 	"private": true,
 	"type": "module",
-	"workspaces": ["packages/*"],
+	"workspaces": ["packages/*", "site"],
 	"scripts": {
-		"check": "tsc --noEmit -p . && tsc --noEmit -p packages/console",
+		"check": "tsc --noEmit -p . && tsc --noEmit -p packages/console && tsc --noEmit -p site",
+		"site:build": "bun site/build.ts",
+		"site:dev": "bun site/dev.ts",
 		"test": "bun test packages",
 		"test:e2e": "bun run build:plugin && bun test test/e2e --timeout 120000",
 		"build:plugin": "bun packages/plugin/build.ts",
