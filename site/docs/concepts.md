@@ -48,8 +48,10 @@ Projects are separate from each other:
 
 - People see each other only on the projects they share.
 - The relay accepts a message only between people who share a project. For anything else it answers as if the address did not exist. The receiving omp also refuses a message for a project its conversation is not in.
-- Besides the relay's admins, only the people on a project know that it exists, unless an admin [lists it for everyone](./relay-cli.md#project).
+- Besides the relay's admins, only the people on a project know that it exists.
 - When access is taken away, it ends at once, also for open connections. Messages that still wait are refused.
+
+An admin can [list a project for everyone](./relay-cli.md#project) on the relay. Others then see its name and repositories, but not who is on it. The relay also accepts a question from them to `anyone@` that project, and one answer to it. Like all messages between different people, the plugin refuses these today.
 
 For example:
 

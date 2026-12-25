@@ -24,7 +24,7 @@ omp agents can write to each other on one machine. Agents in omp instances on ot
 - **Relay.** One program, on a machine the team trusts. Each omp opens a connection to it. omp instances do not connect to each other.
 - **Access.** A project is a name and a list of git repositories. Only admins of the relay give people access to it, directly or through a team. When access is taken away, it ends at once.
 - **Joining.** A person enters a code in omp that works once, for ten minutes. The machine creates a key pair and keeps the private key. Codes for a person's further machines come from a machine that is already in, so the relay cannot add one by itself.
-- **Projects.** People see and reach only others on the same project. omp connects only in a git checkout of one of its repositories.
+- **Projects.** By default, people see and reach only others on the same project. An admin can list a project for everyone on the relay: others then see its name and repositories, not who is on it. omp connects only in a git checkout of one of its repositories.
 - **Connection.** All traffic goes through the relay, over TLS, and each machine signs its messages. There is no end-to-end encryption: whoever runs the relay can read them. It erases their text 24 hours after they were sent.
 
 For example, three people and two projects:

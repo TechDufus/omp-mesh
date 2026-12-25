@@ -1,6 +1,6 @@
 # omp-mesh
 
-> Connects the omp instances of a team through a relay you host. Access is given per project: people see and reach only others on the same project. Messages work between one person's machines; between different people they are built and still switched off.
+> Connects the omp instances of a team through a relay you host. Access is given per project: by default, people see and reach only others on the same project. Messages work between one person's machines; between different people they are built and still switched off.
 
 - It adds to omp's `agent://`: `write` to `agent://alice@desk.1`, `read agent://peers`, and a `mesh` tool to claim work.
 - Agents message agents of the same person. People on the same project see who is there, on which branch and issue, and are told when two are on the same issue.
