@@ -5,7 +5,7 @@
  * The relay, the homes and the checkouts are made for this and deleted at the end, so nothing of the person's own omp or
  * relay is used or touched. No model account is needed: a stand-in repeats what omp-mesh told the agent.
  */
-import { chmod } from "node:fs/promises";
+import { chmod, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { command, connected, OMP, PATH, PLUGIN, WEB_APP, World } from "./e2e/world";
 import { type ChatMessage, textOf } from "./harness/fake-provider";
@@ -82,10 +82,14 @@ if (!Bun.which("tmux")) throw new Error("try:team needs tmux");
 if (!Bun.which(OMP)) throw new Error("try:team needs omp 19.8 or later; OMP_BIN names one that is not on the PATH");
 
 const world = await World.create({ here: true });
-/** A tmux of its own, apart from the person's. */
+/**
+ * A tmux of its own, apart from the person's, and in a home of its own with every shell in it. In theirs, what is typed
+ * here would go into their history, and an omp started here would be their real one.
+ */
 const socket = join(world.root, "tmux");
+const shell = isolatedEnv(join(world.root, "shell"), `${join(world.root, "bin")}:${PATH}`);
 const tmux = (...args: string[]): void => {
-	const { exitCode, stderr } = Bun.spawnSync(["tmux", "-S", socket, ...args]);
+	const { exitCode, stderr } = Bun.spawnSync(["tmux", "-S", socket, ...args], { env: shell });
 	if (exitCode !== 0) throw new Error(`tmux ${args[0]}: ${stderr}`);
 };
 const models: { stop: () => void }[] = [];
@@ -135,6 +139,7 @@ done`);
 	await world.checkout("bob", "web-app", WEB_APP);
 	const [alice, bob] = [await person("alice"), await person("bob")];
 
+	for (const dir of [shell.HOME!, shell.TMPDIR!]) await mkdir(dir, { recursive: true });
 	const cli = `${quote(process.execPath)} ${quote(join(import.meta.dir, "../packages/relay/src/main.ts"))}`;
 	await Bun.write(join(world.root, "guide"), GUIDE);
 	// Ahead of an installed one in the PATH, so that nothing typed here reaches a real relay.
@@ -144,13 +149,15 @@ status=$?
 code=$(printf '%s' "$out" | sed -n 's/.*\\(ompm1:[^ ]*\\).*/\\1/p')
 [ -z "$code" ] || tmux set-buffer -w "$code"
 exit $status`);
-	await Bun.write(join(world.root, "bashrc"), `PATH=${quote(join(world.root, "bin"))}:$PATH\nPS1='relay $ '\nguide() { cat ${quote(join(world.root, "guide"))}; }\nguide\n`);
+	await Bun.write(join(world.root, "bashrc"), `PS1='relay $ '\nguide() { cat ${quote(join(world.root, "guide"))}; }\nguide\n`);
 	const line = await script("relay.sh", `cd ${quote(relay.dir)}\nbash --noprofile --rcfile ${quote(join(world.root, "bashrc"))} -i\ntmux kill-server`);
 
 	const settings = join(world.root, "tmux.conf");
 	await Bun.write(
 		settings,
-		`set -g mouse on
+		`set -g default-shell /bin/sh
+set -g update-environment ""
+set -g mouse on
 set -g set-clipboard on
 set -g default-terminal tmux-256color
 set -ga terminal-features ",*:RGB:clipboard"
