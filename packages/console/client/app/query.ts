@@ -1,12 +1,24 @@
 // Adapted from omp-cloud's dashboard `useQuery` (MIT; see ../kit/LICENSE).
 import { useCallback, useEffect, useRef, useState } from "react";
-import { explain, useStore } from "./store";
+import { flushSync } from "react-dom";
+import { changed, explain, useStore } from "./store";
 
 export interface Loaded<T> {
 	data: T | undefined;
 	/** Why the last read failed; the data of an earlier read may still be there. */
 	error: string | undefined;
 	reload: () => void;
+}
+
+/** What the page is reading just now. */
+const reading = new Set<Promise<void>>();
+const SHOWN_MS = 2000;
+
+/** After a change made here: resolves once the page shows what there is now, or two seconds later if that takes longer. */
+export async function shown(): Promise<void> {
+	// At once, so that every part of the page has begun to read again.
+	flushSync(changed);
+	await Promise.race([Promise.all(reading), new Promise(done => setTimeout(done, SHOWN_MS))]);
 }
 
 /**
@@ -27,7 +39,7 @@ export function useLoad<T>(key: string, load: () => Promise<T>, everyMs?: number
 		const read = () => {
 			if (running) return;
 			running = true;
-			loader.current().then(
+			const answer = loader.current().then(
 				data => {
 					running = false;
 					if (!stale) setResult({ key, data });
@@ -37,6 +49,8 @@ export function useLoad<T>(key: string, load: () => Promise<T>, everyMs?: number
 					if (!stale) setResult(previous => ({ key, data: previous.key === key ? previous.data : undefined, error: explain(error) }));
 				},
 			);
+			reading.add(answer);
+			answer.finally(() => reading.delete(answer));
 		};
 		read();
 		const timer = everyMs === undefined ? undefined : setInterval(() => document.hidden || read(), everyMs);
