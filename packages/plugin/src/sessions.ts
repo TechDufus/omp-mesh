@@ -1,14 +1,24 @@
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-export type HoldReason = { kind: "repository" | "push" | "url" | "transcript" | "memory" | "file" | "unknown"; what: string };
+/** What a conversation read of somebody else's: a repository, a conversation of another relay, or what cannot be told. */
+export interface HoldReason {
+	kind: "repository" | "transcript" | "unknown";
+	what: string;
+}
 
 export interface SessionRecord {
 	relay: string | null;
 	held?: HoldReason;
+	/**
+	 * Of a conversation on no relay: every repository it worked in, and the folder of one that cannot be told. Missing when
+	 * that is not known, as for one from before 0.3.0.
+	 */
+	repos?: string[];
 }
 
-const KINDS: Record<HoldReason["kind"], true> = { repository: true, push: true, url: true, transcript: true, memory: true, file: true, unknown: true };
+/** Versions before 0.3.0 told more of them apart, and held a conversation for its person's own files too. */
+const KINDS: Record<string, HoldReason["kind"]> = { repository: "repository", transcript: "transcript", unknown: "unknown", push: "unknown", url: "unknown", memory: "unknown", file: "unknown" };
 
 /** Atomic and readable by the owner only, so a concurrent reader sees the old file or the new one. */
 export function writePrivate(file: string, text: string): void {
@@ -31,7 +41,7 @@ function parseHold(value: unknown): HoldReason | undefined {
 	if (typeof value !== "object" || value === null || !("kind" in value) || !("what" in value)) return undefined;
 	const { kind, what } = value;
 	if (typeof kind !== "string" || typeof what !== "string" || !Object.hasOwn(KINDS, kind)) return undefined;
-	return { kind: kind as HoldReason["kind"], what };
+	return { kind: KINDS[kind], what };
 }
 
 function parseRecord(value: unknown): SessionRecord | undefined {
@@ -42,6 +52,11 @@ function parseRecord(value: unknown): SessionRecord | undefined {
 	if ("held" in value) {
 		record.held = parseHold(value.held);
 		if (!record.held) return undefined;
+	}
+	if ("repos" in value) {
+		const { repos } = value;
+		if (!Array.isArray(repos) || !repos.every(repo => typeof repo === "string")) return undefined;
+		record.repos = repos;
 	}
 	return record;
 }

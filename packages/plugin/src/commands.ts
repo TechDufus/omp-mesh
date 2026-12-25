@@ -7,6 +7,7 @@ import { copyToClipboard } from "@oh-my-pi/pi-coding-agent/utils/clipboard";
 import { type EnrollCode, isMemberName, MINUTE, parseCode, relayUrl, type WaitWhy, type WorkItem } from "@omp-mesh/protocol";
 import { catchUp, type Confirm, currentEnv, whyNot } from "./binding";
 import { RelayStore, writePrivate } from "./config";
+import { holdText } from "./hold";
 import { join, leaveRelay } from "./link";
 import type { Mesh } from "./mesh";
 import { checkoutOf, homeDir, isInside } from "./repos";
@@ -119,7 +120,7 @@ async function connect(pi: ExtensionAPI, mesh: Mesh, text: string, ctx: Extensio
 		const before = known && member !== undefined && known.settings.member !== member ? `\nIt is joined there as ${known.settings.member} now; going on replaces that.` : "";
 		return ctx.ui.confirm(
 			member === undefined ? `Join ${host}?` : `Join ${host} as ${member}?`,
-			`${whose}${before}\n\nIt covers repositories of:\n${list}\n\nWhen you work in one of its repositories, omp connects by itself. People on that project see that you are there, your branch and issue, and can ask your agents.`,
+			`${whose}${before}\n\nIt covers repositories of:\n${list}\n\nWhen you work in one of its repositories, omp connects by itself. People on that project see that you are there, your branch and issue, and can ask your agents.${owners.length ? " Any other repository of these owners counts as yours too: reading it hides neither." : ""}`,
 		);
 	});
 	if (!joined) return ctx.ui.notify("Not joined.");
@@ -277,7 +278,7 @@ function describe(mesh: Mesh, store: RelayStore): string {
 	const problem = mesh.linkProblem;
 	if (problem) lines.push(`${problem.charAt(0).toUpperCase()}${problem.slice(1)}${problem.endsWith(".") ? "" : "."}`);
 	if (!mesh.vouched) lines.push(`Not vouched for: ${UNVOUCHED}.`);
-	if (record.held) lines.push(`This conversation read ${record.held.what}, which is outside this relay: others see no branch or issue of it, and nothing of it is counted.`);
+	if (record.held) lines.push(`This conversation ${holdText(record.held)}: others see no branch or issue of it, and nothing of it is counted.`);
 	const file = path.join(store.dir, "relay.json");
 	if (store.maxRunsPerHour !== undefined) lines.push(`Messages may start or join at most ${store.maxRunsPerHour} run(s) an hour in a conversation here, as you set in ${file}; more wait until there is room.`);
 	if (store.ignoredLimit !== undefined) lines.push(`There is no limit on runs here: maxRunsPerHour is ${store.ignoredLimit} in ${file}, and only a whole number from 1, without quotes, sets one.`);

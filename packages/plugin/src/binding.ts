@@ -49,7 +49,10 @@ function reachable({ profile, daemonDir }: { profile?: string; daemonDir?: strin
 /** Asks whether repositories of owners new to the person may connect, and remembers the answer. */
 export async function askOwners(store: RelayStore, owners: string[], confirm: Confirm): Promise<void> {
 	if (owners.length === 0) return;
-	const yes = await confirm(`${store.label} now also covers ${owners.join(", ")}`, "Connect when you work in the repositories it lists there? If not, this machine stays silent in them.");
+	const yes = await confirm(
+		`${store.label} now also covers ${owners.join(", ")}`,
+		"Connect when you work in the repositories it lists there? Any other repository of that owner then counts as yours too: reading it does not hide your branch and issue. If not, this machine stays silent in them.",
+	);
 	if (yes === undefined) return;
 	store.update(now => (yes ? { owners: [...new Set([...now.owners, ...owners])] } : { declined: [...new Set([...(now.declined ?? []), ...owners])] }));
 }

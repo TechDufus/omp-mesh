@@ -132,7 +132,7 @@ describe("subagents on worker threads", () => {
 		expect(reads.every(call => call.worker)).toBe(true);
 		await until("the other session to read a subagent's message", () => (heard(beside).includes("from a worker") ? true : undefined));
 		// What a subagent read counts for the conversation, and its next send goes out unasked.
-		expect(await command(laptop, "/mesh")).toContain("This conversation read github.com/other/client, which is outside this relay");
+		expect(await command(laptop, "/mesh")).toContain("This conversation read something of github.com/other/client, which is somebody else's");
 		const turn = laptop.turn([["write", { path: `agent://${desk}`, content: "after the subagents" }]]);
 		await turn.done();
 		expect(turn.outcomes()[0].text).toContain(`Sent to ${desk}`);

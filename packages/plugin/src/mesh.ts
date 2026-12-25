@@ -23,6 +23,7 @@ import {
 	newSecret,
 	formatCode,
 	parseAddress,
+	parseRepo,
 	type Peer,
 	type Reason,
 	type RelayFrame,
@@ -35,9 +36,9 @@ import {
 	type WaitWhy,
 	type WorkItem,
 } from "@omp-mesh/protocol";
-import { askOwners, catchUp, currentEnv, decide, inheritedRecord } from "./binding";
+import { askOwners, catchUp, currentEnv, decide, inheritedRecord, type RelayScope } from "./binding";
 import { RelayStore } from "./config";
-import type { HoldScope } from "./hold";
+import { type HoldScope, holdText, repoReason } from "./hold";
 import { Inbound, type InboundHost, Owed, type Pending } from "./inbound";
 import { Journal } from "./journal";
 import { LATE, within } from "./late";
@@ -65,6 +66,7 @@ import {
 	NO_RELAY_HERE,
 	noAddressText,
 	notOursText,
+	otherRelayText,
 	somebodyElseText,
 	ownAddressText,
 	NOT_CONNECTED,
@@ -82,7 +84,9 @@ import {
 	sentText,
 	storedText,
 	SWITCHED_OFF,
+	theirsText,
 	TOO_MANY_CLAIMS,
+	untoldText,
 	UNVOUCHED,
 	waitingText,
 	waitsHereText,
@@ -132,16 +136,6 @@ interface Sending {
 	late?: boolean;
 	settle(result: DeliveryState | { code: ErrorCode; retry_after_ms?: number } | "silent"): void;
 }
-
-const HOLD_WORDS: Record<HoldReason["kind"], string> = {
-	repository: "read a repository that is not part of this relay",
-	push: "read a checkout whose push address is outside this relay",
-	url: "read something from outside this relay",
-	transcript: "read another conversation that is not part of this relay",
-	memory: "can recall memory from other projects",
-	file: "read a private file",
-	unknown: "may have read something from outside this relay",
-};
 
 export class Mesh {
 	#pi: ExtensionAPI | undefined;
@@ -397,7 +391,7 @@ export class Mesh {
 	/** Takes over a hold that a subagent on another thread found. */
 	#heed(): void {
 		const found = this.sessions.get(this.#sessionId)?.held;
-		if (found && !this.#record.held) this.hold(found);
+		if (found) this.hold(found);
 	}
 
 	/** Closes everything of the conversation, before anything of the next one exists. */
@@ -521,6 +515,7 @@ export class Mesh {
 			record = await this.#decide(cwd, checkout, stores, turn);
 			if (turn !== this.#turn) return;
 		}
+		if (record) record = this.#withFolder(record);
 		// Without any relay there is nothing to remember: joining one later makes the next conversation the first to count.
 		this.#record = record ?? { relay: null };
 		if (record) this.#save();
@@ -552,18 +547,7 @@ export class Mesh {
 				}
 			}
 		}
-		if (decision.relay === null) return { relay: null };
-		const memory = await this.#ctx?.memory?.status().catch(() => undefined);
-		const shared = memory && memory.backend !== "off" && !(await this.memoryIsLocal());
-		return { relay: decision.relay, ...(shared ? { held: { kind: "memory", what: memory.backend } } : {}) };
-	}
-
-	/** Whether what omp remembers stays within one project folder. */
-	async memoryIsLocal(): Promise<boolean> {
-		const status = await this.#ctx?.memory?.status().catch(() => undefined);
-		if (!status) return true;
-		if (status.backend === "mnemopi") return status.scope === "per-project";
-		return status.backend !== "hindsight";
+		return decision.relay === null ? { relay: null, repos: [] } : { relay: decision.relay };
 	}
 
 	/** A pinned relay exists only in its own profile and daemon directory. */
@@ -593,41 +577,60 @@ export class Mesh {
 		this.#published = text;
 	}
 
+	/** By what is judged what a call reads; undefined for a conversation on no relay, or on one this machine has left. */
 	holdScope(cwd: string): HoldScope | undefined {
-		if (!this.#record.relay) return undefined;
-		const file = this.#ctx?.sessionManager.getSessionFile();
-		return {
-			cwd,
-			// Without the relay's settings nothing is known to belong to it, so everything private holds.
-			repos: this.#store?.scope().repos ?? {},
-			publicRepos: this.publicRepos,
-			ownRoots: file ? [file, file.replace(/\.jsonl$/, "")] : [],
-			transcriptAllowed: id => {
-				const pid = Number(id);
-				const other = Number.isSafeInteger(pid) && pid > 0 ? this.locals.get(pid) : undefined;
-				const record = other ? { relay: other.relay, held: other.held || undefined } : this.sessions.get(id);
-				return id === this.#sessionId || (record !== undefined && record.relay === this.#record.relay && !record.held);
-			},
-		};
+		const relay = this.#store?.settings.key === this.#record.relay ? this.#store?.scope() : undefined;
+		return relay && { cwd, repos: relay.repos, owners: relay.owners, publicRepos: this.publicRepos, heldBy: id => this.#heldBy(id, relay) };
+	}
+
+	/** What another conversation of this machine has of somebody else's, by pid or session id. One that nothing is known of has nothing. */
+	async #heldBy(id: string, relay: RelayScope): Promise<HoldReason | undefined> {
+		const pid = Number(id);
+		const session = (Number.isSafeInteger(pid) && pid > 0 ? this.locals.get(pid)?.sessionId : undefined) ?? id;
+		const record = this.sessions.get(session);
+		if (!record) return undefined;
+		if (record.relay !== null && record.relay !== relay.key) return { kind: "transcript", what: session };
+		return record.held ?? repoReason(record.repos ?? [], { ...relay, publicRepos: this.publicRepos });
 	}
 
 	/**
-	 * Marks the conversation, and every later copy of it, once it read something this relay has no part in: other people
-	 * then see no branch or issue of it, and nothing of it is counted. Its messages go out as before (D53).
+	 * Why this conversation and that of another omp on this machine may not write to each other. One on no relay may with one
+	 * on this machine's only relay, unless it worked in a repository of somebody else, or that is not known. With a second
+	 * relay here it could pass on to the one what it heard from the other.
+	 */
+	async apart(pid: number): Promise<string | undefined> {
+		const other = this.locals.get(pid);
+		const own = this.#record.relay;
+		const relay = other?.relay ?? null;
+		if (relay === own) return undefined;
+		const stores = own !== null && relay !== null ? [] : RelayStore.all(this.#root, () => {});
+		if (stores.length !== 1 || stores[0].settings.key !== (own ?? relay)) return otherRelayText(pid);
+		// The folder may have changed since it was last looked at.
+		if (own === null) await this.#look();
+		const outside = this.sessions.get(own === null ? this.#sessionId : (other?.sessionId ?? ""));
+		if (!outside?.repos) return untoldText(pid);
+		const theirs = await repoReason(outside.repos, { ...stores[0].scope(), publicRepos: this.publicRepos });
+		return theirs && theirsText(own === null ? undefined : pid, parseRepo(theirs.what));
+	}
+
+	/** Its record with the folder it is in now, where it is on record what it worked in before; the same one when that is no news. */
+	#withFolder(record: SessionRecord): SessionRecord {
+		const here = this.#checkout;
+		const more = [...(here?.repos ?? []), ...(here?.anyones ? [here.root] : [])].filter(one => !record.repos?.includes(one));
+		return record.repos && more.length > 0 ? { ...record, repos: [...record.repos, ...more] } : record;
+	}
+
+	/**
+	 * Marks the conversation, and every later copy of it, once it read something of somebody else's: other people then see no
+	 * branch or issue of it, and nothing of it is counted. Its messages go out as before (D53).
 	 */
 	hold(reason: HoldReason): void {
-		const { held, relay } = this.#record;
-		if (!relay || held?.kind === "unknown" || (held?.kind === reason.kind && held.what === reason.what)) return;
-		if (held) {
-			this.#record = { ...this.#record, held: { kind: "unknown", what: `${held.what} and more` } };
-			this.#save();
-			return;
-		}
+		if (!this.#record.relay || this.#record.held) return;
 		this.#record = { ...this.#record, held: reason };
 		this.#save();
 		this.#publishLocal();
 		this.#publishStatus();
-		this.notice(`omp-mesh: this conversation ${HOLD_WORDS[reason.kind]} (${reason.what}). Others no longer see its branch or issue, and nothing of it is counted.`);
+		this.notice(`omp-mesh: this conversation ${holdText(reason)}. Others no longer see its branch or issue, and nothing of it is counted.`);
 		this.#showStatus();
 	}
 
@@ -801,7 +804,7 @@ export class Mesh {
 		const listed = this.#listed(store).length > 0;
 		if (!store.setCatalog(payload, sig)) return this.#failed(new Error("the relay sent a list of projects it did not sign"));
 		if (listed && this.#listed(store).length === 0) {
-			this.notice(`omp-mesh: ${store.label} no longer lists this repository. This conversation stays connected until /new; what it reads here is now treated as outside the relay.`);
+			this.notice(`omp-mesh: ${store.label} no longer lists this repository. This conversation stays connected until /new, and others no longer see its branch and issue.`);
 		}
 	}
 
@@ -1047,7 +1050,20 @@ export class Mesh {
 	async #look(): Promise<void> {
 		const turn = this.#turn;
 		const cwd = this.#ctx?.sessionManager.getCwd();
-		if (!cwd || !this.#store) return;
+		if (!cwd) return;
+		if (!this.#store) {
+			// By what is on record: a conversation that is being opened or closed looks here as if it were on no relay.
+			const record = this.sessions.get(this.#sessionId);
+			if (!record?.repos) return;
+			const checkout = await checkoutOf(cwd);
+			if (turn !== this.#turn) return;
+			this.#checkout = checkout;
+			const next = this.#withFolder(record);
+			if (next === record) return;
+			this.#record = next;
+			this.#save();
+			return;
+		}
 		const last = this.#work?.root;
 		const [checkout, edited, again] = await Promise.all([cwd, this.#edited, last].map(async one => (one === undefined ? undefined : checkoutOf(one))));
 		if (turn !== this.#turn) return;

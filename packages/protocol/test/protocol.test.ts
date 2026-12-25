@@ -23,8 +23,9 @@ describe("repositories", () => {
 		["ssh://git@ssh.github.com:443/acme/web-app.git", "github.com/acme/web-app"],
 		["https://git.example.org:8443/Team/App.git/", "git.example.org:8443/Team/App"],
 		["git@gitlab.com:acme/group/app.git", "gitlab.com/acme/group/app"],
+		["git@github.com:Acme/.github.git", "github.com/acme/.github"],
 	])("%s", (remote, repo) => expect(repoOf(remote)).toBe(repo));
-	test.each(["/srv/git/app.git", "../app", "file:///srv/app", "C:\\code\\app", "git@ssh.dev.azure.com:v3/acme/app/app", "https://github.com/acme", "https://github.com/acme/../evil/x", "ext::sh -c id", "git@constructor:a", ""])("%j names no repository", remote => {
+	test.each(["/srv/git/app.git", "../app", "file:///srv/app", "C:\\code\\app", "git@ssh.dev.azure.com:v3/acme/app/app", "https://github.com/acme", "https://github.com/acme/../evil/x", "git@github.com:acme/..", "git@github.com:acme/./app", "https://github.com/.well-known/app", "ext::sh -c id", "git@constructor:a", ""])("%j names no repository", remote => {
 		const repo = repoOf(remote);
 		// A URL parser resolves `..`; what is left must still be a plain owner and name.
 		if (remote.includes("..") && repo) expect(ownerOf(repo)).toBe("github.com/evil");

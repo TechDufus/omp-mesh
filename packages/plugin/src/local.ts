@@ -6,6 +6,7 @@ export interface LocalSession {
 	pid: number;
 	sessionId: string;
 	relay: string | null;
+	/** Read only by versions before 0.3.0; later ones go by the session's record. */
 	held: boolean;
 	/** Set while this conversation's numbers are counted: what the threads that have no conversation of their own go by. */
 	count?: { projects: string[]; caused: boolean };

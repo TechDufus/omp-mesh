@@ -1,44 +1,36 @@
 import { readdir } from "node:fs/promises";
 import path from "node:path";
-import { PUBLIC_HOSTS, parseRepo, repoOf } from "@omp-mesh/protocol";
+import { PUBLIC_HOSTS, ownerOf, parseRepo, repoOf } from "@omp-mesh/protocol";
 import { sessionIdOfFile } from "./binding";
 import type { PublicRepos } from "./public";
-import { type Checkout, checkoutOf, expandHome, hasUnpublished, homeDir, isInside, isPublishedFile, looksBare, realish, statOf, unpublishedUnder } from "./repos";
+import { type Checkout, checkoutOf, expandHome, homeDir, looksBare, realish, statOf } from "./repos";
 import type { HoldReason } from "./sessions";
 
-export interface HoldScope {
-	cwd: string;
+/** By what it is told whose a repository is. */
+export interface Ownership {
+	/** Those the relay lists, of owners the person accepted. */
 	repos: Record<string, string[]>;
+	owners: string[];
 	publicRepos: PublicRepos;
-	ownRoots: string[];
-	transcriptAllowed: (id: string) => boolean;
-	/** omp's memory is off or kept per project, so recalling it reads nothing foreign. */
-	memoryIsLocal?: boolean;
-	/** omp's data directories; by default those of the environment. */
-	agentDirs?: string[];
+}
+
+export interface HoldScope extends Ownership {
+	cwd: string;
+	/** What another conversation has of somebody else's, by session id or pid. */
+	heldBy: (id: string) => Promise<HoldReason | undefined>;
 }
 
 interface Search {
 	/** How deep to look for repositories below a directory. */
 	depth: number;
-	/** Whether file contents are read, so that a public clone must hold nothing unpublished. */
-	contents: boolean;
-	ignored: boolean;
-	/** Whether the walk for nested repositories enters `node_modules` too. */
+	/** Whether that enters `node_modules` too. */
 	modules?: boolean;
-	/** Whether commits, stashes and changes are read, so that a public clone must have none of its own. */
-	history?: boolean;
 }
 
-const LISTING: Search = { depth: 2, contents: false, ignored: false };
-const DEEP: Search = { depth: Number.POSITIVE_INFINITY, contents: true, ignored: false };
-const SHALLOW: Search = { depth: 0, contents: false, ignored: false };
+const LISTING: Search = { depth: 2 };
+const DEEP: Search = { depth: Number.POSITIVE_INFINITY };
+const SHALLOW: Search = { depth: 0 };
 
-/** git commands that print file contents or commit messages. */
-const GIT_PRINTS =
-	/\bgit\b(?:\s+-\S+(?:\s+[^-\s]\S*)?)*?\s+(?:(?:show|diff|log|blame|annotate|grep|cat-file|archive|shortlog|whatchanged|format-patch|range-diff|reflog|rev-list|for-each-ref|notes)\b|stash\s+(?:show|list)\b|(?:branch|tag|status|cherry)\b[^\n;&|]*\s(?:-[a-zA-Z]*[vn]|--verbose))/;
-/** `git grep` told to read what git does not track. */
-const GIT_GREPS_IGNORED = /\bgit\b[^\n;&|]*\sgrep\b[^\n;&|]*\s--no-(?:index|exclude-standard)\b/;
 /**
  * `git push`, and where it sends what: nothing of that is read. Only words spelled out up to the end of the command or a
  * redirection count; a substitution or an input redirection among them leaves the whole command to be judged as before.
@@ -49,111 +41,75 @@ const PUSH_RUNS = /\s--(?:rece|ex)/;
 
 const WALK_LIMIT = 20_000;
 const SCAN_LIMIT = 1000;
-/** Directories of omp's agent directory that hold instructions and code, not what conversations read. */
-const AGENT_STATIC: Record<string, true> = { skills: true, rules: true, commands: true, prompts: true, themes: true, plugins: true, extensions: true, agents: true, tools: true, hooks: true };
-/** Schemes that show only what this conversation or omp itself wrote. */
-const HARMLESS: Record<string, true> = { help: true, omp: true, skill: true, rule: true, local: true, artifact: true, proc: true, cfg: true, attachment: true };
-/** Schemes worth finding in a command; any other in free text is some program's own address. */
-const SCANNED: Record<string, true> = { pr: true, issue: true, mr: true, ssh: true, vault: true, memory: true, mcp: true, session: true, history: true, agent: true, security: true, git: true, conflict: true, file: true, http: true, https: true };
-const NOT_OWNERS: Record<string, true> = { about: true, apps: true, collections: true, features: true, marketplace: true, orgs: true, search: true, settings: true, sponsors: true, topics: true, explore: true, help: true };
-const MEMORY_TOOLS: Record<string, true> = { recall: true, reflect: true, memory_edit: true };
-/** Tools whose text is an instruction or a note, not something that reads. */
-const SILENT_TOOLS: Record<string, true> = { task: true, todo: true, ask: true, yield: true, wait: true, think: true, web_search: true, retain: true, learn: true, checkpoint: true, rewind: true, context_notes: true, new_context: true };
+/** What stands where an owner does in the address of a page that is no repository's. */
+const NOT_OWNERS = new Set(
+	"about advisories api apps codespaces collections contact customer-stories dashboard enterprise explore features help issues join login logout marketplace new notifications organizations orgs pricing projects pulls readme resources rest search security sessions settings signup site solutions sponsors stars team topics trending users".split(" "),
+);
+/** Tools that read no repository, whatever their text names. */
+const SILENT_TOOLS: Record<string, true> = { task: true, todo: true, ask: true, yield: true, wait: true, think: true, web_search: true, retain: true, recall: true, reflect: true, memory_edit: true, learn: true, checkpoint: true, rewind: true, context_notes: true, new_context: true };
 const PATH_KEYS: Record<string, true> = { path: true, paths: true, file: true, files: true, file_path: true, cwd: true, program: true, dir: true, directory: true, root: true };
 
 const SELECTOR = /:(?:raw|conflicts|-?\d+(?:[-+]\d*)?(?:,\d+(?:[-+]\d*)?)*)$/i;
 const RANGE_LIST_TAIL = /^-?\d+(?:[-+]\d*)?$/;
 
-async function repoReason(repo: string, scope: HoldScope, kind: "repository" | "url"): Promise<HoldReason | undefined> {
-	if (listed(repo, scope) || (await scope.publicRepos.isPublic(repo))) return undefined;
-	return { kind, what: repo };
+/**
+ * Whether a repository is somebody else's: of an owner the person did not accept, and not public. On a server of its own only
+ * what the relay lists is the person's: what looks like an owner there can stand for everybody, as in
+ * `git.example.org/scm/acme/web`.
+ */
+async function isForeign(repo: string, { repos, owners, publicRepos }: Ownership): Promise<boolean> {
+	if (PUBLIC_HOSTS[repo.split("/", 1)[0]] === true && owners.includes(ownerOf(repo))) return false;
+	return !Object.keys(repos).some(name => (parseRepo(name) ?? name) === repo) && !(await publicRepos.isPublic(repo));
 }
 
-function listed(repo: string, scope: HoldScope): boolean {
-	return Object.keys(scope.repos).some(name => (parseRepo(name) ?? name) === repo);
+/** What the conversation did, for its person. */
+export function holdText({ kind, what }: HoldReason): string {
+	if (kind === "repository") return `read something of ${what}, which is somebody else's and not public`;
+	return kind === "transcript" ? `read conversation ${what}, which belongs to another relay` : `may have read something of somebody else's (${what})`;
 }
 
-/** Judges a checkout by its remotes; `published` asks whether what is read of a merely public clone is published. */
-async function checkoutReason(checkout: Checkout, scope: HoldScope, published: () => Promise<string | undefined>): Promise<HoldReason | undefined> {
-	if (checkout.unclear === "config" || checkout.repos.length === 0) return { kind: "repository", what: checkout.root };
-	let relayHasIt = false;
-	let pushedTo: string | undefined;
-	for (const repo of checkout.repos) {
-		if (listed(repo, scope)) relayHasIt = true;
-		else if (!(await scope.publicRepos.isPublic(repo))) {
-			if (!checkout.pushRepos.includes(repo)) return { kind: "repository", what: repo };
-			pushedTo ??= repo;
-		}
-	}
-	// What is fetched passes; only where it pushes to does not.
-	if (pushedTo !== undefined) return { kind: "push", what: pushedTo };
-	if (checkout.unclear) return { kind: "push", what: checkout.root };
-	if (relayHasIt) return undefined;
-	const file = await published();
-	return file === undefined ? undefined : { kind: "file", what: file };
+/** The first of these repositories that is somebody else's; what is no repository's name stands for one that cannot be told. */
+export async function repoReason(repos: readonly string[], scope: Ownership): Promise<HoldReason | undefined> {
+	for (const repo of repos) if (await isForeign(repo, scope)) return { kind: parseRepo(repo) === undefined ? "unknown" : "repository", what: repo };
+	return undefined;
 }
 
-function agentDirs(scope: HoldScope): string[] {
-	if (scope.agentDirs) return scope.agentDirs;
-	const home = homeDir();
-	const dirs = [path.join(home, ".omp"), path.join(process.env.XDG_DATA_HOME ?? path.join(home, ".local/share"), "omp"), path.join(process.env.XDG_STATE_HOME ?? path.join(home, ".local/state"), "omp")];
-	if (process.env.PI_CODING_AGENT_DIR) dirs.push(process.env.PI_CODING_AGENT_DIR);
-	return dirs;
+/** A checkout is somebody else's when one of its remotes is, also one it only pushes to. Without any it is the person's own. */
+async function checkoutReason(checkout: Checkout, scope: HoldScope): Promise<HoldReason | undefined> {
+	return (await repoReason(checkout.repos, scope)) ?? (checkout.anyones ? { kind: "unknown", what: checkout.root } : undefined);
 }
 
-/** omp's own data and other conversations' transcripts; `null` when the path is neither. */
-async function ompReason(file: string, scope: HoldScope): Promise<HoldReason | undefined | null> {
-	for (const root of scope.ownRoots) if (isInside(file, await realish(root))) return undefined;
-	// A session file, or something in the artifacts directory named after one.
+/** What the conversation has whose transcript this is, or lies in the artifacts directory named after one. */
+async function transcriptReason(file: string, scope: HoldScope): Promise<HoldReason | undefined> {
 	for (let at = file; at !== path.dirname(at); at = path.dirname(at)) {
 		const candidate = at.endsWith(".jsonl") ? at : `${at}.jsonl`;
 		const id = (await statOf(candidate))?.isFile() ? sessionIdOfFile(candidate) : undefined;
-		if (id !== undefined) return scope.transcriptAllowed(id) ? undefined : { kind: "transcript", what: id };
+		// A subagent's lies in the directory of its conversation, which is the one that is known.
+		const reason = id === undefined ? undefined : await scope.heldBy(id);
+		if (reason) return reason;
 	}
-	for (const dir of agentDirs(scope)) {
-		const root = await realish(dir);
-		if (!isInside(file, root)) continue;
-		const parts = path.relative(root, file).split(path.sep);
-		if (parts.some(part => AGENT_STATIC[part] === true) || path.basename(file) === "AGENTS.md") return undefined;
-		return { kind: parts.some(part => part.startsWith("memor") || part.startsWith("mnemopi")) ? "memory" : "file", what: file };
-	}
-	return null;
+	return undefined;
 }
 
 async function pathReason(absolute: string, scope: HoldScope, search: Search): Promise<HoldReason | undefined> {
 	const file = await realish(absolute);
-	const own = await ompReason(file, scope);
-	if (own !== null) return own;
-	const info = await statOf(file);
 	const checkout = await checkoutOf(file);
-	if (checkout) {
-		const reason = await checkoutReason(checkout, scope, async () => {
-			if (info?.isFile()) return (await isPublishedFile(checkout, file)) ? undefined : file;
-			if (search.history && (await hasUnpublished(checkout))) return checkout.root;
-			return info?.isDirectory() && search.contents ? unpublishedUnder(checkout, file, search.ignored) : undefined;
-		});
-		if (reason) return reason;
-	}
-	if (!info?.isDirectory() || search.depth === 0) return undefined;
+	const reason = (await transcriptReason(file, scope)) ?? (checkout && (await checkoutReason(checkout, scope)));
+	if (reason || search.depth === 0 || !(await statOf(file))?.isDirectory()) return reason;
 	return below(file, scope, search);
 }
 
-/** Repositories, and omp's data, somewhere under a directory that is searched. */
+/** Repositories somewhere under a directory that is searched, the nearest first; what lies past the limit is not looked at. */
 async function below(base: string, scope: HoldScope, search: Search): Promise<HoldReason | undefined> {
-	for (const dir of agentDirs(scope)) {
-		const root = await realish(dir);
-		if (root !== base && isInside(root, base) && (await statOf(root))) return { kind: "file", what: root };
-	}
 	const queue = [{ dir: base, depth: 0 }];
-	for (let at = 0; at < queue.length; at++) {
-		if (at >= WALK_LIMIT) return { kind: "unknown", what: `too many directories under ${base} to check` };
+	for (let at = 0; at < queue.length && at < WALK_LIMIT; at++) {
 		const { dir, depth } = queue[at];
 		const entries = await readdir(dir, { withFileTypes: true }).catch(() => undefined);
 		if (!entries) continue;
 		const names = entries.map(entry => entry.name);
 		if (dir !== base && (names.includes(".git") || looksBare(names))) {
 			const checkout = await checkoutOf(dir);
-			const reason = checkout && (await checkoutReason(checkout, scope, async () => (search.contents ? unpublishedUnder(checkout, dir, search.ignored) : undefined)));
+			const reason = checkout && (await checkoutReason(checkout, scope));
 			if (reason) return reason;
 		}
 		if (depth >= search.depth) continue;
@@ -276,55 +232,42 @@ function webRepo(url: string, scope: HoldScope): string | undefined {
 	else if (host === "api.github.com" && parts[0] === "repos") {
 		host = "github.com";
 		parts = parts.slice(1);
-	} else if (PUBLIC_HOSTS[host] !== true && !Object.keys(scope.repos).some(repo => repo.startsWith(`${host}/`))) return undefined;
+	} else if (PUBLIC_HOSTS[host] !== true && !scope.owners.some(owner => owner.startsWith(`${host}/`))) return undefined;
 	const marker = parts.indexOf("-");
 	if (marker > 0) parts = parts.slice(0, marker);
 	else if (host !== "gitlab.com") parts = parts.slice(0, 2);
-	if (parts.length < 2 || NOT_OWNERS[parts[0].toLowerCase()] === true) return undefined;
+	if (parts.length < 2 || NOT_OWNERS.has(parts[0].toLowerCase())) return undefined;
 	return parseRepo(`${host}/${parts.join("/").replace(/\.git$/i, "")}`);
 }
 
 /** `pr://`, `issue://` and `mr://`: the repository they name, or the one of the working directory. */
-async function forgeReason(scheme: string, rest: string, url: string, scope: HoldScope): Promise<HoldReason | undefined> {
+async function forgeReason(scheme: string, rest: string, scope: HoldScope): Promise<HoldReason | undefined> {
 	const parts = rest.split(/[?#]/, 1)[0].replace(SELECTOR, "").split("/").filter(Boolean);
-	if (parts.length === 0 || /^\d+$/.test(parts[0])) {
-		const checkout = await checkoutOf(scope.cwd);
-		if (!checkout || checkout.unclear || checkout.repos.length === 0) return { kind: "url", what: url };
-		for (const repo of checkout.repos) {
-			const reason = await repoReason(repo, scope, "url");
-			if (reason) return reason;
-		}
-		return undefined;
-	}
+	if (parts.length === 0 || /^\d+$/.test(parts[0])) return pathReason(scope.cwd, scope, SHALLOW);
 	let host = scheme === "mr" ? "gitlab.com" : "github.com";
 	if (parts[0].includes(".") || (scheme !== "mr" && parts.length >= 4 && /^\d+$/.test(parts[3]))) host = parts.shift() ?? host;
 	const number = parts.findIndex(part => /^\d+$/.test(part));
 	const names = scheme === "mr" ? parts.slice(0, number < 0 ? parts.length : number) : parts.slice(0, 2);
 	const repo = parseRepo(`${host.toLowerCase()}/${names.join("/")}`);
-	return repo === undefined ? { kind: "url", what: url } : repoReason(repo, scope, "url");
+	return repo === undefined ? undefined : repoReason([repo], scope);
 }
 
+/** Any address that names no repository and no conversation reads nothing of somebody else's. */
 async function urlReason(url: string, scope: HoldScope, writing = false): Promise<HoldReason | undefined> {
 	const match = /^([a-z][a-z0-9+.-]*):\/\/(.*)$/is.exec(url);
-	if (!match) return { kind: "url", what: url };
+	if (!match) return undefined;
 	const scheme = match[1].toLowerCase();
 	const host = match[2].split(/[/?#]/, 1)[0].replace(SELECTOR, "");
-	if (HARMLESS[scheme] === true) return undefined;
 	if (scheme === "http" || scheme === "https") {
 		const repo = webRepo(url, scope);
-		return repo === undefined ? undefined : repoReason(repo, scope, "url");
+		return repo === undefined ? undefined : repoReason([repo], scope);
 	}
-	if (scheme === "pr" || scheme === "issue" || scheme === "mr") return forgeReason(scheme, match[2], url, scope);
-	// Writing to these is sending, which reads nothing.
-	if (writing && (scheme === "agent" || scheme === "history" || scheme === "session")) return undefined;
-	if (scheme === "agent" || scheme === "history") {
-		// Any other name is a subagent of this process, or a teammate.
-		return /^\d+$/.test(host) && !scope.transcriptAllowed(host) ? { kind: "transcript", what: url } : undefined;
-	}
-	if (scheme === "session") return host === "" || host === "current" || scope.transcriptAllowed(host) ? undefined : { kind: "transcript", what: url };
+	if (scheme === "pr" || scheme === "issue" || scheme === "mr") return forgeReason(scheme, match[2], scope);
+	// Writing to these is sending, which reads nothing. A name that is no number is a subagent of this process, or a teammate.
+	if (!writing && (scheme === "session" || ((scheme === "agent" || scheme === "history") && /^\d+$/.test(host)))) return scope.heldBy(host);
 	// These show the history and uncommitted changes of the working directory's repository.
-	if (scheme === "git" || scheme === "conflict") return pathReason(scope.cwd, scope, { ...SHALLOW, history: true });
-	return { kind: scheme === "memory" ? "memory" : "url", what: url };
+	if (scheme === "git" || scheme === "conflict") return pathReason(scope.cwd, scope, SHALLOW);
+	return undefined;
 }
 
 /** A repository a forge command line names, as `owner/repo`, `host/owner/repo` or an address. */
@@ -344,7 +287,6 @@ async function textReason(source: string, scope: HoldScope): Promise<HoldReason 
 	for (const match of text.matchAll(/(>\s*["']?)?\b([a-z][a-z0-9+.-]*):\/\/[^\s'"`<>|;&)\]]*/gi)) {
 		const url = match[0].slice(match[1]?.length ?? 0).replace(/[.,:]+$/, "");
 		const scheme = match[2].toLowerCase();
-		if (SCANNED[scheme] !== true && scheme !== "git+ssh") continue;
 		if (scheme === "file") {
 			const reason = await pathReason(resolveFrom(scope.cwd, url), scope, SHALLOW);
 			if (reason) return reason;
@@ -353,7 +295,7 @@ async function textReason(source: string, scope: HoldScope): Promise<HoldReason 
 		// `ssh://git@host/owner/repo` is a git address, not omp's remote files.
 		const remote = scheme === "git" || scheme === "ssh" || scheme === "git+ssh" ? repoOf(url) : undefined;
 		const forge = remote !== undefined && (PUBLIC_HOSTS[remote.split("/", 1)[0]] === true || /:\/\/git@/.test(url));
-		const reason = forge ? await repoReason(remote, scope, "url") : scheme === "git+ssh" ? undefined : await urlReason(url, scope, match[1] !== undefined);
+		const reason = forge ? await repoReason([remote], scope) : await urlReason(url, scope, match[1] !== undefined);
 		if (reason) return reason;
 	}
 
@@ -371,34 +313,19 @@ async function textReason(source: string, scope: HoldScope): Promise<HoldReason 
 	for (const match of text.matchAll(/\bgit\s+clone\b([^\n;&|]*)/g)) {
 		for (const word of match[1].split(/["'\s,]+/)) if (/^[^-/.][^/]*:/.test(word)) named.push(repoOf(word));
 	}
-	for (const repo of named) {
-		const reason = repo === undefined ? undefined : await repoReason(repo, scope, "repository");
-		if (reason) return reason;
-	}
+	const foreign = await repoReason(named.filter(repo => repo !== undefined), scope);
+	if (foreign) return foreign;
 
 	const searches = /(?:^|[;&|(\n`]|\$\()\s*(?:sudo\s+)?(?:rg|ag|find|fd|tree)\b|\bgrep\s+(?:-\S+\s+)*(?:-[a-zA-Z]*[rR]|--recursive)/.test(text);
-	// Ignore files mean nothing to grep, or to find handing files on; these switches make the others forget theirs. Only flags
-	// that take no value may share a cluster, so that `-trust` is not read as `-u`.
-	const everything =
-		searches &&
-		/\bgrep\s+(?:-\S+\s+)*(?:-[a-zA-Z]*[rR]|--recursive)|\bfind\b[^\n]*(?:-exec|\|\s*xargs)|\b(?:rg|ag|fd)\b[^\n;&|]*\s(?:-[inwsSlcHFoxvL.]*u[inwsSlcHFoxvLu.]*|--unrestricted|--no-ignore[\w-]*)(?![\w-])|\bfd\b[^\n;&|]*\s-[HgisLau0]*I/.test(text);
 	const bases = [scope.cwd];
 	for (const match of text.matchAll(/(?:\bcd|\bpushd|\s-C|--git-dir(?:=|\s)|--work-tree(?:=|\s)|\bchdir\()\s*["']?([^\s'"`;|&)]+)/g)) {
 		const target = resolveFrom(scope.cwd, match[1]);
-		if (!(await statOf(target))?.isDirectory()) continue;
-		bases.push(target);
-		const reason = await pathReason(target, scope, searches ? DEEP : SHALLOW);
-		if (reason) return reason;
+		if ((await statOf(target))?.isDirectory()) bases.push(target);
 	}
-	// History and other revisions of the repository the command runs in. `["git", "log"]` reads as the command it runs.
-	const loose = text.replace(/["']\s*,\s*["']/g, " ");
-	const history = GIT_PRINTS.test(loose);
-	if (history || (searches && bases.length === 1)) {
-		const search = GIT_GREPS_IGNORED.test(loose) ? { ...DEEP, ignored: true, history } : { ...(searches ? DEEP : SHALLOW), history };
-		for (const base of bases) {
-			const reason = await pathReason(base, scope, search);
-			if (reason) return reason;
-		}
+	// A command may read where it runs without naming anything there. When it moves elsewhere, that is where it searches.
+	for (const [at, base] of bases.entries()) {
+		const reason = await pathReason(base, scope, searches && (at > 0 || bases.length === 1) ? DEEP : SHALLOW);
+		if (reason) return reason;
 	}
 
 	const words = new Set<string>();
@@ -419,17 +346,10 @@ async function textReason(source: string, scope: HoldScope): Promise<HoldReason 
 				if (SELECTOR.test(fixed) || fixed.includes(":")) target = await namedPath(fixed, base);
 				if (!(outside || (await statOf(target)))) continue;
 			}
-			if (++checked > SCAN_LIMIT) return { kind: "unknown", what: "too many paths in one command to check" };
-			const reason = await pathReason(target, scope, searches ? { ...DEEP, ignored: everything } : SHALLOW);
+			if (++checked > SCAN_LIMIT) return undefined;
+			const reason = await pathReason(target, scope, searches ? DEEP : SHALLOW);
 			if (reason) return reason;
 			if (outside) break;
-		}
-	}
-	// A search that names no path reads the directory it runs in, ignored files and all.
-	if (everything && checked === 0) {
-		for (const base of bases) {
-			const reason = await pathReason(base, scope, { ...DEEP, ignored: true });
-			if (reason) return reason;
 		}
 	}
 	return undefined;
@@ -464,12 +384,9 @@ const stringsOf = (value: unknown): string[] => (typeof value === "string" ? [va
 /** A tool that reads nothing, whatever it is given. */
 export const readsNothing = (toolName: string): boolean => SILENT_TOOLS[toolName] === true;
 
-/** A tool whose answer depends on {@link HoldScope.memoryIsLocal}. */
-export const recalls = (toolName: string): boolean => MEMORY_TOOLS[toolName] === true;
-
+/** What a tool call reads that is somebody else's; the first of it. */
 export async function readReason(toolName: string, input: Record<string, unknown>, scope: HoldScope): Promise<HoldReason | undefined> {
 	if (readsNothing(toolName)) return undefined;
-	if (recalls(toolName)) return scope.memoryIsLocal ? undefined : { kind: "memory", what: toolName };
 	const paths = [...stringsOf(input.path), ...stringsOf(input.paths)];
 	switch (toolName) {
 		case "mesh":
@@ -482,7 +399,7 @@ export async function readReason(toolName: string, input: Record<string, unknown
 		case "find":
 		case "ast_grep":
 		case "ast_edit":
-			return firstReason(paths.length > 0 ? paths : ["."], scope, { depth: DEEP.depth, contents: toolName !== "glob", ignored: input.gitignore === false, modules: input.gitignore === false });
+			return firstReason(paths.length > 0 ? paths : ["."], scope, { ...DEEP, modules: input.gitignore === false });
 		case "write":
 			return firstReason(paths, scope, LISTING, true);
 		case "edit":
@@ -503,11 +420,9 @@ export async function readReason(toolName: string, input: Record<string, unknown
 			const name = typeof input.repo === "string" ? input.repo : typeof input.project === "string" ? input.project : undefined;
 			if (name !== undefined) {
 				const repo = cliRepo(name, host);
-				return repo === undefined ? { kind: "url", what: name } : repoReason(repo, scope, "url");
+				return repo === undefined ? undefined : repoReason([repo], scope);
 			}
-			// A search across every repository the account can see.
-			if (typeof input.op === "string" && (input.op === "search_repos" || input.op === "search_projects")) return { kind: "url", what: `${toolName} ${input.op}` };
-			return forgeReason(toolName === "github" ? "pr" : "mr", "", `${toolName} on the current repository`, scope);
+			return pathReason(scope.cwd, scope, SHALLOW);
 		}
 		default: {
 			for (const [key, value] of Object.entries(input)) {

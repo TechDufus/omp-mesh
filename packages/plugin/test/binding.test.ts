@@ -65,6 +65,13 @@ describe("decide", () => {
 		expect(asked).toEqual([]);
 	});
 
+	test("a repository the relay does not list does not connect, though its owner was accepted", async () => {
+		const root = world.repo("unlisted", { origin: "https://github.com/acme/legal" });
+		expect((await run(root)).decision).toEqual({ relay: null });
+		const beside = world.repo("unlisted-beside", { origin: "https://github.com/acme/web", legal: "https://github.com/acme/legal" });
+		expect((await run(beside)).decision).toMatchObject({ relay: null, ask: { relays: [acme] } });
+	});
+
 	test("an owner that was not accepted does not count", async () => {
 		const root = world.repo("unaccepted", { origin: "https://github.com/acme/web" });
 		expect((await run(root, { relays: [{ ...acme, owners: [] }] })).decision).toEqual({ relay: null });

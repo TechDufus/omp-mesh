@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, jest, test } from "bun:test";
-import { mkdirSync, symlinkSync } from "node:fs";
+import { symlinkSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
 import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
@@ -54,28 +54,42 @@ describe("file paths", () => {
 		expect(await readReason("glob", { path: `${above}/**/*.ts` }, scope())).toBeDefined();
 	});
 
-	test("another repository of the same owner holds: accepting an owner is not accepting everything it has", async () => {
+	test("any repository of an owner the person accepted is theirs, and one of nobody they accepted is not", async () => {
 		const legal = world.repo("code/legal", { origin: "git@github.com:Acme/Legal.git" }, { "a.md": "a\n" });
-		expect(await read(path.join(legal, "a.md"))).toEqual({ kind: "repository", what: "github.com/acme/legal" });
+		expect(await read(path.join(legal, "a.md"))).toBeUndefined();
+		expect(await read(path.join(legal, "a.md"), { owners: ["github.com/alice"] })).toEqual({ kind: "repository", what: "github.com/acme/legal" });
 	});
 
-	test("a repository without a remote holds", async () => {
+	test("on a server of its own only what the relay lists is the person's: what looks like an owner there can be everybody's", async () => {
+		const hosted = { owners: ["git.example.org/scm"], repos: { "git.example.org/scm/acme/web": ["web"] } };
+		const [web, client] = ["acme/web", "client/secret"].map(name => world.repo(`hosted/${name}`, { origin: `https://git.example.org/scm/${name}.git` }));
+		expect(await read(path.join(web, "README.md"), hosted)).toBeUndefined();
+		expect(await read(path.join(client, "README.md"), hosted)).toEqual({ kind: "repository", what: "git.example.org/scm/client/secret" });
+	});
+
+	test("what names nobody on this machine is the person's own", async () => {
 		const scratch = world.repo("scratch");
-		expect(await read(path.join(scratch, "README.md"))).toEqual({ kind: "repository", what: scratch });
+		const hub = path.join(world.dir, "scratch.git");
+		world.git(world.dir, "init", "-q", "--bare", hub);
+		const copy = world.repo("scratch-copy", { origin: hub, other: scratch });
+		for (const root of [scratch, copy]) expect(await read(path.join(root, "README.md"))).toBeUndefined();
 	});
 
-	test("a public clone holds only for what is not published", async () => {
-		expect(await read(path.join(lib, "src/pub.ts"))).toBeUndefined();
-		expect(await readReason("grep", { path: lib }, scope())).toBeUndefined();
-		const env = world.file(path.join(lib, ".env"), "TOKEN=1\n");
-		expect(await read(env)).toEqual({ kind: "file", what: env });
-		// A search skips ignored files unless told otherwise.
-		expect(await readReason("grep", { path: lib }, scope())).toBeUndefined();
-		expect(await readReason("grep", { path: lib, gitignore: false }, scope())).toEqual({ kind: "file", what: env });
-		const draft = world.file(path.join(lib, "src/draft.ts"), "d\n");
-		expect(await readReason("grep", { path: path.join(lib, "src") }, scope())).toEqual({ kind: "file", what: draft });
+	test.each([
+		["at an address that names no repository", "git@ssh.dev.azure.com:v3/client/app/app"],
+		["in a folder that is not there", "../unplugged/client"],
+		["behind a helper", "ext::ssh client %S /srv/app"],
+	])("a repository whose only remote is %s can be anybody's", async (name, url) => {
+		const root = world.repo(`untold/${name.replaceAll(" ", "-")}`, { origin: url });
+		expect(await read(path.join(root, "README.md"))).toEqual({ kind: "unknown", what: root });
+	});
+
+	test("a public clone does not hold, nor does what the person has in it", async () => {
+		world.file(path.join(lib, ".env"), "TOKEN=1\n");
 		world.file(path.join(lib, "src/pub.ts"), "changed\n");
-		expect(await read(path.join(lib, "src/pub.ts"))).toMatchObject({ kind: "file" });
+		for (const target of [".", ".env", "src/pub.ts"]) expect(await read(path.join(lib, target))).toBeUndefined();
+		expect(await readReason("grep", { path: lib, gitignore: false }, scope())).toBeUndefined();
+		expect(await readReason("bash", { command: `cat ${lib}/.env && git -C ${lib} diff` }, scope())).toBeUndefined();
 	});
 
 	test("edit, ast and lsp tools carry their paths too", async () => {
@@ -95,110 +109,12 @@ describe("file paths", () => {
 	});
 });
 
-describe("a public clone's own files", () => {
-	let clone: string;
-	let env: string;
-	beforeAll(() => {
-		clone = world.repo("open/kit", { origin: "https://github.com/bob/lib" }, { "src/a.txt": "a\n", ".gitignore": ".env\n" });
-		env = world.file(path.join(clone, ".env"), "TOKEN=1\n");
-	});
-	const inside = () => world.scope(clone, { public: ["github.com/bob/lib"] });
-	const bash = (command: string) => readReason("bash", { command }, inside());
-
-	test("an ignored file holds however a command comes to read it", async () => {
-		for (const command of ["cat .env", "grep -r TOKEN .", "grep -rn TOKEN", "rg -uu TOKEN", "rg --no-ignore TOKEN .", "fd -I env -x cat", "find . -name '*env' -exec cat {} +", "find . -type f | xargs cat"])
-			expect([command, await bash(command)]).toEqual([command, { kind: "file", what: env }]);
-		expect(await readReason("eval", { code: 'Bun.$`cat .env`' }, inside())).toEqual({ kind: "file", what: env });
-	});
-
-	test("a search that keeps to the ignore files, or to published files, does not hold", async () => {
-		for (const command of ["rg TOKEN", "rg -trust TOKEN", "grep -r TOKEN src", "cat src/a.txt"]) expect([command, await bash(command)]).toEqual([command, undefined]);
-	});
-
-	test("an untracked file holds what searches it", async () => {
-		const draft = world.file(path.join(clone, "src/draft.txt"), "d\n");
-		for (const command of ["rg d src", "grep -r d src", "cat src/draft.txt"]) expect([command, await bash(command)]).toEqual([command, { kind: "file", what: draft }]);
-	});
-});
-
-describe("git in a public clone", () => {
-	const PRINTS = [
-		"git diff",
-		"git -C . show HEAD",
-		"git log --oneline",
-		"git --no-pager log -p",
-		"git stash show -p",
-		"git stash list",
-		"git grep p",
-		"git blame a.txt",
-		"git cat-file -p HEAD",
-		"git reflog",
-		"git branch -vv",
-		"git status -v",
-	];
-	let origin: string;
-	beforeAll(() => {
-		origin = world.repo("history/source", {}, { "a.txt": "p\n", ".gitignore": ".env\n" });
-		// Another file, so that the one the commands name reads the same in a clone that is behind.
-		world.file(path.join(origin, "b.txt"), "q\n");
-		world.git(origin, "add", "-A");
-		world.git(origin, "commit", "-q", "-m", "second");
-	});
-	const clone = (name: string) => {
-		const root = path.join(world.dir, "history", name);
-		world.git(world.dir, "clone", "-q", origin, root);
-		world.git(root, "remote", "set-url", "origin", "https://github.com/bob/lib");
-		return root;
-	};
-	const run = (root: string, command: string) => readReason("bash", { command }, world.scope(root, { public: ["github.com/bob/lib"] }));
-
-	test("nothing of its own, also behind its remote, does not hold", async () => {
-		const clean = clone("clean");
-		const behind = clone("behind");
-		world.git(behind, "reset", "-q", "--hard", "HEAD~1");
-		// The reflog of that reset only has published commits.
-		for (const root of [clean, behind]) for (const command of PRINTS) expect([command, await run(root, command)]).toEqual([command, undefined]);
-	});
-
-	const commit = (root: string) => {
-		world.file(path.join(root, "a.txt"), "private\n");
-		world.git(root, "commit", "-q", "-am", "fix the hole nobody knows of");
-	};
-
-	test.each<[string, (root: string) => void]>([
-		["an unpushed commit", commit],
-		["a commit only the reflog has", root => (commit(root), world.git(root, "reset", "-q", "--hard", "origin/main"))],
-		["a stash", root => (world.file(path.join(root, "a.txt"), "private\n"), world.git(root, "stash", "-q"))],
-		["a staged change", root => (world.file(path.join(root, "a.txt"), "private\n"), world.git(root, "add", "-A"), world.file(path.join(root, "a.txt"), "p\n"))],
-		["an unstaged change", root => world.file(path.join(root, "a.txt"), "private\n")],
-		["an untracked file", root => world.file(path.join(root, "new.txt"), "private\n")],
-	])("%s holds what prints contents or messages", async (name, change) => {
-		const root = clone(name.replaceAll(" ", "-"));
-		change(root);
-		for (const command of PRINTS) expect([command, await run(root, command)]).toMatchObject([command, { kind: "file" }]);
-		for (const command of ["git status", "git branch -a", "git fetch"]) expect([command, await run(root, command)]).toEqual([command, undefined]);
-	});
-
-	test("argument lists, omp's git URLs and the person's approval are judged alike", async () => {
-		const root = clone("other-ways");
-		commit(root);
-		const scope = world.scope(root, { public: ["github.com/bob/lib"] });
-		expect(await readReason("eval", { code: 'subprocess.run(["git", "log"])' }, scope)).toEqual({ kind: "file", what: root });
-		expect(await readReason("read", { path: "git://log" }, scope)).toEqual({ kind: "file", what: root });
-	});
-
-	test("a grep told to read ignored files holds for them", async () => {
-		const root = clone("ignored");
-		const env = world.file(path.join(root, ".env"), "TOKEN=1\n");
-		expect(await run(root, "git grep TOKEN")).toBeUndefined();
-		for (const command of ["git grep --no-index TOKEN", "git grep --untracked --no-exclude-standard TOKEN"]) expect(await run(root, command)).toEqual({ kind: "file", what: env });
-	});
-});
-
 describe("git push", () => {
+	/** A mirror of somebody else's repository. */
 	const bare = () => {
 		const hub = path.join(world.dir, "hub.git");
 		world.git(world.dir, "init", "-q", "--bare", hub);
+		world.git(hub, "config", "remote.origin.url", "https://github.com/carol/secret");
 		return hub;
 	};
 	const bash = (command: string) => readReason("bash", { command }, scope());
@@ -324,8 +240,6 @@ describe("the hooks around a tool call", () => {
 		expect(written).toEqual({ content: [{ type: "text", text: "Stored for bob@web." }], details: { op: "send", receipts: [{ to: "bob@web", outcome: "stored" }] } });
 	});
 
-	const slow = { kind: "unknown" as const, what: "it took too long to tell what a read call reads" };
-
 	test("does not wait for a question nobody answered, unless it writes to another agent", async () => {
 		jest.useFakeTimers();
 		const { call, held } = guarded({ ready: new Promise<void>(() => {}) });
@@ -335,31 +249,43 @@ describe("the hooks around a tool call", () => {
 		jest.advanceTimersByTime(20_000);
 		expect(await read).toBeUndefined();
 		expect(await write).toEqual({ block: true, reason: expect.stringContaining("nothing is written to another agent") });
-		expect(held).toEqual([slow]);
+		expect(held).toEqual([]);
 	});
 
-	test("goes on when telling what it reads takes too long, and counts that as outside the relay", async () => {
+	test("goes on when telling what it reads takes too long, and still counts what is found out later", async () => {
 		jest.useFakeTimers();
-		const publicRepos = { isPublic: () => new Promise<boolean>(() => {}) } as unknown as HoldScope["publicRepos"];
+		const answer = Promise.withResolvers<boolean>();
+		const publicRepos = { isPublic: () => answer.promise } as unknown as HoldScope["publicRepos"];
 		const { call, held } = guarded({ holdScope: () => scope({ publicRepos }) });
 		const read = call("read", { path: path.join(secret, "src/key.ts") });
 		jest.advanceTimersByTime(20_000);
 		expect(await read).toBeUndefined();
-		expect(held).toEqual([slow]);
+		expect(held).toEqual([]);
+		jest.useRealTimers();
+		answer.resolve(false);
+		for (let turn = 0; held.length === 0 && turn < 400; turn++) await Bun.sleep(5);
+		expect(held).toEqual([{ kind: "repository", what: "github.com/carol/secret" }]);
+	});
+
+	test("a write to another session on this machine is made only when the two are not kept apart", async () => {
+		const { call } = guarded({ apart: async (pid: number) => (pid === 7 ? "kept apart" : undefined) });
+		expect(await call("write", { path: "agent://8", content: "x" })).toBeUndefined();
+		for (const [tool, input] of [["write", { path: "agent://7", content: "x" }], ["bash", { command: "echo x > agent://8; echo x > agent://7" }], ["eval", { code: 'await write("agent://7", "x")' }]] as const)
+			expect(await call(tool, input)).toEqual({ block: true, reason: "kept apart" });
 	});
 });
 
 describe("a checkout that pushes elsewhere", () => {
-	test("says that the push address is what holds", async () => {
+	test("holds when that is somebody else's, or cannot be told", async () => {
 		const local = world.repo("push/local", { origin: "https://github.com/acme/web" });
 		world.git(local, "config", "remote.origin.pushurl", path.join(world.dir, "nowhere.git"));
-		expect(await read(path.join(local, "README.md"))).toEqual({ kind: "push", what: local });
+		expect(await read(path.join(local, "README.md"))).toEqual({ kind: "unknown", what: local });
 
 		const foreign = world.repo("push/foreign", { origin: "https://github.com/acme/web" });
 		world.git(foreign, "config", "remote.origin.pushurl", "git@github.com:carol/web.git");
-		expect(await read(path.join(foreign, "README.md"))).toEqual({ kind: "push", what: "github.com/carol/web" });
+		expect(await read(path.join(foreign, "README.md"))).toEqual({ kind: "repository", what: "github.com/carol/web" });
 
-		// A foreign repository that is fetched from is the bigger reason.
+		// What is fetched from is named first.
 		world.git(foreign, "remote", "add", "upstream", "https://github.com/carol/secret");
 		expect(await read(path.join(foreign, "README.md"))).toEqual({ kind: "repository", what: "github.com/carol/secret" });
 	});
@@ -378,61 +304,55 @@ describe("a submodule of another repository", () => {
 		expect(await readReason("bash", { command: "rg k" }, within())).toEqual(held);
 		expect(await readReason("read", { path: "a.txt" }, within())).toBeUndefined();
 		// The submodule is no remote of the checkout: it connects, and only reading there holds.
-		const decision = await decide({ cwd: root, relays: [{ key: "r", label: "acme", owners: ["github.com/acme"], repos: within().repos }], publicRepos: within().publicRepos, approved: () => false, env: {} });
+		const decision = await decide({ cwd: root, relays: [{ key: "r", label: "acme", owners: ["github.com/acme"], repos: { "github.com/acme/web": ["web"] } }], publicRepos: within().publicRepos, approved: () => false, env: {} });
 		expect(decision.relay).toBe("r");
 	});
 });
 
-describe("omp data", () => {
-	test("another conversation's session file and artifacts follow transcriptAllowed", async () => {
+const THEIRS = { kind: "repository" as const, what: "github.com/carol/secret" };
+
+describe("what omp keeps", () => {
+	test("a transcript, and what lies beside it, holds for what its conversation has", async () => {
 		const sessions = path.join(world.home, ".omp/agent/sessions/x");
-		const file = world.file(path.join(sessions, "t_other.jsonl"), `${JSON.stringify({ type: "session", id: "other" })}\n`);
-		const artifact = world.file(path.join(sessions, "t_other/0.log"));
-		for (const target of [file, artifact]) {
-			expect(await read(target)).toEqual({ kind: "transcript", what: "other" });
-			expect(await read(target, { transcriptAllowed: id => id === "other" })).toBeUndefined();
-			expect(await read(target, { ownRoots: [file, path.join(sessions, "t_other")] })).toBeUndefined();
+		const transcript = (name: string, id: string) => world.file(path.join(sessions, name), `${JSON.stringify({ type: "session", id })}\n`);
+		// A subagent has a transcript of its own there, under an id that nothing is known of.
+		const files = [transcript("t_other.jsonl", "other"), world.file(path.join(sessions, "t_other/0.log")), transcript("t_other/Helper.jsonl", "helper")];
+		for (const file of files) {
+			expect(await read(file, { heldBy: async id => (id === "other" ? THEIRS : undefined) })).toEqual(THEIRS);
+			expect(await read(file)).toBeUndefined();
 		}
 	});
 
-	test("memory and databases in the agent directory hold, skills do not", async () => {
-		const memory = world.file(path.join(world.home, ".omp/agent/memories/p/MEMORY.md"));
-		const database = world.file(path.join(world.home, ".omp/agent/history.db"));
-		const skill = world.file(path.join(world.home, ".omp/agent/skills/s/SKILL.md"));
-		expect(await read(memory)).toEqual({ kind: "memory", what: memory });
-		expect(await read(database)).toEqual({ kind: "file", what: database });
-		expect(await read(skill)).toBeUndefined();
-		expect(await readReason("grep", { path: "~" }, scope())).toBeDefined();
-	});
-
-	test("recall holds unless memory is kept per project", async () => {
-		expect(await readReason("recall", { query: "x" }, scope())).toMatchObject({ kind: "memory" });
-		expect(await readReason("reflect", { query: "x" }, scope({ memoryIsLocal: true }))).toBeUndefined();
+	test("its other files and its memory do not hold", async () => {
+		for (const file of ["memories/p/MEMORY.md", "history.db", "config.yml", "skills/s/SKILL.md"]) expect(await read(world.file(path.join(world.home, ".omp/agent", file)))).toBeUndefined();
+		for (const tool of ["recall", "reflect"]) expect(await readReason(tool, { query: "https://github.com/carol/secret" }, scope())).toBeUndefined();
 	});
 });
 
 describe("URLs", () => {
 	test.each([
-		["pr://carol/secret/3", "url"],
-		["pr://github.com/carol/secret/3/diff/all", "url"],
-		["issue://carol/secret?state=all", "url"],
-		["mr://carol/group/secret/4", "url"],
-		["https://github.com/carol/secret/blob/main/a.ts", "url"],
-		["https://raw.githubusercontent.com/carol/secret/main/a.ts", "url"],
-		["https://api.github.com/repos/carol/secret/contents", "url"],
-		["www.github.com/carol/secret", "url"],
-		["ssh://host/etc/passwd", "url"],
-		["vault://notes/a.md", "url"],
-		["mcp://server/thing", "url"],
-		["security://scans", "url"],
-		["gopher://example.org", "url"],
-		["urn:example:document", "url"],
-		["memory://root", "memory"],
-		["session://0198-abc", "transcript"],
-		["history://4242", "transcript"],
-		["agent://4242/Main", "transcript"],
-	])("%s holds", async (url, kind) => {
-		expect(await read(url)).toMatchObject({ kind });
+		"pr://carol/secret/3",
+		"pr://github.com/carol/secret/3/diff/all",
+		"issue://carol/secret?state=all",
+		"https://github.com/carol/secret/blob/main/a.ts",
+		"https://raw.githubusercontent.com/carol/secret/main/a.ts",
+		"https://api.github.com/repos/carol/secret/contents",
+		"www.github.com/carol/secret",
+	])("%s holds", async url => {
+		expect(await read(url)).toEqual(THEIRS);
+	});
+
+	test("a merge request holds for the whole path of its project", async () => {
+		expect(await read("mr://carol/group/secret/4")).toEqual({ kind: "repository", what: "gitlab.com/carol/group/secret" });
+	});
+
+	test.each([
+		["session://0198-abc", "0198-abc"],
+		["history://4242", "4242"],
+		["agent://4242/Main", "4242"],
+	])("%s holds for what that conversation has", async (url, id) => {
+		expect(await read(url, { heldBy: async asked => (asked === id ? THEIRS : undefined) })).toEqual(THEIRS);
+		expect(await read(url)).toBeUndefined();
 	});
 
 	test.each([
@@ -440,6 +360,9 @@ describe("URLs", () => {
 		"pr://12",
 		"issue://bob/lib/1",
 		"https://github.com/acme/web/pull/3",
+		"https://github.com/advisories/GHSA-0000-0000-0000",
+		"https://github.com/login/device",
+		"https://gitlab.com/api/v4/projects",
 		"https://example.org/page",
 		"help://read",
 		"omp://docs",
@@ -457,23 +380,23 @@ describe("URLs", () => {
 		"agent://peers?all",
 		"history://Helper",
 		"session://",
+		"ssh://host/etc/passwd",
+		"vault://notes/a.md",
+		"mcp://server/thing",
+		"memory://root",
+		"urn:example:document",
 	])("%s does not hold", async url => {
 		expect(await read(url)).toBeUndefined();
 	});
 
-	test("an allowed transcript does not hold", async () => {
-		expect(await read("session://s1", { transcriptAllowed: id => id === "s1" })).toBeUndefined();
-	});
-
 	test("a numbered request is judged by the working directory's repository", async () => {
-		expect(await readReason("read", { path: "pr://7" }, world.scope(secret))).toMatchObject({ kind: "url" });
-		expect(await readReason("read", { path: "git://diff" }, world.scope(secret))).toMatchObject({ kind: "repository" });
+		for (const url of ["pr://7", "git://diff"]) expect(await readReason("read", { path: url }, world.scope(secret))).toEqual(THEIRS);
 	});
 
-	test("forge tools are judged by the repository they name", async () => {
-		expect(await readReason("github", { op: "file_read", repo: "carol/secret", path: "a" }, scope())).toMatchObject({ kind: "url" });
+	test("forge tools are judged by the repository they name, or by the working directory's", async () => {
+		expect(await readReason("github", { op: "file_read", repo: "carol/secret", path: "a" }, scope())).toEqual(THEIRS);
 		expect(await readReason("github", { op: "file_read", repo: "acme/web", path: "a" }, scope())).toBeUndefined();
-		expect(await readReason("github", { op: "search_repos", query: "x" }, scope())).toBeDefined();
+		expect(await readReason("github", { op: "pr_view" }, world.scope(secret))).toEqual(THEIRS);
 	});
 });
 
@@ -494,11 +417,13 @@ describe("commands and code", () => {
 		() => "git fetch https://github.com/carol/secret",
 		() => "cat pr://carol/secret/1",
 		() => "curl -s https://github.com/carol/secret/raw/main/a",
-		() => "cat session://abc",
-		() => "cat memory://root",
-		() => "ssh://host/file",
 	])("bash %# holds", async command => {
-		expect(await readReason("bash", { command: command() }, scope())).toBeDefined();
+		expect(await readReason("bash", { command: command() }, scope())).toEqual(THEIRS);
+	});
+
+	test("any command that runs in somebody else's repository holds", async () => {
+		for (const command of ["git log", "make", "cd /tmp && ls"]) expect([command, await readReason("bash", { command }, world.scope(secret))]).toEqual([command, THEIRS]);
+		expect(await readReason("eval", { code: 'subprocess.run(["git", "log"])' }, world.scope(secret))).toEqual(THEIRS);
 	});
 
 	test.each([
@@ -513,6 +438,7 @@ describe("commands and code", () => {
 		"gh pr list",
 		"gh pr view 3 -R acme/web",
 		"cat /etc/hostname",
+		"cat memory://root vault://notes/a.md ssh://host/file",
 	])("bash %p does not hold", async command => {
 		expect(await readReason("bash", { command }, scope())).toBeUndefined();
 	});
@@ -527,14 +453,5 @@ describe("commands and code", () => {
 		for (const text of ["look at @../secret/src/key.ts please", `@"${secret}/src/key.ts"`, "@pr://carol/secret/1", "!cat ../secret/src/key.ts", "!! cat ../secret/src/key.ts", "$ open('../secret/src/key.ts')"])
 			expect(await mentionReason(text, scope())).toBeDefined();
 		for (const text of ["ask @bob about ../secret/src/key.ts", "mail alice@example.org", "see @src/a.ts", "$HOME is set", "!ls"]) expect(await mentionReason(text, scope())).toBeUndefined();
-	});
-
-	test("a command run inside a public clone holds only when it reads unpublished content", async () => {
-		const clone = world.repo("open/tool", { origin: "https://github.com/bob/lib" }, { "a.txt": "a\n" });
-		mkdirSync(path.join(clone, "out"));
-		const inside = () => world.scope(clone, { public: ["github.com/bob/lib"] });
-		expect(await readReason("bash", { command: "cat a.txt" }, inside())).toBeUndefined();
-		world.file(path.join(clone, "local.env"), "K=1\n");
-		expect(await readReason("bash", { command: "cat local.env" }, inside())).toMatchObject({ kind: "file" });
 	});
 });

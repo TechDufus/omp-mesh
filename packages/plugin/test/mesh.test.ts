@@ -1,12 +1,15 @@
 /** What a conversation writes to teammates and is told about it, against a relay that does as the test says. */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
+import { rmSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
 import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
 import type { AgentSessionHandle } from "@oh-my-pi/pi-coding-agent/session/agent-session-handle";
 import { type ClientFrame, type Envelope, generateKey, HOUR, type KeyPair, MINUTE, MOST_HOPS, newNonce, parseClientFrame, type RelayFrame, type SendEnvelope, signStatement, verifyStatement } from "@omp-mesh/protocol";
 import { RelayStore } from "../src/config";
+import { processStart } from "../src/local";
 import { Mesh } from "../src/mesh";
+import type { SessionRecord } from "../src/sessions";
 import { MAX_CLAIMS } from "../src/work";
 import { createWorld, type World } from "./git-fixture";
 import { ompApi } from "./omp-api";
@@ -36,7 +39,16 @@ let notes: object[];
 let stalled: number | undefined;
 let mesh: Mesh;
 let cwd: string;
+let sessionId: string;
 let count = 0;
+
+/** Opens a conversation, or the same one again, as omp does when it starts and on a `/resume`; a copy names its `parentSession`. */
+async function open(one: Mesh, id: string, where: () => string, parentSession?: string): Promise<void> {
+	const sessionManager = { getSessionId: () => id, getEntries: () => entries, getHeader: () => ({ parentSession }), getCwd: where, getSessionFile: () => undefined, ensureOnDisk: async () => {} };
+	const ui = { confirm: async () => true, notify: () => {}, setStatus: () => {}, setWidget: () => {}, select: async () => undefined };
+	one.bind(ompApi({ appendEntry: (_type: string, note: object) => notes.push(note) }), { sessionManager, hasUI: true, ui, model: {} } as unknown as ExtensionContext);
+	await one.ready;
+}
 
 const say = (frame: RelayFrame) => void socket.send(JSON.stringify(frame));
 const welcome = (vouched = true) => say({ t: "welcome", address: SELF, member: "alice", joined: ["web"], visiting: [], open: [], epoch: Bun.randomUUIDv7(), vouched });
@@ -103,11 +115,8 @@ beforeEach(async () => {
 	AgentRegistry.global().register({ id: "Main", displayName: "Main", kind: "main", session, sessionFile: null, status: "running" });
 
 	cwd = world.repo(`mesh-web-${count++}`, { origin: "https://github.com/acme/web" });
-	const sessionId = Bun.randomUUIDv7();
-	const sessionManager = { getSessionId: () => sessionId, getEntries: () => entries, getHeader: () => undefined, getCwd: () => cwd, getSessionFile: () => undefined, ensureOnDisk: async () => {} };
-	const ui = { confirm: async () => true, notify: () => {}, setStatus: () => {}, setWidget: () => {}, select: async () => undefined };
-	mesh.bind(ompApi({ appendEntry: (_type: string, note: object) => notes.push(note) }), { sessionManager, hasUI: true, ui, model: {} } as unknown as ExtensionContext);
-	await mesh.ready;
+	sessionId = Bun.randomUUIDv7();
+	await open(mesh, sessionId, () => cwd);
 	await until(() => AgentRegistry.global().get(PEER) !== undefined);
 });
 
@@ -371,6 +380,127 @@ test("a claim the relay does not answer says that it does not know who else is a
 test("claims made at once are no more than a conversation can have", async () => {
 	const answers = await Promise.all(Array.from({ length: MAX_CLAIMS + 2 }, (_, n) => mesh.claim(undefined, [`part-${n}`], cwd)));
 	expect(answers.filter(text => text.startsWith("Claimed"))).toHaveLength(MAX_CLAIMS);
+});
+
+describe("what is somebody else's", () => {
+	const SECRET = "github.com/carol/secret";
+	const live = () => path.join(mesh.root, "live", `${other.pid}.json`);
+	let other: Bun.Subprocess;
+	beforeEach(() => {
+		other = Bun.spawn(["sleep", "60"]);
+		// Known already, so that no host is asked.
+		world.file(path.join(mesh.root, "public.json"), JSON.stringify({ [SECRET]: { public: false, at: Date.now() } }));
+	});
+	afterEach(() => other.kill());
+
+	/** The conversation of another omp on this machine, as its plugin has it on record. */
+	const says = (record: SessionRecord) => {
+		world.file(live(), JSON.stringify({ sessionId: "other", relay: record.relay, held: false, start: processStart(other.pid) }));
+		mesh.sessions.set("other", record);
+	};
+
+	test("a session on no relay is written to while it works in what is the person's own", async () => {
+		for (const repos of [[], ["github.com/acme/legal"]]) {
+			says({ relay: null, repos });
+			expect(await mesh.apart(other.pid)).toBeUndefined();
+		}
+		says({ relay: relay.publicKey });
+		expect(await mesh.apart(other.pid)).toBeUndefined();
+	});
+
+	test("a session on no relay is kept apart when it worked in a repository of somebody else, or what it works in is not known", async () => {
+		says({ relay: null, repos: ["github.com/acme/legal", SECRET] });
+		expect(await mesh.apart(other.pid)).toContain(`session ${other.pid} has worked in ${SECRET}, which is somebody else's`);
+		says({ relay: null, repos: ["/srv/client"] });
+		expect(await mesh.apart(other.pid)).toContain(`session ${other.pid} may have worked in a repository that is somebody else's`);
+		// An older version has no such field, and an omp without the plugin has no record.
+		says({ relay: null });
+		expect(await mesh.apart(other.pid)).toContain("is not known");
+		rmSync(live());
+		expect(await mesh.apart(other.pid)).toContain("is not known");
+	});
+
+	test("a session on no relay is no bridge between two: it is kept apart from both", async () => {
+		const { dir, settings } = mesh.store!;
+		says({ relay: null, repos: [] });
+		RelayStore.create(mesh.root, { ...settings, key: generateKey().publicKey }, generateKey());
+		expect(await mesh.apart(other.pid)).toContain("does not belong to the same relay");
+		// Nor when this conversation's own is no longer the one that is left.
+		rmSync(dir, { recursive: true });
+		expect(await mesh.apart(other.pid)).toContain("does not belong to the same relay");
+		says({ relay: "another" });
+		expect(await mesh.apart(other.pid)).toContain("does not belong to the same relay");
+	});
+
+	test("a session on no relay goes on being kept apart after a move into such a repository, both ways", async () => {
+		const plain = path.dirname(world.file(`moves-${count}/notes.txt`));
+		let where = plain;
+		const outside = new Mesh(path.dirname(mesh.root));
+		await open(outside, "outside", () => where);
+		says({ relay: relay.publicKey });
+		expect(await outside.apart(other.pid)).toBeUndefined();
+		expect(mesh.sessions.get("outside")).toEqual({ relay: null, repos: [] });
+
+		where = world.repo(`moved-${count}`, { origin: `https://${SECRET}` });
+		// omp says nothing of a move: a write looks first, and the heartbeat tells the others.
+		expect(await outside.apart(other.pid)).toContain(`this session has worked in ${SECRET}`);
+		expect(mesh.sessions.get("outside")?.repos).toEqual([SECRET]);
+		where = world.repo(`moved-on-${count}`, { origin: "https://git.example.org/client/app" });
+		outside.heartbeat();
+		await until(() => mesh.sessions.get("outside")?.repos?.length === 2);
+		where = plain;
+		expect(await outside.apart(other.pid)).toContain("this session has worked in");
+		outside.close("bye");
+	});
+
+	test("a session on no relay is kept apart when its folder does not say whose it is", async () => {
+		const root = world.repo(`untold-${count}`, { origin: "git@ssh.dev.azure.com:v3/client/app/app" });
+		const outside = new Mesh(path.dirname(mesh.root));
+		// Opened elsewhere, so that no relay is asked for projects added since.
+		let where = path.dirname(world.file(`untold-start-${count}/notes.txt`));
+		await open(outside, "untold", () => where);
+		where = root;
+		says({ relay: relay.publicKey });
+		expect(await outside.apart(other.pid)).toContain("this session may have worked in a repository that is somebody else's");
+		expect(mesh.sessions.get("untold")?.repos).toEqual([root]);
+		outside.close("bye");
+	});
+
+	test("what a session on no relay worked in goes with its copies, and is not made up for one from before it was noted", async () => {
+		const plain = path.dirname(world.file(`copies-${count}/notes.txt`));
+		const outside = new Mesh(path.dirname(mesh.root));
+		says({ relay: relay.publicKey });
+		mesh.sessions.set("original", { relay: null, repos: [SECRET] });
+		await open(outside, "copy", () => plain, "original");
+		expect(await outside.apart(other.pid)).toContain(`this session has worked in ${SECRET}`);
+		mesh.sessions.set("older", { relay: null });
+		for (const [id, parent] of [["older", undefined], ["copy of older", "older"]] as const) {
+			await open(outside, id, () => cwd, parent);
+			expect(await outside.apart(other.pid)).toContain("is not known");
+			expect(mesh.sessions.get(id)).toEqual({ relay: null });
+		}
+		outside.close("bye");
+	});
+
+	test("a look at the folder while a conversation is closed leaves its relay on record", async () => {
+		mesh.close("bye");
+		mesh.heartbeat();
+		await Bun.sleep(100);
+		expect(mesh.sessions.get(sessionId)).toEqual({ relay: relay.publicKey });
+	});
+
+	test("another conversation holds for what it has: its mark, its relay or its folder", async () => {
+		const held = { kind: "repository" as const, what: SECRET };
+		const heldBy = (record: SessionRecord) => (says(record), mesh.holdScope(cwd)?.heldBy(String(other.pid)));
+		for (const id of ["other", String(other.pid)]) expect(await mesh.holdScope(cwd)?.heldBy(id)).toBeUndefined();
+		expect(await heldBy({ relay: null })).toBeUndefined();
+		expect(await heldBy({ relay: relay.publicKey })).toBeUndefined();
+		expect(await heldBy({ relay: null, repos: ["github.com/acme/legal"] })).toBeUndefined();
+		expect(await heldBy({ relay: relay.publicKey, held })).toEqual(held);
+		expect(await heldBy({ relay: null, repos: [SECRET] })).toEqual({ kind: "repository", what: SECRET });
+		expect(await heldBy({ relay: "another" })).toEqual({ kind: "transcript", what: "other" });
+		expect(await mesh.holdScope(cwd)?.heldBy("other")).toEqual({ kind: "transcript", what: "other" });
+	});
 });
 
 describe("a write that reaches nobody says which form would", () => {

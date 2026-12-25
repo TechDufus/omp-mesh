@@ -85,9 +85,9 @@ When no remote is on the list, the plugin asks the relay for a newer one, withou
 
 The branch shown to others is that of the folder omp is open in. When the main agent changes files in another checkout of the conversation's projects, such as a git worktree, the issue in that checkout's branch name is shown instead, without the branch; if the name holds no issue, nothing is shown. It stays until the agent works elsewhere in those projects. Subagents do not count.
 
-A submodule does not decide whether its checkout connects. When only the push address points elsewhere, the checkout counts as foreign, and the notice says that this is the reason.
+A submodule does not decide whether its checkout connects.
 
-**Held** after reading: a private repository this relay does not list, even under an accepted owner, submodules included; an uncommitted, ignored or untracked file in a public clone, or what git prints there while it has anything unpublished; `pr://`, `issue://` and `mr://` of such a repository; `ssh://`, `vault://`, `memory://`, `mcp://` and unknown schemes; another conversation's transcript, unless it has the same relay and is not held. `@file` mentions and `!` commands count as reads. While held, only idle or busy is published, no branch or issue, and nothing is counted. That is all it does: messages go out and are acted on as in any other conversation (D53).
+**Held** after reading something of somebody else's (D59): a repository that is not public and whose owner was not accepted for this relay, or that this relay does not list when its server is none of the four above, submodules and checkouts that only push there included; `pr://`, `issue://`, `mr://` and web addresses of such a repository; a checkout with a remote that cannot be judged, unless all of it leads to repositories on this machine that name nobody; the transcript of a conversation that is held, is on another relay, or worked in such a repository on none. A command counts as reading the folder it runs in. `@file` mentions and `!` commands count as reads. While held, only idle or busy is published, no branch or issue, and nothing is counted. That is all it does: messages go out and are acted on as in any other conversation (D53).
 
 ## Joining
 
@@ -213,12 +213,12 @@ release/      the plugin as omp installs it, built by `bun run release` (D58)
 | `index.ts` | omp's events, passed to the part that owns them |
 | `mesh.ts` | The conversation on screen: its relay, who it can reach, what it sends, the status line |
 | `binding.ts` | Which relay a conversation has; saving and inheriting it |
-| `hold.ts` | Whether it read something outside the relay, and what. The only place that decides |
+| `hold.ts` | Whether it read something of somebody else's, and what. The only place that decides whose a repository is |
 | `work.ts`, `tool.ts` | What this conversation and the person's others work on, and where they meet; the `mesh` tool |
-| `repos.ts` | What a checkout belongs to, and what in it is unpublished |
+| `repos.ts` | What a checkout belongs to |
 | `public.ts` | Whether a repository is public, asked only of a fixed list of hosts |
-| `sessions.ts` | Binding and hold on disk, by session id |
-| `local.ts` | The other omp sessions of this machine: their relay, and whether they are held (D30) |
+| `sessions.ts` | On disk, by session id: binding, hold, and where a conversation on no relay worked |
+| `local.ts` | The other omp sessions of this machine and their relay; which of them a call writes to (D30) |
 | `config.ts` | What this machine knows about each relay it joined |
 | `link.ts` | The socket. Never blocks a handler |
 | `peers.ts` | Stand-in sessions, and the only call that sends |
@@ -236,7 +236,7 @@ Copied from omp-cloud, which stays unchanged: opening and migrating the store, b
 
 ```text
 <omp agent dir>/omp-mesh/
-  sessions.json.d/             binding and hold by session id, "none" included
+  sessions.json.d/             binding and hold by session id, "none" included with where it worked
   relays/<relay key>/
     relay.json                 address, trusted device keys, accepted owners, optional pin and limit on runs
     device.key                 mode 0600
@@ -254,17 +254,18 @@ One row per finding of the [security review](research/07-review-security.md). Te
 |---|---|---|
 | 1 | A relay or stolen key writes as you and starts tools | plugin `inbound`, `devices`; e2e "cannot have a stranger's machine command an idle agent". Refused unread unless a machine you added signed it. A stolen or misled machine of yours is an accepted risk (D53) |
 | 2 | A client's private fork, or a planted git configuration, connects silently | plugin `binding`, `repos` |
-| 3 | "Public" is faked, or a public clone holds private files | plugin `public`, `hold`, `repos` |
+| 3 | "Public" is faked, or a repository of somebody else passes for one's own because its remote cannot be judged | plugin `public`, `hold`, `repos`. Private files in a public clone count as the person's own (D59) |
 | 4 | Text of a relay or teammate reaches the model outside the message body | plugin `wording`, also "shows a path of somebody else's work only when it is known here"; `protocol`; e2e "a message forges no instruction of omp's" |
 | 5 | A held conversation publishes through its branch name | e2e "after reading a foreign repository" |
 | 6 | A code or key is given to an impostor, or used twice | plugin `link`; relay `security`, enrollment |
-| 7 | Accepting an owner covers repositories nobody listed | plugin `hold`, `binding` |
+| 7 | Accepting an owner connects repositories nobody listed | plugin `binding` "a repository the relay does not list does not connect". Reading one does not hold: an accepted risk (D59) |
 | 8 | The list of projects names hidden ones, or is forged | relay `routing`; plugin `devices`, `binding` |
-| 9 | Mentions, omp URLs or old conversations get past the hold | plugin `hold`, `binding`, `sessions` |
+| 9 | Mentions, omp URLs or old conversations get past the hold | plugin `hold`, `binding`, `sessions`; `mesh` "another conversation holds for what it has" |
 | 10 | A stolen key takes a person's messages unseen | relay `security`, revocation; e2e "a progress note wakes nobody" |
 | 11 | A relay keeps a signed request back, or repeats one, to have it carried out later | plugin `inbound` "presented as new starts nothing", "granted or offered again is not read again". Signed more than a day ago it starts nothing; ids are remembered for 30 days. Kept back for less than a day it is carried out, with its age beside it: an accepted risk (D54) |
 | 12 | Other people on a project learn which files somebody works on | relay `routing` "goes to its own person's others only" |
 | 13 | What machines install is not what was reviewed | plugin `release`, which CI runs on every change: a file nobody built, a link, a version that is out already, a catalog that leads elsewhere. The relay never hands out code. Whoever can merge to `main` can change what your machines run: an accepted risk (D58) |
+| 14 | What is known on one relay, or in somebody else's repository, reaches another conversation through a session on no relay beside it | plugin `mesh` "what is somebody else's"; e2e "each session talks to its own relay only", "until it moves into somebody else's". What such a session read by path is not seen, nor what it heard on a relay this machine has left: accepted risks (D59) |
 
 Open by design: an unpacked archive whose only planted remote is a project repository connects like a real checkout.
 
@@ -279,10 +280,10 @@ Open by design: an unpacked archive whose only planted remote is a project repos
 - After Esc, a message that was already queued starts the agent again, as omp does for messages of local agents.
 - In omp's plan mode a message enters the conversation but wakes nobody, and its sender is not told.
 - A teammate in plan mode, or one that will answer later from a background job, can look to `wait` as having finished without answering.
-- omp blocks a tool call whose check takes 30 seconds, as on a machine out of memory. The plugin's checks give up after 20: a call that writes to another agent is then refused; any other goes on, and the conversation counts as having read something outside the relay.
+- omp blocks a tool call whose check takes 30 seconds, as on a machine out of memory. The plugin's checks give up after 20: a call that writes to another agent is then refused; any other goes on, and what is found out about it later still holds the conversation.
+- For up to 15 seconds after a session on no relay moved into somebody else's repository, a session on the relay can still write to it, and its subagents on worker threads to that one: omp does not say when a session moves.
 - A backup does not know of machines removed after it was made. `restore` keeps those that the folder's `revoked.json` still names.
 - A suspended machine looks present for up to two minutes, until the relay misses it.
-- Git aliases and local tag messages in a public clone are not recognised as unpublished text.
 - Settings given to git another way are not seen: `git -c`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, a system configuration elsewhere than `/etc/gitconfig`. An SSH host alias is an unknown host, so its repositories do not match a project.
 
 ## Not in phase 1

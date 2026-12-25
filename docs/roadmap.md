@@ -74,6 +74,8 @@ Nobody else is enrolled until all of these hold:
 - The audit log has a page and an export.
 - What a message of another person may start is decided: whether it may wake an idle agent, act with tools, or make a person approve pushes, GitHub writes and deploys. Between one person's own machines it may do all of that unasked (D52, D53), and that must not carry over by itself.
 - Whether a conversation that read something outside the relay may write to other people, and who is asked. Between one person's own machines nobody is (D53).
+- What counts as read outside the relay is decided for other people. Between one person's own machines the unlisted repositories of an accepted owner, unpublished work in a public clone, omp's files and its memory do not (D59). What told them apart is in the history before it.
+- Whether a conversation that has other people's text may write to the sessions on no relay beside it. omp hands that over as a plain local message, without a word that it may not be the person's. Between one person's own machines it may (D59).
 - Provider-hosted tools and background memory are confirmed to respect whatever is decided on those two, or are switched off. This is unverified today.
 - Backup and restore have been exercised.
 - Automatic answers to other people are built (D8, D23). The side turns that gave them were removed with D53, and are in the history before it. An answer must quote earlier messages only to the person who wrote them.

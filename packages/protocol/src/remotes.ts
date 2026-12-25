@@ -2,7 +2,9 @@
 export const PUBLIC_HOSTS: Record<string, true> = { "github.com": true, "gitlab.com": true, "bitbucket.org": true, "codeberg.org": true };
 
 const HOST = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]{1,5})?$/;
-const SEGMENT = /^[A-Za-z0-9_~][A-Za-z0-9._~-]*$/;
+const OWNER = /^[A-Za-z0-9_~][A-Za-z0-9._~-]*$/;
+/** Of a group or repository below an owner: it may begin with a dot, as GitHub's `.github`, but lead nowhere as `..` does. */
+const NAME = /^(?!\.\.?$)[A-Za-z0-9._~][A-Za-z0-9._~-]*$/;
 const SCHEMES: Record<string, true> = { "http:": true, "https:": true, "ssh:": true, "git:": true, "git+ssh:": true, "ssh+git:": true };
 /** Second names of the same server, for networks that block the ssh port. */
 const SSH_ALIAS: Record<string, string> = {
@@ -43,7 +45,7 @@ export function repoOf(remote: string): string | undefined {
 /** `text` when it is a repository in the form {@link repoOf} returns, with a known host's path in lower case. */
 export function parseRepo(text: string): string | undefined {
 	const [host = "", ...path] = text.split("/");
-	if (!HOST.test(host) || path.length < 2 || path.length > 8 || !path.every(part => SEGMENT.test(part))) return undefined;
+	if (!HOST.test(host) || path.length < 2 || path.length > 8 || !path.every((part, at) => (at === 0 ? OWNER : NAME).test(part))) return undefined;
 	// Azure's paths start with a version, so their first segment is no owner: `v3` would cover every organization.
 	if (host.endsWith("dev.azure.com") || host.endsWith("visualstudio.com")) return undefined;
 	return PUBLIC_HOSTS[host] === true ? text.toLowerCase() : text;
