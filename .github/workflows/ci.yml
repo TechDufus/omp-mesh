@@ -1,9 +1,5 @@
 name: ci
 
-# Runners. While the repository is private, jobs run on our own: a fresh single-use virtual machine for each, pull requests
-# included, since only collaborators can open one. The label stands alone: a job that also carries others is refused. Once
-# the repository is public they run on GitHub's, with no edit here. That does not keep strangers off ours: a fork's pull
-# request runs the workflow file of its own branch, which can name them. Take this repository off them before it goes public.
 on:
   push:
     branches: [main]
@@ -19,7 +15,7 @@ concurrency:
 
 jobs:
   test:
-    runs-on: ${{ github.event.repository.private && 'vmon' || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
@@ -40,20 +36,13 @@ jobs:
         env:
           # A push may bring several commits. For a pull request, `HEAD` is its merge into the branch it is for.
           BEFORE: ${{ github.event_name == 'push' && github.event.before || 'HEAD^1' }}
-      # GitHub's runners have it, ours do not.
-      - name: Install Chrome where it is missing
-        run: |
-          [ -x /usr/bin/google-chrome ] && exit 0
-          curl -fsSLo "$RUNNER_TEMP/chrome.deb" https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
-          sudo apt-get update -q
-          sudo apt-get install -qy "$RUNNER_TEMP/chrome.deb"
       - name: Test
         run: bun test packages
         env:
           # Named, so that a runner without Chrome fails instead of skipping the console's browser tests.
           BUN_CHROME_PATH: /usr/bin/google-chrome
   e2e:
-    runs-on: ${{ github.event.repository.private && 'vmon' || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
