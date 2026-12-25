@@ -31,7 +31,11 @@ const LOST_MS = MINUTE;
 type Challenge = RelayFrameOf<"challenge">;
 type Refusal = RelayFrameOf<"error">;
 
-export type LinkState = "connecting" | "up" | "down" | "untrusted" | "revoked" | "version" | "replaced";
+/** What the relay says before it closes a connection, and why it does. */
+const REFUSALS: Partial<Record<Refusal["code"], true>> = { unauthorized: true, removed: true, code_reused: true, suspended: true, unavailable: true };
+
+/** `suspended`: the relay keeps the person out for now, and omp goes on trying. */
+export type LinkState = "connecting" | "up" | "down" | "untrusted" | "suspended" | "revoked" | "version" | "replaced";
 
 /** A failure a person can do something about, worded as its cause and the next step. */
 class LinkError extends Error {
@@ -44,6 +48,9 @@ class LinkError extends Error {
 }
 
 const hostOf = (url: string): string => new URL(url).host;
+
+/** The relay is there and lets nobody in, or not this person before it has heard from GitHub. */
+const unavailable = (host: string): string => `the relay at ${host} answers, but cannot let you in at the moment. If that lasts, ask whoever runs it`;
 
 const NEW_CODE = "Get a new code (/mesh connect on a machine that is still joined, or from whoever runs the relay) and paste it with /mesh connect <code>";
 
@@ -92,6 +99,10 @@ function notJoined(refusal: Refusal | undefined, host: string): LinkError {
 			return new LinkError(`this machine was removed from the relay. ${NEW_CODE}`);
 		case "rate_limited":
 			return new LinkError(`the relay is refusing codes from this address after too many wrong ones. Wait ${Math.ceil((refusal.retry_after_ms ?? MINUTE) / MINUTE)} min, then paste the code again`);
+		case "suspended":
+			return new LinkError(`you are suspended on the relay at ${host}, so no machine of yours can join it. Ask whoever runs it, and join once that is lifted`);
+		case "unavailable":
+			return new LinkError(unavailable(host));
 		case "forbidden":
 			return new LinkError("you already have as many machines on this relay as it allows for one person. Remove one (/mesh leave there, or ask whoever runs the relay), then get a new code");
 		default:
@@ -306,7 +317,7 @@ export class Link {
 		const slept = this.#ticked > 0 && now - this.#ticked > LEASE_MS;
 		this.#ticked = now;
 		if (this.#state === "up" && (slept || now - this.#heard > LEASE_MS)) this.#lost();
-		else if (slept && (this.#state === "down" || this.#state === "untrusted") && !this.#dialing) this.#retry(0);
+		else if (slept && (this.#state === "down" || this.#state === "untrusted" || this.#state === "suspended") && !this.#dialing) this.#retry(0, this.#state);
 	}
 
 	/** A person typed here: this omp takes the conversation back from another one that has it open. */
@@ -365,7 +376,7 @@ export class Link {
 			throw error;
 		}
 		try {
-			if (frame.t === "error" && frame.id === undefined && (frame.code === "unauthorized" || frame.code === "removed" || frame.code === "code_reused" || frame.proto !== undefined)) {
+			if (frame.t === "error" && frame.id === undefined && (REFUSALS[frame.code] || frame.proto !== undefined)) {
 				this.#refusal = frame;
 				return;
 			}
@@ -387,15 +398,19 @@ export class Link {
 	#closed(code: number): void {
 		this.#socket = undefined;
 		if (this.#stopped) return;
+		const host = hostOf(this.#store.settings.url);
 		if (code === CLOSE.revoked || code === CLOSE.unauthorized) {
 			this.#problem = removed(this.#refusal?.code);
 			this.#set("revoked");
 		} else if (code === CLOSE.version) {
-			this.#problem = wrongVersion(hostOf(this.#store.settings.url), this.#refusal?.proto).message;
+			this.#problem = wrongVersion(host, this.#refusal?.proto).message;
 			this.#set("version");
 		} else if (code === CLOSE.replaced) this.#set("replaced");
-		else {
-			this.#problem = undefined;
+		else if (code === CLOSE.suspended) {
+			this.#problem = `you are suspended on the relay at ${host}. Ask whoever runs it; omp connects by itself once that is lifted`;
+			this.#retry(undefined, "suspended");
+		} else {
+			this.#problem = this.#refusal?.code === "unavailable" ? unavailable(host) : undefined;
 			this.#retry();
 		}
 	}
@@ -410,7 +425,7 @@ export class Link {
 	}
 
 	/** Any moment up to the limit, so that a restarted relay is not met by everyone at once. */
-	#retry(delay = Math.random() * Math.min(MAX_BACKOFF_MS, 1000 * 2 ** this.#attempt), state: "down" | "untrusted" = "down"): void {
+	#retry(delay = Math.random() * Math.min(MAX_BACKOFF_MS, 1000 * 2 ** this.#attempt), state: "down" | "untrusted" | "suspended" = "down"): void {
 		this.#attempt = Math.min(this.#attempt + 1, 10);
 		this.#set(state);
 		clearTimeout(this.#timer);

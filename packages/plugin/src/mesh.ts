@@ -101,6 +101,8 @@ const ANSWER_MS = 2_000;
 /** The relay answers every heartbeat: after a longer silence than this, what it was told meanwhile came late or not at all. */
 const SILENCE_MS = HEARTBEAT_MS + 5_000;
 const ENTRY = "omp-mesh";
+/** The status line's word for a connection that is not there, where `reconnecting` would mislead. */
+const NOT_UP: Partial<Record<LinkState, string>> = { replaced: "open elsewhere", revoked: "removed", suspended: "suspended" };
 /** The person's own name in an address, as the agent may write it: `me@web-app`, `me@laptop.1`. */
 const OWN = "me@";
 /** An address inside the arguments of a tool call: a path, a command or code. */
@@ -691,7 +693,7 @@ export class Mesh {
 	}
 
 	#linkChanged(state: LinkState): void {
-		if (state === "revoked" || state === "version" || state === "untrusted") {
+		if (state === "revoked" || state === "version" || state === "untrusted" || state === "suspended") {
 			const problem = this.#link?.problem;
 			if (problem) this.notice(`omp-mesh: ${problem}`, "warning");
 		}
@@ -1366,7 +1368,7 @@ export class Mesh {
 		const conversations = this.roster()?.joined.flatMap(({ peers }) => peers.flatMap(peer => peer.conversations.filter(one => one.state !== "away").map(one => one.address))) ?? [];
 		const there = new Set(conversations).size;
 		const up = `${there} agent${there === 1 ? "" : "s"} here`;
-		const state = this.linkState === "up" ? (this.#vouched ? up : "not vouched for, see /mesh") : this.linkState === "replaced" ? "open elsewhere" : this.linkState === "revoked" ? "removed" : "reconnecting";
+		const state = this.linkState === "up" ? (this.#vouched ? up : "not vouched for, see /mesh") : ((this.linkState && NOT_UP[this.linkState]) ?? "reconnecting");
 		const project = this.#joined[0] ?? this.#projects[0] ?? "";
 		const extra = [...(this.#record.held ? ["branch hidden"] : []), ...(this.waiting ? [`${this.waiting} waiting`] : []), ...(this.#update ? [`/restart for ${this.#update}`] : [])];
 		this.#ctx.ui.setStatus(ENTRY, `mesh ${project} · ${[state, ...extra].join(" · ")}`);

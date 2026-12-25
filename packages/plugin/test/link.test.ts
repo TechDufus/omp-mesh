@@ -153,6 +153,23 @@ describe("a relay out of reach", () => {
 		expect(notices).toEqual([]);
 		link.stop("bye");
 	});
+
+	test("is not what a suspended person is told: they are, omp goes on trying, and is let in once that is lifted", async () => {
+		const { link, notices, reached } = watched();
+		answer = refuse({ code: "suspended" }, CLOSE.suspended);
+		jest.useFakeTimers();
+		const suspended = reached("suspended");
+		link.start();
+		await suspended;
+		expect(link.problem).toBe(`you are suspended on the relay at 127.0.0.1:${server.port}. Ask whoever runs it; omp connects by itself once that is lifted`);
+		answer = socket => say(socket, { t: "welcome", address: "alice@web-app.1", member: "alice", joined: ["web-app"], visiting: [], open: [], epoch: Bun.randomUUIDv7(), vouched: true });
+		const up = reached("up");
+		jest.advanceTimersByTime(1_000);
+		await up;
+		jest.advanceTimersByTime(120_000);
+		expect([notices, link.problem]).toEqual([[], undefined]);
+		link.stop("bye");
+	});
 });
 
 describe("joining", () => {
@@ -248,6 +265,13 @@ describe("joining", () => {
 		expect(heard.map(frame => frame.t)).toEqual(["hi"]);
 	});
 
+	test("a person the relay keeps out is told that, and not that the code is wrong", async () => {
+		greet = refuse({ code: "suspended" }, CLOSE.suspended);
+		await expect(enroll()).rejects.toThrow("you are suspended on the relay at");
+		greet = refuse({ code: "unavailable" }, CLOSE.failed);
+		await expect(enroll()).rejects.toThrow("answers, but cannot let you in at the moment");
+	});
+
 	test("too many wrong codes says how long to wait, and keeps the key for that try", async () => {
 		const same = code();
 		answer = refuse({ code: "rate_limited", retry_after_ms: 5 * 60_000 }, CLOSE.unauthorized);
@@ -331,6 +355,11 @@ describe("a machine that joined", () => {
 		link.stop("bye");
 		expect(addresses).toEqual(["alice@laptop.1"]);
 		expect(failures).toEqual([expect.stringContaining("rename"), expect.stringContaining("cannot read")]);
+	});
+
+	test("is told that the relay answers when it only cannot let anyone in", async () => {
+		answer = refuse({ code: "unavailable" }, CLOSE.failed);
+		expect(await refused(joined().store)).toMatchObject({ state: "down", problem: expect.stringContaining("answers, but cannot let you in at the moment"), frames: [] });
 	});
 
 	test("is told which side is too old", async () => {

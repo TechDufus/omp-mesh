@@ -29,7 +29,7 @@ const CODE_FILE = "join-code";
 /** How long the relay takes a code. */
 const CODE_MS = 10 * MINUTE;
 
-const STATES = { connecting: "connecting", up: "connected", down: "reconnecting", untrusted: "not connected", revoked: "removed", version: "not connected", replaced: "open in another omp" };
+const STATES = { connecting: "connecting", up: "connected", down: "reconnecting", untrusted: "not connected", suspended: "suspended", revoked: "removed", version: "not connected", replaced: "open in another omp" };
 const OUTCOMES = { read: "read by", answered: "answered by", refused: "refused by", unknown: "taken, maybe not read, by" };
 
 export function registerCommands(pi: ExtensionAPI, mesh: Mesh): void {
