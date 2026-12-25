@@ -141,6 +141,8 @@ export function initSearch(): void {
 		if (event.key === "ArrowDown") select(selected + 1);
 		else if (event.key === "ArrowUp") select(selected - 1);
 		else if (event.key === "Enter") list.children[selected]?.querySelector("a")?.click();
+		// Chrome and Firefox would only empty the field, and close with a second one.
+		else if (event.key === "Escape") dialog.close();
 		else return;
 		event.preventDefault();
 	});

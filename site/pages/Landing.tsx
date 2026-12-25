@@ -33,10 +33,17 @@ function Command({ sign = "$", text }: { sign?: string; text: string }) {
 				{sign}
 			</span>
 			<code>
-				{text.split(/(?<=\/)(?=\w)/).map((part, i) => (
+				{text.split(" ").map((word, i) => (
 					<Fragment key={i}>
-						{i > 0 && <wbr />}
-						{part}
+						{i > 0 && " "}
+						<span>
+							{word.split(/(?<=\/)(?=\w)/).map((part, j) => (
+								<Fragment key={j}>
+									{j > 0 && <wbr />}
+									{part}
+								</Fragment>
+							))}
+						</span>
 					</Fragment>
 				))}
 			</code>

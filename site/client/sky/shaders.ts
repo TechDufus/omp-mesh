@@ -7,6 +7,8 @@ void main() {
 
 export const SKY_FRAGMENT = `#version 300 es
 precision highp float;
+// Without this a fragment shader's integers may have 16 bits, as on many phones, and \`hash\` is 0 for every cell.
+precision highp int;
 
 uniform vec2 grid;
 uniform float time;
