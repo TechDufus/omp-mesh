@@ -5,7 +5,7 @@ omp-mesh lets omp agents on different machines, of one person or several, write 
 <critical>
 - Probes and tests NEVER join the user's live omp daemon. Isolate `HOME`, the XDG directories, `PI_CODING_AGENT_DIR` and `OMP_DAEMON_DIR` as `isolatedEnv` in `test/harness/omp.ts` does, and use a fake model.
 - This repository may become public. NEVER write employer, colleague, client or host names, or secrets. Examples use Alice, Bob and Carol.
-- Ask before anything leaves the machine: pushing, publishing, or posting on upstream issues.
+- Developing omp-mesh needs no question, on any of the owner's machines (owner's call, 2026-12-25): push branches, open issues and pull requests here, merge on green CI, release the plugin, roll out the relay. Ask before anything else leaves the machine: npm, making this repository public, posting in other people's repositories.
 </critical>
 
 ## Read first
