@@ -1,0 +1,61 @@
+name: pages
+
+# The website (site/): the landing page and documentation at https://omp-mesh.techdufus.com, rebuilt from main.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - "docs/api.md"
+      - "docs/protocol.md"
+      - "release/package.json"
+      - "package.json"
+      - "bun.lock"
+      - ".github/workflows/pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    # GitHub Pages and the links the site advertises need a public repository:
+    # while it is private the jobs are skipped, not failed.
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      # The canonical, sitemap, Markdown and 404 URLs use the address Pages serves the site at
+      # (the custom domain, https://omp-mesh.techdufus.com); run this workflow again after
+      # changing it. Pages reports http:// for a site whose domain has no enforced HTTPS
+      # yet, and an http <base> would make the 404 page's style sheet mixed content,
+      # hence the upgrade.
+      - id: pages
+        uses: actions/configure-pages@v6
+      - env:
+          BASE_URL: ${{ steps.pages.outputs.base_url }}
+        run: bun site/build.ts --out site/dist --site-url "${BASE_URL/#http:\/\//https://}"
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site/dist
+
+  deploy:
+    needs: build
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

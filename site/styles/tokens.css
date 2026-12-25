@@ -1,0 +1,57 @@
+/* omp's own sky, after omp.sh and pass.omp.sh: black, coarse pixels, a lit rim. A colour stands for a machine, everywhere. */
+:root {
+	color-scheme: dark;
+
+	--ground: light-dark(#fafaf9, #000000);
+	--raise: light-dark(#ffffff, #0a0a0b);
+	--sink: light-dark(#f0f0ee, #060607);
+	--line: light-dark(rgb(16 14 20 / 0.13), rgb(255 255 255 / 0.12));
+	--line-strong: light-dark(rgb(16 14 20 / 0.36), rgb(255 255 255 / 0.3));
+
+	--ink: light-dark(#141216, #f5f4f3);
+	--ink-dim: light-dark(#47444b, #b9b7b5);
+	--ink-faint: light-dark(#66636a, #8a8785);
+
+	--magenta: light-dark(oklch(50% 0.22 345), oklch(73% 0.23 340));
+	--cyan: light-dark(oklch(47% 0.09 215), oklch(83% 0.13 200));
+	--violet: light-dark(oklch(50% 0.2 292), oklch(74% 0.15 292));
+
+	/* From one machine to another. Only for the one phrase a title of the landing page stresses, and for progress. */
+	--crossing: linear-gradient(100deg, var(--magenta) 0%, var(--violet) 52%, var(--cyan) 100%);
+
+	--ok: light-dark(oklch(45% 0.12 155), oklch(82% 0.14 160));
+	--warn: light-dark(oklch(48% 0.11 75), oklch(83% 0.13 75));
+	--bad: light-dark(oklch(50% 0.2 25), oklch(74% 0.17 25));
+
+	--sans: "Geist Variable", "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+	--mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+	/* Commands, code and tags are square; buttons are a little round; a panel that holds a scene is rounder. */
+	--r-control: 8px;
+	--r-panel: 14px;
+
+	--topbar: 60px;
+	--gutter: clamp(20px, 4vw, 56px);
+
+	/* One cell of the sky: everything drawn in pixels sits on this grid. */
+	--cell: 3px;
+
+	--ease: cubic-bezier(0.16, 1, 0.3, 1);
+	--dur: 220ms;
+}
+
+:root[data-theme="light"] {
+	color-scheme: light;
+}
+
+[data-from="laptop"] {
+	--from: var(--magenta);
+}
+
+[data-from="desk"] {
+	--from: var(--cyan);
+}
+
+[data-from="server"] {
+	--from: var(--violet);
+}

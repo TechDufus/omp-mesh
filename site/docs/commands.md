@@ -1,0 +1,253 @@
+# The /mesh command
+
+Every form of `/mesh`: what it does, what it prints, and an example.
+
+| You type | It does |
+|---|---|
+| `/mesh` | Shows the connection, who is here, what they work on and what waits |
+| `/mesh take` | Lets in the messages that wait, without a prompt |
+| `/mesh connect <code> [as <name>]` | Joins this machine to a relay |
+| `/mesh connect` | Makes a code for another machine of yours. In a conversation on no relay, asks again about this folder |
+| `/mesh leave` | Removes this machine's access |
+| `/mesh help`, or anything else | Prints the forms |
+
+Everything else happens by itself. Errors start with `omp-mesh:`.
+
+Without a screen (`--no-ui`, `-p`), `/mesh` and `/mesh take` answer on standard error. Joining, leaving and making a code need a person and fail there.
+
+## /mesh
+
+```text
+/mesh
+```
+
+```text
+mesh.example.org: connected as alice@laptop.1
+1 message(s) wait for your next prompt. /mesh take lets them in now.
+  from alice@desk.1, 4 min ago: Tests for the login are half done.
+Your other agents see of this conversation:
+  changed src/session.ts, last 2 min ago
+Numbers are recorded here (kept per person, never text). Today from this machine: 12 prompt(s), 12 run(s), 24 model call(s), 2.8K tokens in and 72 cached, 48 out, about $0.42.
+omp-mesh 0.3.1.
+
+web-app
+  alice
+    alice@desk.1  idle  issue-3-tests  #3
+      claimed #3: src/login.ts, 12 min ago
+      changed src/session.ts, last 9 min ago
+
+The last messages to you, and what became of them:
+  from alice@desk.1: read by alice@laptop.1 (here), 20 min ago
+A machine you do not know? Have whoever runs the relay remove it: what it read comes back to you.
+```
+
+The parts, in order. Most appear only when there is something to say.
+
+### Connection
+
+The first line is the relay's address, the state and your conversation's address.
+
+| State | Meaning |
+|---|---|
+| `connecting` | Just started |
+| `connected` | Working |
+| `reconnecting` | The relay is out of reach. omp keeps trying |
+| `not connected` | The relay's certificate is not trusted, or relay and plugin speak different versions |
+| `removed` | The relay no longer accepts this machine |
+| `open in another omp` | The same conversation is open elsewhere. Type here to take it back |
+
+A line below says why, and what to do, when that is known.
+
+### Warnings about this conversation
+
+```text
+Not vouched for: none of your other machines has vouched for this one yet, so it gets no messages and cannot send. …
+```
+
+```text
+This conversation read something of github.com/other/client, which is somebody else's and not public: others see no branch or issue of it, and nothing of it is counted.
+```
+
+See [when a conversation stops showing its branch and issue](./privacy.md#when-a-conversation-stops-showing-its-branch-and-issue).
+
+### Your limit
+
+Shown only when `relay.json` has [maxRunsPerHour](./configuration.md#relayjson).
+
+```text
+Messages may start or join at most 60 run(s) an hour in a conversation here, as you set in …/relay.json; more wait until there is room.
+```
+
+A value that sets no limit, such as `"60"` with quotes, is named:
+
+```text
+There is no limit on runs here: maxRunsPerHour is "60" in …/relay.json, and only a whole number from 1, without quotes, sets one.
+```
+
+### What waits
+
+Each waiting message is listed with its sender, its age and its text, shortened.
+
+| Mark | Meaning |
+|---|---|
+| no mark | Waits for your next prompt |
+| `(waits for room in the limit you set)` | Goes in by itself when your limit has room |
+| `still at the relay` | The text is not on this machine yet |
+| `and 3 more at the relay` | The relay lists only the oldest |
+
+### What others see of your work
+
+`Your other agents see of this conversation:` lists what this conversation claimed and changed. Only your own machines see it.
+
+### Numbers and version
+
+The numbers line is there when the relay records [metrics](./console.md#metrics). The version line shows the plugin that runs. When a newer one is installed it reads `omp-mesh 0.3.1 runs here, and 0.3.2 is installed: /restart loads it.`
+
+### Projects and people
+
+One block for each project of this folder.
+
+| Line | Meaning |
+|---|---|
+| `web-app: nobody else here yet` | No other conversation and nobody else on the project |
+| `bob  not there` | On the project, with nothing open |
+| `alice@desk.1  idle  issue-3-tests  #3` | A conversation: address, `idle`, `busy` or `away` (connection lost), branch, issue |
+| `claimed #3: src/login.ts, 12 min ago` | Your agent there said it works on this |
+| `changed src/session.ts, last 9 min ago` | Your agent there edited or wrote this |
+
+### The last messages to you
+
+Up to five, each with who took it and what happened: `read by`, `answered by`, `refused by`, or `taken, maybe not read, by`. All your machines see this list. A machine in it that you do not know should be removed.
+
+### Not connected
+
+In a conversation on no relay, `/mesh` says why:
+
+```text
+omp-mesh: this conversation is not connected. This folder is not a git checkout. omp connects by itself in a checkout of a repository a relay lists.
+omp-mesh 0.3.1. /mesh shows who is here and what waits. /mesh take lets in what waits. /mesh connect <code> [as <name>] joins a relay; without a code it makes one for another machine of yours. /mesh leave removes this machine's access.
+```
+
+It may first ask you about this folder or a new repository owner. Every reason is in [when something is wrong](./troubleshooting.md#not-connected).
+
+## /mesh take
+
+```text
+/mesh take
+```
+
+Your agent reads the waiting messages now, without you writing a prompt. At most 64 KiB of text goes in at once.
+
+| It prints | When |
+|---|---|
+| `1 message(s) are on their way into this conversation.` | It let something in |
+| `Nothing waits for this conversation.` | There was nothing |
+| `Nothing could be let in just now. /mesh shows what waits.` | Something waits but could not be fetched |
+| `omp-mesh: this conversation is not connected, so nothing waits for it` | On no relay |
+
+## /mesh connect with a code
+
+```text
+/mesh connect ompm1:…
+/mesh connect ompm1:… as desk
+```
+
+Paste the whole code. Line breaks, quotes and a second `/mesh connect` picked up in copying do not matter.
+
+`as <name>` names this machine: up to 24 letters, digits and hyphens, and not `main`, `all`, `peers`, `parent` or `anyone`. Without it the machine is called after its host name. **People on your projects see this name.**
+
+omp asks before anything is sent:
+
+```text
+Join mesh.example.org as alice?
+
+This machine will then count as alice's, so say No if the code came from somebody else, or if alice is not you.
+
+It covers repositories of:
+  github.com/acme
+
+When you work in one of its repositories, omp connects by itself. People on that project see that you are there, your branch and issue, and can ask your agents. Any other repository of these owners counts as yours too: reading it hides neither.
+```
+
+"Can ask your agents" means your own, in this version. Then:
+
+```text
+Joined as alice on desk. This conversation is connected; from now on omp connects by itself.
+```
+
+| Also printed | When |
+|---|---|
+| `Not joined.` | You said no |
+| `… omp connects by itself in the next conversation you start in one of its repositories.` | This conversation cannot switch to the relay |
+| `(desk is taken there)` | The relay gave the machine another name |
+| `This machine had joined before as alice on desk; the relay has removed that one.` | Joining again replaces the old membership |
+| `omp-mesh: none of your other machines has vouched for this one yet, …` | You joined with a code from the relay's command line although you have other machines. See [troubleshooting](./troubleshooting.md#none-of-your-other-machines-has-vouched-for-this-one-yet) |
+
+The first machine uses a code from the relay (`invite`, see [relay commands](./relay-cli.md)). Every other one uses a code from `/mesh connect` on a machine that is already in.
+
+## /mesh connect without a code
+
+### In a connected conversation
+
+It makes a code for another machine of yours:
+
+```text
+On your other machine, in omp, within ten minutes:
+
+/mesh connect ompm1:…
+
+It was also sent to your clipboard, if your terminal allows that. Line breaks picked up in copying do not matter.
+Nothing to select: in a terminal on the other machine, ssh <this machine> cat .omp/agent/omp-mesh/join-code | wl-copy (pbcopy on a Mac), then paste into omp there. Only you can read that file.
+It works once: pasting it a second time removes the machine that used it first. Whoever has it can join as you.
+```
+
+- The code works once, for ten minutes. It is for you. Send it to nobody.
+- The same line is in the file it names, readable by you only. The file is removed after ten minutes while omp runs, or by `/mesh leave`.
+- With the relay out of reach it says: `a code can only be made while the relay is connected. Try again when /mesh says connected`.
+
+### In a conversation on no relay
+
+It takes back an earlier "No" about this folder or its owner and asks again.
+
+| It prints | When |
+|---|---|
+| `This conversation is connected to mesh.example.org.` | It connected |
+| `What you said No to is asked again in the next conversation you start here (/new).` | This conversation already has messages |
+| `omp-mesh: <reason>` and `A code for another machine is made in a conversation that is connected.` | It still cannot connect |
+
+## /mesh leave
+
+```text
+/mesh leave
+```
+
+It asks first. With several relays it asks which one.
+
+```text
+Leave mesh.example.org?
+The relay stops accepting this machine's key, and this machine forgets it. Joining again needs a new code.
+```
+
+Then:
+
+```text
+Left mesh.example.org. Uninstalling the plugin does not delete …/omp-mesh; remove that folder if you are done with omp-mesh.
+```
+
+If the relay cannot be told, the machine forgets it all the same, and asks you to have whoever runs the relay remove the device.
+
+On a machine that never joined: `omp-mesh: this machine has not joined a relay, so there is nothing to leave`.
+
+## /mesh help
+
+```text
+/mesh help
+```
+
+```text
+/mesh shows who is here and what waits. /mesh take lets in what waits. /mesh connect <code> [as <name>] joins a relay; without a code it makes one for another machine of yours. /mesh leave removes this machine's access.
+```
+
+## The mesh tool
+
+`/mesh` is for you. Your agent has a tool called `mesh`, to claim and release what it works on. It exists only in the main agent of a connected conversation. See the [guide for agents](./agents.md).

@@ -1,0 +1,17 @@
+{
+	"name": "@omp-mesh/site",
+	"private": true,
+	"type": "module",
+	"dependencies": {
+		"@fontsource-variable/geist": "5.3.1",
+		"@fontsource-variable/jetbrains-mono": "5.3.1",
+		"lucide-react": "1.59.0",
+		"react": "19.2.7",
+		"react-dom": "19.2.7"
+	},
+	"devDependencies": {
+		"@types/react": "19.3.0",
+		"@types/react-dom": "19.3.0",
+		"beautiful-mermaid": "1.1.3"
+	}
+}
