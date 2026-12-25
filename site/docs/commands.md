@@ -51,7 +51,8 @@ The first line is the relay's address, the state and your conversation's address
 |---|---|
 | `connecting` | Just started |
 | `connected` | Working |
-| `reconnecting` | The relay is out of reach. omp keeps trying |
+| `reconnecting` | The relay is out of reach, or answers but cannot let you in at the moment. omp keeps trying |
+| `suspended` | You are suspended on this relay. Ask whoever runs it; omp connects by itself once that is lifted |
 | `not connected` | The relay's certificate is not trusted, or relay and plugin speak different versions |
 | `removed` | The relay no longer accepts this machine |
 | `open in another omp` | The same conversation is open elsewhere. Type here to take it back |
@@ -166,10 +167,10 @@ This machine will then count as alice's, so say No if the code came from somebod
 It covers repositories of:
   github.com/acme
 
-When you work in one of its repositories, omp connects by itself. People on that project see that you are there, your branch and issue, and can ask your agents. Any other repository of these owners counts as yours too: reading it hides neither.
+When you work in one of its repositories, omp connects by itself. People on that project see that you are there, your branch and issue. Only your own agents can write to yours. Any other repository of these owners counts as yours too: reading it hides neither.
 ```
 
-In this version only your own agents can write to yours, whatever the question says about people on the project. Then:
+Say yes, and it answers:
 
 ```text
 Joined as alice on desk. This conversation is connected; from now on omp connects by itself.
@@ -181,7 +182,7 @@ Joined as alice on desk. This conversation is connected; from now on omp connect
 | `… omp connects by itself in the next conversation you start in one of its repositories.` | This conversation cannot switch to the relay |
 | `(desk is taken there)` | The relay gave the machine another name |
 | `This machine had joined before as alice on desk; the relay has removed that one. …` | Joining again replaces the old membership |
-| `omp-mesh: none of your other machines has vouched for this one yet, …` | You joined with a code made on the relay, by `invite` or in the console, although you have other machines. See [troubleshooting](./troubleshooting.md#none-of-your-other-machines-has-vouched-for-this-one-yet) |
+| `omp-mesh: none of your other machines has vouched for this one yet, …` | You joined with a code made on the relay, by `invite`, although you have other machines. See [troubleshooting](./troubleshooting.md#none-of-your-other-machines-has-vouched-for-this-one-yet) |
 
 The first machine uses a code from the relay (`invite`, see [relay commands](./relay-cli.md)). Every other one uses a code from `/mesh connect` on a machine that is already in.
 

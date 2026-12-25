@@ -252,6 +252,9 @@ export function activeDevices(db: Database, memberId: string): DeviceRow[] {
 	return db.query<DeviceRow, [string]>(`${DEVICE} WHERE member_id = ? AND revoked_at IS NULL ORDER BY created_at, name`).all(memberId);
 }
 
+/** Whether a machine of this member's was ever here. After that a browser's code lets none in: see `strict` below. */
+export const hadDevice = (db: Database, memberId: string): boolean => db.query("SELECT 1 FROM devices WHERE member_id = ? LIMIT 1").get(memberId) !== null;
+
 /**
  * Adds a device under a name no device of this member has had, so that a name in the status list or in an address
  * means one machine. A project the member can see keeps its name to itself too, since `bob@web-app.1` next to

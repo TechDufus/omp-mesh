@@ -92,7 +92,7 @@ Press `g` and then the letter to jump to a page.
 
 ### My mesh
 
-- **My machines:** remove one of yours, and with it those that joined with a code from it, unless you tick **Keep machines that joined with a code from this one**. **Connect a machine** makes a code for your very first machine. For more, run `/mesh connect` on one you have. If you had machines before and removed them all, a code from here does not help: use `omp-mesh-relay invite` on the relay's machine.
+- **My machines:** remove one of yours, and with it those that joined with a code from it, unless you tick **Keep machines that joined with a code from this one**. **Connect a machine** makes a code for your very first machine, and is there only until you have one. For more, run `/mesh connect` on one you have. If you had machines before and removed them all, whoever runs the relay makes you a code with `omp-mesh-relay invite`; the page names the command.
 - **My messages under way:** release one that waits for your agents, or drop one nobody has taken. The sender is told that a person dropped it.
 - **Everything recorded about you:** the same numbers an admin sees.
 

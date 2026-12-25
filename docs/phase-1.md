@@ -22,6 +22,7 @@ Status: **built**, and run between two real machines ([what three testers found]
 | Your agent waits for a teammate (`wait`) | It waits while their agent is at work, hears when that agent finished without answering, and hears that it waits on a person when they are away or the message is held |
 | A message enters your conversation | Their text comes first, each line marked `> `, then what the plugin says about it. omp takes its card off the screen again after 10 seconds, and nothing else marks it there; the message stays in the conversation and is there on resume. `/mesh` lists the last five, from whom and what became of them |
 | The relay has been out of reach for a minute | A notice says so, once |
+| You are suspended on the relay | The status line says `suspended`, and a notice, once, to ask whoever runs the relay. omp goes on trying and connects by itself when that is lifted |
 | Something private from elsewhere is read | Others no longer see that conversation's branch or issue, and nothing of it is counted. Its messages go out as before (D53) |
 | A message contains a secret | It is refused, naming the kind of secret, never the value |
 | A message comes while your agent works | It joins that run at the next step, as a message of a local agent does (D44) |
@@ -279,6 +280,7 @@ Open by design: an unpacked archive whose only planted remote is a project repos
 - A message that enters a conversation while a tool runs counts as read only at the end of that run.
 - After Esc, a message that was already queued starts the agent again, as omp does for messages of local agents.
 - In omp's plan mode a message enters the conversation but wakes nobody, and its sender is not told.
+- While a question of a command is on the screen, such as that of `/mesh connect`, omp starts no run: a message wakes the agent once it is answered, and its sender is not told.
 - A teammate in plan mode, or one that will answer later from a background job, can look to `wait` as having finished without answering.
 - omp blocks a tool call whose check takes 30 seconds, as on a machine out of memory. The plugin's checks give up after 20: a call that writes to another agent is then refused; any other goes on, and what is found out about it later still holds the conversation.
 - For up to 15 seconds after a session on no relay moved into somebody else's repository, a session on the relay can still write to it, and its subagents on worker threads to that one: omp does not say when a session moves.
@@ -288,4 +290,6 @@ Open by design: an unpacked archive whose only planted remote is a project repos
 
 ## Not in phase 1
 
-Real delivery between different people, threads, claims, the console, API keys. Addresses, routing, `anyone` and permissions are built and tested with several members now, so that they do not change later. The plugin delivers only from your own devices until the [team gate](roadmap.md) passes.
+Real delivery between different people, and threads. Addresses, routing, `anyone` and permissions are built and tested with several members now, so that they do not change later. The plugin delivers only from your own devices until the [team gate](roadmap.md) passes.
+
+Built since: claims (D57 in [decisions](decisions.md)), and [the console](console.md) with its API and keys.

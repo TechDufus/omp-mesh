@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Dialog } from "../kit/Dialog";
 import { Empty, Status } from "../kit/states";
 import { type Column, Table } from "../kit/Table";
-import { listed } from "../app/effects";
+import { counted, listed } from "../app/effects";
 import { ago, day } from "../app/format";
 import { useLoad } from "../app/query";
 import { api, changed } from "../app/store";
@@ -129,7 +129,7 @@ export function KeysPage({ me }: { me: Me }) {
 					onClose={() => setRotating(undefined)}
 					effects={async () => [
 						"The old secret stops working at once. Whatever uses it has to be given the new one.",
-						"The key lives for another 90 days, and you become the person who answers for it.",
+						`The key lives for another ${counted(Math.round((rotating.expires_at - rotating.created_at) / DAY_MS), "day")}, as long as it was made for, and you become the person who answers for it.`,
 					]}
 					onConfirm={async () => {
 						const { key, secret } = await api("keys.rotate", { key: rotating.id });

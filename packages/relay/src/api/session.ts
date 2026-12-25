@@ -2,7 +2,7 @@
 import type { Database } from "bun:sqlite";
 import { ApiError, type BrowserSession, type Me } from "@omp-mesh/api";
 import { formatCode, MAX_OPEN_CODES, newSecret, sha256, DAY, HOUR } from "@omp-mesh/protocol";
-import { anyMember, audit, codeById, createCode, deviceById, memberById } from "../store/directory";
+import { activeDevices, anyMember, audit, codeById, createCode, deviceById, hadDevice, memberById } from "../store/directory";
 import { confirmedAt } from "../passkey/policy";
 import { type Ctx, FRESH_MS, found, type Handlers, record, repeated, signedIn } from "./context";
 import { machinesWhere, removeMachine } from "./machines";
@@ -154,7 +154,10 @@ export const session: Handlers<
 
 	"me.access": ctx => ({ items: accessItems(ctx.db, signedIn(ctx).member.id) }),
 
-	"me.machines": ctx => ({ items: machinesWhere(ctx, "d.member_id = ? AND d.revoked_at IS NULL", signedIn(ctx).member.id) }),
+	"me.machines": ctx => {
+		const { id } = signedIn(ctx).member;
+		return { items: machinesWhere(ctx, "d.member_id = ? AND d.revoked_at IS NULL", id), first: !hadDevice(ctx.db, id) };
+	},
 
 	"me.removeMachine": (ctx, { machine, keep_added }) => {
 		const { member } = signedIn(ctx);
@@ -168,6 +171,9 @@ export const session: Handlers<
 		if (!url) throw new ApiError("conflict", "the relay does not know the address machines reach it at; start it with `--public-url`");
 		const made = ctx.hub.store.tx(now => {
 			if (repeated(ctx, id, {}, codeById(ctx.db, id) !== undefined)) return undefined;
+			// It would join a machine that gets no messages and can send none, for good if no other is left to vouch for it.
+			if (activeDevices(ctx.db, member.id).length > 0) throw new ApiError("conflict", "you have a machine here already: run `/mesh connect` in omp on it, and paste what it gives you into omp on the new one");
+			if (hadDevice(ctx.db, member.id)) throw new ApiError("conflict", `a code from the console lets in only the first machine you ever had here; whoever runs the relay makes another with \`omp-mesh-relay invite --member ${member.name}\``);
 			const open = ctx.db.query<{ n: number }, [string, number]>("SELECT count(*) AS n FROM enroll_codes WHERE member_id = ? AND device_id IS NULL AND expires_at > ?").get(member.id, now);
 			if ((open?.n ?? 0) >= MAX_OPEN_CODES) throw new ApiError("rate_limited", "you have ten unused codes; they end ten minutes after they were made");
 			const code = createCode(ctx.db, member.id, "session", now, id);

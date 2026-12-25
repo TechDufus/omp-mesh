@@ -192,6 +192,9 @@ describe.skipIf(!chrome)("the console in a browser", () => {
 		await browser.go("#/keys");
 		await browser.click("New key");
 		await browser.fill("Name", "ci reports");
+		await browser.focus("Days it lasts");
+		await browser.view.evaluate(`document.activeElement.select()`);
+		await browser.view.type("7");
 		await browser.focus("See people");
 		await browser.view.press("Space");
 		await browser.click("Make key");
@@ -200,6 +203,10 @@ describe.skipIf(!chrome)("the console in a browser", () => {
 		await browser.click("I have copied it");
 		await browser.closed();
 		expect(await browser.view.evaluate<boolean>(`document.body.innerText.includes("ompm_sk_")`)).toBe(false);
+		await browser.click("New secret for ci reports");
+		await browser.see("The key lives for another 7 days, as long as it was made for");
+		await browser.view.press("Escape");
+		await browser.closed();
 		await browser.click("Revoke ci reports");
 		await browser.click("Revoke key");
 		await browser.closed();
