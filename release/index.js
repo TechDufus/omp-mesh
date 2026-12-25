@@ -100,7 +100,8 @@ var MAX_OPEN_BYTES = 8 * 1024 * 1024;
 // packages/protocol/src/remotes.ts
 var PUBLIC_HOSTS = { "github.com": true, "gitlab.com": true, "bitbucket.org": true, "codeberg.org": true };
 var HOST = /^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]{1,5})?$/;
-var SEGMENT = /^[A-Za-z0-9_~][A-Za-z0-9._~-]*$/;
+var OWNER = /^[A-Za-z0-9_~][A-Za-z0-9._~-]*$/;
+var NAME2 = /^(?!\.\.?$)[A-Za-z0-9._~][A-Za-z0-9._~-]*$/;
 var SCHEMES = { "http:": true, "https:": true, "ssh:": true, "git:": true, "git+ssh:": true, "ssh+git:": true };
 var SSH_ALIAS = {
   "ssh.github.com": "github.com",
@@ -135,7 +136,7 @@ function repoOf(remote) {
 }
 function parseRepo(text) {
   const [host = "", ...path] = text.split("/");
-  if (!HOST.test(host) || path.length < 2 || path.length > 8 || !path.every((part) => SEGMENT.test(part)))
+  if (!HOST.test(host) || path.length < 2 || path.length > 8 || !path.every((part, at) => (at === 0 ? OWNER : NAME2).test(part)))
     return;
   if (host.endsWith("dev.azure.com") || host.endsWith("visualstudio.com"))
     return;
@@ -476,7 +477,7 @@ function agentKey(relayKey, sessionId) {
 // packages/plugin/src/commands.ts
 import { readFileSync as readFileSync4, rmSync as rmSync3, statSync } from "fs";
 import { hostname } from "os";
-import path3 from "path";
+import path4 from "path";
 import { copyToClipboard } from "@oh-my-pi/pi-coding-agent/utils/clipboard";
 
 // packages/plugin/src/binding.ts
@@ -659,7 +660,7 @@ import { readFileSync as readFileSync2, realpathSync } from "fs";
 import { join as join2 } from "path";
 import { getPluginsNodeModules } from "@oh-my-pi/pi-utils";
 // packages/plugin/package.json
-var version2 = "0.2.1";
+var version2 = "0.3.0";
 
 // packages/plugin/src/version.ts
 var RUNNING = version2;
@@ -1029,14 +1030,12 @@ class Link {
 }
 
 // packages/plugin/src/repos.ts
-import { createReadStream } from "fs";
-import { lstat, readdir, readFile, readlink, realpath, stat } from "fs/promises";
+import { readdir, readFile, readlink, realpath, stat } from "fs/promises";
 import { homedir } from "os";
 import path from "path";
 import { fileURLToPath } from "url";
 var CONFIG_LIMIT = 1 << 20;
 var INCLUDE_DEPTH = 10;
-var GIT_TIMEOUT_MS = 1e4;
 var homeDir = () => process.env.HOME || homedir();
 function expandHome(text) {
   if (text === "~")
@@ -1327,8 +1326,6 @@ async function remotesOf({ root, gitDir, commonDir }, visited = new Set([commonD
   for (const file of [path.join(commonDir, "config"), path.join(gitDir, "config.worktree")])
     await readConfig(reading, file, true);
   const names = new Set;
-  const published = new Set;
-  const unpublished = new Set;
   const spelled = [];
   const elsewhere = [];
   const insteadOf = [];
@@ -1336,11 +1333,13 @@ async function remotesOf({ root, gitDir, commonDir }, visited = new Set([commonD
   const pushurls = new Set;
   const repos = new Map;
   let unclear = false;
-  const doubt = (push) => {
+  let anyones = false;
+  const doubt = (push, own = false) => {
     if (!push)
       unclear = "config";
     else
       unclear ||= "push";
+    anyones ||= !own;
   };
   const found = (repo, push) => repos.set(repo, push && (repos.get(repo) ?? true));
   if (!reading.complete)
@@ -1363,6 +1362,8 @@ async function remotesOf({ root, gitDir, commonDir }, visited = new Set([commonD
         doubt(false);
     } else if (section === "branch" && (key === "remote" || key === "pushremote"))
       elsewhere.push({ address: value, pushurl: false, push: key === "pushremote", own });
+    else if ((section === "svn-remote" || section === "tfs-remote") && key === "url")
+      anyones = true;
   }
   for (const other of elsewhere)
     if (!names.has(other.address) && other.address !== "." && /[:/]/.test(other.address))
@@ -1371,8 +1372,6 @@ async function remotesOf({ root, gitDir, commonDir }, visited = new Set([commonD
   for (const { address, pushurl, push, own, name } of spelled) {
     for (const target of rewritten(address, insteadOf, true)) {
       addresses.push({ address: target, push: pushurl || push, own });
-      if (!pushurl && name !== undefined)
-        (repoOf(target) === undefined ? unpublished : published).add(name);
     }
     if (pushurl || name !== undefined && pushurls.has(name))
       continue;
@@ -1393,7 +1392,7 @@ async function remotesOf({ root, gitDir, commonDir }, visited = new Set([commonD
     visited.add(target.commonDir);
     const theirs = await remotesOf(target, visited);
     if (theirs.unclear || theirs.addresses === 0)
-      doubt(push);
+      doubt(push, !theirs.anyones);
     for (const [name, pushOnly] of theirs.repos)
       found(name, push || pushOnly);
   };
@@ -1415,20 +1414,19 @@ async function remotesOf({ root, gitDir, commonDir }, visited = new Set([commonD
     else if (await statOf(borrowed))
       await follow(await repositoryAt(path.dirname(await realish(borrowed))), false);
   }
-  const fetched = [...published].filter((name) => !unpublished.has(name));
-  return { published: fetched, other: [...names].filter((name) => !fetched.includes(name)), repos, addresses: addresses.length, named, unclear };
+  return { repos, addresses: addresses.length, named, unclear, anyones };
 }
 async function checkoutAt(root, gitDir) {
   const commonDir = await commonDirOf(gitDir);
   const head = await textOf(path.join(gitDir, "HEAD"));
   if (typeof head !== "string")
-    return { root, gitDir, commonDir, repos: [], pushRepos: [], unclear: "config" };
+    return { root, gitDir, commonDir, repos: [], pushRepos: [], unclear: "config", anyones: true };
   const remotes = await remotesOf({ root, gitDir, commonDir });
-  const { repos } = remotes;
+  const { repos, anyones } = remotes;
   const unclear = !remotes.named && repos.size > 0 ? "config" : remotes.unclear;
   const pushRepos = [...repos].filter(([, pushOnly]) => pushOnly).map(([repo]) => repo);
   const branch = /^ref: refs\/heads\/(.+)$/.exec(head.trim())?.[1];
-  return { root, gitDir, commonDir, repos: [...repos.keys()], pushRepos, unclear, ...branch !== undefined && isBranch(branch) ? { branch } : {} };
+  return { root, gitDir, commonDir, repos: [...repos.keys()], pushRepos, unclear, anyones, ...branch !== undefined && isBranch(branch) ? { branch } : {} };
 }
 function looksBare(names) {
   return names.includes("HEAD") && names.includes("objects") && names.includes("refs") && names.includes("config");
@@ -1446,7 +1444,7 @@ async function checkoutOf(target) {
       } else if (entry?.isFile()) {
         const link = await gitLink(dotGit);
         if (link === undefined)
-          return { root: dir, gitDir: dotGit, commonDir: dotGit, repos: [], pushRepos: [], unclear: "config" };
+          return { root: dir, gitDir: dotGit, commonDir: dotGit, repos: [], pushRepos: [], unclear: "config", anyones: true };
         return checkoutAt(dir, link);
       } else if (path.basename(dir) !== ".git" && await statOf(path.join(dir, "HEAD"))) {
         const names = await readdir(dir).catch(() => []);
@@ -1459,153 +1457,6 @@ async function checkoutOf(target) {
       return;
     dir = parent;
   }
-}
-async function git(checkout, args, input) {
-  const command = ["git", "--no-pager", "--no-replace-objects", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.untrackedCache=false"];
-  try {
-    const child = Bun.spawn([...command, "-c", "protocol.allow=never", ...args], {
-      cwd: checkout.root,
-      env: {
-        PATH: process.env.PATH ?? "/usr/bin:/bin",
-        HOME: "/nonexistent",
-        XDG_CONFIG_HOME: "/nonexistent",
-        LC_ALL: "C",
-        GIT_DIR: checkout.gitDir,
-        GIT_WORK_TREE: checkout.root,
-        GIT_CONFIG_NOSYSTEM: "1",
-        GIT_CONFIG_GLOBAL: "/dev/null",
-        GIT_ALLOW_PROTOCOL: "",
-        GIT_NO_LAZY_FETCH: "1",
-        GIT_NO_REPLACE_OBJECTS: "1",
-        GIT_TERMINAL_PROMPT: "0",
-        GIT_OPTIONAL_LOCKS: "0"
-      },
-      stdin: input === undefined ? "ignore" : new TextEncoder().encode(input),
-      stdout: "pipe",
-      stderr: "ignore",
-      timeout: GIT_TIMEOUT_MS
-    });
-    const [output, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
-    return code === 0 ? output : undefined;
-  } catch {
-    return;
-  }
-}
-async function trackingTips(checkout) {
-  const { published, other } = await remotesOf(checkout);
-  const output = await git(checkout, ["for-each-ref", "--format=%(objectname) %(refname)", "refs/remotes"]);
-  const tips = new Set;
-  const under = (ref, names) => names.some((name) => ref.startsWith(`refs/remotes/${name}/`));
-  for (const line of output?.split(`
-`) ?? []) {
-    const [oid, ref] = line.split(" ");
-    if (ref !== undefined && under(ref, published) && !under(ref, other))
-      tips.add(oid);
-  }
-  return [...tips];
-}
-async function blobId(file, size, algorithm) {
-  const hasher = new Bun.CryptoHasher(algorithm);
-  hasher.update(`blob ${size}\x00`);
-  try {
-    for await (const chunk of createReadStream(file))
-      hasher.update(chunk);
-  } catch {
-    return;
-  }
-  return hasher.digest("hex");
-}
-async function firstUnpublished(checkout, files) {
-  if (files.length === 0)
-    return;
-  const tips = await trackingTips(checkout);
-  if (tips.length === 0)
-    return files[0];
-  const algorithm = tips[0].length === 64 ? "sha256" : "sha1";
-  const pending = new Map;
-  for (const file of files) {
-    const full = path.join(checkout.root, file);
-    const info = await statOf(full);
-    if (!info?.isFile())
-      continue;
-    const oid = await blobId(full, info.size, algorithm);
-    if (oid === undefined || file.includes(`
-`))
-      return file;
-    pending.set(file, oid);
-  }
-  for (const tip of tips) {
-    if (pending.size === 0)
-      return;
-    const asked = [...pending.keys()];
-    const output = await git(checkout, ["cat-file", "--batch-check=%(objectname)"], asked.map((file) => `${tip}:${file}
-`).join(""));
-    if (output === undefined)
-      break;
-    const answers = output.split(`
-`);
-    for (const [index, file] of asked.entries())
-      if (answers[index] === pending.get(file))
-        pending.delete(file);
-  }
-  return pending.keys().next().value;
-}
-async function hasUnpublished(checkout) {
-  const tips = await trackingTips(checkout);
-  if (tips.length === 0)
-    return true;
-  if (await git(checkout, ["rev-list", "--max-count=1", "--all", "--reflog", "--stdin"], tips.map((tip) => `^${tip}
-`).join("")) !== "")
-    return true;
-  if (await git(checkout, ["diff-index", "--cached", "--name-only", "HEAD", "--"]) !== "")
-    return true;
-  if (await git(checkout, ["ls-files", "-z", "--others", "--exclude-standard"]) !== "")
-    return true;
-  const tracked = await git(checkout, ["ls-files", "-z", "--stage"]);
-  if (tracked === undefined)
-    return true;
-  const algorithm = tips[0].length === 64 ? "sha256" : "sha1";
-  for (const line of tracked.split("\x00")) {
-    if (!line.startsWith("100"))
-      continue;
-    const full = path.join(checkout.root, line.slice(line.indexOf("\t") + 1));
-    const info = await lstat(full).catch(() => {
-      return;
-    });
-    if (!info)
-      continue;
-    if (!info.isFile() || await blobId(full, info.size, algorithm) !== line.split(" ", 2)[1])
-      return true;
-  }
-  return false;
-}
-async function isPublishedFile(checkout, file) {
-  const real = await realish(file);
-  if (!isInside(real, checkout.root) || isInside(real, checkout.gitDir) || isInside(real, checkout.commonDir))
-    return false;
-  if (!(await statOf(real))?.isFile())
-    return false;
-  return await firstUnpublished(checkout, [path.relative(checkout.root, real)]) === undefined;
-}
-async function unpublishedUnder(checkout, dir, includeIgnored) {
-  if (isInside(dir, checkout.gitDir) || isInside(dir, checkout.commonDir))
-    return dir;
-  const scope = path.relative(checkout.root, dir) || ".";
-  const tracked = await git(checkout, ["--literal-pathspecs", "ls-files", "-z", "--stage", "--", scope]);
-  const others = await git(checkout, ["--literal-pathspecs", "ls-files", "-z", "--others", "--exclude-standard", "--", scope]);
-  const ignored = includeIgnored ? await git(checkout, ["--literal-pathspecs", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", scope]) : "";
-  if (tracked === undefined || others === undefined || ignored === undefined)
-    return dir;
-  const untracked = `${others}${ignored}`.split("\x00").find((file) => file !== "" && !file.endsWith("/"));
-  if (untracked !== undefined)
-    return path.join(checkout.root, untracked);
-  const files = new Set;
-  for (const line of tracked.split("\x00")) {
-    if (line.startsWith("100"))
-      files.add(line.slice(line.indexOf("\t") + 1));
-  }
-  const first = await firstUnpublished(checkout, [...files]);
-  return first === undefined ? undefined : path.join(checkout.root, first);
 }
 
 // packages/plugin/src/binding.ts
@@ -1624,7 +1475,7 @@ function reachable({ profile, daemonDir }, env) {
 async function askOwners(store, owners, confirm) {
   if (owners.length === 0)
     return;
-  const yes = await confirm(`${store.label} now also covers ${owners.join(", ")}`, "Connect when you work in the repositories it lists there? If not, this machine stays silent in them.");
+  const yes = await confirm(`${store.label} now also covers ${owners.join(", ")}`, "Connect when you work in the repositories it lists there? Any other repository of that owner then counts as yours too: reading it does not hide your branch and issue. If not, this machine stays silent in them.");
   if (yes === undefined)
     return;
   store.update((now) => yes ? { owners: [...new Set([...now.owners, ...owners])] } : { declined: [...new Set([...now.declined ?? [], ...owners])] });
@@ -1756,10 +1607,448 @@ async function decide(input) {
   return { relay: null, ask: { relays: matches.map((match) => match.scope), checkout, why: why ?? "" } };
 }
 
+// packages/plugin/src/hold.ts
+import { readdir as readdir2 } from "fs/promises";
+import path3 from "path";
+var LISTING = { depth: 2 };
+var DEEP = { depth: Number.POSITIVE_INFINITY };
+var SHALLOW = { depth: 0 };
+var GIT_PUSH = /(\bgit(?:\s+-[cC]\s+[^\s;&|]+|\s+--?[\w-]+(?:=[^\s;&|]*)?)*\s+push)(?![\w-])([^\n;&|<>`$()]*)(?=$|[\n;&|]|>(?!\())/g;
+var PUSH_RUNS = /\s--(?:rece|ex)/;
+var WALK_LIMIT = 20000;
+var SCAN_LIMIT = 1000;
+var NOT_OWNERS = new Set("about advisories api apps codespaces collections contact customer-stories dashboard enterprise explore features help issues join login logout marketplace new notifications organizations orgs pricing projects pulls readme resources rest search security sessions settings signup site solutions sponsors stars team topics trending users".split(" "));
+var SILENT_TOOLS = { task: true, todo: true, ask: true, yield: true, wait: true, think: true, web_search: true, retain: true, recall: true, reflect: true, memory_edit: true, learn: true, checkpoint: true, rewind: true, context_notes: true, new_context: true };
+var PATH_KEYS = { path: true, paths: true, file: true, files: true, file_path: true, cwd: true, program: true, dir: true, directory: true, root: true };
+var SELECTOR = /:(?:raw|conflicts|-?\d+(?:[-+]\d*)?(?:,\d+(?:[-+]\d*)?)*)$/i;
+var RANGE_LIST_TAIL = /^-?\d+(?:[-+]\d*)?$/;
+async function isForeign(repo, { repos, owners, publicRepos }) {
+  if (PUBLIC_HOSTS[repo.split("/", 1)[0]] === true && owners.includes(ownerOf(repo)))
+    return false;
+  return !Object.keys(repos).some((name) => (parseRepo(name) ?? name) === repo) && !await publicRepos.isPublic(repo);
+}
+function holdText({ kind, what }) {
+  if (kind === "repository")
+    return `read something of ${what}, which is somebody else's and not public`;
+  return kind === "transcript" ? `read conversation ${what}, which belongs to another relay` : `may have read something of somebody else's (${what})`;
+}
+async function repoReason(repos, scope) {
+  for (const repo of repos)
+    if (await isForeign(repo, scope))
+      return { kind: parseRepo(repo) === undefined ? "unknown" : "repository", what: repo };
+  return;
+}
+async function checkoutReason(checkout, scope) {
+  return await repoReason(checkout.repos, scope) ?? (checkout.anyones ? { kind: "unknown", what: checkout.root } : undefined);
+}
+async function transcriptReason(file, scope) {
+  for (let at = file;at !== path3.dirname(at); at = path3.dirname(at)) {
+    const candidate = at.endsWith(".jsonl") ? at : `${at}.jsonl`;
+    const id = (await statOf(candidate))?.isFile() ? sessionIdOfFile(candidate) : undefined;
+    const reason = id === undefined ? undefined : await scope.heldBy(id);
+    if (reason)
+      return reason;
+  }
+  return;
+}
+async function pathReason(absolute, scope, search) {
+  const file = await realish(absolute);
+  const checkout = await checkoutOf(file);
+  const reason = await transcriptReason(file, scope) ?? (checkout && await checkoutReason(checkout, scope));
+  if (reason || search.depth === 0 || !(await statOf(file))?.isDirectory())
+    return reason;
+  return below(file, scope, search);
+}
+async function below(base, scope, search) {
+  const queue = [{ dir: base, depth: 0 }];
+  for (let at = 0;at < queue.length && at < WALK_LIMIT; at++) {
+    const { dir, depth } = queue[at];
+    const entries = await readdir2(dir, { withFileTypes: true }).catch(() => {
+      return;
+    });
+    if (!entries)
+      continue;
+    const names = entries.map((entry) => entry.name);
+    if (dir !== base && (names.includes(".git") || looksBare(names))) {
+      const checkout = await checkoutOf(dir);
+      const reason = checkout && await checkoutReason(checkout, scope);
+      if (reason)
+        return reason;
+    }
+    if (depth >= search.depth)
+      continue;
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.name === ".git" || !search.modules && entry.name === "node_modules")
+        continue;
+      queue.push({ dir: path3.join(dir, entry.name), depth: depth + 1 });
+    }
+  }
+  return;
+}
+function expandBraces(text, limit = 64) {
+  const match = /\{([^{}]*,[^{}]*)\}/.exec(text);
+  if (!match || limit <= 1)
+    return [text];
+  const options = match[1].split(",");
+  return options.flatMap((option) => expandBraces(text.slice(0, match.index) + option + text.slice(match.index + match[0].length), Math.ceil(limit / options.length)));
+}
+var resolveFrom = (cwd, text) => path3.resolve(cwd, expandHome(text.startsWith("file://") ? decodeURIComponent(text.slice(7)) : text));
+async function namedPath(entry, cwd) {
+  const whole = resolveFrom(cwd, entry);
+  if (await statOf(whole))
+    return whole;
+  const bare = entry.startsWith("@") ? entry.slice(1) : entry;
+  for (let at = bare.length - 1;at > 0; at--) {
+    if (bare[at] !== ":" && bare[at] !== "?")
+      continue;
+    const head = resolveFrom(cwd, bare.slice(0, at));
+    if ((await statOf(head))?.isFile())
+      return head;
+  }
+  let trimmed = bare;
+  while (SELECTOR.test(trimmed))
+    trimmed = trimmed.replace(SELECTOR, "");
+  return resolveFrom(cwd, trimmed);
+}
+async function splitList(text, cwd) {
+  const exists = async (part) => await statOf(resolveFrom(cwd, part.replace(SELECTOR, ""))) !== undefined;
+  const entries = [];
+  for (const piece of await exists(text) ? [text] : text.split(";")) {
+    const entry = piece.trim();
+    if (entry === "")
+      continue;
+    if (await exists(entry)) {
+      entries.push(entry);
+      continue;
+    }
+    const parts = [];
+    let braces = 0;
+    let start = 0;
+    for (let at = 0;at <= entry.length; at++) {
+      if (entry[at] === "{")
+        braces++;
+      else if (entry[at] === "}")
+        braces--;
+      else if (at === entry.length || braces === 0 && (entry[at] === "," || entry[at] === " ")) {
+        const part = entry.slice(start, at).trim();
+        start = at + 1;
+        if (part === "" || RANGE_LIST_TAIL.test(part) && parts.length > 0)
+          continue;
+        parts.push(part);
+      }
+    }
+    entries.push(...parts);
+  }
+  return entries;
+}
+async function targetReason(text, cwd, scope, search, writing = false) {
+  const trimmed = text.trim();
+  if (trimmed === "")
+    return;
+  const hashline = /^\[([^\]\n]+?)(?:#[0-9a-f]{4})?\]$/i.exec(trimmed)?.[1];
+  const value = hashline ?? trimmed;
+  const url = asUrl(value);
+  if (url !== undefined && !value.includes(";") && !await statOf(path3.resolve(cwd, value)))
+    return urlReason(url, scope, writing);
+  for (const entry of await splitList(value, cwd)) {
+    if (entry.startsWith("!"))
+      continue;
+    const part = asUrl(entry);
+    if (part !== undefined && !await statOf(path3.resolve(cwd, entry))) {
+      const reason = await urlReason(part, scope, writing);
+      if (reason)
+        return reason;
+      continue;
+    }
+    for (const alternative of expandBraces(entry)) {
+      let reason;
+      if (/[*?[]/.test(alternative) && !await statOf(resolveFrom(cwd, alternative.replace(SELECTOR, "")))) {
+        const segments = expandHome(alternative).split("/");
+        const fixed = segments.slice(0, segments.findIndex((segment) => /[*?[]/.test(segment))).join("/");
+        reason = await pathReason(path3.resolve(cwd, fixed || (alternative.startsWith("/") ? "/" : ".")), scope, search);
+      } else
+        reason = await pathReason(await namedPath(alternative, cwd), scope, search);
+      if (reason)
+        return reason;
+    }
+  }
+  return;
+}
+function asUrl(text) {
+  const prefixed = /[\\/]((?:local|skill|rule|agent|history|session|artifact|memory|pr|issue|mr|ssh|vault|mcp):\/\/.*)$/i.exec(text);
+  if (prefixed && !/^[a-z][a-z0-9+.-]+:/i.test(text))
+    return prefixed[1];
+  if (/^[a-z][a-z0-9+.-]+:\/\//i.test(text))
+    return text.startsWith("file://") ? undefined : text;
+  if (/^www\./i.test(text))
+    return `https://${text}`;
+  const single = /^([a-z][a-z0-9+.-]+):\/?(.*)$/is.exec(text);
+  if (!single || single[1].includes("."))
+    return;
+  if (/^(?:raw|conflicts|-?\d)/i.test(single[2]))
+    return;
+  return `${single[1]}://${single[2]}`;
+}
+function webRepo(url, scope) {
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return;
+  }
+  let host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+  let parts = parsed.pathname.split("/").filter(Boolean);
+  if (host === "raw.githubusercontent.com" || host === "codeload.github.com")
+    host = "github.com";
+  else if (host === "api.github.com" && parts[0] === "repos") {
+    host = "github.com";
+    parts = parts.slice(1);
+  } else if (PUBLIC_HOSTS[host] !== true && !scope.owners.some((owner) => owner.startsWith(`${host}/`)))
+    return;
+  const marker = parts.indexOf("-");
+  if (marker > 0)
+    parts = parts.slice(0, marker);
+  else if (host !== "gitlab.com")
+    parts = parts.slice(0, 2);
+  if (parts.length < 2 || NOT_OWNERS.has(parts[0].toLowerCase()))
+    return;
+  return parseRepo(`${host}/${parts.join("/").replace(/\.git$/i, "")}`);
+}
+async function forgeReason(scheme, rest, scope) {
+  const parts = rest.split(/[?#]/, 1)[0].replace(SELECTOR, "").split("/").filter(Boolean);
+  if (parts.length === 0 || /^\d+$/.test(parts[0]))
+    return pathReason(scope.cwd, scope, SHALLOW);
+  let host = scheme === "mr" ? "gitlab.com" : "github.com";
+  if (parts[0].includes(".") || scheme !== "mr" && parts.length >= 4 && /^\d+$/.test(parts[3]))
+    host = parts.shift() ?? host;
+  const number = parts.findIndex((part) => /^\d+$/.test(part));
+  const names = scheme === "mr" ? parts.slice(0, number < 0 ? parts.length : number) : parts.slice(0, 2);
+  const repo = parseRepo(`${host.toLowerCase()}/${names.join("/")}`);
+  return repo === undefined ? undefined : repoReason([repo], scope);
+}
+async function urlReason(url, scope, writing = false) {
+  const match = /^([a-z][a-z0-9+.-]*):\/\/(.*)$/is.exec(url);
+  if (!match)
+    return;
+  const scheme = match[1].toLowerCase();
+  const host = match[2].split(/[/?#]/, 1)[0].replace(SELECTOR, "");
+  if (scheme === "http" || scheme === "https") {
+    const repo = webRepo(url, scope);
+    return repo === undefined ? undefined : repoReason([repo], scope);
+  }
+  if (scheme === "pr" || scheme === "issue" || scheme === "mr")
+    return forgeReason(scheme, match[2], scope);
+  if (!writing && (scheme === "session" || (scheme === "agent" || scheme === "history") && /^\d+$/.test(host)))
+    return scope.heldBy(host);
+  if (scheme === "git" || scheme === "conflict")
+    return pathReason(scope.cwd, scope, SHALLOW);
+  return;
+}
+function cliRepo(name, host) {
+  if (name.includes("://") || /^[^/]+:/.test(name))
+    return repoOf(name);
+  const parts = name.replace(/\.git$/i, "").split("/");
+  if (parts.length === 2)
+    return parseRepo(`${host}/${parts.join("/")}`);
+  return parts.length > 2 && parts[0].includes(".") ? parseRepo(parts.join("/")) : undefined;
+}
+async function textReason(source, scope) {
+  const spelled = source.replace(/\\\n/g, " ").replace(/\$\{?HOME\}?(?=\/|\b)/g, homeDir()).replace(/\$\{?PWD\}?(?=\/|\b)/g, scope.cwd);
+  const text = spelled.replace(GIT_PUSH, (all, push, operands) => PUSH_RUNS.test(operands) || operands.split(/["']/).length % 2 === 0 ? all : push);
+  for (const match of text.matchAll(/(>\s*["']?)?\b([a-z][a-z0-9+.-]*):\/\/[^\s'"`<>|;&)\]]*/gi)) {
+    const url = match[0].slice(match[1]?.length ?? 0).replace(/[.,:]+$/, "");
+    const scheme = match[2].toLowerCase();
+    if (scheme === "file") {
+      const reason = await pathReason(resolveFrom(scope.cwd, url), scope, SHALLOW);
+      if (reason)
+        return reason;
+      continue;
+    }
+    const remote = scheme === "git" || scheme === "ssh" || scheme === "git+ssh" ? repoOf(url) : undefined;
+    const forge = remote !== undefined && (PUBLIC_HOSTS[remote.split("/", 1)[0]] === true || /:\/\/git@/.test(url));
+    const reason = forge ? await repoReason([remote], scope) : await urlReason(url, scope, match[1] !== undefined);
+    if (reason)
+      return reason;
+  }
+  const named = [];
+  for (const match of text.matchAll(/\bgit@[a-z0-9.-]+:[\w./~-]+/gi))
+    named.push(repoOf(match[0]));
+  for (const match of text.matchAll(/\b(gh|glab)\b([^\n;&|]*)/g)) {
+    const host = match[1] === "gh" ? "github.com" : "gitlab.com";
+    const args = match[2].replace(/["',[\]]+/g, " ");
+    for (const flag of args.matchAll(/(?:\s-R\s*|\s--repo(?:\s+|=))([^\s=]+)/g))
+      named.push(cliRepo(flag[1], host));
+    const repo = /\srepo\s+(?:clone|view|fork)\s+([^-\s]\S*)/.exec(args)?.[1];
+    if (repo !== undefined)
+      named.push(cliRepo(repo, host));
+    const api = /\sapi\s[^\n]*?\/?repos\/([\w.-]+\/[\w.-]+)/.exec(args)?.[1];
+    if (api !== undefined)
+      named.push(cliRepo(api, host));
+  }
+  for (const match of text.matchAll(/\bgit\s+clone\b([^\n;&|]*)/g)) {
+    for (const word of match[1].split(/["'\s,]+/))
+      if (/^[^-/.][^/]*:/.test(word))
+        named.push(repoOf(word));
+  }
+  const foreign = await repoReason(named.filter((repo) => repo !== undefined), scope);
+  if (foreign)
+    return foreign;
+  const searches = /(?:^|[;&|(\n`]|\$\()\s*(?:sudo\s+)?(?:rg|ag|find|fd|tree)\b|\bgrep\s+(?:-\S+\s+)*(?:-[a-zA-Z]*[rR]|--recursive)/.test(text);
+  const bases = [scope.cwd];
+  for (const match of text.matchAll(/(?:\bcd|\bpushd|\s-C|--git-dir(?:=|\s)|--work-tree(?:=|\s)|\bchdir\()\s*["']?([^\s'"`;|&)]+)/g)) {
+    const target = resolveFrom(scope.cwd, match[1]);
+    if ((await statOf(target))?.isDirectory())
+      bases.push(target);
+  }
+  for (const [at, base] of bases.entries()) {
+    const reason = await pathReason(base, scope, searches && (at > 0 || bases.length === 1) ? DEEP : SHALLOW);
+    if (reason)
+      return reason;
+  }
+  const words = new Set;
+  for (const match of text.matchAll(/"([^"\n]{1,400})"|'([^'\n]{1,400})'/g))
+    words.add(match[1] ?? match[2]);
+  for (const word of text.replace(/[a-z][a-z0-9+.-]*:\/\/[^\s'"`<>|;&)\]]*/gi, " ").split(/[\s'"`;|&()<>=,[\]]+/))
+    words.add(word);
+  let checked = 0;
+  for (const word of words) {
+    if (word === "" || word === "/" || word === "//" || word.startsWith("-") || word.length > 400 || word.includes("://"))
+      continue;
+    const outside = /^(?:\/|~(?:\/|$)|\.\.(?:\/|$))|\/\.\.(?:\/|$)/.test(word);
+    const glob = word.search(/[*?{]/);
+    const fixed = glob < 0 ? word : word.slice(0, word.lastIndexOf("/", glob) + 1);
+    if (fixed === "" || fixed === "/")
+      continue;
+    for (const base of bases) {
+      let target = resolveFrom(base, fixed);
+      const exists = await statOf(target) !== undefined;
+      if (!exists) {
+        if (SELECTOR.test(fixed) || fixed.includes(":"))
+          target = await namedPath(fixed, base);
+        if (!(outside || await statOf(target)))
+          continue;
+      }
+      if (++checked > SCAN_LIMIT)
+        return;
+      const reason = await pathReason(target, scope, searches ? DEEP : SHALLOW);
+      if (reason)
+        return reason;
+      if (outside)
+        break;
+    }
+  }
+  return;
+}
+function editTargets(input) {
+  const targets = [];
+  for (const key of ["path", "file_path", "rename"])
+    if (typeof input[key] === "string")
+      targets.push(input[key]);
+  if (Array.isArray(input.edits)) {
+    for (const edit of input.edits) {
+      if (typeof edit === "object" && edit !== null && "rename" in edit && typeof edit.rename === "string")
+        targets.push(edit.rename);
+    }
+  }
+  if (typeof input.input === "string") {
+    const header = /^(?:@@:open |\*\*\* (?:Add File|Update File|Delete File|Move to): |\[(?=[^\]\n]+\]\s*$)|# (?=\S*[./]\S*$))([^\n]*?)(?:(?:#[0-9A-Fa-f]{4})?\])?\s*$/gm;
+    for (const match of input.input.matchAll(header))
+      targets.push(match[1]);
+  }
+  return targets;
+}
+async function firstReason(targets, scope, search, writing = false) {
+  for (const target of targets) {
+    const reason = await targetReason(target, scope.cwd, scope, search, writing);
+    if (reason)
+      return reason;
+  }
+  return;
+}
+var stringsOf = (value) => typeof value === "string" ? [value] : Array.isArray(value) ? value.filter((entry) => typeof entry === "string") : [];
+var readsNothing = (toolName) => SILENT_TOOLS[toolName] === true;
+async function readReason(toolName, input, scope) {
+  if (readsNothing(toolName))
+    return;
+  const paths = [...stringsOf(input.path), ...stringsOf(input.paths)];
+  switch (toolName) {
+    case "mesh":
+      return;
+    case "read":
+      return firstReason(paths, scope, LISTING);
+    case "grep":
+    case "glob":
+    case "find":
+    case "ast_grep":
+    case "ast_edit":
+      return firstReason(paths.length > 0 ? paths : ["."], scope, { ...DEEP, modules: input.gitignore === false });
+    case "write":
+      return firstReason(paths, scope, LISTING, true);
+    case "edit":
+      return firstReason(editTargets(input), scope, LISTING);
+    case "bash":
+      return typeof input.command === "string" ? textReason(input.command, scope) : undefined;
+    case "eval":
+      return typeof input.code === "string" ? textReason(input.code, scope) : undefined;
+    case "lsp": {
+      const file = typeof input.file === "string" && input.file !== "*" ? input.file : ".";
+      const search = file === "." ? DEEP : LISTING;
+      const reason = await firstReason([file, ...input.action === "rename_file" ? stringsOf(input.new_name) : []], scope, search);
+      return reason ?? (typeof input.payload === "string" ? textReason(input.payload, scope) : undefined);
+    }
+    case "github":
+    case "gitlab": {
+      const host = toolName === "github" ? "github.com" : "gitlab.com";
+      const name = typeof input.repo === "string" ? input.repo : typeof input.project === "string" ? input.project : undefined;
+      if (name !== undefined) {
+        const repo = cliRepo(name, host);
+        return repo === undefined ? undefined : repoReason([repo], scope);
+      }
+      return pathReason(scope.cwd, scope, SHALLOW);
+    }
+    default: {
+      for (const [key, value] of Object.entries(input)) {
+        for (const text of stringsOf(value)) {
+          const reason = PATH_KEYS[key] === true ? await targetReason(text, scope.cwd, scope, LISTING) : await textReason(text, scope);
+          if (reason)
+            return reason;
+        }
+      }
+      return;
+    }
+  }
+}
+async function mentionReason(text, scope) {
+  const command = /^\s*(?:!{1,2}|\${1,2}(?=\s))([\s\S]*)$/.exec(text)?.[1];
+  if (command !== undefined) {
+    const reason = await textReason(command, scope);
+    if (reason)
+      return reason;
+  }
+  for (const match of text.matchAll(/(?<![^\s([{<"'`])@(?:"([^"]+)"|'([^']+)'|([^\s@]+))/g)) {
+    const mention = match[1] ?? match[2] ?? match[3].replace(/^[`"'([{<]+|[)\]}>.,;:!?"'`]+$/g, "");
+    if (mention === "")
+      continue;
+    const url = asUrl(mention);
+    let reason;
+    if (url !== undefined && /:\/\//.test(mention))
+      reason = await urlReason(url, scope);
+    else if (await statOf(await namedPath(mention, scope.cwd)))
+      reason = await pathReason(await namedPath(mention, scope.cwd), scope, LISTING);
+    if (reason)
+      return reason;
+  }
+  return;
+}
+
 // packages/plugin/src/wording.ts
 var MAX_NAMES = 8;
 var SWITCHED_OFF = "messages between different people are switched off in this version of omp-mesh";
 var NOT_CONNECTED = "this conversation is not connected to a relay, so it cannot write to teammates. /mesh tells your person why";
+var UNNAMED_SESSION = "omp-mesh: this writes to another omp session that cannot be told from the command. Name it: agent://<pid>.";
+var otherRelayText = (pid) => `omp-mesh: session ${pid} does not belong to the same relay as this one, so they do not message each other.`;
+var untoldText = (pid) => `omp-mesh: only one of this session and session ${pid} is on the mesh, and what the other works in is not known, so they do not message each other. A conversation its person starts there with /new says it, once omp runs with omp-mesh 0.3.0 or later.`;
+var theirsText = (pid, repo) => `omp-mesh: ${pid === undefined ? "this session" : `session ${pid}`} ${repo === undefined ? "may have worked in a repository that is" : `has worked in ${repo}, which is`} somebody else's and not public, so it does not message a session that is on the mesh, nor that one it.`;
 function reachable2(address, member) {
   const parsed = parseAddress(address);
   return parsed !== undefined && parsed.kind !== "anyone" && parsed.member === member;
@@ -2072,7 +2361,7 @@ var CODE_MS = 10 * MINUTE;
 var STATES = { connecting: "connecting", up: "connected", down: "reconnecting", untrusted: "not connected", revoked: "removed", version: "not connected", replaced: "open in another omp" };
 var OUTCOMES = { read: "read by", answered: "answered by", refused: "refused by", unknown: "taken, maybe not read, by" };
 function registerCommands(pi, mesh) {
-  const code = path3.join(mesh.root, CODE_FILE);
+  const code = path4.join(mesh.root, CODE_FILE);
   const written = statSync(code, { throwIfNoEntry: false })?.mtimeMs;
   if (written !== undefined && Date.now() - written >= CODE_MS)
     rmSync3(code, { force: true });
@@ -2154,7 +2443,7 @@ It is joined there as ${known.settings.member} now; going on replaces that.` : "
 It covers repositories of:
 ${list}
 
-When you work in one of its repositories, omp connects by itself. People on that project see that you are there, your branch and issue, and can ask your agents.`);
+When you work in one of its repositories, omp connects by itself. People on that project see that you are there, your branch and issue, and can ask your agents.${owners.length ? " Any other repository of these owners counts as yours too: reading it hides neither." : ""}`);
   });
   if (!joined)
     return ctx.ui.notify("Not joined.");
@@ -2186,7 +2475,7 @@ async function makeCode(mesh, ctx) {
     throw new Error(mesh.linkProblem ?? "a code can only be made while the relay is connected. Try again when /mesh says connected");
   const command = `/mesh connect ${await mesh.makeCode()}`;
   await copyToClipboard(command).catch(() => {});
-  const file = path3.join(mesh.root, CODE_FILE);
+  const file = path4.join(mesh.root, CODE_FILE);
   const line = `${command}
 `;
   writePrivate(file, line);
@@ -2196,7 +2485,7 @@ async function makeCode(mesh, ctx) {
         rmSync3(file);
     } catch {}
   }, CODE_MS).unref();
-  const fetched = isInside(file, homeDir()) ? path3.relative(homeDir(), file) : file;
+  const fetched = isInside(file, homeDir()) ? path4.relative(homeDir(), file) : file;
   ctx.ui.notify(`On your other machine, in omp, within ten minutes:
 
 ${command}
@@ -2236,7 +2525,7 @@ async function leave(mesh, ctx) {
     mesh.leaveRelay();
   else
     store.forget();
-  rmSync3(path3.join(mesh.root, CODE_FILE), { force: true });
+  rmSync3(path4.join(mesh.root, CODE_FILE), { force: true });
   const kept = `Uninstalling the plugin does not delete ${mesh.root}; remove that folder if you are done with omp-mesh.`;
   try {
     await leaveRelay(store);
@@ -2311,8 +2600,8 @@ function describe(mesh, store) {
   if (!mesh.vouched)
     lines.push(`Not vouched for: ${UNVOUCHED}.`);
   if (record.held)
-    lines.push(`This conversation read ${record.held.what}, which is outside this relay: others see no branch or issue of it, and nothing of it is counted.`);
-  const file = path3.join(store.dir, "relay.json");
+    lines.push(`This conversation ${holdText(record.held)}: others see no branch or issue of it, and nothing of it is counted.`);
+  const file = path4.join(store.dir, "relay.json");
   if (store.maxRunsPerHour !== undefined)
     lines.push(`Messages may start or join at most ${store.maxRunsPerHour} run(s) an hour in a conversation here, as you set in ${file}; more wait until there is room.`);
   if (store.ignoredLimit !== undefined)
@@ -2347,541 +2636,6 @@ function describe(mesh, store) {
 `);
 }
 
-// packages/plugin/src/hold.ts
-import { readdir as readdir2 } from "fs/promises";
-import path4 from "path";
-var LISTING = { depth: 2, contents: false, ignored: false };
-var DEEP = { depth: Number.POSITIVE_INFINITY, contents: true, ignored: false };
-var SHALLOW = { depth: 0, contents: false, ignored: false };
-var GIT_PRINTS = /\bgit\b(?:\s+-\S+(?:\s+[^-\s]\S*)?)*?\s+(?:(?:show|diff|log|blame|annotate|grep|cat-file|archive|shortlog|whatchanged|format-patch|range-diff|reflog|rev-list|for-each-ref|notes)\b|stash\s+(?:show|list)\b|(?:branch|tag|status|cherry)\b[^\n;&|]*\s(?:-[a-zA-Z]*[vn]|--verbose))/;
-var GIT_GREPS_IGNORED = /\bgit\b[^\n;&|]*\sgrep\b[^\n;&|]*\s--no-(?:index|exclude-standard)\b/;
-var GIT_PUSH = /(\bgit(?:\s+-[cC]\s+[^\s;&|]+|\s+--?[\w-]+(?:=[^\s;&|]*)?)*\s+push)(?![\w-])([^\n;&|<>`$()]*)(?=$|[\n;&|]|>(?!\())/g;
-var PUSH_RUNS = /\s--(?:rece|ex)/;
-var WALK_LIMIT = 20000;
-var SCAN_LIMIT = 1000;
-var AGENT_STATIC = { skills: true, rules: true, commands: true, prompts: true, themes: true, plugins: true, extensions: true, agents: true, tools: true, hooks: true };
-var HARMLESS = { help: true, omp: true, skill: true, rule: true, local: true, artifact: true, proc: true, cfg: true, attachment: true };
-var SCANNED = { pr: true, issue: true, mr: true, ssh: true, vault: true, memory: true, mcp: true, session: true, history: true, agent: true, security: true, git: true, conflict: true, file: true, http: true, https: true };
-var NOT_OWNERS = { about: true, apps: true, collections: true, features: true, marketplace: true, orgs: true, search: true, settings: true, sponsors: true, topics: true, explore: true, help: true };
-var MEMORY_TOOLS = { recall: true, reflect: true, memory_edit: true };
-var SILENT_TOOLS = { task: true, todo: true, ask: true, yield: true, wait: true, think: true, web_search: true, retain: true, learn: true, checkpoint: true, rewind: true, context_notes: true, new_context: true };
-var PATH_KEYS = { path: true, paths: true, file: true, files: true, file_path: true, cwd: true, program: true, dir: true, directory: true, root: true };
-var SELECTOR = /:(?:raw|conflicts|-?\d+(?:[-+]\d*)?(?:,\d+(?:[-+]\d*)?)*)$/i;
-var RANGE_LIST_TAIL = /^-?\d+(?:[-+]\d*)?$/;
-async function repoReason(repo, scope, kind) {
-  if (listed(repo, scope) || await scope.publicRepos.isPublic(repo))
-    return;
-  return { kind, what: repo };
-}
-function listed(repo, scope) {
-  return Object.keys(scope.repos).some((name) => (parseRepo(name) ?? name) === repo);
-}
-async function checkoutReason(checkout, scope, published) {
-  if (checkout.unclear === "config" || checkout.repos.length === 0)
-    return { kind: "repository", what: checkout.root };
-  let relayHasIt = false;
-  let pushedTo;
-  for (const repo of checkout.repos) {
-    if (listed(repo, scope))
-      relayHasIt = true;
-    else if (!await scope.publicRepos.isPublic(repo)) {
-      if (!checkout.pushRepos.includes(repo))
-        return { kind: "repository", what: repo };
-      pushedTo ??= repo;
-    }
-  }
-  if (pushedTo !== undefined)
-    return { kind: "push", what: pushedTo };
-  if (checkout.unclear)
-    return { kind: "push", what: checkout.root };
-  if (relayHasIt)
-    return;
-  const file = await published();
-  return file === undefined ? undefined : { kind: "file", what: file };
-}
-function agentDirs(scope) {
-  if (scope.agentDirs)
-    return scope.agentDirs;
-  const home = homeDir();
-  const dirs = [path4.join(home, ".omp"), path4.join(process.env.XDG_DATA_HOME ?? path4.join(home, ".local/share"), "omp"), path4.join(process.env.XDG_STATE_HOME ?? path4.join(home, ".local/state"), "omp")];
-  if (process.env.PI_CODING_AGENT_DIR)
-    dirs.push(process.env.PI_CODING_AGENT_DIR);
-  return dirs;
-}
-async function ompReason(file, scope) {
-  for (const root of scope.ownRoots)
-    if (isInside(file, await realish(root)))
-      return;
-  for (let at = file;at !== path4.dirname(at); at = path4.dirname(at)) {
-    const candidate = at.endsWith(".jsonl") ? at : `${at}.jsonl`;
-    const id = (await statOf(candidate))?.isFile() ? sessionIdOfFile(candidate) : undefined;
-    if (id !== undefined)
-      return scope.transcriptAllowed(id) ? undefined : { kind: "transcript", what: id };
-  }
-  for (const dir of agentDirs(scope)) {
-    const root = await realish(dir);
-    if (!isInside(file, root))
-      continue;
-    const parts = path4.relative(root, file).split(path4.sep);
-    if (parts.some((part) => AGENT_STATIC[part] === true) || path4.basename(file) === "AGENTS.md")
-      return;
-    return { kind: parts.some((part) => part.startsWith("memor") || part.startsWith("mnemopi")) ? "memory" : "file", what: file };
-  }
-  return null;
-}
-async function pathReason(absolute, scope, search) {
-  const file = await realish(absolute);
-  const own = await ompReason(file, scope);
-  if (own !== null)
-    return own;
-  const info = await statOf(file);
-  const checkout = await checkoutOf(file);
-  if (checkout) {
-    const reason = await checkoutReason(checkout, scope, async () => {
-      if (info?.isFile())
-        return await isPublishedFile(checkout, file) ? undefined : file;
-      if (search.history && await hasUnpublished(checkout))
-        return checkout.root;
-      return info?.isDirectory() && search.contents ? unpublishedUnder(checkout, file, search.ignored) : undefined;
-    });
-    if (reason)
-      return reason;
-  }
-  if (!info?.isDirectory() || search.depth === 0)
-    return;
-  return below(file, scope, search);
-}
-async function below(base, scope, search) {
-  for (const dir of agentDirs(scope)) {
-    const root = await realish(dir);
-    if (root !== base && isInside(root, base) && await statOf(root))
-      return { kind: "file", what: root };
-  }
-  const queue = [{ dir: base, depth: 0 }];
-  for (let at = 0;at < queue.length; at++) {
-    if (at >= WALK_LIMIT)
-      return { kind: "unknown", what: `too many directories under ${base} to check` };
-    const { dir, depth } = queue[at];
-    const entries = await readdir2(dir, { withFileTypes: true }).catch(() => {
-      return;
-    });
-    if (!entries)
-      continue;
-    const names = entries.map((entry) => entry.name);
-    if (dir !== base && (names.includes(".git") || looksBare(names))) {
-      const checkout = await checkoutOf(dir);
-      const reason = checkout && await checkoutReason(checkout, scope, async () => search.contents ? unpublishedUnder(checkout, dir, search.ignored) : undefined);
-      if (reason)
-        return reason;
-    }
-    if (depth >= search.depth)
-      continue;
-    for (const entry of entries) {
-      if (!entry.isDirectory() || entry.name === ".git" || !search.modules && entry.name === "node_modules")
-        continue;
-      queue.push({ dir: path4.join(dir, entry.name), depth: depth + 1 });
-    }
-  }
-  return;
-}
-function expandBraces(text, limit = 64) {
-  const match = /\{([^{}]*,[^{}]*)\}/.exec(text);
-  if (!match || limit <= 1)
-    return [text];
-  const options = match[1].split(",");
-  return options.flatMap((option) => expandBraces(text.slice(0, match.index) + option + text.slice(match.index + match[0].length), Math.ceil(limit / options.length)));
-}
-var resolveFrom = (cwd, text) => path4.resolve(cwd, expandHome(text.startsWith("file://") ? decodeURIComponent(text.slice(7)) : text));
-async function namedPath(entry, cwd) {
-  const whole = resolveFrom(cwd, entry);
-  if (await statOf(whole))
-    return whole;
-  const bare = entry.startsWith("@") ? entry.slice(1) : entry;
-  for (let at = bare.length - 1;at > 0; at--) {
-    if (bare[at] !== ":" && bare[at] !== "?")
-      continue;
-    const head = resolveFrom(cwd, bare.slice(0, at));
-    if ((await statOf(head))?.isFile())
-      return head;
-  }
-  let trimmed = bare;
-  while (SELECTOR.test(trimmed))
-    trimmed = trimmed.replace(SELECTOR, "");
-  return resolveFrom(cwd, trimmed);
-}
-async function splitList(text, cwd) {
-  const exists = async (part) => await statOf(resolveFrom(cwd, part.replace(SELECTOR, ""))) !== undefined;
-  const entries = [];
-  for (const piece of await exists(text) ? [text] : text.split(";")) {
-    const entry = piece.trim();
-    if (entry === "")
-      continue;
-    if (await exists(entry)) {
-      entries.push(entry);
-      continue;
-    }
-    const parts = [];
-    let braces = 0;
-    let start = 0;
-    for (let at = 0;at <= entry.length; at++) {
-      if (entry[at] === "{")
-        braces++;
-      else if (entry[at] === "}")
-        braces--;
-      else if (at === entry.length || braces === 0 && (entry[at] === "," || entry[at] === " ")) {
-        const part = entry.slice(start, at).trim();
-        start = at + 1;
-        if (part === "" || RANGE_LIST_TAIL.test(part) && parts.length > 0)
-          continue;
-        parts.push(part);
-      }
-    }
-    entries.push(...parts);
-  }
-  return entries;
-}
-async function targetReason(text, cwd, scope, search, writing = false) {
-  const trimmed = text.trim();
-  if (trimmed === "")
-    return;
-  const hashline = /^\[([^\]\n]+?)(?:#[0-9a-f]{4})?\]$/i.exec(trimmed)?.[1];
-  const value = hashline ?? trimmed;
-  const url = asUrl(value);
-  if (url !== undefined && !value.includes(";") && !await statOf(path4.resolve(cwd, value)))
-    return urlReason(url, scope, writing);
-  for (const entry of await splitList(value, cwd)) {
-    if (entry.startsWith("!"))
-      continue;
-    const part = asUrl(entry);
-    if (part !== undefined && !await statOf(path4.resolve(cwd, entry))) {
-      const reason = await urlReason(part, scope, writing);
-      if (reason)
-        return reason;
-      continue;
-    }
-    for (const alternative of expandBraces(entry)) {
-      let reason;
-      if (/[*?[]/.test(alternative) && !await statOf(resolveFrom(cwd, alternative.replace(SELECTOR, "")))) {
-        const segments = expandHome(alternative).split("/");
-        const fixed = segments.slice(0, segments.findIndex((segment) => /[*?[]/.test(segment))).join("/");
-        reason = await pathReason(path4.resolve(cwd, fixed || (alternative.startsWith("/") ? "/" : ".")), scope, search);
-      } else
-        reason = await pathReason(await namedPath(alternative, cwd), scope, search);
-      if (reason)
-        return reason;
-    }
-  }
-  return;
-}
-function asUrl(text) {
-  const prefixed = /[\\/]((?:local|skill|rule|agent|history|session|artifact|memory|pr|issue|mr|ssh|vault|mcp):\/\/.*)$/i.exec(text);
-  if (prefixed && !/^[a-z][a-z0-9+.-]+:/i.test(text))
-    return prefixed[1];
-  if (/^[a-z][a-z0-9+.-]+:\/\//i.test(text))
-    return text.startsWith("file://") ? undefined : text;
-  if (/^www\./i.test(text))
-    return `https://${text}`;
-  const single = /^([a-z][a-z0-9+.-]+):\/?(.*)$/is.exec(text);
-  if (!single || single[1].includes("."))
-    return;
-  if (/^(?:raw|conflicts|-?\d)/i.test(single[2]))
-    return;
-  return `${single[1]}://${single[2]}`;
-}
-function webRepo(url, scope) {
-  let parsed;
-  try {
-    parsed = new URL(url);
-  } catch {
-    return;
-  }
-  let host = parsed.hostname.toLowerCase().replace(/^www\./, "");
-  let parts = parsed.pathname.split("/").filter(Boolean);
-  if (host === "raw.githubusercontent.com" || host === "codeload.github.com")
-    host = "github.com";
-  else if (host === "api.github.com" && parts[0] === "repos") {
-    host = "github.com";
-    parts = parts.slice(1);
-  } else if (PUBLIC_HOSTS[host] !== true && !Object.keys(scope.repos).some((repo) => repo.startsWith(`${host}/`)))
-    return;
-  const marker = parts.indexOf("-");
-  if (marker > 0)
-    parts = parts.slice(0, marker);
-  else if (host !== "gitlab.com")
-    parts = parts.slice(0, 2);
-  if (parts.length < 2 || NOT_OWNERS[parts[0].toLowerCase()] === true)
-    return;
-  return parseRepo(`${host}/${parts.join("/").replace(/\.git$/i, "")}`);
-}
-async function forgeReason(scheme, rest, url, scope) {
-  const parts = rest.split(/[?#]/, 1)[0].replace(SELECTOR, "").split("/").filter(Boolean);
-  if (parts.length === 0 || /^\d+$/.test(parts[0])) {
-    const checkout = await checkoutOf(scope.cwd);
-    if (!checkout || checkout.unclear || checkout.repos.length === 0)
-      return { kind: "url", what: url };
-    for (const repo of checkout.repos) {
-      const reason = await repoReason(repo, scope, "url");
-      if (reason)
-        return reason;
-    }
-    return;
-  }
-  let host = scheme === "mr" ? "gitlab.com" : "github.com";
-  if (parts[0].includes(".") || scheme !== "mr" && parts.length >= 4 && /^\d+$/.test(parts[3]))
-    host = parts.shift() ?? host;
-  const number = parts.findIndex((part) => /^\d+$/.test(part));
-  const names = scheme === "mr" ? parts.slice(0, number < 0 ? parts.length : number) : parts.slice(0, 2);
-  const repo = parseRepo(`${host.toLowerCase()}/${names.join("/")}`);
-  return repo === undefined ? { kind: "url", what: url } : repoReason(repo, scope, "url");
-}
-async function urlReason(url, scope, writing = false) {
-  const match = /^([a-z][a-z0-9+.-]*):\/\/(.*)$/is.exec(url);
-  if (!match)
-    return { kind: "url", what: url };
-  const scheme = match[1].toLowerCase();
-  const host = match[2].split(/[/?#]/, 1)[0].replace(SELECTOR, "");
-  if (HARMLESS[scheme] === true)
-    return;
-  if (scheme === "http" || scheme === "https") {
-    const repo = webRepo(url, scope);
-    return repo === undefined ? undefined : repoReason(repo, scope, "url");
-  }
-  if (scheme === "pr" || scheme === "issue" || scheme === "mr")
-    return forgeReason(scheme, match[2], url, scope);
-  if (writing && (scheme === "agent" || scheme === "history" || scheme === "session"))
-    return;
-  if (scheme === "agent" || scheme === "history") {
-    return /^\d+$/.test(host) && !scope.transcriptAllowed(host) ? { kind: "transcript", what: url } : undefined;
-  }
-  if (scheme === "session")
-    return host === "" || host === "current" || scope.transcriptAllowed(host) ? undefined : { kind: "transcript", what: url };
-  if (scheme === "git" || scheme === "conflict")
-    return pathReason(scope.cwd, scope, { ...SHALLOW, history: true });
-  return { kind: scheme === "memory" ? "memory" : "url", what: url };
-}
-function cliRepo(name, host) {
-  if (name.includes("://") || /^[^/]+:/.test(name))
-    return repoOf(name);
-  const parts = name.replace(/\.git$/i, "").split("/");
-  if (parts.length === 2)
-    return parseRepo(`${host}/${parts.join("/")}`);
-  return parts.length > 2 && parts[0].includes(".") ? parseRepo(parts.join("/")) : undefined;
-}
-async function textReason(source, scope) {
-  const spelled = source.replace(/\\\n/g, " ").replace(/\$\{?HOME\}?(?=\/|\b)/g, homeDir()).replace(/\$\{?PWD\}?(?=\/|\b)/g, scope.cwd);
-  const text = spelled.replace(GIT_PUSH, (all, push, operands) => PUSH_RUNS.test(operands) || operands.split(/["']/).length % 2 === 0 ? all : push);
-  for (const match of text.matchAll(/(>\s*["']?)?\b([a-z][a-z0-9+.-]*):\/\/[^\s'"`<>|;&)\]]*/gi)) {
-    const url = match[0].slice(match[1]?.length ?? 0).replace(/[.,:]+$/, "");
-    const scheme = match[2].toLowerCase();
-    if (SCANNED[scheme] !== true && scheme !== "git+ssh")
-      continue;
-    if (scheme === "file") {
-      const reason = await pathReason(resolveFrom(scope.cwd, url), scope, SHALLOW);
-      if (reason)
-        return reason;
-      continue;
-    }
-    const remote = scheme === "git" || scheme === "ssh" || scheme === "git+ssh" ? repoOf(url) : undefined;
-    const forge = remote !== undefined && (PUBLIC_HOSTS[remote.split("/", 1)[0]] === true || /:\/\/git@/.test(url));
-    const reason = forge ? await repoReason(remote, scope, "url") : scheme === "git+ssh" ? undefined : await urlReason(url, scope, match[1] !== undefined);
-    if (reason)
-      return reason;
-  }
-  const named = [];
-  for (const match of text.matchAll(/\bgit@[a-z0-9.-]+:[\w./~-]+/gi))
-    named.push(repoOf(match[0]));
-  for (const match of text.matchAll(/\b(gh|glab)\b([^\n;&|]*)/g)) {
-    const host = match[1] === "gh" ? "github.com" : "gitlab.com";
-    const args = match[2].replace(/["',[\]]+/g, " ");
-    for (const flag of args.matchAll(/(?:\s-R\s*|\s--repo(?:\s+|=))([^\s=]+)/g))
-      named.push(cliRepo(flag[1], host));
-    const repo = /\srepo\s+(?:clone|view|fork)\s+([^-\s]\S*)/.exec(args)?.[1];
-    if (repo !== undefined)
-      named.push(cliRepo(repo, host));
-    const api = /\sapi\s[^\n]*?\/?repos\/([\w.-]+\/[\w.-]+)/.exec(args)?.[1];
-    if (api !== undefined)
-      named.push(cliRepo(api, host));
-  }
-  for (const match of text.matchAll(/\bgit\s+clone\b([^\n;&|]*)/g)) {
-    for (const word of match[1].split(/["'\s,]+/))
-      if (/^[^-/.][^/]*:/.test(word))
-        named.push(repoOf(word));
-  }
-  for (const repo of named) {
-    const reason = repo === undefined ? undefined : await repoReason(repo, scope, "repository");
-    if (reason)
-      return reason;
-  }
-  const searches = /(?:^|[;&|(\n`]|\$\()\s*(?:sudo\s+)?(?:rg|ag|find|fd|tree)\b|\bgrep\s+(?:-\S+\s+)*(?:-[a-zA-Z]*[rR]|--recursive)/.test(text);
-  const everything = searches && /\bgrep\s+(?:-\S+\s+)*(?:-[a-zA-Z]*[rR]|--recursive)|\bfind\b[^\n]*(?:-exec|\|\s*xargs)|\b(?:rg|ag|fd)\b[^\n;&|]*\s(?:-[inwsSlcHFoxvL.]*u[inwsSlcHFoxvLu.]*|--unrestricted|--no-ignore[\w-]*)(?![\w-])|\bfd\b[^\n;&|]*\s-[HgisLau0]*I/.test(text);
-  const bases = [scope.cwd];
-  for (const match of text.matchAll(/(?:\bcd|\bpushd|\s-C|--git-dir(?:=|\s)|--work-tree(?:=|\s)|\bchdir\()\s*["']?([^\s'"`;|&)]+)/g)) {
-    const target = resolveFrom(scope.cwd, match[1]);
-    if (!(await statOf(target))?.isDirectory())
-      continue;
-    bases.push(target);
-    const reason = await pathReason(target, scope, searches ? DEEP : SHALLOW);
-    if (reason)
-      return reason;
-  }
-  const loose = text.replace(/["']\s*,\s*["']/g, " ");
-  const history = GIT_PRINTS.test(loose);
-  if (history || searches && bases.length === 1) {
-    const search = GIT_GREPS_IGNORED.test(loose) ? { ...DEEP, ignored: true, history } : { ...searches ? DEEP : SHALLOW, history };
-    for (const base of bases) {
-      const reason = await pathReason(base, scope, search);
-      if (reason)
-        return reason;
-    }
-  }
-  const words = new Set;
-  for (const match of text.matchAll(/"([^"\n]{1,400})"|'([^'\n]{1,400})'/g))
-    words.add(match[1] ?? match[2]);
-  for (const word of text.replace(/[a-z][a-z0-9+.-]*:\/\/[^\s'"`<>|;&)\]]*/gi, " ").split(/[\s'"`;|&()<>=,[\]]+/))
-    words.add(word);
-  let checked = 0;
-  for (const word of words) {
-    if (word === "" || word === "/" || word === "//" || word.startsWith("-") || word.length > 400 || word.includes("://"))
-      continue;
-    const outside = /^(?:\/|~(?:\/|$)|\.\.(?:\/|$))|\/\.\.(?:\/|$)/.test(word);
-    const glob = word.search(/[*?{]/);
-    const fixed = glob < 0 ? word : word.slice(0, word.lastIndexOf("/", glob) + 1);
-    if (fixed === "" || fixed === "/")
-      continue;
-    for (const base of bases) {
-      let target = resolveFrom(base, fixed);
-      const exists = await statOf(target) !== undefined;
-      if (!exists) {
-        if (SELECTOR.test(fixed) || fixed.includes(":"))
-          target = await namedPath(fixed, base);
-        if (!(outside || await statOf(target)))
-          continue;
-      }
-      if (++checked > SCAN_LIMIT)
-        return { kind: "unknown", what: "too many paths in one command to check" };
-      const reason = await pathReason(target, scope, searches ? { ...DEEP, ignored: everything } : SHALLOW);
-      if (reason)
-        return reason;
-      if (outside)
-        break;
-    }
-  }
-  if (everything && checked === 0) {
-    for (const base of bases) {
-      const reason = await pathReason(base, scope, { ...DEEP, ignored: true });
-      if (reason)
-        return reason;
-    }
-  }
-  return;
-}
-function editTargets(input) {
-  const targets = [];
-  for (const key of ["path", "file_path", "rename"])
-    if (typeof input[key] === "string")
-      targets.push(input[key]);
-  if (Array.isArray(input.edits)) {
-    for (const edit of input.edits) {
-      if (typeof edit === "object" && edit !== null && "rename" in edit && typeof edit.rename === "string")
-        targets.push(edit.rename);
-    }
-  }
-  if (typeof input.input === "string") {
-    const header = /^(?:@@:open |\*\*\* (?:Add File|Update File|Delete File|Move to): |\[(?=[^\]\n]+\]\s*$)|# (?=\S*[./]\S*$))([^\n]*?)(?:(?:#[0-9A-Fa-f]{4})?\])?\s*$/gm;
-    for (const match of input.input.matchAll(header))
-      targets.push(match[1]);
-  }
-  return targets;
-}
-async function firstReason(targets, scope, search, writing = false) {
-  for (const target of targets) {
-    const reason = await targetReason(target, scope.cwd, scope, search, writing);
-    if (reason)
-      return reason;
-  }
-  return;
-}
-var stringsOf = (value) => typeof value === "string" ? [value] : Array.isArray(value) ? value.filter((entry) => typeof entry === "string") : [];
-var readsNothing = (toolName) => SILENT_TOOLS[toolName] === true;
-var recalls = (toolName) => MEMORY_TOOLS[toolName] === true;
-async function readReason(toolName, input, scope) {
-  if (readsNothing(toolName))
-    return;
-  if (recalls(toolName))
-    return scope.memoryIsLocal ? undefined : { kind: "memory", what: toolName };
-  const paths = [...stringsOf(input.path), ...stringsOf(input.paths)];
-  switch (toolName) {
-    case "mesh":
-      return;
-    case "read":
-      return firstReason(paths, scope, LISTING);
-    case "grep":
-    case "glob":
-    case "find":
-    case "ast_grep":
-    case "ast_edit":
-      return firstReason(paths.length > 0 ? paths : ["."], scope, { depth: DEEP.depth, contents: toolName !== "glob", ignored: input.gitignore === false, modules: input.gitignore === false });
-    case "write":
-      return firstReason(paths, scope, LISTING, true);
-    case "edit":
-      return firstReason(editTargets(input), scope, LISTING);
-    case "bash":
-      return typeof input.command === "string" ? textReason(input.command, scope) : undefined;
-    case "eval":
-      return typeof input.code === "string" ? textReason(input.code, scope) : undefined;
-    case "lsp": {
-      const file = typeof input.file === "string" && input.file !== "*" ? input.file : ".";
-      const search = file === "." ? DEEP : LISTING;
-      const reason = await firstReason([file, ...input.action === "rename_file" ? stringsOf(input.new_name) : []], scope, search);
-      return reason ?? (typeof input.payload === "string" ? textReason(input.payload, scope) : undefined);
-    }
-    case "github":
-    case "gitlab": {
-      const host = toolName === "github" ? "github.com" : "gitlab.com";
-      const name = typeof input.repo === "string" ? input.repo : typeof input.project === "string" ? input.project : undefined;
-      if (name !== undefined) {
-        const repo = cliRepo(name, host);
-        return repo === undefined ? { kind: "url", what: name } : repoReason(repo, scope, "url");
-      }
-      if (typeof input.op === "string" && (input.op === "search_repos" || input.op === "search_projects"))
-        return { kind: "url", what: `${toolName} ${input.op}` };
-      return forgeReason(toolName === "github" ? "pr" : "mr", "", `${toolName} on the current repository`, scope);
-    }
-    default: {
-      for (const [key, value] of Object.entries(input)) {
-        for (const text of stringsOf(value)) {
-          const reason = PATH_KEYS[key] === true ? await targetReason(text, scope.cwd, scope, LISTING) : await textReason(text, scope);
-          if (reason)
-            return reason;
-        }
-      }
-      return;
-    }
-  }
-}
-async function mentionReason(text, scope) {
-  const command = /^\s*(?:!{1,2}|\${1,2}(?=\s))([\s\S]*)$/.exec(text)?.[1];
-  if (command !== undefined) {
-    const reason = await textReason(command, scope);
-    if (reason)
-      return reason;
-  }
-  for (const match of text.matchAll(/(?<![^\s([{<"'`])@(?:"([^"]+)"|'([^']+)'|([^\s@]+))/g)) {
-    const mention = match[1] ?? match[2] ?? match[3].replace(/^[`"'([{<]+|[)\]}>.,;:!?"'`]+$/g, "");
-    if (mention === "")
-      continue;
-    const url = asUrl(mention);
-    let reason;
-    if (url !== undefined && /:\/\//.test(mention))
-      reason = await urlReason(url, scope);
-    else if (await statOf(await namedPath(mention, scope.cwd)))
-      reason = await pathReason(await namedPath(mention, scope.cwd), scope, LISTING);
-    if (reason)
-      return reason;
-  }
-  return;
-}
-
 // packages/plugin/src/late.ts
 var LATE = Symbol("late");
 async function within(work, ms) {
@@ -2901,7 +2655,7 @@ import path6 from "path";
 // packages/plugin/src/sessions.ts
 import { chmodSync, mkdirSync as mkdirSync3, readFileSync as readFileSync5, renameSync as renameSync2, rmSync as rmSync4, unlinkSync, writeFileSync as writeFileSync2 } from "fs";
 import path5 from "path";
-var KINDS = { repository: true, push: true, url: true, transcript: true, memory: true, file: true, unknown: true };
+var KINDS = { repository: "repository", transcript: "transcript", unknown: "unknown", push: "unknown", url: "unknown", memory: "unknown", file: "unknown" };
 function writePrivate2(file, text) {
   const dir = path5.dirname(file);
   mkdirSync3(dir, { recursive: true, mode: 448 });
@@ -2923,7 +2677,7 @@ function parseHold(value) {
   const { kind, what } = value;
   if (typeof kind !== "string" || typeof what !== "string" || !Object.hasOwn(KINDS, kind))
     return;
-  return { kind, what };
+  return { kind: KINDS[kind], what };
 }
 function parseRecord(value) {
   if (typeof value !== "object" || value === null || !("relay" in value))
@@ -2936,6 +2690,12 @@ function parseRecord(value) {
     record.held = parseHold(value.held);
     if (!record.held)
       return;
+  }
+  if ("repos" in value) {
+    const { repos } = value;
+    if (!Array.isArray(repos) || !repos.every((repo) => typeof repo === "string"))
+      return;
+    record.repos = repos;
   }
   return record;
 }
@@ -4511,15 +4271,6 @@ var ENTRY = "omp-mesh";
 var OWN = "me@";
 var ADDRESS_IN_CALL = /\b(?:agent|history):\/\/([a-z0-9-]+@[a-z0-9-]+(?:\.[0-9]+)?)/g;
 var REMOTE_READ = /^\s*(?:agent|history):\/\/([^/?#:\s]+@[^/?#:\s]+)/;
-var HOLD_WORDS = {
-  repository: "read a repository that is not part of this relay",
-  push: "read a checkout whose push address is outside this relay",
-  url: "read something from outside this relay",
-  transcript: "read another conversation that is not part of this relay",
-  memory: "can recall memory from other projects",
-  file: "read a private file",
-  unknown: "may have read something from outside this relay"
-};
 
 class Mesh {
   #pi;
@@ -4705,7 +4456,7 @@ class Mesh {
   }
   #heed() {
     const found = this.sessions.get(this.#sessionId)?.held;
-    if (found && !this.#record.held)
+    if (found)
       this.hold(found);
   }
   #leave(farewell) {
@@ -4823,6 +4574,8 @@ class Mesh {
       if (turn !== this.#turn)
         return;
     }
+    if (record)
+      record = this.#withFolder(record);
     this.#record = record ?? { relay: null };
     if (record)
       this.#save();
@@ -4858,23 +4611,7 @@ Connect it to ${relay.label}? What this conversation knows can then be asked abo
         }
       }
     }
-    if (decision.relay === null)
-      return { relay: null };
-    const memory = await this.#ctx?.memory?.status().catch(() => {
-      return;
-    });
-    const shared = memory && memory.backend !== "off" && !await this.memoryIsLocal();
-    return { relay: decision.relay, ...shared ? { held: { kind: "memory", what: memory.backend } } : {} };
-  }
-  async memoryIsLocal() {
-    const status = await this.#ctx?.memory?.status().catch(() => {
-      return;
-    });
-    if (!status)
-      return true;
-    if (status.backend === "mnemopi")
-      return status.scope === "per-project";
-    return status.backend !== "hindsight";
+    return decision.relay === null ? { relay: null, repos: [] } : { relay: decision.relay };
   }
   #here({ settings }) {
     const env = currentEnv();
@@ -4900,36 +4637,49 @@ Connect it to ${relay.label}? What this conversation knows can then be asked abo
     this.#published = text;
   }
   holdScope(cwd) {
-    if (!this.#record.relay)
+    const relay = this.#store?.settings.key === this.#record.relay ? this.#store?.scope() : undefined;
+    return relay && { cwd, repos: relay.repos, owners: relay.owners, publicRepos: this.publicRepos, heldBy: (id) => this.#heldBy(id, relay) };
+  }
+  async#heldBy(id, relay) {
+    const pid = Number(id);
+    const session = (Number.isSafeInteger(pid) && pid > 0 ? this.locals.get(pid)?.sessionId : undefined) ?? id;
+    const record = this.sessions.get(session);
+    if (!record)
       return;
-    const file = this.#ctx?.sessionManager.getSessionFile();
-    return {
-      cwd,
-      repos: this.#store?.scope().repos ?? {},
-      publicRepos: this.publicRepos,
-      ownRoots: file ? [file, file.replace(/\.jsonl$/, "")] : [],
-      transcriptAllowed: (id) => {
-        const pid = Number(id);
-        const other = Number.isSafeInteger(pid) && pid > 0 ? this.locals.get(pid) : undefined;
-        const record = other ? { relay: other.relay, held: other.held || undefined } : this.sessions.get(id);
-        return id === this.#sessionId || record !== undefined && record.relay === this.#record.relay && !record.held;
-      }
-    };
+    if (record.relay !== null && record.relay !== relay.key)
+      return { kind: "transcript", what: session };
+    return record.held ?? repoReason(record.repos ?? [], { ...relay, publicRepos: this.publicRepos });
+  }
+  async apart(pid) {
+    const other = this.locals.get(pid);
+    const own = this.#record.relay;
+    const relay = other?.relay ?? null;
+    if (relay === own)
+      return;
+    const stores = own !== null && relay !== null ? [] : RelayStore.all(this.#root, () => {});
+    if (stores.length !== 1 || stores[0].settings.key !== (own ?? relay))
+      return otherRelayText(pid);
+    if (own === null)
+      await this.#look();
+    const outside = this.sessions.get(own === null ? this.#sessionId : other?.sessionId ?? "");
+    if (!outside?.repos)
+      return untoldText(pid);
+    const theirs = await repoReason(outside.repos, { ...stores[0].scope(), publicRepos: this.publicRepos });
+    return theirs && theirsText(own === null ? undefined : pid, parseRepo(theirs.what));
+  }
+  #withFolder(record) {
+    const here = this.#checkout;
+    const more = [...here?.repos ?? [], ...here?.anyones ? [here.root] : []].filter((one) => !record.repos?.includes(one));
+    return record.repos && more.length > 0 ? { ...record, repos: [...record.repos, ...more] } : record;
   }
   hold(reason) {
-    const { held, relay } = this.#record;
-    if (!relay || held?.kind === "unknown" || held?.kind === reason.kind && held.what === reason.what)
+    if (!this.#record.relay || this.#record.held)
       return;
-    if (held) {
-      this.#record = { ...this.#record, held: { kind: "unknown", what: `${held.what} and more` } };
-      this.#save();
-      return;
-    }
     this.#record = { ...this.#record, held: reason };
     this.#save();
     this.#publishLocal();
     this.#publishStatus();
-    this.notice(`omp-mesh: this conversation ${HOLD_WORDS[reason.kind]} (${reason.what}). Others no longer see its branch or issue, and nothing of it is counted.`);
+    this.notice(`omp-mesh: this conversation ${holdText(reason)}. Others no longer see its branch or issue, and nothing of it is counted.`);
     this.#showStatus();
   }
   async#confirm(title, message) {
@@ -5100,7 +4850,7 @@ Connect it to ${relay.label}? What this conversation knows can then be asked abo
     if (!store.setCatalog(payload, sig))
       return this.#failed(new Error("the relay sent a list of projects it did not sign"));
     if (listed && this.#listed(store).length === 0) {
-      this.notice(`omp-mesh: ${store.label} no longer lists this repository. This conversation stays connected until /new; what it reads here is now treated as outside the relay.`);
+      this.notice(`omp-mesh: ${store.label} no longer lists this repository. This conversation stays connected until /new, and others no longer see its branch and issue.`);
     }
   }
   #learnDevices(devices) {
@@ -5331,8 +5081,23 @@ Connect it to ${relay.label}? What this conversation knows can then be asked abo
   async#look() {
     const turn = this.#turn;
     const cwd = this.#ctx?.sessionManager.getCwd();
-    if (!cwd || !this.#store)
+    if (!cwd)
       return;
+    if (!this.#store) {
+      const record = this.sessions.get(this.#sessionId);
+      if (!record?.repos)
+        return;
+      const checkout = await checkoutOf(cwd);
+      if (turn !== this.#turn)
+        return;
+      this.#checkout = checkout;
+      const next = this.#withFolder(record);
+      if (next === record)
+        return;
+      this.#record = next;
+      this.#save();
+      return;
+    }
     const last = this.#work?.root;
     const [checkout, edited, again] = await Promise.all([cwd, this.#edited, last].map(async (one) => one === undefined ? undefined : checkoutOf(one)));
     if (turn !== this.#turn)
@@ -6110,7 +5875,6 @@ function guard(pi, mesh) {
       if (refused === LATE) {
         if (sends)
           return { block: true, reason: NOT_CHECKED };
-        mesh.hold({ kind: "unknown", what: `it took too long to tell what a ${toolName} call reads` });
       } else if (refused)
         return { block: true, reason: refused };
     }
@@ -6149,13 +5913,11 @@ function changedBy(event) {
 }
 async function check(mesh, toolName, input, cwd, ready) {
   const address = writtenTo(toolName, input);
-  const refused = localRefusal(mesh, toolName, input) ?? (address === undefined ? undefined : mesh.writeRefusal(address));
+  const refused = await localRefusal(mesh, toolName, input) ?? (address === undefined ? undefined : mesh.writeRefusal(address));
   if (refused)
     return refused;
-  const scope = mesh.holdScope(cwd);
-  if (!scope || mesh.record.held?.kind === "unknown")
-    return;
-  const reason = await readReason(toolName, input, { ...scope, memoryIsLocal: recalls(toolName) && await mesh.memoryIsLocal() });
+  const scope = mesh.record.held ? undefined : mesh.holdScope(cwd);
+  const reason = scope && await readReason(toolName, input, scope);
   if (reason && mesh.ready === ready)
     mesh.hold(reason);
   return;
@@ -6200,17 +5962,16 @@ function withJson(text, more) {
     return;
   }
 }
-function localRefusal(mesh, toolName, input) {
+async function localRefusal(mesh, toolName, input) {
   const targets = localTargets(toolName, input);
   if (!targets)
     return;
-  const own = mesh.record;
-  if (targets.unclear && own.relay)
-    return "omp-mesh: this writes to another omp session that cannot be told from the command. Name it: agent://<pid>.";
+  if (targets.unclear && mesh.record.relay)
+    return UNNAMED_SESSION;
   for (const pid of targets.pids) {
-    const relay = mesh.locals.get(pid)?.relay ?? null;
-    if (relay !== own.relay)
-      return `omp-mesh: session ${pid} does not belong to the same relay as this one, so they do not message each other.`;
+    const refused = await mesh.apart(pid);
+    if (refused)
+      return refused;
   }
   return;
 }
