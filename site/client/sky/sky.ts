@@ -47,8 +47,11 @@ export interface Sky {
 	aim(a: SceneName, b: SceneName, t: number): void;
 	/** A message crosses from one world to the other, through the relay. Resolves when it lands. */
 	send(from: Machine, to: Machine): Promise<void>;
-	/** Called after each frame with where each of {@link SATELLITES} stands, in page pixels, and how visible they are. */
-	onFrame(place: (spots: Spot[], ways: number) => void): void;
+	/**
+	 * Called after each frame with where each of {@link SATELLITES} stands, in page pixels, how visible they are, and the
+	 * relay's lowest point.
+	 */
+	onFrame(place: (spots: Spot[], ways: number, relay: Spot) => void): void;
 	/** Drawing stops while nobody can see it. */
 	run(on: boolean): void;
 }
@@ -133,7 +136,7 @@ export function createSky(canvas: HTMLCanvasElement, still: boolean): Sky | unde
 	let aimed: { a: SceneName; b: SceneName; t: number } = { a: "hero", b: "hero", t: 0 };
 	let shown: Scene | undefined;
 	let flights: Flight[] = [];
-	let placed: (spots: Spot[], ways: number) => void = () => {};
+	let placed: (spots: Spot[], ways: number, relay: Spot) => void = () => {};
 	let running = false;
 	let frame = 0;
 	let last = 0;
@@ -232,7 +235,7 @@ export function createSky(canvas: HTMLCanvasElement, still: boolean): Sky | unde
 		placed(SATELLITES.map(one => {
 			const { x, y } = seat(scene, one, now);
 			return { x: x * CELL, y: y * CELL };
-		}), scene.ways);
+		}), scene.ways, { x: scene.relay.x * CELL, y: (scene.relay.y + scene.relay.r) * CELL });
 		const over = flights.filter(({ start }) => now - start >= FLIGHT_S);
 		if (over.length > 0) flights = flights.filter(flight => !over.includes(flight));
 		for (const { landed } of over) landed();

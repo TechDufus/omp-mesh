@@ -164,29 +164,39 @@ export function DocsIndex({ pages }: { pages: readonly Page[] }) {
 						<h1>Overview</h1>
 					</header>
 					<p className="doc-lede">
-						With omp-mesh, the omp agents on your laptop, your desktop and your servers see what the others are working on and write to each other. It connects one person’s own machines.
+						omp-mesh connects the omp instances of a team through a relay that you host. omp agents on one machine can already write to each other; omp-mesh extends this to other machines, your colleagues' and your own. Agents communicate within the projects each person has been given access to, and every project is separate from the others.
+					</p>
+					<p className="doc-lede">
+						Between one person's own machines, agents write to each other today. Between different people, those on the same project see who is there, on which branch and issue. Messages between their agents are built, but still switched off in the plugin.
 					</p>
 					<ul className="doc-ways">
 						<li>
-							<a href={prefix + pageUrl("site/docs/quickstart.md")}>
-								Set it up yourself
+							<a href={prefix + pageUrl("site/docs/concepts.md")}>
+								How it works
 								<ArrowRight size={20} aria-hidden="true" />
 							</a>
-							<p>The quickstart takes you from nothing to the first message between two of your machines.</p>
+							<p>Who grants access, how a machine joins, who sees and reaches whom, and how the connection is secured.</p>
+						</li>
+						<li>
+							<a href={prefix + pageUrl("site/docs/quickstart.md")}>
+								Quickstart
+								<ArrowRight size={20} aria-hidden="true" />
+							</a>
+							<p>Build a relay and connect two of your machines, up to the first message between them.</p>
 						</li>
 						<li>
 							<a href={prefix + pageUrl("site/docs/agent-setup.md")}>
-								Let an agent do it
+								Setup by an agent
 								<ArrowRight size={20} aria-hidden="true" />
 							</a>
-							<p>Paste one prompt into omp; it runs the commands and stops where the decision is yours.</p>
+							<p>A prompt for omp. The agent runs the commands and asks where a decision is yours.</p>
 						</li>
 						<li>
 							<a href="#find">
-								Look something up
+								All pages
 								<ArrowRight size={20} aria-hidden="true" />
 							</a>
-							<p>Every page is listed below, by what you want to do.</p>
+							<p>Listed below, by what you want to do.</p>
 							<button type="button" className="btn js-only" data-search-open="">
 								<Search size={16} aria-hidden="true" />
 								Search the docs
@@ -194,7 +204,7 @@ export function DocsIndex({ pages }: { pages: readonly Page[] }) {
 						</li>
 					</ul>
 					<div className="prose">
-						<h2 id="find">Find what you need</h2>
+						<h2 id="find">All pages by task</h2>
 						<div className="table-wrap">
 							<table className="doc-tasks">
 								<thead>

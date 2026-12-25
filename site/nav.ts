@@ -40,11 +40,12 @@ export const NAV: NavGroup[] = [
 
 /** The overview's table: what a reader wants to do, and the pages to start with. Every page is in one row. */
 export const TASKS: { want: string; sources: string[] }[] = [
-	{ want: "Try it, and learn how it works", sources: ["site/docs/quickstart.md", "site/docs/concepts.md", "site/docs/agent-setup.md"] },
-	{ want: "Run a relay and connect your machines", sources: ["site/docs/relay.md", "site/docs/machines.md", "site/docs/configuration.md"] },
+	{ want: "Learn how it works, and try it", sources: ["site/docs/concepts.md", "site/docs/quickstart.md", "site/docs/agent-setup.md"] },
+	{ want: "Run a relay and connect machines", sources: ["site/docs/relay.md", "site/docs/machines.md", "site/docs/configuration.md"] },
+	{ want: "Manage people, teams, projects and access", sources: ["site/docs/console.md"] },
 	{ want: "See what other agents do and write to them", sources: ["site/docs/using.md", "site/docs/commands.md", "site/docs/agents.md"] },
 	{ want: "Know what leaves your machines", sources: ["site/docs/privacy.md"] },
-	{ want: "Keep the relay running", sources: ["site/docs/console.md", "site/docs/operate.md", "site/docs/relay-cli.md"] },
+	{ want: "Keep the relay running", sources: ["site/docs/operate.md", "site/docs/relay-cli.md"] },
 	{ want: "Fix something that does not work", sources: ["site/docs/troubleshooting.md"] },
 	{ want: "Write a client or a script against the relay", sources: ["docs/api.md", "docs/protocol.md"] },
 ];

@@ -1,5 +1,5 @@
 import { initPlays } from "./plays";
-import type { SceneName } from "./sky/scenes";
+import type { Machine, SceneName } from "./sky/scenes";
 import { createSky, SATELLITES, type Sky } from "./sky/sky";
 import { initTabs } from "./tabs";
 
@@ -7,7 +7,13 @@ const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const root = document.documentElement;
 const all = (selector: string): HTMLElement[] => [...document.querySelectorAll<HTMLElement>(selector)];
 
-/** Conversations as round badges on their machine's rim, above the canvas. */
+/** Whose omp each world stands for, where the sky shows how people are connected. */
+const NAMES: Partial<Record<SceneName, Record<Machine, string>>> = {
+	hero: { laptop: "alice@laptop.1", desk: "bob@desk.1", server: "alice@server.1" },
+	team: { laptop: "alice@laptop.1", desk: "bob@desk.1", server: "carol@desk.2" },
+};
+
+/** Conversations as round badges on their machine's rim, and the relay's name beneath it, above the canvas. */
 function seatBadges(sky: Sky, holder: HTMLElement): void {
 	const badges = SATELLITES.map(({ machine, n }) => {
 		const badge = document.createElement("div");
@@ -15,15 +21,23 @@ function seatBadges(sky: Sky, holder: HTMLElement): void {
 		badge.dataset.from = machine;
 		badge.append(String(n));
 		if (n === 1) {
-			const name = document.createElement("span");
-			name.className = "seat-name";
-			name.textContent = `alice@${machine}.${n}`;
-			badge.append(name);
+			for (const [scene, names] of Object.entries(NAMES)) {
+				const name = document.createElement("span");
+				name.className = "seat-name";
+				name.dataset.in = scene;
+				name.textContent = names[machine];
+				badge.append(name);
+			}
 		}
 		holder.append(badge);
 		return badge;
 	});
-	sky.onFrame((spots, ways) => {
+	const relay = document.createElement("div");
+	relay.className = "relay-name";
+	relay.textContent = "relay";
+	holder.append(relay);
+	sky.onFrame((spots, ways, foot) => {
+		relay.style.transform = `translate(${foot.x.toFixed(1)}px, ${foot.y.toFixed(1)}px) translateX(-50%)`;
 		for (const [i, badge] of badges.entries()) {
 			const spot = spots[i];
 			if (!spot) continue;
@@ -87,17 +101,15 @@ function follow(sky: Sky | undefined, holder: HTMLElement): void {
 	look();
 }
 
-/** Something always crosses the first screen, so that nobody has to scroll to see what this is about. */
+/** Messages cross the first screen, between the two machines there that belong to one person: only those write to each other today. */
 async function chatter(sky: Sky): Promise<void> {
 	const hero = document.querySelector(".hero");
 	let seen = true;
 	if (hero) new IntersectionObserver(([entry]) => (seen = entry?.isIntersecting ?? false), { threshold: 0.35 }).observe(hero);
 	const rest = (ms: number) => new Promise(done => setTimeout(done, ms));
-	const talk = [["laptop", "desk"], ["desk", "laptop"], ["server", "laptop"], ["desk", "server"], ["laptop", "server"], ["server", "desk"]] as const;
 	await rest(900);
 	for (let i = 0; ; i++) {
-		const [from, to] = talk[i % talk.length]!;
-		if (seen && !document.hidden) await send(sky, from, to);
+		if (seen && !document.hidden) await (i % 2 === 0 ? send(sky, "laptop", "server") : send(sky, "server", "laptop"));
 		await rest(i % 2 === 0 ? 650 : 1700);
 	}
 }

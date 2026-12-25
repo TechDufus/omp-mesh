@@ -1,10 +1,13 @@
 import { describe, expect, test } from "bun:test";
+import type { ExtensionAPI, ExtensionCommandContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
+import { registerCommands } from "../../packages/plugin/src/commands";
+import type { Mesh } from "../../packages/plugin/src/mesh";
 import * as wording from "../../packages/plugin/src/wording";
-import { calls, type LineKind, pieces, quotes, type Said, scenes } from "../pages/landing/talk";
+import { calls, type LineKind, mates, pieces, quotes, type Said, scenes, team } from "../pages/landing/talk";
 
-const PLUGINS_OWN: Partial<Record<LineKind, true>> = { result: true, message: true };
+const PLUGINS_OWN: Partial<Record<LineKind, true>> = { result: true, message: true, notice: true };
 const steps = scenes.flatMap(scene => scene.steps);
-const lines = steps.flatMap(step => step.lines);
+const lines = [...steps.flatMap(step => step.lines), ...team.flatMap(desk => desk.lines)];
 
 /** What the plugin says, asked here and not taken from the page's data. */
 function spoken({ say, args }: Said): string {
@@ -53,6 +56,33 @@ describe("what the page says in the plugin's name", () => {
 		}
 	});
 
+	test("the people of a project are listed as `/mesh` lists them", async () => {
+		let run: ((args: string, ctx: ExtensionCommandContext) => Promise<void>) | undefined;
+		const pi = { registerCommand: (_name: string, { handler }: { handler: typeof run }) => (run = handler) } as unknown as ExtensionAPI;
+		const mesh = {
+			root: "/none",
+			ready: Promise.resolve(),
+			store: { label: "mesh.example.org", dir: "/none", settings: { member: "alice", deviceName: "laptop" } },
+			record: {},
+			linkState: "up",
+			address: "alice@laptop.1",
+			vouched: true,
+			waiting: 0,
+			pending: () => [],
+			waitingAtRelay: () => [],
+			work: () => [],
+			numbers: () => undefined,
+			landed: () => [],
+			roster: () => ({ self: "alice@laptop.1", member: "alice", joined: [mates] }),
+		} as unknown as Mesh;
+		registerCommands(pi, mesh);
+		let said = "";
+		await run?.("", { hasUI: true, ui: { notify: (text: string) => (said = text) } } as unknown as ExtensionCommandContext);
+		const listing = lines.filter(line => line.kind === "listing").map(line => line.text);
+		expect(listing).toHaveLength(1);
+		expect(said).toEndWith(`\n\n${listing[0]}`);
+	});
+
 	test("what people and agents say never passes for the plugin's", () => {
 		for (const line of lines.filter(line => !PLUGINS_OWN[line.kind])) {
 			expect(quotes.has(line), line.text).toBe(false);
@@ -67,6 +97,9 @@ test("the scenes fit the demonstration", () => {
 	for (const scene of scenes) {
 		expect(scene.steps.length).toBeWithin(5, 8);
 	}
+	// Two people, each at a world of their own.
+	expect(new Set(team.map(desk => desk.at)).size).toBe(team.length);
+	for (const { who, address } of team) expect(address).toStartWith(`${who}@`);
 	for (const step of steps) {
 		expect(step.caption.length, step.caption).toBeLessThanOrEqual(90);
 		expect(step.lines.length, step.caption).toBeWithin(1, 5);
@@ -79,6 +112,7 @@ test("no text names anybody or anything but the examples", () => {
 	const texts = [
 		...scenes.flatMap(scene => [scene.title, ...scene.steps.flatMap(step => [step.caption, ...step.lines.map(line => line.text)])]),
 		...calls.flatMap(entry => [entry.call, entry.answer]),
+		...team.flatMap(({ address, lines }) => [address, ...lines.map(line => line.text)]),
 		// Also what is left out of them: the data of the page holds it.
 		...quoted.map(({ full }) => full),
 	];

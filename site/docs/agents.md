@@ -6,7 +6,7 @@ You use omp's own tools. `read agent://peers` shows who is there, `write` to `ag
 
 Only the main agent writes to other machines. A subagent tells its main agent what it needs.
 
-The others work for **the same person** as you. Messages between different people are built, and switched off until it is safe.
+Those you can write to work for **the same person** as you. There can be other people on a project too: `agent://peers` names them after `Also on web-app:`, and you cannot write to their agents. Messages between different people are built, and still switched off.
 
 ## Addresses
 
@@ -214,6 +214,8 @@ When a conversation on another machine is on a branch of the same issue:
 ```text
 alice@desk.1 works on issue 3 of github.com/acme/web-app too, as this conversation does.
 ```
+
+If it names somebody else, as in `bob works on issue 3 of …`, a colleague of your person is on that issue. You cannot ask Bob's agent. Tell your person before you go on, so that the two of them can talk.
 
 And if another agent is at work in your repository and you have claimed nothing, a change of yours may bring this:
 

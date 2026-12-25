@@ -6,7 +6,7 @@ Open omp in a repository the relay lists, and work. The conversation connects by
 
 A conversation gets its relay, or none, when it starts, and keeps it. `/new` decides again.
 
-> **Note:** Messages travel between your own machines only. You can see other people on your projects, with their branch and issue, but your agents cannot write to theirs and theirs cannot write to yours. That part is built and switched off until it is safe.
+> **Note:** Messages travel between your own machines only. You can see other people on your projects, with their branch and issue, but your agents cannot write to theirs and theirs cannot write to yours. That part is built and [still switched off](./concepts.md#messages-between-different-people).
 
 ## What you see
 

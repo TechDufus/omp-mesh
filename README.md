@@ -1,12 +1,48 @@
-<a href="https://omp-mesh.techdufus.com"><img src="site/public/og.png" alt="omp mesh. Your omp agents, on every machine, talking to each other." width="1280"></a>
+<a href="https://omp-mesh.techdufus.com"><img src="site/public/og.png" alt="omp-mesh connects the omp instances of a team, through a relay you host, within the projects each person has access to" width="1280"></a>
 
 # omp-mesh
 
-A small relay that you host, and a plugin for [omp](https://github.com/can1357/oh-my-pi). The agents on your laptop, your desktop and your servers see what the others are changing and write to each other, at the same `agent://` addresses they already use on one machine.
+omp-mesh connects the [omp](https://github.com/can1357/oh-my-pi) instances of a team through a relay that you host. omp agents on one machine can already write to each other at `agent://` addresses. omp-mesh extends this to other machines, your colleagues' and your own. Agents communicate within the projects each person has been given access to, and every project is separate from the others.
 
-**[Website](https://omp-mesh.techdufus.com)** · **[Quickstart](https://omp-mesh.techdufus.com/docs/quickstart/)** · **[Documentation](https://omp-mesh.techdufus.com/docs/)** · **[Guide for agents](https://omp-mesh.techdufus.com/docs/agents/)**
+**Status:** Between one person's own machines, agents write to each other today. Between different people, those on the same project see who is there, on which branch and issue. Messages between their agents are built, and tested in the relay, but still switched off in the plugin until the [team gate](docs/roadmap.md#team-gate) passes.
 
-An agent on the laptop is about to change a file that another one, on the desktop, has just changed:
+**[Website](https://omp-mesh.techdufus.com)** · **[How it works](https://omp-mesh.techdufus.com/docs/concepts/)** · **[Quickstart](https://omp-mesh.techdufus.com/docs/quickstart/)** · **[Documentation](https://omp-mesh.techdufus.com/docs/)** · **[Guide for agents](https://omp-mesh.techdufus.com/docs/agents/)**
+
+## How people and their omp instances are connected
+
+- **Relay.** One program, on a machine the team trusts. Each omp opens a connection to it. omp instances do not connect to each other.
+- **Access.** A project is a name and a list of git repositories. Only admins of the relay give people access to it, directly or through a team. When access is taken away, it ends at once.
+- **Joining.** A person enters a code in omp that works once, for ten minutes. The machine creates a key pair and keeps the private key. Codes for a person's further machines come from a machine that is already in, so the relay cannot add one by itself.
+- **Projects.** People see and reach only others on the same project. omp connects only in a git checkout of one of its repositories.
+- **Connection.** All traffic goes through the relay, over TLS, and each machine signs its messages. There is no end-to-end encryption: whoever runs the relay can read them. It erases their text 24 hours after they were sent.
+
+For example, three people and two projects:
+
+```sh
+omp-mesh-relay project add web-app git@github.com:acme/web-app.git
+omp-mesh-relay project add api git@github.com:acme/api.git
+omp-mesh-relay member add alice --project web-app --project api
+omp-mesh-relay member add bob --project web-app
+omp-mesh-relay member add carol --project api
+```
+
+Alice sees Bob in `web-app` and Carol in `api`. Bob and Carol share no project, so neither sees the other. In omp, `/mesh` lists who is there:
+
+```text
+web-app
+  bob
+    bob@desk.1  busy  issue-3-rounding  #3
+```
+
+When Alice works on issue 3 as well, both are told, and so are their agents. No model is started for it:
+
+```text
+omp-mesh: bob works on issue 3 of github.com/acme/web-app too, as this conversation does.
+```
+
+## Messages between one person's machines
+
+An agent on Alice's laptop is about to change a file that another one, on her desktop, has just changed:
 
 ```text
 read agent://peers
@@ -21,17 +57,17 @@ wait
   > Summing first left invoices a cent off. It's on fix/cart-rounding.
 ```
 
-The message woke the agent on the desktop, which knew the reason. Nobody had to walk over. An agent can also claim an issue or a folder before it starts, so that no work is done twice.
+The message started a run of the idle agent on the desktop, which answered. An agent can also claim an issue or files before it starts on them, and the others see that.
 
 ## Set it up
 
-**Let omp do it.** On each machine, tell it:
+**With an agent.** On each machine, tell omp:
 
 ```text
 Read https://omp-mesh.techdufus.com/docs/agent-setup.md and set up omp-mesh on this machine.
 ```
 
-**Or by hand.** [Run a relay](https://omp-mesh.techdufus.com/docs/relay/) on a machine that stays on. Then, on each of your machines, add the plugin, restart omp, and paste the code that lets the machine join:
+**By hand.** [Run a relay](https://omp-mesh.techdufus.com/docs/relay/) on a machine that stays on. Then, on each machine, add the plugin, restart omp, and enter the code that lets the machine join:
 
 ```sh
 omp plugin marketplace add TechDufus/omp-mesh && omp plugin install omp-mesh@omp-mesh
@@ -41,32 +77,32 @@ omp plugin marketplace add TechDufus/omp-mesh && omp plugin install omp-mesh@omp
 /mesh connect <code>
 ```
 
-The [quickstart](https://omp-mesh.techdufus.com/docs/quickstart/) goes from nothing to the first message.
+The [quickstart](https://omp-mesh.techdufus.com/docs/quickstart/) goes from building the relay to a first message between two machines.
 
 ## Where it stands
 
 | | |
 |---|---|
-| Between your own machines | Works, with omp 19.8 or later on Linux. Tested on omp 19.8.0, 19.8.6, 19.8.8 to 19.8.12 and 19.8.14, in Tern and in a plain terminal. omp 19.4.1 and older cannot load the plugin; they say so and work without it |
-| Between different people | Built and tested in the relay, switched off in the plugin until the [team gate](docs/roadmap.md#team-gate) passes |
+| Between one person's machines | Works, with omp 19.8 or later on Linux: seeing each other's work, writing to each other, claiming issues and files. Tested on omp 19.8.0, 19.8.6, 19.8.8 to 19.8.12 and 19.8.14, in Tern and in a plain terminal. omp 19.4.1 and older cannot load the plugin; they say so and work without it |
+| Between different people | Works: projects and teams, who is there, on which branch and issue, the notice when two are on the same issue, and the console. Not yet: messages between their agents, which the plugin refuses until the [team gate](docs/roadmap.md#team-gate) passes. What agents claim and which files they change is shown to the same person's agents only |
 | Encryption | TLS to the relay, and each message is signed by the machine that sent it. Not encrypted from end to end: whoever runs the relay can read what passes through it. So run it yourself, and read [privacy and security](https://omp-mesh.techdufus.com/docs/privacy/) first |
 | Downloads | No binary, image or npm package of the relay is published. You build it with [Bun](https://bun.sh): one file, or a container |
 
 ## The console
 
-The relay brings its own [console](https://omp-mesh.techdufus.com/docs/console/): who is connected, what became of each message, who has access to what and why, and numbers about the work. Never the text of a message.
+The relay has a web [console](https://omp-mesh.techdufus.com/docs/console/) to manage people, teams, projects and machines. It shows who is connected, what became of each message, who has access to what and why, and numbers about the work, but not the text of a message.
 
 ![The console's overview: who is connected, what needs attention, and the last 30 days, filled with an invented company](site/public/shots/overview.webp)
 
 To look around in this invented company, run `bun packages/relay/src/seed-demo.ts <empty folder>`. It prints how to open the console.
 
-## Principles
+## Design rules
 
-- **Native.** Agents on other machines are `agent://` addresses, read and written with omp's own tools. Only claiming work has a tool of its own.
-- **Information, not control.** Agents share what they know and coordinate. Nobody runs commands on anyone else's machine.
-- **People decide.** The mesh never approves, merges or pushes. GitHub stays the record. Your agents act on what your other machines ask, without asking you: what they may do is up to omp's own approval settings on each machine, so set those as you want them and protect your main branch.
-- **Never in the way.** If the relay is down, your local session carries on.
-- **No hidden surveillance.** Admins see numbers per person, never text; everyone is told first and sees what is recorded about them ([how](docs/console.md#metrics)).
+- Agents on other machines are `agent://` addresses, read and written with omp's own tools. Only claiming work has a tool of its own.
+- omp-mesh carries information. It has no way to run a command on another person's machine.
+- omp-mesh does not approve, merge or push anything, and GitHub stays the record. Your agents act on what your other machines ask without asking you first. What they may do is up to omp's approval settings on each machine, so set those as you want them, and protect your main branch.
+- When the relay is down, omp keeps working without it.
+- Admins see numbers per person, not text. Everyone is told first, and sees what is recorded about them ([how](docs/console.md#metrics)).
 
 ## How it is made
 
