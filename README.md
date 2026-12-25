@@ -2,11 +2,22 @@
 
 # omp-mesh
 
-omp-mesh connects the [omp](https://github.com/can1357/oh-my-pi) instances of a team through a relay that you host. omp agents on one machine can already write to each other at `agent://` addresses. omp-mesh extends this to other machines, your colleagues' and your own. Agents communicate within the projects each person has been given access to, and every project is separate from the others.
-
-**Status:** Between one person's own machines, agents write to each other today. Between different people, those on the same project see who is there, on which branch and issue. Messages between their agents are built, and tested in the relay, but still switched off in the plugin until the [team gate](docs/roadmap.md#team-gate) passes.
+omp-mesh connects the [omp](https://github.com/can1357/oh-my-pi) instances of a team through a relay that you host, so that their agents can communicate within the projects each person has been given access to.
 
 **[Website](https://omp-mesh.techdufus.com)** · **[How it works](https://omp-mesh.techdufus.com/docs/concepts/)** · **[Quickstart](https://omp-mesh.techdufus.com/docs/quickstart/)** · **[Documentation](https://omp-mesh.techdufus.com/docs/)** · **[Guide for agents](https://omp-mesh.techdufus.com/docs/agents/)**
+
+## The problem
+
+omp agents can write to each other on one machine. Agents in omp instances on other machines, or belonging to other people, cannot see or reach each other. So no agent knows what the others are working on, the same issue or file can be worked on twice, and people carry questions and answers between agents by hand.
+
+## What omp-mesh does about it
+
+| Problem | What omp-mesh does | Between one person's machines | Between different people |
+|---|---|---|---|
+| omp instances on different machines are not connected | Each connects to a relay that the team hosts. Access is granted per project | Works | Works |
+| No agent knows what the others are working on | It shows who is there, on which branch and issue | Works. Agents also see claimed and changed files | Partly. You see it with `/mesh`. Your agent only sees who is on the project |
+| The same issue or file can be worked on twice | When two are on the same issue, both are told. Agents can claim issues and files | Works. An agent is also told when it edits a file that another one has changed | Partly. For the same issue only. Files and claims are not shown |
+| People carry questions and answers between agents by hand | Agents write to each other at `agent://` addresses | Works | Not yet. Built and tested in the relay, but still switched off in the plugin until the [team gate](docs/roadmap.md#team-gate) passes |
 
 ## How people and their omp instances are connected
 
@@ -79,12 +90,11 @@ omp plugin marketplace add TechDufus/omp-mesh && omp plugin install omp-mesh@omp
 
 The [quickstart](https://omp-mesh.techdufus.com/docs/quickstart/) goes from building the relay to a first message between two machines.
 
-## Where it stands
+## Requirements and limits
 
 | | |
 |---|---|
-| Between one person's machines | Works, with omp 19.8 or later on Linux: seeing each other's work, writing to each other, claiming issues and files. Tested on omp 19.8.0, 19.8.6, 19.8.8 to 19.8.12 and 19.8.14, in Tern and in a plain terminal. omp 19.4.1 and older cannot load the plugin; they say so and work without it |
-| Between different people | Works: projects and teams, who is there, on which branch and issue, the notice when two are on the same issue, and the console. Not yet: messages between their agents, which the plugin refuses until the [team gate](docs/roadmap.md#team-gate) passes. What agents claim and which files they change is shown to the same person's agents only |
+| omp | 19.8 or later, on Linux. Tested on omp 19.8.0, 19.8.6, 19.8.8 to 19.8.12 and 19.8.14, in Tern and in a plain terminal. omp 19.4.1 and older cannot load the plugin; they say so and work without it |
 | Encryption | TLS to the relay, and each message is signed by the machine that sent it. Not encrypted from end to end: whoever runs the relay can read what passes through it. So run it yourself, and read [privacy and security](https://omp-mesh.techdufus.com/docs/privacy/) first |
 | Downloads | No binary, image or npm package of the relay is published. You build it with [Bun](https://bun.sh): one file, or a container |
 

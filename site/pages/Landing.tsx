@@ -5,6 +5,7 @@ import { GitHubMark, MeshMark } from "./icons";
 import { SWITCHED_OFF } from "../../packages/plugin/src/wording";
 import { type Call, calls, team } from "./landing/talk";
 import { Marked, Talk, Terminal, TermLine } from "./landing/TalkScenes";
+import { POINTS, type State } from "./problem";
 
 export interface LandingProps {
 	/** The plugin's released version. */
@@ -20,6 +21,7 @@ const PROMPT = `Read ${SITE_URL}/docs/agent-setup.md and set up omp-mesh on this
 const TEAM_GATE = `${REPO_URL}/blob/main/docs/roadmap.md#team-gate`;
 
 const RAIL = [
+	{ id: "problem", name: "Problem" },
 	{ id: "connect", name: "Connect" },
 	{ id: "projects", name: "Projects" },
 	{ id: "security", name: "Security" },
@@ -92,7 +94,7 @@ function Hero({ prefix }: { prefix: string }) {
 					<em>of a team</em>
 				</h1>
 				<p className="lead">
-					omp agents on one machine can already write to each other. omp-mesh extends this to other machines, your colleagues' and your own, through a relay you host. Agents communicate within the projects each person has been given access to, and every project is separate from the others.
+					omp agents can write to each other on one machine. Agents in omp instances on other machines, or belonging to other people, cannot see or reach each other. omp-mesh connects these instances through a relay you host. Agents communicate within the projects each person has been given access to, separate from every other project.
 				</p>
 				<p className="status">
 					<b>Status</b> Between one person's own machines, agents write to each other today. Between different people, those on the same project see who is there, on which branch and issue. Messages between their agents are built, but still switched off in the plugin.
@@ -109,6 +111,41 @@ function Hero({ prefix }: { prefix: string }) {
 					<p>Needs omp 19.8 or later. Tested on Linux.</p>
 				</div>
 			</div>
+		</section>
+	);
+}
+
+function Works({ where, state: { works, how } }: { where: string; state: State }) {
+	return (
+		<div data-works={works}>
+			<dt>{where}</dt>
+			<dd>
+				<b>{works}.</b> {how}
+			</dd>
+		</div>
+	);
+}
+
+/** What is missing without it, what it does about each point, and how far that works today. */
+function Problem() {
+	return (
+		<section className="problem" id="problem" data-scene="start">
+			<header className="head">
+				<h2>The problem, and what omp-mesh does about it</h2>
+				<p>Agents in omp instances on different machines cannot see or reach each other. This is what follows from that, what is done about each point, and how far it works today.</p>
+			</header>
+			<ol className="points panel">
+				{POINTS.map(({ problem, answer, own, people }) => (
+					<li key={problem}>
+						<h3>{problem}</h3>
+						<p>{answer}</p>
+						<dl>
+							<Works where="Between one person's machines" state={own} />
+							<Works where="Between different people" state={people} />
+						</dl>
+					</li>
+				))}
+			</ol>
 		</section>
 	);
 }
@@ -528,6 +565,7 @@ export function Landing({ version, prefix }: LandingProps) {
 			</nav>
 			<main id="content" className="landing">
 				<Hero prefix={prefix} />
+				<Problem />
 				<Connect prefix={prefix} />
 				<Projects prefix={prefix} />
 				<Security prefix={prefix} />

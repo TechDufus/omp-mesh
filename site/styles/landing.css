@@ -333,12 +333,12 @@
 	}
 
 	/* What comes into view rises into place, once. Set by the page's script, so without it nothing is hidden. */
-	:root[data-motion] .landing > section:not(.hero, [data-seen]) :is(.head, .tabs, .play, .move, .desks, .desks-note, .access, .relay-copy, .shots, .steps > li, .setup-ways, .question-list, .close-copy) {
+	:root[data-motion] .landing > section:not(.hero, [data-seen]) :is(.head, .points, .tabs, .play, .move, .desks, .desks-note, .access, .relay-copy, .shots, .steps > li, .setup-ways, .question-list, .close-copy) {
 		opacity: 0;
 		transform: translateY(26px);
 	}
 
-	:root[data-motion] .landing > section:not(.hero) :is(.head, .tabs, .play, .move, .desks, .desks-note, .access, .relay-copy, .shots, .steps > li, .setup-ways, .question-list, .close-copy) {
+	:root[data-motion] .landing > section:not(.hero) :is(.head, .points, .tabs, .play, .move, .desks, .desks-note, .access, .relay-copy, .shots, .steps > li, .setup-ways, .question-list, .close-copy) {
 		transition:
 			opacity 900ms var(--ease),
 			transform 1100ms var(--ease);
@@ -613,19 +613,67 @@
 	background: var(--from);
 }
 
-/* The tools ------------------------------------------------------------------------------------------------ */
+/* The problem ---------------------------------------------------------------------------------------------- */
 
+.points,
 .move-list,
 .steps {
 	padding: 0;
 	list-style: none;
 }
 
+.points > li {
+	display: grid;
+	grid-template-columns: minmax(0, 4fr) minmax(0, 5fr) minmax(0, 8fr);
+	gap: 12px clamp(20px, 2.8vw, 40px);
+	padding: 22px clamp(22px, 3vw, 44px);
+}
+
+.points h3 {
+	font-size: 17px;
+	line-height: 1.45;
+}
+
+.points :is(p, dd) {
+	color: var(--ink-dim);
+	font-size: 15px;
+	line-height: 1.55;
+}
+
+.points dl {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 12px clamp(20px, 2.8vw, 40px);
+	margin: 0;
+}
+
+.points dt {
+	color: var(--ink-faint);
+	font-size: 13px;
+	line-height: 1.8;
+}
+
+.points dd {
+	margin: 0;
+}
+
+.points dd b {
+	color: var(--warn);
+	font-weight: 500;
+}
+
+.points [data-works="Works"] b {
+	color: var(--ok);
+}
+
+/* The tools ------------------------------------------------------------------------------------------------ */
+
 .move {
 	display: grid;
 	grid-template-columns: minmax(0, 4fr) minmax(0, 7fr);
 }
 
+.points > li + li,
 .move + .move,
 .steps > li + li {
 	border-top: 1px solid var(--line);
@@ -1208,6 +1256,7 @@
 		grid-column: 1 / -1;
 	}
 
+	.points > li,
 	.access,
 	.setup-ways > div,
 	.landing > .questions {
@@ -1225,6 +1274,7 @@
 }
 
 @media (max-width: 640px) {
+	.points dl,
 	.hero .facts,
 	.shown .facts {
 		grid-template-columns: minmax(0, 1fr);
