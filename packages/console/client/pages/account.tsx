@@ -1,7 +1,7 @@
 // A person's GitHub account and why it lets them in, and the browsers somebody is signed in with.
 import type { BrowserSession, GithubAccount, Me, PersonDetail } from "@omp-mesh/api";
 import { useState } from "react";
-import { Empty, Status } from "../kit/states";
+import { Empty, Loading, Status } from "../kit/states";
 import { type Column, Table } from "../kit/Table";
 import { counted } from "../app/effects";
 import { calendar, day, moment } from "../app/format";
@@ -169,6 +169,8 @@ function EndDate({ person, onClose }: { person: PersonDetail; onClose: () => voi
 /** On My mesh. */
 export function MyGithub({ me }: { me: Me }) {
 	const options = useLoad("session-options", () => api("session.options", {}));
+	// Only the relay's answer says whether there is anything to show here. What is below waits for it.
+	if (!me.github && !options.data && !options.error) return <Loading rows={2} />;
 	if (!me.github && !options.data?.github) return null;
 	return (
 		<Section title="Sign-in">

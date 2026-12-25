@@ -85,9 +85,11 @@ export function PeoplePage({ me }: { me: Me }) {
 	const relay = useLoad("people:health", () => api("health.get", {}), 60_000);
 	const github = relay.data?.github;
 	const invites = github !== undefined && github.who !== "organization";
+	// Whether there is a second button has to be known first: coming later, it would push this one aside.
+	const known = relay.data !== undefined || relay.error !== undefined;
 	const add = (
 		<>
-			<button type="button" className={invites ? "btn" : "btn btn-primary"} onClick={() => setAdding(true)}>
+			<button type="button" className={invites ? "btn" : "btn btn-primary"} style={known ? undefined : { visibility: "hidden" }} onClick={() => setAdding(true)}>
 				<UserPlus size={15} aria-hidden /> Add a person
 			</button>
 			{invites && (

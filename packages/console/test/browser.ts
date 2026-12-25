@@ -142,6 +142,49 @@ export class Browser {
 		await this.view.evaluate(`location.hash = ${JSON.stringify(page)}`);
 	}
 
+	/** Keeps the answers to `held` back while `open` brings up a page or a dialog, until `window.answer()`; waits for the rest. */
+	async openWithout(held: string, open: () => Promise<void>): Promise<void> {
+		await this.view.evaluate(`(real => {
+			const { promise, resolve } = Promise.withResolvers();
+			let asked = false, under = 0, last = performance.now();
+			window.fetch = async (url, init) => {
+				if (String(url).includes(${JSON.stringify(held)})) (asked = true), await promise;
+				under++;
+				return real(url, init).finally(() => (under--, (last = performance.now())));
+			};
+			window.answer = () => ((last = performance.now()), resolve());
+			window.quiet = () => asked && under === 0 && performance.now() - last > 100;
+		})(window.fetch.bind(window))`);
+		await open();
+		await this.until("window.quiet()", `everything but ${held}`);
+	}
+
+	/**
+	 * What can be pressed while the answers to `held` are late, which is returned, is still under the pointer once they are
+	 * there: in the dialog in front if there is one, on the page if not.
+	 */
+	async staysPut(held: string, open: () => Promise<void>): Promise<string[]> {
+		await this.openWithout(held, open);
+		// A card slides in as it appears: places are read once that is over.
+		const still = `Promise.all(document.getAnimations().filter(a => a.animationName === "rise").map(a => a.finished.catch(() => {})))`;
+		const before = await this.view.evaluate<string[]>(`${still}.then(() => {
+			const scope = [...document.querySelectorAll("dialog[open]")].at(-1) ?? document.querySelector("main");
+			window.before = [...scope.querySelectorAll("a, button, input")].filter(each => each.checkVisibility({ visibilityProperty: true })).map(each => {
+				const { left, top, width, height } = each.getBoundingClientRect();
+				return { each, name: each.textContent.trim() || each.labels?.[0]?.textContent, x: left + scrollX + width / 2, y: top + scrollY + height / 2 };
+			});
+			return window.before.map(({ name }) => name);
+		})`);
+		await this.view.evaluate("window.answer()");
+		await this.until(`window.quiet() && !document.querySelector(".skeleton")`, `the page with ${held}`);
+		const moved = await this.view.evaluate<string[]>(`${still}.then(() => window.before.filter(({ each, x, y }) => {
+			const { left, right, top, bottom } = each.getBoundingClientRect();
+			return each.isConnected && (x < left + scrollX || x > right + scrollX || y < top + scrollY || y > bottom + scrollY);
+		}).map(({ name }) => name))`);
+		if (moved.length > 0) throw new Error(`no longer under the pointer once ${held} was there: ${moved.join(", ")}`);
+		return before;
+	}
+
 	/** Takes the complaints that were the point of a test off the list; whatever else is there stays. */
 	forgive(pattern: RegExp): void {
 		for (let i = this.errors.length - 1; i >= 0; i--) if (pattern.test(this.errors[i])) this.errors.splice(i, 1);

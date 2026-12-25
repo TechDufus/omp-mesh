@@ -264,51 +264,11 @@ describe.skipIf(!chrome)("the console under other people's hands", () => {
 		nothingWrong();
 	}, 20_000);
 
-	/** Opens the page with the answers to `held` kept back until `window.release()`, and waits for the rest of it. */
-	const openWithout = async (held: string, page: string): Promise<void> => {
+	/** `browser.staysPut`, for a page that is opened anew. */
+	const staysPut = async (page: string, held: string): Promise<string[]> => {
 		await browser.go("#/people");
 		await browser.see("Everyone");
-		await browser.view.evaluate(`(real => {
-			const { promise, resolve } = Promise.withResolvers();
-			let asked = false, others = 0, last = 0;
-			window.fetch = async (url, init) => {
-				if (String(url).includes(${JSON.stringify(held)})) return (asked = true), await promise, real(url, init);
-				others++;
-				return real(url, init).finally(() => (others--, (last = performance.now())));
-			};
-			window.release = () => ((window.fetch = real), resolve());
-			window.restIsThere = () => asked && others === 0 && performance.now() - last > 100;
-			// A card slides in as it appears: places are read once that is over.
-			window.place = async each => {
-				await Promise.all(document.getAnimations().filter(a => a.animationName === "rise").map(a => a.finished.catch(() => {})));
-				return each.getBoundingClientRect().top + scrollY;
-			};
-		})(window.fetch.bind(window))`);
-		await browser.go(page);
-		await browser.until("window.restIsThere()", `the rest of ${page}`);
-	};
-
-	/** What can be pressed while the answers to `held` are late, which is returned, is in the same place once they are there. */
-	const staysPut = async (page: string, held: string): Promise<string[]> => {
-		await openWithout(held, page);
-		const before = await browser.view.evaluate<string[]>(`(async () => {
-			window.before = [];
-			for (const each of document.querySelectorAll("main :is(a, button, input)")) {
-				if (each.checkVisibility({ visibilityProperty: true })) window.before.push({ each, name: each.textContent.trim() || each.labels?.[0]?.textContent, at: await window.place(each) });
-			}
-			return window.before.map(({ name }) => name);
-		})()`);
-		await browser.view.evaluate("window.release()");
-		await browser.until(`!document.querySelector(".skeleton")`, `what was late on ${page}`);
-		const moved = await browser.view.evaluate<string[]>(`(async () => {
-			const moved = [];
-			for (const { each, name, at } of window.before) {
-				const now = await window.place(each);
-				if (each.isConnected && now !== at) moved.push(name + ": " + at + " to " + now);
-			}
-			return moved;
-		})()`);
-		expect(moved).toEqual([]);
+		const before = await browser.staysPut(held, () => browser.go(page));
 		nothingWrong();
 		return before;
 	};
@@ -337,10 +297,12 @@ describe.skipIf(!chrome)("the console under other people's hands", () => {
 	}, 20_000);
 
 	test("a dialog does not wait for the parts of the page behind it", async () => {
-		await openWithout("/api/v1/me/deliveries", "#/me");
+		await browser.go("#/people");
+		await browser.see("Everyone");
+		await browser.openWithout("/api/v1/me/deliveries", () => browser.go("#/me"));
 		await browser.click("Connect a machine");
 		await browser.see("Your join code");
-		await browser.view.evaluate("window.release()");
+		await browser.view.evaluate("window.answer()");
 		await browser.click("Done");
 		await browser.closed();
 		nothingWrong();
