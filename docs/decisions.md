@@ -72,7 +72,6 @@ One row per choice. "Overrides" names a research document whose recommendation l
 |---|---|---|
 | Message retention | 30 days; receipts 90 days; audit 1 year. 03 and 04 suggest 90 days for bodies | Longer keeps more history searchable and more material exposed |
 | Where a team relay runs | Infrastructure the team controls | Work content on a personal server needs the employer's approval |
-| License and visibility | Private and unlicensed until decided | omp and omp-cloud are MIT |
 
 ## Upstream work
 

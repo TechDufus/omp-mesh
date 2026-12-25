@@ -1,6 +1,7 @@
 {
 	"name": "omp-mesh",
 	"private": true,
+	"license": "MIT",
 	"type": "module",
 	"workspaces": ["packages/*", "site"],
 	"scripts": {

@@ -7,6 +7,8 @@
 
 A self-hosted relay and [omp](https://github.com/can1357/oh-my-pi) plugin that let the agents of different people, on different machines, find each other and work together.
 
+**[omp-mesh.techdufus.com](https://omp-mesh.techdufus.com)** shows it at work and has the documentation: a [quickstart](https://omp-mesh.techdufus.com/docs/quickstart/), and a page that lets [your agent set it up](https://omp-mesh.techdufus.com/docs/agent-setup/).
+
 omp agents on one machine can already message each other through `agent://`. omp-mesh extends that to teammates: if you and Bob are both on issue 3, you both find out, and your agent can ask his a question with `write agent://bob@api`.
 
 **Status: phase 1.** The relay and the plugin work between your own machines. Messages between different people are built and tested in the relay but switched off in the plugin until the [team gate](docs/roadmap.md) passes. Tested on omp 19.8.0, 19.8.6, 19.8.8 to 19.8.12 and 19.8.14, on Linux, in Tern and in a plain terminal. omp 19.4.1 and older cannot load the plugin; they say so and work without it.
@@ -209,6 +211,10 @@ cd spikes/native-refs && bun install && bun run probe     # about nine minutes: 
 ```
 
 All but the first use a fake model and temporary home directories, so they do not touch your omp sessions or credentials. Run them after an omp update. What the last one found is in [its README](spikes/native-refs/README.md).
+
+## License
+
+[MIT](LICENSE). The console's kit in `packages/console/client/kit` comes from omp and omp-cloud and keeps its [own notice](packages/console/client/kit/LICENSE). Report a flaw [in private](SECURITY.md).
 
 ## Releases
 

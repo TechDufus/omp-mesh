@@ -345,7 +345,7 @@ function Close({ prefix, version }: LandingProps) {
 					<a href={REPO_URL}>GitHub</a>
 				</nav>
 				<p>
-					Made for <a href="https://omp.sh">omp</a>, not part of it.
+					Made for <a href="https://omp.sh">omp</a>, not part of it. <a href={`${REPO_URL}/blob/main/LICENSE`}>MIT license</a>
 				</p>
 			</footer>
 		</section>
