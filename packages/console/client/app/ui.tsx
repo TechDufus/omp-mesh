@@ -7,7 +7,7 @@ import { Dialog } from "../kit/Dialog";
 import { Sparkline } from "../kit/Sparkline";
 import { Banner, Failed, Loading } from "../kit/states";
 import { day } from "./format";
-import type { Loaded } from "./query";
+import { type Loaded, shown } from "./query";
 import { changed, explain, notify, useStore } from "./store";
 
 export function PageHead({ title, about, back, actions, children }: { title: string; about?: ReactNode; back?: { href: string; label: string }; actions?: ReactNode; children?: ReactNode }) {
@@ -197,13 +197,15 @@ export function FormDialog({ title, submit, danger, ready = true, onClose, onSub
 		setError(undefined);
 		setMoved(undefined);
 		onSubmit().then(
-			done => {
-				changed();
+			async done => {
 				if (done !== null && typeof done !== "object") {
+					// What is behind the dialog may move when it is read again, away from under a quick press.
+					await shown();
 					if (done) notify(done);
 					if (alive.current) onClose();
 					return;
 				}
+				changed();
 				if (!alive.current) return;
 				if (done !== null) setMoved(done.moved);
 				stay();

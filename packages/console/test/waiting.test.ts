@@ -57,14 +57,23 @@ describe.skipIf(!chrome)("messages that wait", () => {
 	}, 20_000);
 
 	test("releasing offers it again, and dropping tells the sender", async () => {
+		const row = `[...document.querySelectorAll("button")].some(button => button.textContent === ${JSON.stringify(`Release the message from ${first.address}`)})`;
 		await browser.click(`Release the message from ${first.address}`);
-		await browser.click("Release message");
+		// The list is read again and moves up: the dialog stays in front of it until then.
+		await browser.openWithout("/api/v1/deliveries", () => browser.click("Release message"));
+		expect(await browser.view.evaluate<unknown>(`[document.querySelectorAll("dialog[open]").length, ${row}]`)).toEqual([1, true]);
+		await browser.view.evaluate("window.answer()");
+		await browser.closed();
+		expect(await browser.view.evaluate<boolean>(row)).toBe(false);
 		await browser.see("Released the message.");
 		expect(await desk.next("offer", frame => frame.delivery === replies)).toMatchObject({ released: true });
 
 		await browser.click(`Drop the message from ${second.address}`);
-		await browser.click("Drop message");
+		// It does not wait for ever for a list that does not come.
+		await browser.openWithout("/api/v1/deliveries", () => browser.click("Drop message"));
+		await browser.closed();
 		await browser.see("Dropped the message.");
+		await browser.view.evaluate("window.answer()");
 		expect(await second.next("receipt", frame => frame.id === other && frame.state === "refused")).toMatchObject({ state: "refused" });
 		await browser.go("#/deliveries?state=refused");
 		await browser.until(`[...document.querySelectorAll("table tbody tr")].some(row => row.textContent.includes("Dropped"))`, "the message as dropped, not as refused");
