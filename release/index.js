@@ -660,7 +660,7 @@ import { readFileSync as readFileSync2, realpathSync } from "fs";
 import { join as join2 } from "path";
 import { getPluginsNodeModules } from "@oh-my-pi/pi-utils";
 // packages/plugin/package.json
-var version2 = "0.3.2";
+var version2 = "0.3.3";
 
 // packages/plugin/src/version.ts
 var RUNNING = version2;
@@ -692,6 +692,7 @@ function versionText() {
 var HANDSHAKE_MS = 1e4;
 var MAX_BACKOFF_MS = 30000;
 var LOST_MS = MINUTE;
+var REFUSALS = { unauthorized: true, removed: true, code_reused: true, suspended: true, unavailable: true };
 
 class LinkError extends Error {
   state;
@@ -701,6 +702,7 @@ class LinkError extends Error {
   }
 }
 var hostOf = (url) => new URL(url).host;
+var unavailable = (host) => `the relay at ${host} answers, but cannot let you in at the moment. If that lasts, ask whoever runs it`;
 var NEW_CODE = "Get a new code (/mesh connect on a machine that is still joined, or from whoever runs the relay) and paste it with /mesh connect <code>";
 function wrongVersion(host, proto) {
   const which = proto === undefined || proto === PROTO ? "speak different versions. Update the older of the two" : proto > PROTO ? `speak different versions (${proto} and ${PROTO}): the plugin on this machine is too old. Update it: ${UPDATE}` : `speak different versions (${proto} and ${PROTO}): the relay is too old. Have whoever runs it update it`;
@@ -733,6 +735,10 @@ function notJoined(refusal, host) {
       return new LinkError(`this machine was removed from the relay. ${NEW_CODE}`);
     case "rate_limited":
       return new LinkError(`the relay is refusing codes from this address after too many wrong ones. Wait ${Math.ceil((refusal.retry_after_ms ?? MINUTE) / MINUTE)} min, then paste the code again`);
+    case "suspended":
+      return new LinkError(`you are suspended on the relay at ${host}, so no machine of yours can join it. Ask whoever runs it, and join once that is lifted`);
+    case "unavailable":
+      return new LinkError(unavailable(host));
     case "forbidden":
       return new LinkError("you already have as many machines on this relay as it allows for one person. Remove one (/mesh leave there, or ask whoever runs the relay), then get a new code");
     default:
@@ -899,8 +905,8 @@ class Link {
     this.#ticked = now;
     if (this.#state === "up" && (slept || now - this.#heard > LEASE_MS))
       this.#lost();
-    else if (slept && (this.#state === "down" || this.#state === "untrusted") && !this.#dialing)
-      this.#retry(0);
+    else if (slept && (this.#state === "down" || this.#state === "untrusted" || this.#state === "suspended") && !this.#dialing)
+      this.#retry(0, this.#state);
   }
   reclaim() {
     if (this.#state === "replaced")
@@ -963,7 +969,7 @@ class Link {
       throw error;
     }
     try {
-      if (frame.t === "error" && frame.id === undefined && (frame.code === "unauthorized" || frame.code === "removed" || frame.code === "code_reused" || frame.proto !== undefined)) {
+      if (frame.t === "error" && frame.id === undefined && (REFUSALS[frame.code] || frame.proto !== undefined)) {
         this.#refusal = frame;
         return;
       }
@@ -986,16 +992,20 @@ class Link {
     this.#socket = undefined;
     if (this.#stopped)
       return;
+    const host = hostOf(this.#store.settings.url);
     if (code === CLOSE.revoked || code === CLOSE.unauthorized) {
       this.#problem = removed(this.#refusal?.code);
       this.#set("revoked");
     } else if (code === CLOSE.version) {
-      this.#problem = wrongVersion(hostOf(this.#store.settings.url), this.#refusal?.proto).message;
+      this.#problem = wrongVersion(host, this.#refusal?.proto).message;
       this.#set("version");
     } else if (code === CLOSE.replaced)
       this.#set("replaced");
-    else {
-      this.#problem = undefined;
+    else if (code === CLOSE.suspended) {
+      this.#problem = `you are suspended on the relay at ${host}. Ask whoever runs it; omp connects by itself once that is lifted`;
+      this.#retry(undefined, "suspended");
+    } else {
+      this.#problem = this.#refusal?.code === "unavailable" ? unavailable(host) : undefined;
       this.#retry();
     }
   }
@@ -1467,7 +1477,7 @@ function currentEnv() {
 }
 var RECHECK_MS = 2 * MINUTE;
 var REFRESH_MS = 2000;
-function reachable({ profile, daemonDir }, env) {
+function existsHere({ profile, daemonDir }, env) {
   if (profile !== undefined && profile !== env.profile)
     return false;
   return daemonDir === undefined || env.daemonDir !== undefined && path2.resolve(daemonDir) === path2.resolve(env.daemonDir);
@@ -1483,7 +1493,7 @@ async function askOwners(store, owners, confirm) {
 async function catchUp(stores, checkout, env, confirm, recent) {
   if (!checkout)
     return;
-  const here = stores.filter((store) => reachable(store.settings, env));
+  const here = stores.filter((store) => existsHere(store.settings, env));
   if (checkout.repos.some((repo) => !here.some((store) => store.lists(repo)))) {
     const asked = here.filter((store) => Date.now() - (recent?.get(store.dir) ?? 0) >= RECHECK_MS).map((store) => {
       recent?.set(store.dir, Date.now());
@@ -1508,7 +1518,7 @@ function whyNot(stores, checkout, env, bound) {
     return "This folder is not a git checkout. omp connects by itself in a checkout of a repository a relay lists.";
   if (checkout.repos.length === 0)
     return "This checkout has no remote a relay could list.";
-  const here = stores.filter((store) => reachable(store.settings, env));
+  const here = stores.filter((store) => existsHere(store.settings, env));
   if (here.length === 0)
     return "Every relay this machine joined is pinned to another omp profile or daemon directory.";
   const listing = here.filter((store) => checkout.repos.some((repo) => store.lists(repo)));
@@ -1568,7 +1578,7 @@ async function decide(input) {
     return { relay: null };
   const matches = [];
   for (const scope of input.relays) {
-    if (!reachable(scope, input.env))
+    if (!existsHere(scope, input.env))
       continue;
     const owners = new Set(scope.owners.map((owner) => PUBLIC_HOSTS[owner.split("/", 1)[0].toLowerCase()] === true ? owner.toLowerCase() : owner));
     const projects = new Set;
@@ -1863,12 +1873,46 @@ function cliRepo(name, host) {
     return parseRepo(`${host}/${parts.join("/")}`);
   return parts.length > 2 && parts[0].includes(".") ? parseRepo(parts.join("/")) : undefined;
 }
+function openQuote(text) {
+  let open;
+  for (const { 0: sign, index } of text.matchAll(/\\[^]|["'`]/g)) {
+    if (sign.length > 1)
+      continue;
+    if (open === undefined)
+      open = { sign, at: index };
+    else if (open.sign === sign)
+      open = undefined;
+  }
+  return open;
+}
+function runs(before, sign) {
+  const bare = before.replace(/"[^"]*"|'[^']*'/g, "_");
+  if (/(?:^|[\s(/])(?:(?:ba|da|fi|k|z|pw)?sh|su|script|flock)\s/.test(bare) && /\s(?:-\w*c|-[cC]ommand|<<<)\s*\$?$/.test(bare))
+    return true;
+  if (/(?:^|[\s(])(?:ssh\s+\S|watch\s|tmux\s|parallel\s|eval\s+\$?$)/.test(bare))
+    return true;
+  if (/["'/](?:ba|da|fi|k|z)?sh["'],\s*\[?["']-\w*c["'],\s*$/.test(before))
+    return true;
+  if (/\b(?:system|popen|exec(?:Sync)?|spawn(?:Sync)?|run|call|check_call|check_output|get(?:status)?output|sh)\s*\(\s*[a-zA-Z]{0,2}(?:""|'')?$/.test(before))
+    return true;
+  return sign === "`" && /(?:\bsh|\$|\w=)$/.test(before);
+}
+var hasReader = (command) => READERS.test(command.replace(/["'`,[\]]/g, " ")) || CALLS.test(command);
+function readsWithin(text) {
+  const from = text.lastIndexOf("$(");
+  if (from >= 0 && text[from - 1] !== "\\" && !text.includes(")", from) && openQuote(text.slice(0, from))?.sign !== "'" && readsWithin(text.slice(from + 2)))
+    return true;
+  const quote = openQuote(text);
+  const inside = quote ? text.slice(quote.at + 1) : "";
+  if (!quote || inside.trim() === "")
+    return hasReader(text);
+  return runs(text.slice(0, quote.at), quote.sign) && readsWithin(inside);
+}
 function isRead(text, at) {
   const statement = text.slice(Math.max(0, at - STATEMENT_LIMIT), at).split(/[\n;|&]/).at(-1) ?? "";
   const quotes = statement.split(/["'`]/);
-  if (quotes.length % 2 === 0 && quotes.at(-1)?.trim() !== "")
-    return false;
-  return READERS.test(statement.replace(/["'`,[\]]/g, " ")) || CALLS.test(statement);
+  const mentioned = quotes.length % 2 === 0 && quotes.at(-1)?.trim() !== "";
+  return !mentioned && hasReader(statement) || readsWithin(statement);
 }
 async function textReason(source, scope) {
   const spelled = source.replace(/\\\n/g, " ").replace(/\$\{?HOME\}?(?=\/|\b)/g, homeDir()).replace(/\$\{?PWD\}?(?=\/|\b)/g, scope.cwd);
@@ -1915,7 +1959,7 @@ async function textReason(source, scope) {
   const foreign = await repoReason(named.filter((repo) => repo !== undefined), scope);
   if (foreign)
     return foreign;
-  const searches = /(?:^|[;&|(\n`]|\$\()[^\S\n]*(?:sudo\s+)?(?:rg|ag|find|fd|tree)\b|\bgrep\s+(?:-\S+\s+)*(?:-[a-zA-Z]*[rR]|--recursive)/.test(text);
+  const searches = /(?:^|[;&|(\n`]|\$\(|\s-\w*c\s+["']|\beval\s+["'])[^\S\n]*(?:sudo\s+)?(?:rg|ag|find|fd|tree)\b|\bgrep\s+(?:-\S+\s+)*(?:-[a-zA-Z]*[rR]|--recursive)/.test(text);
   const bases = [scope.cwd];
   for (const match of text.matchAll(/(?:\bcd|\bpushd|\s-C|--git-dir(?:=|\s)|--work-tree(?:=|\s)|\bchdir\()\s*["']?([^\s'"`;|&)]+)/g)) {
     const target = resolveFrom(scope.cwd, match[1]);
@@ -2071,7 +2115,7 @@ var UNNAMED_SESSION = "omp-mesh: this writes to another omp session that cannot 
 var otherRelayText = (pid) => `omp-mesh: session ${pid} does not belong to the same relay as this one, so they do not message each other.`;
 var untoldText = (pid) => `omp-mesh: only one of this session and session ${pid} is on the mesh, and what the other works in is not known, so they do not message each other. A conversation its person starts there with /new says it, once omp runs with omp-mesh 0.3.0 or later.`;
 var theirsText = (pid, repo) => `omp-mesh: ${pid === undefined ? "this session" : `session ${pid}`} ${repo === undefined ? "may have worked in a repository that is" : `has worked in ${repo}, which is`} somebody else's and not public, so it does not message a session that is on the mesh, nor that one it.`;
-function reachable2(address, member) {
+function reachable(address, member) {
   const parsed = parseAddress(address);
   return parsed !== undefined && parsed.kind !== "anyone" && parsed.member === member;
 }
@@ -2262,7 +2306,7 @@ var count2 = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
 function reachablePeople({ joined, member }) {
   return joined.flatMap(({ project, peers }) => peers.flatMap((peer) => {
     const address = `${peer.member}@${project}`;
-    if (!reachable2(address, member))
+    if (!reachable(address, member))
       return [];
     const issues = [...new Set(peer.conversations.flatMap((one) => one.issue ? [one.issue.number] : []))].sort((a, b) => a - b).slice(0, 3);
     const here = peer.conversations.filter((one) => one.state !== "away").length;
@@ -2380,7 +2424,7 @@ var WHY = {
 };
 var CODE_FILE = "join-code";
 var CODE_MS = 10 * MINUTE;
-var STATES = { connecting: "connecting", up: "connected", down: "reconnecting", untrusted: "not connected", revoked: "removed", version: "not connected", replaced: "open in another omp" };
+var STATES = { connecting: "connecting", up: "connected", down: "reconnecting", untrusted: "not connected", suspended: "suspended", revoked: "removed", version: "not connected", replaced: "open in another omp" };
 var OUTCOMES = { read: "read by", answered: "answered by", refused: "refused by", unknown: "taken, maybe not read, by" };
 function registerCommands(pi, mesh) {
   const code = path4.join(mesh.root, CODE_FILE);
@@ -2437,7 +2481,7 @@ function joinArguments(text) {
   const as = /\s+as\s+(\S+)$/.exec(text);
   const name = as?.[1].toLowerCase();
   if (name !== undefined && !isMemberName(name))
-    throw new Error(`a machine cannot be called ${name}. Use up to 24 letters, digits and hyphens, and not main, all, peers, parent or anyone`);
+    throw new Error(`a machine cannot be called ${name}. Use up to 24 letters, digits and hyphens, and not main, me, all, peers, parent or anyone`);
   const pasted = text.slice(0, as?.index).replace(/\s+/g, "").replace(/^\/meshconnect/, "").replace(/^(["'`])(.*)\1$/, "$2");
   const code = parseCode(pasted);
   if (code)
@@ -2465,7 +2509,7 @@ It is joined there as ${known.settings.member} now; going on replaces that.` : "
 It covers repositories of:
 ${list}
 
-When you work in one of its repositories, omp connects by itself. People on that project see that you are there, your branch and issue, and can ask your agents.${owners.length ? " Any other repository of these owners counts as yours too: reading it hides neither." : ""}`);
+When you work in one of its repositories, omp connects by itself. People on that project see that you are there, your branch and issue. Only your own agents can write to yours.${owners.length ? " Any other repository of these owners counts as yours too: reading it hides neither." : ""}`);
   });
   if (!joined)
     return ctx.ui.notify("Not joined.");
@@ -4305,6 +4349,7 @@ var NOTE_MS = 2000;
 var ANSWER_MS = 2000;
 var SILENCE_MS = HEARTBEAT_MS + 5000;
 var ENTRY = "omp-mesh";
+var NOT_UP = { replaced: "open elsewhere", revoked: "removed", suspended: "suspended" };
 var OWN = "me@";
 var ADDRESS_IN_CALL = /\b(?:agent|history):\/\/([a-z0-9-]+@[a-z0-9-]+(?:\.[0-9]+)?)/g;
 var REMOTE_READ = /^\s*(?:agent|history):\/\/([^/?#:\s]+@[^/?#:\s]+)/;
@@ -4620,7 +4665,7 @@ class Mesh {
       this.#save();
     this.#publishLocal();
     const store = stores.find((one) => one.settings.key === this.#record.relay);
-    if (store && this.#here(store))
+    if (store && existsHere(store.settings, currentEnv()))
       await this.#connect(store, turn);
     this.#showStatus();
   }
@@ -4651,10 +4696,6 @@ Connect it to ${relay.label}? What this conversation knows can then be asked abo
       }
     }
     return decision.relay === null ? { relay: null, repos: [] } : { relay: decision.relay };
-  }
-  #here({ settings }) {
-    const env = currentEnv();
-    return (!settings.profile || settings.profile === env.profile) && (!settings.daemonDir || settings.daemonDir === env.daemonDir);
   }
   #save() {
     const found = this.sessions.get(this.#sessionId)?.held;
@@ -4777,7 +4818,7 @@ Connect it to ${relay.label}? What this conversation knows can then be asked abo
     return [...new Set((this.#checkout?.repos ?? []).flatMap((repo) => Object.hasOwn(repos, repo) ? repos[repo] : []))];
   }
   #linkChanged(state) {
-    if (state === "revoked" || state === "version" || state === "untrusted") {
+    if (state === "revoked" || state === "version" || state === "untrusted" || state === "suspended") {
       const problem = this.#link?.problem;
       if (problem)
         this.notice(`omp-mesh: ${problem}`, "warning");
@@ -5325,7 +5366,7 @@ Connect it to ${relay.label}? What this conversation knows can then be asked abo
     const parsed = parseAddress(real);
     const own = this.#joined.map((project) => `${member}@${project}`);
     const refused = (why) => `omp-mesh: not sent: ${why}`;
-    if (parsed && !reachable2(real, member)) {
+    if (parsed && !reachable(real, member)) {
       const there = parsed.kind === "anyone" && this.#joined.includes(parsed.project);
       return refused(there ? somebodyElseText(written, `${member}@${parsed.project}`) : `${SWITCHED_OFF}. Read agent://peers for the addresses you can write to.`);
     }
@@ -5415,7 +5456,7 @@ Connect it to ${relay.label}? What this conversation knows can then be asked abo
     const conversations = this.roster()?.joined.flatMap(({ peers }) => peers.flatMap((peer) => peer.conversations.filter((one) => one.state !== "away").map((one) => one.address))) ?? [];
     const there = new Set(conversations).size;
     const up = `${there} agent${there === 1 ? "" : "s"} here`;
-    const state = this.linkState === "up" ? this.#vouched ? up : "not vouched for, see /mesh" : this.linkState === "replaced" ? "open elsewhere" : this.linkState === "revoked" ? "removed" : "reconnecting";
+    const state = this.linkState === "up" ? this.#vouched ? up : "not vouched for, see /mesh" : (this.linkState && NOT_UP[this.linkState]) ?? "reconnecting";
     const project = this.#joined[0] ?? this.#projects[0] ?? "";
     const extra = [...this.#record.held ? ["branch hidden"] : [], ...this.waiting ? [`${this.waiting} waiting`] : [], ...this.#update ? [`/restart for ${this.#update}`] : []];
     this.#ctx.ui.setStatus(ENTRY, `mesh ${project} \xB7 ${[state, ...extra].join(" \xB7 ")}`);
@@ -5426,7 +5467,7 @@ Connect it to ${relay.label}? What this conversation knows can then be asked abo
     if (message.from !== "Main" || message.wakeRelay)
       throw new Error("only the main agent writes to teammates. Tell it what you need to know");
     const real = this.#real(to);
-    if (!reachable2(real, this.#store?.settings.member ?? ""))
+    if (!reachable(real, this.#store?.settings.member ?? ""))
       throw new Error(`not sent: ${SWITCHED_OFF}`);
     await this.#inbound?.settle();
     const owed = this.#owed.to(real);

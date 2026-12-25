@@ -32,7 +32,7 @@
     },
     "packages/plugin": {
       "name": "@omp-mesh/plugin",
-      "version": "0.3.2",
+      "version": "0.3.3",
       "dependencies": {
         "@omp-mesh/protocol": "workspace:*",
       },
