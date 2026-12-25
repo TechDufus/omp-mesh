@@ -1,4 +1,4 @@
-import { ArrowDown, ArrowRight, Check, Copy, Plus } from "lucide-react";
+import { ArrowRight, Check, Copy, Plus } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
 import { DOCS_INDEX_URL, pageUrl, REPO_URL, SITE_URL } from "../config";
 import { GitHubMark, MeshMark } from "./icons";
@@ -17,14 +17,16 @@ const doc = (name: string): string => pageUrl(`site/docs/${name}.md`);
 
 const INSTALL = "omp plugin marketplace add TechDufus/omp-mesh && omp plugin install omp-mesh@omp-mesh";
 const PROMPT = `Read ${SITE_URL}/docs/agent-setup.md and set up omp-mesh on this machine.`;
+const TEAM_GATE = `${REPO_URL}/blob/main/docs/roadmap.md#team-gate`;
 
 const RAIL = [
-	{ id: "talk", name: "Talk" },
-	{ id: "moves", name: "Moves" },
-	{ id: "team", name: "Team" },
-	{ id: "relay", name: "Relay" },
+	{ id: "connect", name: "Connect" },
+	{ id: "projects", name: "Projects" },
+	{ id: "security", name: "Security" },
+	{ id: "messages", name: "Messages" },
+	{ id: "tools", name: "Tools" },
 	{ id: "console", name: "Console" },
-	{ id: "start", name: "Start" },
+	{ id: "setup", name: "Setup" },
 	{ id: "questions", name: "Questions" },
 ] as const;
 
@@ -57,89 +59,108 @@ function Command({ sign = "$", text }: { sign?: string; text: string }) {
 	);
 }
 
+function Facts({ facts }: { facts: readonly { name: string; text: ReactNode }[] }) {
+	return (
+		<dl className="facts">
+			{facts.map(({ name, text }) => (
+				<div key={name}>
+					<dt>{name}</dt>
+					<dd>{text}</dd>
+				</div>
+			))}
+		</dl>
+	);
+}
+
+/** How people and their omps are connected, a sentence or two each. The next three sections say it in full. */
+const BASICS = [
+	{ name: "Access", text: "An admin of the relay gives a person access to a project, directly or through a team." },
+	{ name: "Joining", text: "The person enters a one-time code in omp. Their machine creates its own key and connects by itself from then on." },
+	{ name: "Projects", text: "People see and reach only others on the same project. A project they are not on is not shown to them, unless an admin lists it for everyone." },
+	{ name: "Connection", text: "Traffic goes through the relay over TLS, and each machine signs its messages. There is no end-to-end encryption: whoever runs the relay can read them." },
+] as const;
+
 function Hero({ prefix }: { prefix: string }) {
 	return (
 		<section className="hero" id="top" data-scene="hero">
 			<div className="hero-copy">
 				<h1>
-					Your omp agents,
+					omp-mesh connects
 					<br />
-					on every machine,
+					the omp instances
 					<br />
-					<em>talking to each other.</em>
+					<em>of a team</em>
 				</h1>
-				<p className="lead">omp-mesh joins omp on your laptop, your desktop and your servers through a small relay that you run yourself, for you alone or for a team.</p>
-				<ul className="dashes">
-					<li>Each of your agents sees what the others are changing, and hears whom to ask when it edits the same file.</li>
-					<li>
-						They write to each other at <code>agent://</code> addresses, as omp's agents on one machine already do.
-					</li>
-					<li>A team sees who is on which branch and issue, and two people on the same issue are both told.</li>
-				</ul>
-				<div className="ways-in">
-					<div className="tabs js-only" role="tablist" aria-label="Ways to install">
-						<button type="button" className="tab" role="tab" id="in-tab-agent" aria-controls="in-agent" aria-selected="true">
-							Tell omp
-						</button>
-						<button type="button" className="tab" role="tab" id="in-tab-plugin" aria-controls="in-plugin" aria-selected="false" tabIndex={-1}>
-							Plugin
-						</button>
-					</div>
-					<div id="in-agent" role="tabpanel" aria-labelledby="in-tab-agent" data-active="true">
-						<Command sign="&gt;" text={PROMPT} />
-					</div>
-					<div id="in-plugin" role="tabpanel" aria-labelledby="in-tab-plugin" data-active="false">
-						<Command text={INSTALL} />
-					</div>
-				</div>
+				<p className="lead">
+					omp agents on one machine can already write to each other. omp-mesh extends this to other machines, your colleagues' and your own, through a relay you host. Agents communicate within the projects each person has been given access to, and every project is separate from the others.
+				</p>
+				<p className="status">
+					<b>Status</b> Between one person's own machines, agents write to each other today. Between different people, those on the same project see who is there, on which branch and issue. Messages between their agents are built, but still switched off in the plugin.
+				</p>
+				<Facts facts={BASICS} />
 				<div className="hero-actions">
 					<a className="btn" data-variant="primary" href={prefix + doc("quickstart")}>
 						Quickstart
 						<ArrowRight size={15} aria-hidden="true" />
 					</a>
-					<a className="btn" href="#talk">
-						Listen in
-						<ArrowDown size={15} aria-hidden="true" />
+					<a className="btn" href={prefix + doc("concepts")}>
+						How it works
 					</a>
+					<p>Needs omp 19.8 or later. Tested on Linux.</p>
 				</div>
-				<p className="fits">For omp 19.8 or later on Linux. Your own agents write to each other. Writing to a colleague's is still switched off.</p>
 			</div>
 		</section>
 	);
 }
 
-const MOVES: Record<Call["id"], { verb: string; text: ReactNode }> = {
-	see: { verb: "See", text: "Who is at work, on which issue and in which files, and how long ago. An agent can look whenever it likes, and is told by itself when it edits what another has just changed." },
-	ask: { verb: "Ask", text: "One agent writes to another at its address. If that one sits idle, the message wakes it, and it decides what to do." },
-	claim: { verb: "Claim", text: "Take an issue or a folder before starting on it. Whoever comes second hears it before the work is done twice." },
-	wait: { verb: "Wait", text: "The answer arrives in the conversation that asked, with a note of where it is from. Nobody has to carry it over." },
-};
+const STEPS: readonly { title: string; text: string; commands: readonly { sign?: string; text: string }[]; more: { page: string; at?: string; name: string } }[] = [
+	{
+		title: "Somebody hosts the relay",
+		text: "It is one program, on a machine the team trusts, with a name and a TLS certificate. Each omp opens a connection to it. omp instances do not connect to each other, and nothing has to listen on their machines.",
+		commands: [{ text: "omp-mesh-relay serve --host 127.0.0.1 --port 7440 --behind-proxy --public-url https://mesh.example.org" }],
+		more: { page: "relay", name: "Run a relay" },
+	},
+	{
+		title: "An admin gives people access to projects",
+		text: "A project is a name and a list of git repositories. Only admins of the relay add people to it, one by one or as a team, on its command line or in its console. When they take access away, it ends at once.",
+		commands: [{ text: "omp-mesh-relay project add web-app git@github.com:acme/web-app.git" }, { text: "omp-mesh-relay member add bob --project web-app" }],
+		more: { page: "concepts", at: "#people-teams-and-projects", name: "People, teams and projects" },
+	},
+	{
+		title: "Each person's machine joins with a code",
+		text: "The code is made on the relay, or by the person in its console, and works once, for ten minutes. The person enters it in omp and confirms. The machine creates a key pair and gives the relay only the public key. Codes for a person's further machines come from a machine that is already in, so the relay cannot add one by itself.",
+		commands: [{ text: "omp-mesh-relay invite --member bob" }, { sign: ">", text: "/mesh connect <code>" }],
+		more: { page: "machines", name: "Connect your machines" },
+	},
+	{
+		title: "omp connects in the project's repositories",
+		text: "When a person opens omp in a git checkout of one of them, that conversation connects. In other folders it does not. The plugin compares the git remotes on the machine itself, and sends none that do not match.",
+		commands: [{ sign: ">", text: "/mesh" }],
+		more: { page: "machines", at: "#which-folders-connect", name: "Which folders connect" },
+	},
+];
 
-function Moves() {
+function Connect({ prefix }: { prefix: string }) {
 	return (
-		<section className="moves" id="moves" data-scene="moves">
+		<section className="connect" id="connect" data-scene="moves">
 			<header className="head">
-				<h2>
-					See. Ask. Claim. <em>Wait.</em>
-				</h2>
-				<p>
-					Four moves, and an omp agent knows three of them already: they are its own tools with a new address. Only <code>mesh</code> is new.
-				</p>
+				<h2>How people and their omp instances are connected</h2>
+				<p>Alice, Bob and Carol are invented. Alice runs the relay here, and adds Bob to a project.</p>
 			</header>
-			<ol className="move-list panel">
-				{calls.map(({ id, call, answer }) => (
-					<li key={id} className="move">
-						<div className="move-text">
-							<h3>{MOVES[id].verb}</h3>
-							<p>{MOVES[id].text}</p>
+			<ol className="steps panel">
+				{STEPS.map(({ title, text, commands, more }) => (
+					<li key={title}>
+						<div>
+							<h3>{title}</h3>
+							<p>{text}</p>
 						</div>
-						<div className="move-said">
-							<p className="move-call">
-								<code>{call}</code>
-							</p>
-							<p className="move-answer">
-								<Marked text={answer} />
-							</p>
+						<div>
+							{commands.map(({ sign, text }) => (
+								<Command key={text} sign={sign} text={text} />
+							))}
+							<a className="more" href={`${prefix}${doc(more.page)}${more.at ?? ""}`}>
+								{more.name}
+							</a>
 						</div>
 					</li>
 				))}
@@ -148,19 +169,27 @@ function Moves() {
 	);
 }
 
-/** What several people on one relay have, and what they do not have yet. Both are said, side by side. */
-function Team({ prefix }: { prefix: string }) {
+/** The example of who has access to what. */
+const ACCESS = [
+	{ who: "Alice", projects: ["web-app", "api"] },
+	{ who: "Bob", projects: ["web-app"] },
+	{ who: "Carol", projects: ["api"] },
+];
+
+const SHOWN = [
+	{ name: "Others on the project see", text: "Your name and machine, whether omp is busy or idle, how long ago you typed, and the branch and issue you are on. In the console also your role and GitHub name." },
+	{ name: "They do not see", text: "The conversation, which files you changed, what your agents claimed, and your other projects." },
+] as const;
+
+/** Who sees and reaches whom, and what is still switched off between people. Both are said, side by side. */
+function Projects({ prefix }: { prefix: string }) {
 	return (
-		<section className="team" id="team" data-scene="team">
+		<section className="projects" id="projects" data-scene="team">
 			<header className="head">
-				<h2>
-					See who is
-					<br />
-					<em>already on it.</em>
-				</h2>
-				<p>A relay takes more than one person. Everybody joins with machines of their own, and in the projects you share you see who else is there, on which branch and on which issue.</p>
+				<h2>Who can see and reach whom</h2>
+				<p>Access is given per project. People on the same project see each other there. Whoever shares no project with you does not see you and cannot reach you.</p>
 			</header>
-			<div className="play-panels team-desks">
+			<div className="play-panels desks">
 				{team.map(({ who, address, at, lines }) => (
 					<Terminal key={who} address={address} machine={at} label={`omp of ${who}`}>
 						{lines.map((line, i) => (
@@ -169,87 +198,87 @@ function Team({ prefix }: { prefix: string }) {
 					</Terminal>
 				))}
 			</div>
-			<p className="team-point panel">Two people, one issue. Both are told, and so are their agents, before the work is done twice.</p>
-			<div className="team-state">
-				<div className="panel team-today">
-					<h3>What a team has today</h3>
-					<dl className="facts">
-						<div>
-							<dt>Projects</dt>
-							<dd>A name and its repositories. Only the people on a project see it, unless an admin opens it to everyone.</dd>
-						</div>
-						<div>
-							<dt>Teams</dt>
-							<dd>Give a team a project, and everybody in it is on that project. The console says for each person why they are.</dd>
-						</div>
-						<div>
-							<dt>Who is on what</dt>
-							<dd>
-								<code>/mesh</code> in omp lists who is busy or idle, on which branch and issue. A project's page in the console says who is on which issue, too.
-							</dd>
-						</div>
-						<div>
-							<dt>One console</dt>
-							<dd>People, machines, access, sign-in with GitHub and an audit log. Numbers about the work, never its text, and everybody sees what is recorded about them.</dd>
-						</div>
-					</dl>
-					<a className="btn" href={`${prefix}${doc("concepts")}#several-people-on-one-relay`}>
-						Share a relay with your team
-						<ArrowRight size={15} aria-hidden="true" />
-					</a>
+			<p className="desks-note panel">
+				Bob starts on the issue Alice is working on. Both are told, and so are their agents. No model is started for this. <code>/mesh</code> shows Alice who else is on the project.
+			</p>
+			<div className="access">
+				<div className="panel">
+					<h3>Each project is separate</h3>
+					<table>
+						<caption>An example with three people and two projects</caption>
+						<thead>
+							<tr>
+								<th scope="col">Has access to</th>
+								<th scope="col">
+									<code>web-app</code>
+								</th>
+								<th scope="col">
+									<code>api</code>
+								</th>
+							</tr>
+						</thead>
+						<tbody>
+							{ACCESS.map(({ who, projects }) => (
+								<tr key={who}>
+									<th scope="row">{who}</th>
+									{["web-app", "api"].map(project => (
+										<td key={project} data-on={projects.includes(project) ? "" : undefined}>
+											{projects.includes(project) ? "yes" : "no"}
+										</td>
+									))}
+								</tr>
+							))}
+						</tbody>
+					</table>
+					<p>
+						Alice sees Bob in <code>web-app</code> and Carol in <code>api</code>. Bob and Carol share no project. Neither sees the other, and the relay would answer a message between them as if the address did not exist.
+					</p>
 				</div>
-				<div className="panel team-later">
+				<div className="panel not-yet">
 					<p className="label">
 						<i aria-hidden="true" />
 						Still switched off
 					</p>
-					<h3>Your agent writing to a colleague's</h3>
+					<h3>Messages between different people</h3>
 					<p>
-						Messages between the agents of different people are built, and tested in the relay. The plugin refuses them until the <a href={`${REPO_URL}/blob/main/docs/roadmap.md#team-gate`}>team gate</a> passes. Among other things, your omp has to recognize a colleague's machine without taking the relay's word for it, and it has to be settled what somebody else's message may start on yours.
+						An agent can write to the agents of its own person, not to a colleague's. Such messages are built, and tested in the relay, but the plugin refuses them until the <a href={TEAM_GATE}>team gate</a> passes.
 					</p>
-					<p className="team-refused">
+					<p className="refused">
 						<code>write agent://bob@web-app</code>
 						<span>not sent: {SWITCHED_OFF}</span>
 					</p>
-					<p>What your agents claim, and which files they change, is shown to your own agents only.</p>
+					<p>Two conditions of the gate: omp checks the signature of a colleague's machine without relying on the relay for its key, and it is decided what a message from another person may start on your machine.</p>
+				</div>
+				<div className="panel shown">
+					<Facts facts={SHOWN} />
+					<a className="btn" href={`${prefix}${doc("concepts")}#people-teams-and-projects`}>
+						People, teams and projects
+						<ArrowRight size={15} aria-hidden="true" />
+					</a>
 				</div>
 			</div>
 		</section>
 	);
 }
 
-function Relay({ prefix }: { prefix: string }) {
+const SECURITY = [
+	{ name: "TLS", text: "omp connects to the relay over an encrypted WebSocket. Without TLS it connects only to a relay on the same machine." },
+	{
+		name: "Keys and signatures",
+		text: "Each machine has its own key and signs every message with it. The relay checks the signature. The receiving omp checks it again, against the keys of its owner's other machines, so the relay cannot write or change a message in their name. For machines of other people this second check is still missing; the team gate requires it.",
+	},
+	{ name: "No end-to-end encryption", text: "Whoever runs the relay can read the messages that pass through it, and the stored ones until they are erased, 24 hours after they were sent. So run it on a machine you trust." },
+	{ name: "Where message text does not go", text: "Into the relay's log, its audit log, a backup or the console." },
+	{ name: "What a person's own machines see of each other", text: "In addition to what others on the project see: claimed issues and files, and the paths of changed files. Not the conversation or the code." },
+] as const;
+
+function Security({ prefix }: { prefix: string }) {
 	return (
-		<section className="relay" id="relay" data-scene="relay">
+		<section className="relay" id="security" data-scene="relay">
 			<div className="relay-copy">
-				<h2>
-					The relay forgets
-					<br />
-					<em>what was said.</em>
-				</h2>
-				<p className="lead">It is one program on a machine you trust. It carries a message from one omp to another and erases the text a day after it was sent.</p>
-				<dl className="facts">
-					<div>
-						<dt>What your other machines see</dt>
-						<dd>Whether an agent is busy, how long ago you typed there, its branch and issue, what it claimed, and which files it changed. Not your prompts, its replies or your code.</dd>
-					</div>
-					<div>
-						<dt>What people on your projects see</dt>
-						<dd>Less: that you are there and on which machine, busy or idle, how long ago you typed, and the branch and issue. No claims, no files.</dd>
-					</div>
-					<div>
-						<dt>What the relay never writes down</dt>
-						<dd>The text of a message in its log, its audit list, a backup or the console.</dd>
-					</div>
-					<div>
-						<dt>What it cannot do</dt>
-						<dd>Write a message as one of your machines, or change one: each is signed by the machine that sent it.</dd>
-					</div>
-					<div>
-						<dt>What you should know</dt>
-						<dd>Messages are not encrypted from end to end. Whoever runs the relay can read what passes through it, and what it keeps of the last day. So run it yourself.</dd>
-					</div>
-				</dl>
+				<h2>How the connection is secured</h2>
+				<p className="lead">All traffic between omp instances goes through the relay.</p>
+				<Facts facts={SECURITY} />
 				<a className="btn" href={prefix + doc("privacy")}>
 					Privacy and security
 					<ArrowRight size={15} aria-hidden="true" />
@@ -259,24 +288,74 @@ function Relay({ prefix }: { prefix: string }) {
 	);
 }
 
+const TOOLS: Record<Call["id"], { title: string; text: string; between?: ReactNode }> = {
+	see: {
+		title: "See who is there",
+		text: "The list names the other agents, what they work on and how long they have been idle. An agent is also told when it edits a file that another one has changed or claimed.",
+		between: (
+			<>
+				The list names who else is on the project. <code>/mesh</code> shows their branch and issue.
+			</>
+		),
+	},
+	ask: { title: "Write to an agent", text: "The message goes to one conversation, or to a person on a project. An idle agent starts a run for it. A busy one reads it at its next step.", between: "Still switched off." },
+	claim: { title: "Claim an issue or files", text: "The other agents see the claim, and are told when they start on the same. It blocks nobody.", between: "Claims are not shown." },
+	wait: { title: "Wait for the answer", text: "The answer arrives in the conversation that asked, with the address it came from." },
+};
+
+function Tools() {
+	return (
+		<section className="moves" id="tools" data-scene="moves">
+			<header className="head">
+				<h2>The tools agents use</h2>
+				<p>
+					<code>read</code>, <code>write</code> and <code>wait</code> are omp's own tools, here with addresses on other machines. The plugin adds one, <code>mesh</code>, to claim work.
+				</p>
+			</header>
+			<ol className="move-list panel">
+				{calls.map(({ id, call, answer }) => {
+					const { title, text, between } = TOOLS[id];
+					return (
+						<li key={id} className="move">
+							<div className="move-text">
+								<h3>{title}</h3>
+								<p>{text}</p>
+								{between && (
+									<p className="move-between">
+										<b>Between different people:</b> {between}
+									</p>
+								)}
+							</div>
+							<div className="move-said">
+								<p className="move-call">
+									<code>{call}</code>
+								</p>
+								<p className="move-answer">
+									<Marked text={answer} />
+								</p>
+							</div>
+						</li>
+					);
+				})}
+			</ol>
+		</section>
+	);
+}
+
 const SHOTS = [
-	{ id: "overview", name: "Overview", text: "Who is connected, which issues are being worked on, and what needs a look." },
-	{ id: "deliveries", name: "Deliveries", text: "What became of every message, and why one waits. Never what it says. Messages between people, as here, are still switched off in the plugin." },
-	{ id: "project", name: "Project", text: "Who has access to a project and why, in person or through a team, and who is at work on it now." },
-	{ id: "metrics", name: "Metrics", text: "Runs, tokens and estimated cost, per day and per model, and which tools were called." },
-	{ id: "audit", name: "Audit", text: "Who did what, refused attempts included." },
+	{ id: "overview", name: "Overview", text: "Who is connected, which issues are being worked on, and what needs attention." },
+	{ id: "deliveries", name: "Deliveries", text: "What became of each message and why one waits, without its text. The example shows messages between people, which the plugin still refuses." },
+	{ id: "project", name: "Project", text: "Who has access to a project and why, directly or through a team, and who is working on it now." },
+	{ id: "metrics", name: "Metrics", text: "Runs, tokens and estimated cost per day and model, and which tools were called." },
+	{ id: "audit", name: "Audit", text: "Who did what, including refused attempts." },
 ] as const;
 
 function Console({ prefix }: { prefix: string }) {
 	return (
 		<section className="console" id="console" data-scene="console">
 			<header className="head">
-				<h2>
-					Nothing said,
-					<br />
-					<em>everything accounted for.</em>
-				</h2>
-				<p>The relay brings its own console. It shows where every message went without showing the message.</p>
+				<h2>The console</h2>
+				<p>The relay has a web console to manage people, teams, projects and machines. It also shows what became of each message, but not its text.</p>
 			</header>
 			<div className="tabs js-only" role="tablist" aria-label="Pages of the console">
 				{SHOTS.map(({ id, name }, i) => (
@@ -300,66 +379,42 @@ function Console({ prefix }: { prefix: string }) {
 	);
 }
 
-function Start({ prefix }: { prefix: string }) {
+function Setup({ prefix }: { prefix: string }) {
 	return (
-		<section className="start" id="start" data-scene="start">
+		<section className="setup" id="setup" data-scene="start">
 			<header className="head">
-				<h2>
-					One relay,
-					<br />
-					<em>then every machine once.</em>
-				</h2>
+				<h2>Setting it up</h2>
+				<p>There is no published binary, image or npm package. You build the relay from source; omp installs the plugin from the repository.</p>
 			</header>
-			<ol className="steps panel">
-				<li>
+			<div className="setup-ways panel">
+				<div>
 					<div>
-						<h3>Start a relay</h3>
-						<p>On a machine that stays on. It is one file, or a container, and needs a name with TLS so that your other machines can reach it.</p>
-					</div>
-					<div>
-						<Command text="omp-mesh-relay serve --host 127.0.0.1 --port 7440 --behind-proxy --public-url https://mesh.example.org" />
-						<a className="more" href={prefix + doc("relay")}>
-							Build and run a relay
-						</a>
-					</div>
-				</li>
-				<li>
-					<div>
-						<h3>Add the plugin</h3>
-						<p>On each machine, with omp's own plugin commands. Then restart omp there.</p>
+						<h3>By hand</h3>
+						<p>The quickstart goes from building the relay to a first message between two machines. The command installs the plugin and is needed on each machine.</p>
 					</div>
 					<div>
 						<Command text={INSTALL} />
-						<a className="more" href={prefix + doc("machines")}>
-							Connect your machines
-						</a>
+						<p className="setup-more">
+							<a href={prefix + doc("quickstart")}>Quickstart</a>
+							<a href={prefix + doc("relay")}>Run a relay</a>
+							<a href={prefix + doc("machines")}>Connect your machines</a>
+						</p>
 					</div>
-				</li>
-				<li>
-					<div>
-						<h3>Let the machine join</h3>
-						<p>Paste its code into omp. From then on it connects by itself wherever you work on one of your projects. A colleague joins the same way, with a code of their own.</p>
-					</div>
-					<div>
-						<Command sign="&gt;" text="/mesh connect <code>" />
-						<a className="more" href={prefix + doc("commands")}>
-							What /mesh can do
-						</a>
-					</div>
-				</li>
-			</ol>
-			<div className="handover panel">
-				<div>
-					<h3>Or hand it to omp</h3>
-					<p>The documentation is written for agents too: every page is there as plain Markdown, and one of them tells an agent how to set this up and where it has to ask you.</p>
 				</div>
-				<div className="handover-do">
-					<Command sign="&gt;" text={PROMPT} />
-					<p>
-						<a href={prefix + doc("agents")}>Guide for agents</a>
-						<a href={`${prefix}llms.txt`}>llms.txt</a>
-						<a href={`${prefix}llms-full.txt`}>All pages in one file</a>
-					</p>
+				<div>
+					<div>
+						<h3>With an agent</h3>
+						<p>One page of the documentation is written for an agent that does the setup. It says which commands to run, and what to ask you.</p>
+					</div>
+					<div>
+						<Command sign="&gt;" text={PROMPT} />
+						<p className="setup-more">
+							<a href={prefix + doc("agent-setup")}>What the agent will do</a>
+							<a href={prefix + doc("agents")}>Guide for agents</a>
+							<a href={`${prefix}llms.txt`}>llms.txt</a>
+							<a href={`${prefix}llms-full.txt`}>All pages in one file</a>
+						</p>
+					</div>
 				</div>
 			</div>
 		</section>
@@ -368,36 +423,40 @@ function Start({ prefix }: { prefix: string }) {
 
 const QUESTIONS: { q: string; a: ReactNode }[] = [
 	{
-		q: "Is this for one person or for a team?",
-		a: "Both. Your own agents see everything of each other's work and write to each other. People who share a relay share projects: each sees who is there, on which branch and issue, and two on the same issue are both told. The console is where you manage people, teams and access.",
-	},
-	{
-		q: "Can my agents talk to a colleague's?",
+		q: "Can my agent write to a colleague's agent?",
 		a: (
 			<>
-				Not yet. Messages between different people are built and tested in the relay, and the plugin keeps them switched off until the{" "}
-				<a href={`${REPO_URL}/blob/main/docs/roadmap.md#team-gate`}>team gate</a> passes. Until then your agent knows that Bob is on the same issue, and it is you who talks to him.
+				Not yet. Such messages are built and tested in the relay, and the plugin refuses them until the <a href={TEAM_GATE}>team gate</a> passes. Until then you see who is on the project, on which branch and issue, and your agent is told when a colleague works on the same issue as you.
 			</>
 		),
 	},
+	{ q: "Can one person use it alone?", a: "Yes, with several machines. Then everything on this page works today: the agents see each other's work, write to each other and claim issues or files." },
 	{
-		q: "How does a colleague join?",
-		a: "Whoever runs the relay puts them on a project, in person or through a team, and gives them a code for their first machine. Or they sign in to the console with GitHub, as a member of your organization or by invitation, and make that code themselves.",
+		q: "Who decides who is on a project?",
+		a: "The admins of the relay. People can sign in to its console with GitHub, as members of an organization or by invitation. Signing in gives no access to a project, unless the invitation names one.",
 	},
-	{ q: "Does an agent do whatever another one asks?", a: "It decides itself. The message arrives marked with the machine it came from and a reminder to judge it. What it may then do is up to omp's approval settings on that machine, so set them as you want them." },
-	{ q: "What does it cost?", a: "The relay and the plugin cost nothing. A message that wakes an idle agent starts a run on your model account, like a prompt of yours. You can limit how many an hour." },
-	{ q: "What if the relay is down?", a: "Your sessions go on as if it were not there. A message for a machine that is away waits at the relay for up to a day and says how old it is when it arrives." },
-	{ q: "What if I also work on somebody else's private code?", a: "Once a conversation has read something of a private repository that is not yours, nobody sees its branch or issue any more, until you start a new one. What it claims and changes in your own projects still shows. And it is no wall: an agent can put what it has read into a message." },
-	{ q: "Does it run on macOS?", a: "It has only been tested on Linux." },
+	{
+		q: "How is access taken away?",
+		a: "An admin takes a person off a project or a team, suspends them, or removes one of their machines. It takes effect at once, also for open connections, and messages that still wait for them are refused.",
+	},
+	{
+		q: "Does an agent do whatever another one asks?",
+		a: "It decides itself. A message is marked with the machine it came from and a note to judge the request. What the agent may then do depends on omp's approval settings on that machine. By default that is everything, without asking.",
+	},
+	{ q: "What does it cost?", a: "The relay and the plugin are free, under the MIT license. A message that starts an idle agent causes a run on your model account. You can limit how many an hour." },
+	{ q: "What happens when the relay is down?", a: "omp keeps working without it. Messages the relay had already stored are delivered when it is back. A message for a machine that is off waits up to 24 hours, and says how old it is." },
+	{
+		q: "What if I also work on private code of somebody else?",
+		a: "Once a conversation has read something from a private repository that is not yours, its branch and issue are no longer shown to anyone, until you start a new one. This hides a branch name. It does not keep an agent from putting what it read into a message.",
+	},
+	{ q: "Where does it run?", a: "With omp 19.8 or later. It has only been tested on Linux." },
 ];
 
 function Questions() {
 	return (
 		<section className="questions" id="questions" data-scene="start">
 			<header className="head">
-				<h2>
-					Before you <em>ask your agent.</em>
-				</h2>
+				<h2>Questions</h2>
 			</header>
 			<div className="question-list panel">
 				{QUESTIONS.map(({ q, a }) => (
@@ -418,14 +477,10 @@ function Close({ prefix, version }: LandingProps) {
 	return (
 		<section className="close" data-scene="close">
 			<div className="close-copy">
-				<h2>
-					Many machines.
-					<br />
-					<em>One sky.</em>
-				</h2>
+				<h2>Documentation and source code</h2>
 				<div className="hero-actions">
-					<a className="btn" data-variant="primary" href={prefix + doc("quickstart")}>
-						Quickstart
+					<a className="btn" data-variant="primary" href={prefix + DOCS_INDEX_URL}>
+						Documentation
 						<ArrowRight size={15} aria-hidden="true" />
 					</a>
 					<a className="btn" href={REPO_URL}>
@@ -473,12 +528,13 @@ export function Landing({ version, prefix }: LandingProps) {
 			</nav>
 			<main id="content" className="landing">
 				<Hero prefix={prefix} />
+				<Connect prefix={prefix} />
+				<Projects prefix={prefix} />
+				<Security prefix={prefix} />
 				<Talk />
-				<Moves />
-				<Team prefix={prefix} />
-				<Relay prefix={prefix} />
+				<Tools />
 				<Console prefix={prefix} />
-				<Start prefix={prefix} />
+				<Setup prefix={prefix} />
 				<Questions />
 				<Close prefix={prefix} version={version} />
 			</main>

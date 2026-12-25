@@ -63,9 +63,30 @@
 	transition: opacity 400ms var(--ease);
 }
 
-/* Names only where there is room beside the text. */
+/* On its left stands the title there. */
+.seat[data-from="server"] .seat-name[data-in="team"] {
+	right: auto;
+	left: calc(100% + 10px);
+}
+
+.relay-name {
+	position: absolute;
+	top: 12px;
+	left: 0;
+	padding: 3px 8px;
+	background: rgb(0 0 0 / 0.78);
+	font-family: var(--mono);
+	font-size: 11.5px;
+	line-height: 1.5;
+	color: #f5f4f3;
+	opacity: 0;
+	transition: opacity 400ms var(--ease);
+}
+
+/* Names only where the sky shows how people are connected, and where there is room beside the text. */
 .sky[data-scene="hero"] .seat-name[data-in="hero"],
-.sky[data-scene="team"] .seat-name[data-in="team"] {
+.sky[data-scene="team"] .seat-name[data-in="team"],
+.sky:is([data-scene="hero"], [data-scene="team"]) .relay-name {
 	opacity: 1;
 }
 
@@ -75,7 +96,8 @@
 		font-size: 11px;
 	}
 
-	.seat-name {
+	.seat-name,
+	.relay-name {
 		display: none;
 	}
 }

@@ -6,7 +6,7 @@ You use omp's own tools. `read agent://peers` shows who is there, `write` to `ag
 
 Only the main agent writes to other machines. A subagent tells its main agent what it needs.
 
-Those you can write to work for **the same person** as you. There can be other people on a project too: `agent://peers` names them after `Also on web-app:`, and you cannot write to their agents. Messages between different people are built, and switched off until it is safe.
+Those you can write to work for **the same person** as you. There can be other people on a project too: `agent://peers` names them after `Also on web-app:`, and you cannot write to their agents. Messages between different people are built, and still switched off.
 
 ## Addresses
 

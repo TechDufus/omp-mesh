@@ -1,8 +1,8 @@
 # Quickstart
 
-This page takes you from nothing to the first message between the agents on two of your machines.
+This page sets up a relay and connects two of your machines, up to the first message between the agents on them.
 
-omp-mesh is a small relay that you host, and a plugin for omp. Your own agents see what the others change and write to each other. A team can [share the relay](./concepts.md#several-people-on-one-relay) and see who is on which branch and issue; messages between different people's agents are built, and switched off until that is safe.
+omp-mesh connects the omp instances of a team through a relay that you host. One person with two machines is the simplest case, and the one where agents already write to each other. Other people can be [added to a project](./concepts.md#people-teams-and-projects) of the same relay afterwards. They see who is there, on which branch and issue; messages between different people's agents are built, and still switched off.
 
 ## What you need
 

@@ -37,8 +37,8 @@ export const SCENES: Record<SceneName, (w: number, h: number) => Scene> = {
 		w / h > 1.05
 			? {
 					worlds: {
-						// On a screen that is not wide it is smaller, or the text beside it would stand on it.
-						laptop: { x: w * 0.99, y: h * 1.52, r: Math.min(h * 0.94, w * 0.59), near: 1 },
+						// Far enough in the corner that no text beside it stands in its dust.
+						laptop: { x: w * 1.05, y: h * 1.54, r: Math.min(h * 0.86, w * 0.52), near: 1 },
 						desk: { x: w * 0.875, y: h * 0.235, r: Math.min(h * 0.15, w * 0.1), near: 1 },
 						server: { x: w * 0.625, y: h * 0.17, r: Math.min(h * 0.045, w * 0.03), near: 0.95 },
 					},
@@ -77,18 +77,18 @@ export const SCENES: Record<SceneName, (w: number, h: number) => Scene> = {
 					relay: { x: w * 0.5, y: -h * 0.12, r: h * 0.03, near: 0 },
 					ways: 0,
 				}
-			: beside(w, h, { machine: "server", y: 0.2 }, { machine: "desk", y: 0.62 }),
+			: beside(w, h, { machine: "server", y: 0.52 }, { machine: "desk", y: 0.95 }),
 	// Here each world is a person, and all of them are seen whole.
 	team: (w, h) =>
 		w / h > 1.05
 			? {
 					worlds: {
-						laptop: { x: w * 0.1, y: h * 0.25, r: Math.min(h * 0.17, w * 0.1), near: 1 },
-						desk: { x: w * 0.91, y: h * 0.29, r: Math.min(h * 0.17, w * 0.1), near: 1 },
-						server: { x: w * 0.755, y: h * 0.135, r: Math.min(h * 0.045, w * 0.028), near: 0.95 },
+						laptop: { x: w * 0.1, y: h * 0.19, r: Math.min(h * 0.125, w * 0.08), near: 1 },
+						desk: { x: w * 0.91, y: h * 0.21, r: Math.min(h * 0.125, w * 0.08), near: 1 },
+						server: { x: w * 0.74, y: h * 0.1, r: Math.min(h * 0.032, w * 0.02), near: 0.95 },
 					},
 					// Between the two desks: below the section's padding, its title with the space beneath, and half a desk.
-					relay: { x: w * 0.5, y: Math.min(63, h * 0.17) + Math.min(21, h * 0.06) + 118, r: Math.min(h * 0.034, 13), near: 1 },
+					relay: { x: w * 0.5, y: Math.min(63, h * 0.17) + Math.min(21, h * 0.06) + 58, r: Math.min(h * 0.034, 13), near: 1 },
 					ways: 1,
 				}
 			: beside(w, h, { machine: "laptop", y: 0.5 }, { machine: "desk", y: 0.93 }),

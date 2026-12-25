@@ -165,33 +165,33 @@ const stored = sent(everyAgent, false);
 export const scenes: readonly Scene[] = [
 	{
 		id: "ask",
-		title: "Ask the agent that changed it",
+		title: "Ask about a change",
 		steps: [
 			{
 				at: "desk",
-				caption: "On the desk, an agent fixes the cart total and pushes a branch. Then it sits idle.",
+				caption: "An agent on the desk fixes the cart total, pushes a branch and is idle.",
 				lines: [person("Invoices are a cent off. Fix the cart total."), call(`edit ${file}`), agent("It rounds each line now, then adds. Pushed as fix/cart-rounding.")],
 				to: "laptop",
 			},
 			{
 				at: "laptop",
-				caption: "The laptop agent edits the same file and learns who else changed it.",
+				caption: "The agent on the laptop edits the same file and is told who else changed it.",
 				lines: [person("Add the member discount to the cart total."), call(`edit ${file}`), quoted("result", onSameFile, 4, 5), quoted("result", onSameFile, 7)],
 			},
 			{
 				at: "laptop",
-				caption: "It asks why, with the write omp already has. Then it waits for the answer.",
+				caption: "It asks why with omp's own write tool, then waits for the answer.",
 				lines: [call(writeCall(desk, question)), quoted("result", sent(desk, true)), call("wait")],
 				to: "desk",
 			},
 			{
 				at: "desk",
-				caption: "The desk agent was idle. The message wakes it and says who it is from.",
+				caption: "The agent on the desk was idle. The message starts a run and says who it is from.",
 				lines: [quoted("message", asking, 0), quoted("message", asking, 1), quoted("message", asking, 3)],
 			},
 			{
 				at: "desk",
-				caption: "It answers with the reason. Nobody had to touch the desk.",
+				caption: "It answers with the reason.",
 				lines: [call(writeCall(laptop, reason)), quoted("result", sent(laptop, true), 0)],
 				to: "laptop",
 			},
@@ -202,14 +202,14 @@ export const scenes: readonly Scene[] = [
 			},
 			{
 				at: "laptop",
-				caption: "The fix stays with the desk. The laptop adds only the discount.",
+				caption: "The laptop merges that branch and adds only the discount.",
 				lines: [agent("Rounding is yours then. I'll take your branch and add only the discount."), call("bash git merge origin/fix/cart-rounding")],
 			},
 		],
 	},
 	{
 		id: "claim",
-		title: "One issue, one agent",
+		title: "Claim an issue",
 		steps: [
 			{
 				at: "laptop",
@@ -219,50 +219,50 @@ export const scenes: readonly Scene[] = [
 			},
 			{
 				at: "desk",
-				caption: "Later the desk is given the same issue, and hears that it is taken.",
+				caption: "Later the desk is given the same issue, and is told that it is claimed.",
 				lines: [person("Start on the checkout form, issue 12."), call(claimCall("claim", 12)), quoted("result", secondClaim, 2), quoted("result", secondClaim, 3)],
 				to: "laptop",
 			},
 			{
 				at: "laptop",
-				caption: "The first agent hears of it too, and that it may go on.",
+				caption: "The first agent is told as well, and that it can go on.",
 				lines: [call("edit src/checkout/form.tsx"), quoted("result", claimMet, 0), quoted("result", claimMet, 1)],
 			},
 			{
 				at: "desk",
-				caption: "The desk leaves issue 12 to the laptop and lets its own claim go.",
+				caption: "The agent on the desk releases its claim on issue 12.",
 				lines: [agent("The laptop has 12. I'll drop it and take 15, the search filter."), call(claimCall("release", 12)), quoted("result", release, 0)],
 			},
 			{
 				at: "desk",
-				caption: "It takes the next issue. Two agents, two issues, nothing done twice.",
+				caption: "It claims issue 15 instead.",
 				lines: [call(claimCall("claim", 15)), quoted("result", nextClaim, 0), quoted("result", nextClaim, 2)],
 				to: "server",
 			},
 			{
 				at: "server",
-				caption: "On the server, you ask who is on what.",
+				caption: "On the server, Alice asks who is working on what.",
 				lines: [person("Who is working on what?"), call("read agent://peers"), quoted("result", fromServer, 9), quoted("result", fromServer, 10)],
 			},
 			{
 				at: "server",
-				caption: "Every machine of yours reads the same list.",
+				caption: "Each of her machines shows the same list.",
 				lines: [quoted("result", fromServer, 11), quoted("result", fromServer, 12), agent("The laptop has issue 12, the desk has 15.")],
 			},
 		],
 	},
 	{
 		id: "away",
-		title: "The laptop is closed",
+		title: "Write to a machine that is off",
 		steps: [
 			{
 				at: "desk",
-				caption: "The laptop is closed. The desk changes something the laptop's work calls.",
+				caption: "The laptop is closed. The desk changes a function that the laptop's work calls.",
 				lines: [person("cartTotal() should take the currency. Change it."), call(`edit ${file}`), agent("Done. The checkout work on the laptop calls this, so I'll tell it.")],
 			},
 			{
 				at: "desk",
-				caption: "Nobody is there to read it, so the relay keeps it.",
+				caption: "None of Alice's other agents is connected, so the relay stores the message.",
 				lines: [call(writeCall(everyAgent, news)), quoted("result", stored, 0), quoted("result", stored, 1), quoted("result", stored, 2)],
 			},
 			{
@@ -273,17 +273,17 @@ export const scenes: readonly Scene[] = [
 			},
 			{
 				at: "laptop",
-				caption: "Three hours later omp opens on the laptop. The message comes in by itself.",
+				caption: "Three hours later omp is opened on the laptop, and the message is delivered.",
 				lines: [quoted("message", late, 0), quoted("message", late, 1), quoted("message", late, 6)],
 			},
 			{
 				at: "laptop",
-				caption: "It says how old it is, so the agent checks before it acts.",
+				caption: "The message says how old it is. The agent checks whether it still applies.",
 				lines: [agent("Three hours old. Checking whether the form still calls it the old way."), call("read src/checkout/form.tsx"), agent("It does. I'll pass the currency.")],
 			},
 			{
 				at: "laptop",
-				caption: "Then it tells the desk, which is still there.",
+				caption: "Then it answers the desk, which is still connected.",
 				lines: [call(writeCall(desk, "The checkout form passes the currency now.")), quoted("result", sent(desk, true), 0)],
 				to: "desk",
 			},
@@ -318,14 +318,10 @@ export const calls: readonly Call[] = [
 const colleague = "bob@desk.1";
 const bothOn = { repo, number: 12 };
 
-/** The people on a project of Alice's, as the relay tells her omp. */
+/** Who else is on a project of Alice's, as the relay tells her omp. Carol is not: she is on another one. */
 export const mates: wording.Roster["joined"][number] = {
 	project,
-	peers: [
-		{ member: "bob", conversations: [{ address: colleague, state: "busy", branch: "issue-12-form", issue: bothOn }] },
-		{ member: "carol", conversations: [{ address: "carol@desk.2", state: "idle", branch: "fix/search" }] },
-		{ member: "dave", conversations: [] },
-	],
+	peers: [{ member: "bob", conversations: [{ address: colleague, state: "busy", branch: "issue-12-form", issue: bothOn }] }],
 };
 
 /** How `/mesh` lists them. The command writes this for a person, not `wording.ts`; the test holds it against the command. */

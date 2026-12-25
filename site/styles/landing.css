@@ -14,7 +14,7 @@
 	scroll-margin-top: calc(-24px - var(--topbar));
 }
 
-/* The one phrase of a title that is stressed: from one machine's colour to the other's. */
+/* Whom it connects, in the first title: from one machine's colour to the other's. */
 .landing em {
 	padding-bottom: 0.1em;
 	margin-bottom: -0.1em;
@@ -34,9 +34,10 @@
 }
 
 .landing h2 {
-	font-size: clamp(34px, 4.4vw, 60px);
-	letter-spacing: -0.038em;
-	line-height: 1.04;
+	font-size: clamp(28px, 3.1vw, 44px);
+	letter-spacing: -0.03em;
+	line-height: 1.12;
+	text-wrap: balance;
 }
 
 .landing .panel {
@@ -235,66 +236,69 @@
 }
 
 .hero h1 {
-	font-size: clamp(39px, 5vw, 76px);
-	letter-spacing: -0.042em;
-	line-height: 1.02;
+	font-size: clamp(34px, 4vw, 60px);
+	letter-spacing: -0.038em;
+	line-height: 1.05;
 }
 
 .hero .lead {
-	max-width: 34em;
-	margin-top: clamp(20px, 3vh, 30px);
+	max-width: 36em;
+	margin-top: clamp(16px, 2.4vh, 26px);
 	color: var(--ink);
+	font-size: clamp(16px, 1.2vw, 18px);
 }
 
-.dashes {
-	display: grid;
-	gap: 7px;
+/* What does not work yet is said first, and read wherever a world stands behind it. */
+.status {
+	max-width: 44em;
 	margin-top: 16px;
-	padding: 0;
+	padding: 9px 14px;
+	border-left: 2px solid var(--warn);
+	background: rgb(0 0 0 / 0.78);
 	color: var(--ink-dim);
-	list-style: none;
+	font-size: 14.5px;
+	line-height: 1.55;
 }
 
-.dashes li {
-	position: relative;
-	max-width: 40em;
-	padding-left: 24px;
+.status b {
+	margin-right: 0.4em;
+	color: var(--warn);
+	font-weight: 500;
 }
 
-.dashes li::before {
-	position: absolute;
-	top: 0.8em;
-	left: 0;
-	width: 10px;
-	height: 1px;
-	background: var(--magenta);
-	content: "";
+.hero .facts {
+	display: grid;
+	max-width: 700px;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	column-gap: 36px;
+	margin-block: 18px 0;
+	/* The dust of the nearest world reaches here. */
+	background: rgb(0 0 0 / 0.74);
+	box-shadow: 0 0 30px 22px rgb(0 0 0 / 0.74);
 }
 
-.ways-in {
-	max-width: 620px;
-	margin-top: clamp(22px, 3.6vh, 36px);
+.hero .facts > div {
+	padding-block: 10px;
 }
 
-.ways-in .tabs {
-	margin-bottom: 8px;
-}
-
-.ways-in .command {
-	background: rgb(10 10 11 / 0.9);
-	font-size: 13.5px;
-}
-
-/* Both take two lines, so that changing between them moves nothing. */
-.ways-in .command code {
-	min-height: calc(3.1em + 26px);
+.hero .facts dd {
+	font-size: 14.5px;
+	line-height: 1.5;
 }
 
 .hero-actions {
 	display: flex;
 	flex-wrap: wrap;
+	align-items: center;
 	gap: 12px;
-	margin-top: 20px;
+	margin-top: 14px;
+}
+
+.hero-actions p {
+	padding: 3px 8px;
+	background: rgb(0 0 0 / 0.72);
+	color: var(--ink-dim);
+	font-size: 14px;
 }
 
 .hero-actions .btn:not([data-variant]) {
@@ -305,18 +309,6 @@
 	min-height: 50px;
 	padding-inline: 24px;
 	font-size: 13px;
-}
-
-/* It says what does not work yet, so it is read wherever a world stands behind it. */
-.fits {
-	width: fit-content;
-	max-width: 38em;
-	margin: 14px 0 0 -8px;
-	padding: 3px 8px;
-	background: rgb(0 0 0 / 0.72);
-	color: var(--ink-dim);
-	font-size: 14px;
-	text-wrap: balance;
 }
 
 @media screen and (prefers-reduced-motion: no-preference) {
@@ -341,12 +333,12 @@
 	}
 
 	/* What comes into view rises into place, once. Set by the page's script, so without it nothing is hidden. */
-	:root[data-motion] .landing > section:not(.hero, [data-seen]) :is(.head, .tabs, .play, .move, .team-desks, .team-point, .team-state, .relay-copy, .shots, .steps > li, .handover, .question-list, .close-copy) {
+	:root[data-motion] .landing > section:not(.hero, [data-seen]) :is(.head, .tabs, .play, .move, .desks, .desks-note, .access, .relay-copy, .shots, .steps > li, .setup-ways, .question-list, .close-copy) {
 		opacity: 0;
 		transform: translateY(26px);
 	}
 
-	:root[data-motion] .landing > section:not(.hero) :is(.head, .tabs, .play, .move, .team-desks, .team-point, .team-state, .relay-copy, .shots, .steps > li, .handover, .question-list, .close-copy) {
+	:root[data-motion] .landing > section:not(.hero) :is(.head, .tabs, .play, .move, .desks, .desks-note, .access, .relay-copy, .shots, .steps > li, .setup-ways, .question-list, .close-copy) {
 		transition:
 			opacity 900ms var(--ease),
 			transform 1100ms var(--ease);
@@ -366,11 +358,11 @@
 		transition-delay: 270ms;
 	}
 
-	.landing .team-desks {
+	.landing .desks {
 		transition-delay: 120ms;
 	}
 
-	.landing .team-point {
+	.landing .desks-note {
 		transition-delay: 240ms;
 	}
 }
@@ -621,7 +613,7 @@
 	background: var(--from);
 }
 
-/* Four moves ----------------------------------------------------------------------------------------------- */
+/* The tools ------------------------------------------------------------------------------------------------ */
 
 .move-list,
 .steps {
@@ -644,13 +636,22 @@
 }
 
 .move h3 {
-	font-size: clamp(28px, 3vw, 40px);
+	font-size: 23px;
 }
 
 .move-text p {
-	max-width: 36ch;
-	margin-top: 12px;
+	max-width: 42ch;
+	margin-top: 10px;
 	color: var(--ink-dim);
+}
+
+.move-text .move-between {
+	font-size: 14.5px;
+}
+
+.move-between b {
+	color: var(--ink);
+	font-weight: 500;
 }
 
 .move-said {
@@ -677,10 +678,10 @@
 	color: var(--ink-dim);
 }
 
-/* The team ------------------------------------------------------------------------------------------------- */
+/* Projects ------------------------------------------------------------------------------------------------- */
 
 /* Nothing plays here: both desks stand side by side, and the relay shows between them. */
-.team-desks .term-lines {
+.desks .term-lines {
 	height: auto;
 }
 
@@ -701,44 +702,97 @@
 	color: var(--warn);
 }
 
-.team-point {
+.desks-note {
 	margin-top: 22px;
 	padding: 17px 24px;
-	font-size: clamp(17px, 1.5vw, 21px);
-	letter-spacing: -0.012em;
-	line-height: 1.4;
+	color: var(--ink-dim);
 	text-align: center;
+	text-wrap: balance;
 }
 
-.team-state {
+.access {
 	display: grid;
 	grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
 	gap: 22px;
 	margin-top: clamp(40px, 7vh, 72px);
 }
 
-.team-state > .panel {
+.access > .panel {
 	padding: clamp(24px, 3.2vw, 42px);
 }
 
-.team-state h3 {
-	font-size: 27px;
-	line-height: 1.15;
+.access h3 {
+	font-size: 23px;
+	line-height: 1.2;
 }
 
-.team-today .facts {
+.access table {
+	width: 100%;
+	margin-block: 14px 16px;
+	border-collapse: collapse;
+	text-align: left;
+}
+
+.access caption {
+	padding-bottom: 8px;
+	color: var(--ink-dim);
+	font-size: 15px;
+	text-align: left;
+}
+
+.access :is(th, td) {
+	padding: 9px 12px 9px 0;
+	border-top: 1px solid var(--line);
+	font-weight: 400;
+}
+
+.access thead th {
+	border-top: 0;
+	color: var(--ink-dim);
+	font-size: 15px;
+}
+
+.access td {
+	color: var(--ink-faint);
+}
+
+.access td[data-on] {
+	color: var(--ok);
+}
+
+.access p:not(.label) {
+	color: var(--ink-dim);
+	font-size: 15px;
+}
+
+.access > .shown {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	grid-column: 1 / -1;
+	gap: 18px 44px;
+}
+
+.shown .facts {
 	display: grid;
+	flex: 1 1 560px;
 	grid-template-columns: repeat(2, minmax(0, 1fr));
 	column-gap: clamp(24px, 3vw, 44px);
+	margin: 0;
+}
+
+.shown .facts > div {
+	padding: 0;
+	border: 0;
 }
 
 /* What is not there yet has an edge that is not closed. */
-.landing .team-later {
+.landing .not-yet {
 	border: 1px dashed rgb(255 255 255 / 0.34);
 	background: rgb(7 7 8 / 0.88);
 }
 
-.team-later .label {
+.not-yet .label {
 	display: flex;
 	align-items: center;
 	gap: 9px;
@@ -746,19 +800,17 @@
 	color: var(--warn);
 }
 
-.team-later .label i {
+.not-yet .label i {
 	width: 8px;
 	height: 8px;
 	border: 1px solid currentColor;
 }
 
-.team-later p:not(.label) {
+.not-yet p:not(.label) {
 	margin-top: 14px;
-	color: var(--ink-dim);
-	font-size: 15px;
 }
 
-.team-later a,
+.not-yet a,
 .question-list details a {
 	color: var(--ink);
 	text-decoration: underline;
@@ -767,12 +819,12 @@
 	text-underline-offset: 4px;
 }
 
-.team-later a:hover,
+.not-yet a:hover,
 .question-list details a:hover {
 	text-decoration-thickness: 2px;
 }
 
-.landing .team-later .team-refused {
+.landing .not-yet .refused {
 	display: grid;
 	gap: 6px;
 	padding: 13px 16px;
@@ -784,11 +836,11 @@
 	overflow-wrap: anywhere;
 }
 
-.landing .team-refused code {
+.landing .refused code {
 	color: var(--magenta);
 }
 
-/* The relay ------------------------------------------------------------------------------------------------ */
+/* Security ------------------------------------------------------------------------------------------------- */
 
 .landing > .relay {
 	display: flex;
@@ -797,7 +849,7 @@
 }
 
 .relay-copy {
-	max-width: 520px;
+	max-width: 560px;
 }
 
 .relay .lead {
@@ -860,7 +912,7 @@
 	color: var(--ink-dim);
 }
 
-/* Start ---------------------------------------------------------------------------------------------------- */
+/* Connect -------------------------------------------------------------------------------------------------- */
 
 .steps {
 	counter-reset: step;
@@ -878,14 +930,14 @@
 .steps > li::before {
 	color: var(--ink-faint);
 	content: counter(step);
-	font-size: 52px;
+	font-size: 34px;
 	font-weight: 500;
-	letter-spacing: -0.04em;
 	line-height: 0.9;
 }
 
 .steps h3 {
-	font-size: 25px;
+	font-size: 21px;
+	line-height: 1.25;
 }
 
 .steps p {
@@ -897,13 +949,22 @@
 	font-size: 13.5px;
 }
 
+/* The prompt's address fits in one line down to a tablet. */
+.setup-ways .command {
+	font-size: clamp(12px, 0.94vw, 13.5px);
+}
+
+.steps .command + .command {
+	margin-top: 8px;
+}
+
 .steps .more {
 	display: inline-block;
 	margin-top: 12px;
 }
 
 .more,
-.handover-do a,
+.setup-more a,
 .foot p a {
 	color: var(--ink);
 	text-decoration: underline;
@@ -913,38 +974,38 @@
 }
 
 .more:hover,
-.handover-do a:hover,
+.setup-more a:hover,
 .foot p a:hover {
 	text-decoration-thickness: 2px;
 }
 
-.handover {
+/* Setup ---------------------------------------------------------------------------------------------------- */
+
+.setup-ways > div {
 	display: grid;
-	grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
-	gap: clamp(24px, 4vw, 56px);
-	align-items: center;
-	margin-top: 22px;
-	padding: clamp(24px, 3.4vw, 44px);
+	grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+	gap: 18px clamp(24px, 4vw, 56px);
+	padding: 32px clamp(22px, 3vw, 44px);
 }
 
-.handover h3 {
-	font-size: 27px;
+.setup-ways > div + div {
+	border-top: 1px solid var(--line);
 }
 
-.handover p {
-	margin-top: 12px;
+.setup-ways h3 {
+	font-size: 21px;
+}
+
+.setup-ways p {
+	margin-top: 9px;
 	color: var(--ink-dim);
 }
 
-.handover-do p {
+.setup-ways .setup-more {
 	display: flex;
 	flex-wrap: wrap;
 	gap: 8px 24px;
-	margin-top: 16px;
-}
-
-.handover .command {
-	font-size: 13.5px;
+	margin-top: 12px;
 }
 
 /* Questions ------------------------------------------------------------------------------------------------ */
@@ -1023,13 +1084,9 @@
 	text-align: center;
 }
 
-.close h2 {
-	font-size: clamp(42px, 6.4vw, 92px);
-}
-
 .close .hero-actions {
 	justify-content: center;
-	margin-top: 32px;
+	margin-top: 28px;
 }
 
 .foot {
@@ -1078,15 +1135,7 @@
 	}
 
 	.hero h1 {
-		font-size: clamp(27px, 8.7vw, 64px);
-	}
-
-	.landing h2 {
-		font-size: clamp(25px, 7vw, 56px);
-	}
-
-	.close h2 {
-		font-size: clamp(38px, 10vw, 84px);
+		font-size: clamp(27px, 8.2vw, 56px);
 	}
 
 	.topbar-start {
@@ -1159,9 +1208,8 @@
 		grid-column: 1 / -1;
 	}
 
-	.handover,
-	.team-state,
-	.team-today .facts,
+	.access,
+	.setup-ways > div,
 	.landing > .questions {
 		grid-template-columns: minmax(0, 1fr);
 	}
@@ -1173,6 +1221,17 @@
 	.shot-frame img {
 		width: 860px;
 		max-width: none;
+	}
+}
+
+@media (max-width: 640px) {
+	.hero .facts,
+	.shown .facts {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.shown .facts {
+		row-gap: 18px;
 	}
 }
 

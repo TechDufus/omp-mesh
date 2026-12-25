@@ -74,13 +74,14 @@ const page = `<!doctype html><meta charset="utf-8"><style>
 body { background: transparent; }
 #card, #icon { position: fixed; inset: 0 auto auto 0; display: none; }
 #card { width: 1280px; height: 640px; background: #000 center / 100% 100%; image-rendering: pixelated; color: #f5f4f3; font-family: Geist; }
-#card h1 { position: absolute; left: 76px; top: 212px; font-size: 76px; font-weight: 500; letter-spacing: -0.042em; line-height: 1.03; }
+#card h1 { position: absolute; left: 76px; top: 176px; font-size: 68px; font-weight: 500; letter-spacing: -0.038em; line-height: 1.05; }
+#card p { position: absolute; left: 76px; top: 432px; width: 600px; text-wrap: balance; color: #cfcdcb; font-size: 28px; letter-spacing: -0.01em; line-height: 1.4; }
 #card em { display: block; padding-bottom: 0.12em; background: linear-gradient(100deg, oklch(73% 0.23 340), oklch(74% 0.15 292) 52%, oklch(83% 0.13 200)); background-clip: text; color: transparent; font-style: normal; width: fit-content; }
 #card div { position: absolute; left: 76px; top: 70px; display: flex; gap: 16px; align-items: center; font-size: 32px; font-weight: 600; letter-spacing: -0.02em; }
 #card svg { width: 44px; height: 44px; }
 #icon { background: #000; }
 #icon svg { position: absolute; inset: 17%; width: 66%; height: 66%; }
-</style><div id="card"><div>${mark} omp mesh</div><h1>Your omp agents,<br>on every machine,<em>talking to each other.</em></h1></div><div id="icon">${mark.replaceAll('"g"', '"i"').replaceAll("#g)", "#i)")}</div><script>${script.replaceAll("</script", "<\\/script")}</script>`;
+</style><div id="card"><div>${mark} omp mesh</div><h1>omp-mesh connects<br>the omp instances<em>of a team</em></h1><p>Through a relay you host, within the projects each person has access to</p></div><div id="icon">${mark.replaceAll('"g"', '"i"').replaceAll("#g)", "#i)")}</div><script>${script.replaceAll("</script", "<\\/script")}</script>`;
 
 const html = join(HERE, "dist-pictures.html");
 await Bun.write(html, page);

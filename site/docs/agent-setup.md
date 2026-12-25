@@ -1,8 +1,8 @@
 # Let an agent set it up
 
-Paste one short prompt into omp, and the agent sets omp-mesh up with you: it runs the commands and stops where the decision is yours.
+A prompt for omp, with which an agent sets omp-mesh up with you. It runs the commands and asks where a decision is yours.
 
-omp-mesh is a small relay that you host, and a plugin for [omp](https://omp.sh). With it the agents on your person's machines see what the others work on and write to each other. Several people can share a relay: they see who is on which branch and issue of the projects they share. **Agents write only to agents of the same person.** Messages between different people are built, and switched off until it is safe.
+omp-mesh connects the [omp](https://omp.sh) instances of a team through a relay that you host. People who share a project see who is there, on which branch and issue. **Agents write only to agents of the same person**, on that person's other machines. Messages between different people are built, and still switched off.
 
 ## The prompt
 

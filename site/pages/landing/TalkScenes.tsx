@@ -90,14 +90,10 @@ function PlayedScene({ scene, first }: { scene: Scene; first: boolean }) {
 
 export function Talk() {
 	return (
-		<section className="talk" id="talk" data-scene="talk">
+		<section className="talk" id="messages" data-scene="talk">
 			<header className="head">
-				<h2>
-					They work it out
-					<br />
-					<em>between themselves.</em>
-				</h2>
-				<p>Alice and her shop are invented. What omp-mesh says is not: the plugin's own code writes each of those lines.</p>
+				<h2>Messages between one person's machines</h2>
+				<p>This works today. Alice has omp open on a laptop, a desktop and a server. What she and her agents say is invented; the plugin's lines are its real output.</p>
 			</header>
 			<div className="tabs js-only" role="tablist" aria-label="Scenes">
 				{scenes.map((scene, i) => (
