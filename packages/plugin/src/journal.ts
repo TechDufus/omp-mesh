@@ -4,9 +4,12 @@
  */
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { isUuid, RETENTION_MS } from "@omp-mesh/protocol";
+import { type Envelope, isUuid, RETENTION_MS } from "@omp-mesh/protocol";
 import { writePrivate } from "./config";
 import { processStart } from "./local";
+
+/** What tells a message that waits here, or is read, apart from others: who wrote it, to what, and when. */
+export type Origin = Pick<Envelope, "kind" | "sender" | "sent_at" | "reply_to">;
 
 export interface JournalEntry {
 	attempt: number;
@@ -17,6 +20,8 @@ export interface JournalEntry {
 	started: string;
 	/** Set before omp gets the text, so its absence proves that nobody read it. */
 	handed: boolean;
+	/** A progress note given back to the relay: whichever omp here reads its answer can tell that it is past. */
+	left?: Origin;
 	/** Settled for good. */
 	done?: "recorded" | "answered" | "refused";
 }
@@ -53,8 +58,8 @@ export class Journal {
 	 */
 	verdict(id: string): "busy" | "recorded" | "answered" | "refused" | "released" {
 		const entry = this.get(id);
-		if (!entry) return "released";
-		if (entry.done) return entry.done;
+		if (entry?.done) return entry.done;
+		if (!entry || entry.left) return "released";
 		if (entry.pid !== process.pid && processStart(entry.pid) === entry.started) return "busy";
 		if (entry.handed && entry.sessionFile && fileHolds(entry.sessionFile, id)) return "recorded";
 		return "released";

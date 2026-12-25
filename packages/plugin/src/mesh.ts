@@ -207,6 +207,8 @@ export class Mesh {
 	readonly #followUps = new Set<string>();
 	/** Answers this conversation sent, to hear what became of them: message id to address. */
 	readonly #replies = new Map<string, string>();
+	/** Why a message from here was last said to wait: the relay says it again with every connection and after every further try. */
+	readonly #saidToWait = new Map<string, string>();
 	/** Addresses as the agent has used them, `me@…` too, each an agent of omp's for as long as mail for it has a way. */
 	readonly #aliases = new Set<string>();
 	/** Whom the agent may be writing back to. */
@@ -415,6 +417,7 @@ export class Mesh {
 		this.#calls.clear();
 		this.#asked.clear();
 		this.#held.clear();
+		this.#saidToWait.clear();
 		this.#read.clear();
 		this.#repliedTo.clear();
 		this.#there.clear();
@@ -1537,6 +1540,7 @@ export class Mesh {
 			// It was read: that it waits is not to be told any more.
 			this.#retract(id);
 			this.#written.delete(id);
+			this.#saidToWait.delete(id);
 			if (this.#held.get(id) === "there") this.#held.delete(id);
 			if (state === "recorded" && this.#asked.has(id)) this.#read.add(id);
 			return;
@@ -1544,10 +1548,13 @@ export class Mesh {
 		const to = this.#asked.get(id) ?? this.#replies.get(id);
 		if (!to) return;
 		const text = receiptText(to, state, reason, why, this.#nth(id));
+		const cause = `${reason} ${why}`;
+		const said = state === "held" && this.#saidToWait.get(id) === cause;
 		// Before the wait ends, so that the run reads why together with it.
-		if (text) this.#tell(text, id);
+		if (text && !said) this.#tell(text, id);
 		if (state === "held") {
-			this.notice(`omp-mesh: ${text}`);
+			if (!said) this.notice(`omp-mesh: ${text}`);
+			this.#saidToWait.set(id, cause);
 			if (this.#asked.has(id)) {
 				this.#held.set(id, "there");
 				this.#expect(to);
@@ -1555,6 +1562,7 @@ export class Mesh {
 		} else if (text) {
 			this.#replies.delete(id);
 			this.#written.delete(id);
+			this.#saidToWait.delete(id);
 			this.#close(id, false);
 		}
 	}

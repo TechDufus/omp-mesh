@@ -1,0 +1,1049 @@
+.landing {
+	position: relative;
+	z-index: 1;
+	/* The shade behind titles is wider than a phone. */
+	overflow-x: clip;
+}
+
+.landing > section {
+	position: relative;
+	width: min(100%, 1320px);
+	margin-inline: auto;
+	padding: clamp(96px, 17vh, 190px) var(--gutter);
+	/* Each has room for the top bar in its own padding. */
+	scroll-margin-top: calc(-24px - var(--topbar));
+}
+
+/* The one phrase of a title that is stressed: from one machine's colour to the other's. */
+.landing em {
+	padding-bottom: 0.1em;
+	margin-bottom: -0.1em;
+	background: var(--crossing);
+	background-clip: text;
+	-webkit-box-decoration-break: clone;
+	box-decoration-break: clone;
+	color: transparent;
+	font-style: normal;
+}
+
+@media (forced-colors: active) {
+	.landing em {
+		background: none;
+		color: inherit;
+	}
+}
+
+.landing h2 {
+	font-size: clamp(34px, 4.4vw, 60px);
+	letter-spacing: -0.038em;
+	line-height: 1.04;
+}
+
+.landing .panel {
+	background: rgb(7 7 8 / 0.955);
+}
+
+.head {
+	position: relative;
+	max-width: 760px;
+	margin: 0 auto clamp(36px, 6vh, 64px);
+	text-align: center;
+}
+
+/* Titles stand on the sky, in some shade; running text stands on panels. */
+.head::before,
+.hero-copy::before {
+	position: absolute;
+	inset: -70px -110px;
+	z-index: -1;
+	background: radial-gradient(closest-side, rgb(0 0 0 / 0.86) 40%, transparent);
+	content: "";
+}
+
+.head p,
+.lead {
+	color: var(--ink-dim);
+	font-size: clamp(16px, 1.3vw, 19px);
+	line-height: 1.6;
+}
+
+.head p {
+	max-width: 58ch;
+	margin: 20px auto 0;
+}
+
+.landing p code,
+.landing dd code,
+.landing li code {
+	color: var(--ink);
+}
+
+/* Where one is ---------------------------------------------------------------------------------------------- */
+
+.progress {
+	position: fixed;
+	inset: 0 0 auto;
+	z-index: 50;
+	height: 2px;
+	pointer-events: none;
+}
+
+.progress span {
+	display: block;
+	height: 100%;
+	background: var(--crossing);
+	transform: scaleX(var(--progress, 0));
+	transform-origin: 0 50%;
+}
+
+.rail {
+	position: fixed;
+	top: 50%;
+	right: calc(var(--gutter) * 0.6);
+	z-index: 30;
+	display: flex;
+	flex-direction: column;
+	border-right: 1px solid var(--line);
+	background: rgb(0 0 0 / 0.72);
+	font-family: var(--mono);
+	font-size: 11px;
+	letter-spacing: 0.12em;
+	text-transform: uppercase;
+	transform: translateY(-50%);
+}
+
+.rail a {
+	position: relative;
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 14px;
+	padding: 6px 15px 6px 8px;
+	color: var(--ink-faint);
+	transition: color var(--dur) var(--ease);
+}
+
+.rail b {
+	font-weight: 500;
+}
+
+.rail span {
+	opacity: 0;
+	transition: opacity var(--dur) var(--ease);
+}
+
+.rail a::after {
+	position: absolute;
+	inset: 0 -1px 0 auto;
+	width: 1px;
+	background: var(--magenta);
+	content: "";
+	transform: scaleY(0);
+	transition: transform 420ms var(--ease);
+}
+
+/* On the first screen the edge belongs to the worlds. */
+:root[data-past=""] .rail:not(:focus-within) {
+	opacity: 0;
+}
+
+.rail a:hover,
+.rail a:focus-visible,
+.rail a[aria-current] {
+	color: var(--ink);
+}
+
+.rail a:hover span,
+.rail a:focus-visible span,
+.rail a[aria-current] span {
+	opacity: 1;
+}
+
+.rail a[aria-current] b {
+	color: var(--magenta);
+}
+
+.rail a[aria-current]::after {
+	transform: none;
+}
+
+/* Beneath this width it would stand on the content. */
+@media (max-width: 1480px) {
+	.rail span {
+		display: none;
+	}
+}
+
+@media (max-width: 1240px) {
+	.rail {
+		display: none;
+	}
+}
+
+/* Tabs ----------------------------------------------------------------------------------------------------- */
+
+.tabs {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+}
+
+.tab {
+	min-height: 40px;
+	padding: 0 13px;
+	border-bottom: 1px solid transparent;
+	font-family: var(--mono);
+	font-size: 12px;
+	font-weight: 500;
+	letter-spacing: 0.1em;
+	text-transform: uppercase;
+	color: var(--ink-faint);
+	transition:
+		color var(--dur) var(--ease),
+		border-color var(--dur) var(--ease);
+}
+
+.tab:hover {
+	color: var(--ink);
+}
+
+.tab[aria-selected="true"] {
+	border-color: var(--magenta);
+	color: var(--ink);
+}
+
+:root[data-js] [role="tabpanel"][data-active="false"] {
+	display: none;
+}
+
+/* First screen --------------------------------------------------------------------------------------------- */
+
+.landing > .hero {
+	display: flex;
+	width: 100%;
+	max-width: none;
+	min-height: 100svh;
+	align-items: center;
+	padding-block: calc(var(--topbar) + 32px) 48px;
+	padding-inline: max(var(--gutter), calc((100vw - 1320px) / 2 + var(--gutter)), 7vw);
+}
+
+.hero-copy {
+	position: relative;
+	max-width: 780px;
+}
+
+.hero h1 {
+	font-size: clamp(39px, 5vw, 76px);
+	letter-spacing: -0.042em;
+	line-height: 1.02;
+}
+
+.hero .lead {
+	max-width: 34em;
+	margin-top: clamp(20px, 3vh, 30px);
+	color: var(--ink);
+}
+
+.dashes {
+	display: grid;
+	gap: 7px;
+	margin-top: 16px;
+	padding: 0;
+	color: var(--ink-dim);
+	list-style: none;
+}
+
+.dashes li {
+	position: relative;
+	max-width: 40em;
+	padding-left: 24px;
+}
+
+.dashes li::before {
+	position: absolute;
+	top: 0.8em;
+	left: 0;
+	width: 10px;
+	height: 1px;
+	background: var(--magenta);
+	content: "";
+}
+
+.ways-in {
+	max-width: 620px;
+	margin-top: clamp(22px, 3.6vh, 36px);
+}
+
+.ways-in .tabs {
+	margin-bottom: 8px;
+}
+
+.ways-in .command {
+	background: rgb(10 10 11 / 0.9);
+	font-size: 13.5px;
+}
+
+/* Both take two lines, so that changing between them moves nothing. */
+.ways-in .command code {
+	min-height: calc(3.1em + 26px);
+}
+
+.hero-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 12px;
+	margin-top: 20px;
+}
+
+.hero-actions .btn:not([data-variant]) {
+	background: rgb(10 10 11 / 0.88);
+}
+
+.hero-actions .btn {
+	min-height: 50px;
+	padding-inline: 24px;
+	font-size: 13px;
+}
+
+.fits {
+	margin-top: 18px;
+	color: var(--ink-faint);
+	font-size: 14px;
+}
+
+@media screen and (prefers-reduced-motion: no-preference) {
+	.hero-copy > * {
+		animation: rise 900ms var(--ease) backwards;
+	}
+
+	.hero-copy > :nth-child(2) {
+		animation-delay: 80ms;
+	}
+
+	.hero-copy > :nth-child(3) {
+		animation-delay: 140ms;
+	}
+
+	.hero-copy > :nth-child(4) {
+		animation-delay: 200ms;
+	}
+
+	.hero-copy > :nth-child(n + 5) {
+		animation-delay: 260ms;
+	}
+
+	/* What comes into view rises into place, once. Set by the page's script, so without it nothing is hidden. */
+	:root[data-motion] .landing > section:not(.hero, [data-seen]) :is(.head, .tabs, .play, .move, .relay-copy, .shots, .steps > li, .handover, .question-list, .close-copy) {
+		opacity: 0;
+		transform: translateY(26px);
+	}
+
+	:root[data-motion] .landing > section:not(.hero) :is(.head, .tabs, .play, .move, .relay-copy, .shots, .steps > li, .handover, .question-list, .close-copy) {
+		transition:
+			opacity 900ms var(--ease),
+			transform 1100ms var(--ease);
+	}
+
+	.landing .move:nth-child(2),
+	.landing .steps > li:nth-child(2) {
+		transition-delay: 90ms;
+	}
+
+	.landing .move:nth-child(3),
+	.landing .steps > li:nth-child(3) {
+		transition-delay: 180ms;
+	}
+
+	.landing .move:nth-child(4) {
+		transition-delay: 270ms;
+	}
+}
+
+@keyframes rise {
+	from {
+		opacity: 0;
+		transform: translateY(26px);
+	}
+}
+
+/* Two machines at work ------------------------------------------------------------------------------------- */
+
+/* From the title to the caption it fits on one screen. */
+.landing > .talk {
+	padding-top: clamp(84px, 11svh, 160px);
+}
+
+.talk .head {
+	margin-bottom: clamp(18px, 3svh, 44px);
+}
+
+.talk .head p {
+	margin-top: 14px;
+}
+
+/* On a middling screen a world may stand behind them. */
+.talk .tabs,
+.console .tabs {
+	width: fit-content;
+	max-width: 100%;
+	justify-content: center;
+	margin-inline: auto;
+	background: rgb(0 0 0 / 0.78);
+}
+
+.talk .tabs {
+	margin-bottom: 28px;
+}
+
+.play-panels {
+	display: grid;
+	grid-template-columns: repeat(var(--count, 2), minmax(0, 1fr));
+	gap: clamp(64px, 9vw, 128px);
+}
+
+.play-panels[data-count="3"] {
+	--count: 3;
+	gap: 18px;
+}
+
+.term {
+	border-color: rgb(255 255 255 / 0.15);
+	transition: border-color 500ms var(--ease);
+}
+
+.term .panel-name {
+	padding-block: 2px;
+	background: #070708;
+	color: var(--ink);
+	text-transform: none;
+	letter-spacing: 0.02em;
+	font-size: 12.5px;
+}
+
+.pixel {
+	width: 7px;
+	height: 7px;
+	background: var(--from);
+}
+
+.term[data-talking] {
+	border-color: var(--from);
+}
+
+.term-lines {
+	display: flex;
+	height: clamp(250px, 37svh, 400px);
+	flex-direction: column;
+	gap: 9px;
+	padding: 26px 20px 22px;
+	overflow-y: auto;
+	font-family: var(--mono);
+	font-size: 12.5px;
+	line-height: 1.6;
+	list-style: none;
+	scrollbar-width: none;
+}
+
+:root:not([data-js]) .term-lines {
+	height: auto;
+}
+
+.term-lines li {
+	display: grid;
+	flex: none;
+	grid-template-columns: 5.2ch minmax(0, 1fr);
+	gap: 1.4ch;
+	color: var(--ink-dim);
+}
+
+.term-text {
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
+}
+
+.term-tag {
+	color: var(--ink-faint);
+}
+
+.term-lines [data-kind="person"] {
+	color: var(--ink);
+}
+
+.term-lines [data-kind="call"] {
+	color: var(--ink);
+}
+
+.term-lines [data-kind="call"] .term-tag {
+	color: var(--from);
+}
+
+.term-lines [data-kind="result"],
+.term-lines [data-kind="note"] {
+	color: var(--ink-faint);
+}
+
+.term-lines [data-kind="message"] {
+	margin-top: 8px;
+	color: var(--ink);
+}
+
+.term-lines [data-kind="message"] .term-tag {
+	color: var(--ok);
+}
+
+.term-lines .cursor {
+	display: inline-block;
+	width: 0.55em;
+	height: 1.05em;
+	margin-left: 1px;
+	background: var(--from);
+	vertical-align: text-bottom;
+}
+
+/* A new step in the same terminal stands a little apart. */
+.term-lines li[data-first]:not(:first-child) {
+	margin-top: 12px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	:root[data-motion] .play .term-lines li {
+		animation: line 420ms var(--ease);
+	}
+}
+
+@keyframes line {
+	from {
+		opacity: 0;
+		transform: translateY(7px);
+	}
+}
+
+.play-foot {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 24px;
+	margin-top: 22px;
+	padding: 13px 16px 13px 22px;
+	border: 1px solid var(--line);
+	border-radius: var(--r-panel);
+	background: rgb(7 7 8 / 0.955);
+}
+
+.play-captions {
+	display: grid;
+	flex: 1;
+	padding: 0;
+	font-size: clamp(17px, 1.5vw, 21px);
+	letter-spacing: -0.012em;
+	line-height: 1.4;
+	list-style: none;
+}
+
+:root[data-js] .play-captions li {
+	grid-area: 1 / 1;
+	align-self: center;
+	opacity: 0;
+	visibility: hidden;
+}
+
+:root[data-js] .play-captions li[data-now] {
+	opacity: 1;
+	visibility: visible;
+	transition: opacity 500ms var(--ease);
+}
+
+.play-captions li::before {
+	display: inline-block;
+	width: 9px;
+	height: 9px;
+	margin-right: 13px;
+	background: var(--from);
+	content: "";
+	vertical-align: 0.06em;
+}
+
+.play-controls {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 2px;
+}
+
+.play-controls .btn {
+	width: 44px;
+	min-height: 44px;
+}
+
+.play-start,
+.play[data-paused] .play-pause {
+	display: none;
+}
+
+.play[data-paused] .play-start {
+	display: block;
+}
+
+.play-ticks {
+	display: flex;
+	gap: 5px;
+	margin-left: 12px;
+}
+
+.play-ticks i {
+	width: 8px;
+	height: 8px;
+	background: rgb(255 255 255 / 0.18);
+	transition: background-color 300ms var(--ease);
+}
+
+.play-ticks i[data-done] {
+	background: var(--from);
+}
+
+/* Four moves ----------------------------------------------------------------------------------------------- */
+
+.move-list,
+.steps {
+	padding: 0;
+	list-style: none;
+}
+
+.move {
+	display: grid;
+	grid-template-columns: minmax(0, 4fr) minmax(0, 7fr);
+}
+
+.move + .move,
+.steps > li + li {
+	border-top: 1px solid var(--line);
+}
+
+.move-text {
+	padding: clamp(26px, 4vh, 40px) clamp(22px, 3vw, 44px);
+}
+
+.move h3 {
+	font-size: clamp(28px, 3vw, 40px);
+}
+
+.move-text p {
+	max-width: 36ch;
+	margin-top: 12px;
+	color: var(--ink-dim);
+}
+
+.move-said {
+	display: grid;
+	align-content: center;
+	gap: 14px;
+	padding: clamp(26px, 4vh, 40px) clamp(22px, 3vw, 44px);
+	border-left: 1px solid var(--line);
+	font-family: var(--mono);
+	font-size: 13px;
+	line-height: 1.65;
+}
+
+.move-said p {
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
+}
+
+.landing .move-call code {
+	color: var(--magenta);
+}
+
+.move-answer {
+	color: var(--ink-dim);
+}
+
+/* The relay ------------------------------------------------------------------------------------------------ */
+
+.landing > .relay {
+	display: flex;
+	min-height: 100svh;
+	align-items: center;
+}
+
+.relay-copy {
+	max-width: 520px;
+}
+
+.relay .lead {
+	margin-top: 22px;
+	color: var(--ink);
+}
+
+.facts {
+	margin-block: 28px 30px;
+}
+
+.facts > div {
+	padding-block: 15px;
+	border-top: 1px solid var(--line);
+}
+
+.facts dt {
+	font-weight: 600;
+	letter-spacing: -0.01em;
+}
+
+.facts dd {
+	margin: 3px 0 0;
+	color: var(--ink-dim);
+	font-size: 15px;
+}
+
+/* The console ---------------------------------------------------------------------------------------------- */
+
+.console .tabs {
+	margin-bottom: 22px;
+}
+
+.shot {
+	overflow: hidden;
+	margin: 0;
+	border-color: rgb(255 255 255 / 0.18);
+}
+
+.shot + .shot {
+	margin-top: 40px;
+}
+
+:root[data-js] .shot + .shot {
+	margin-top: 0;
+}
+
+.shot-frame img {
+	width: 100%;
+	aspect-ratio: 1440 / 900;
+}
+
+.shot figcaption {
+	padding: 17px 24px;
+	border-top: 1px solid var(--line);
+	color: var(--ink-dim);
+}
+
+/* Start ---------------------------------------------------------------------------------------------------- */
+
+.steps {
+	counter-reset: step;
+}
+
+.steps > li {
+	display: grid;
+	grid-template-columns: 56px minmax(0, 4fr) minmax(0, 6fr);
+	column-gap: clamp(16px, 3vw, 40px);
+	align-items: start;
+	padding: 32px clamp(22px, 3vw, 44px);
+	counter-increment: step;
+}
+
+.steps > li::before {
+	color: var(--ink-faint);
+	content: counter(step);
+	font-size: 52px;
+	font-weight: 500;
+	letter-spacing: -0.04em;
+	line-height: 0.9;
+}
+
+.steps h3 {
+	font-size: 25px;
+}
+
+.steps p {
+	margin-top: 9px;
+	color: var(--ink-dim);
+}
+
+.steps .command {
+	font-size: 13.5px;
+}
+
+.steps .more {
+	display: inline-block;
+	margin-top: 12px;
+}
+
+.more,
+.handover-do a,
+.foot p a {
+	color: var(--ink);
+	text-decoration: underline;
+	text-decoration-color: var(--magenta);
+	text-decoration-thickness: 1px;
+	text-underline-offset: 4px;
+}
+
+.more:hover,
+.handover-do a:hover,
+.foot p a:hover {
+	text-decoration-thickness: 2px;
+}
+
+.handover {
+	display: grid;
+	grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+	gap: clamp(24px, 4vw, 56px);
+	align-items: center;
+	margin-top: 22px;
+	padding: clamp(24px, 3.4vw, 44px);
+}
+
+.handover h3 {
+	font-size: 27px;
+}
+
+.handover p {
+	margin-top: 12px;
+	color: var(--ink-dim);
+}
+
+.handover-do p {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px 24px;
+	margin-top: 16px;
+}
+
+.handover .command {
+	font-size: 13.5px;
+}
+
+/* Questions ------------------------------------------------------------------------------------------------ */
+
+.landing > .questions {
+	display: grid;
+	grid-template-columns: minmax(0, 4fr) minmax(0, 7fr);
+	gap: clamp(28px, 6vw, 96px);
+	padding-top: 40px;
+}
+
+.questions .head {
+	margin: 0;
+	text-align: left;
+}
+
+.question-list {
+	padding-inline: clamp(20px, 2.4vw, 34px);
+}
+
+.question-list details + details {
+	border-top: 1px solid var(--line);
+}
+
+.question-list summary {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 20px;
+	padding-block: 20px;
+	font-size: 18px;
+	font-weight: 500;
+	letter-spacing: -0.012em;
+	cursor: pointer;
+	list-style: none;
+}
+
+.question-list summary::-webkit-details-marker {
+	display: none;
+}
+
+.question-list summary svg {
+	flex: none;
+	color: var(--ink-faint);
+	transition: transform 300ms var(--ease);
+}
+
+.question-list details[open] summary svg {
+	color: var(--magenta);
+	transform: rotate(45deg);
+}
+
+.question-list details p {
+	max-width: 62ch;
+	padding-bottom: 24px;
+	color: var(--ink-dim);
+}
+
+/* The end -------------------------------------------------------------------------------------------------- */
+
+.landing > .close {
+	display: flex;
+	width: 100%;
+	max-width: none;
+	min-height: 100svh;
+	flex-direction: column;
+	padding: 0;
+}
+
+.close-copy {
+	display: grid;
+	flex: 1;
+	place-content: center;
+	justify-items: center;
+	padding: 24svh var(--gutter) 30svh;
+	text-align: center;
+}
+
+.close h2 {
+	font-size: clamp(42px, 6.4vw, 92px);
+}
+
+.close .hero-actions {
+	justify-content: center;
+	margin-top: 32px;
+}
+
+.foot {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 12px 36px;
+	padding: 20px var(--gutter);
+	border-top: 1px solid var(--line);
+	background: #000;
+	color: var(--ink-dim);
+	font-size: 14px;
+}
+
+.foot-brand {
+	display: inline-flex;
+	align-items: center;
+	gap: 10px;
+	color: var(--ink);
+	font-weight: 500;
+}
+
+.foot nav {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 24px;
+	margin-right: auto;
+}
+
+.foot nav a {
+	padding-block: 8px;
+}
+
+.foot nav a:hover {
+	color: var(--ink);
+}
+
+/* Smaller screens ------------------------------------------------------------------------------------------ */
+
+@media (max-width: 900px) {
+	/* The worlds stand above the title here, the text beneath them. */
+	.landing > .hero {
+		align-items: flex-start;
+		padding-block: 41svh 56px;
+		padding-inline: var(--gutter);
+	}
+
+	.hero h1 {
+		font-size: clamp(27px, 8.7vw, 64px);
+	}
+
+	.landing h2 {
+		font-size: clamp(25px, 7vw, 56px);
+	}
+
+	.close h2 {
+		font-size: clamp(38px, 10vw, 84px);
+	}
+
+	.topbar-start {
+		display: none;
+	}
+
+	.play-panels,
+	.play-panels[data-count="3"] {
+		grid-template-columns: minmax(0, 1fr);
+		gap: 26px;
+	}
+
+	.term-lines {
+		height: 218px;
+		padding: 22px 16px 16px;
+		font-size: 12px;
+	}
+
+	.play-foot {
+		flex-direction: column;
+		align-items: stretch;
+		gap: 12px;
+		padding: 16px 16px 10px;
+	}
+
+	:root[data-js] .play-captions {
+		min-height: 3.2em;
+	}
+
+	.move {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.move-text {
+		padding-bottom: 0;
+	}
+
+	.move-text p {
+		max-width: 52ch;
+	}
+
+	.move-said {
+		padding-top: 18px;
+		border-left: 0;
+	}
+
+	.landing > .relay {
+		align-items: flex-end;
+		padding-top: 54svh;
+	}
+
+	/* The page scrolls over the relay here, so its text brings a ground of its own. */
+	.relay-copy {
+		max-width: none;
+		margin-inline: calc(var(--gutter) * -1);
+		padding: 72px var(--gutter) 40px;
+		background: linear-gradient(transparent, #000 60px, #000 calc(100% - 60px), transparent);
+	}
+
+	.steps > li {
+		grid-template-columns: 34px minmax(0, 1fr);
+		row-gap: 18px;
+	}
+
+	.steps > li::before {
+		font-size: 34px;
+	}
+
+	.steps > li > :last-child {
+		grid-column: 1 / -1;
+	}
+
+	.handover,
+	.landing > .questions {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.shot-frame {
+		overflow-x: auto;
+	}
+
+	.shot-frame img {
+		width: 860px;
+		max-width: none;
+	}
+}
+
+@media (max-width: 420px) {
+	.tab {
+		padding-inline: 9px;
+		font-size: 11px;
+		letter-spacing: 0.06em;
+	}
+}

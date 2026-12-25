@@ -4,7 +4,7 @@ omp-mesh lets omp agents on different machines, of one person or several, write 
 
 <critical>
 - Probes and tests NEVER join the user's live omp daemon. Isolate `HOME`, the XDG directories, `PI_CODING_AGENT_DIR` and `OMP_DAEMON_DIR` as `isolatedEnv` in `test/harness/omp.ts` does, and use a fake model.
-- This repository may become public. NEVER write employer, colleague, client or host names, or secrets. Examples use Alice, Bob and Carol.
+- This repository may become public, and `site/` is. NEVER write employer, colleague, client or host names, or secrets. Examples use Alice, Bob and Carol.
 - Developing omp-mesh needs no question, on any of the owner's machines (owner's call, 2026-12-25): push branches, open issues and pull requests here, merge on green CI, release the plugin, roll out the relay. Ask before anything else leaves the machine: npm, making this repository public, posting in other people's repositories.
 </critical>
 
@@ -21,6 +21,7 @@ omp-mesh lets omp agents on different machines, of one person or several, write 
 | `packages/relay` | One Bun binary: server, SQLite store, delivery, admin commands |
 | `packages/console` | The React console, bundled while the relay is loaded or compiled; no built file is committed |
 | `packages/plugin` | The omp extension, bundled to one file |
+| `site` | https://omp-mesh.techdufus.com: the landing page, and `site/docs/`, the documentation for people and agents. Published from `main` while the repository is public |
 
 ## Commands
 
@@ -42,6 +43,8 @@ omp-mesh lets omp agents on different machines, of one person or several, write 
 - An API operation: change `packages/api/src/operations.ts`, run `bun packages/api/generate.ts`, commit `docs/api.md` and `packages/api/openapi.json` with it. Add who may call it to `RULES` in `packages/relay/test/api.test.ts`, which walks every operation as every kind of caller.
 - A frame, field, value, error or close code: change `docs/protocol.md` by hand; `packages/protocol/test/page.test.ts` compares it with the code.
 - A new attack or security finding: a test, and its row in `docs/phase-1.md` ("Attacks and their tests").
+- A command, option, default, limit or message that people or agents see: its page in `site/docs/`. Check with `bun run site:build && bun test ./site`. What the landing page quotes comes from `packages/plugin/src/wording.ts` by itself.
+- The sky of the landing page (`site/client/sky/`): `bun site/pictures.ts` draws `site/public/` anew.
 - A release of the plugin: `bun run release <version>`, in a pull request of its own, once the relay runs what it needs. NEVER edit `release/` by hand: CI compares it with a build of its source.
 
 ## Code rules

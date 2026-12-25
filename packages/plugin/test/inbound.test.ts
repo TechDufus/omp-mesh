@@ -1,11 +1,12 @@
 /** What reaches the conversation, and when, also when the relay cannot be trusted. */
 import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ClientFrame, type Envelope, generateKey, HOUR, type KeyPair, MINUTE, MOST_HOPS, RUNS_TOTAL, signStatement } from "@omp-mesh/protocol";
 import { type Entry, Inbound, type InboundHost, Owed } from "../src/inbound";
 import { Journal } from "../src/journal";
+import { processStart } from "../src/local";
 
 const relay = generateKey().publicKey;
 const DEVICE = Bun.randomUUIDv7();
@@ -133,6 +134,10 @@ async function prompt(...fromRelay: Envelope[]): Promise<ClientFrame[]> {
 
 /** A message that waits for the person while nobody is at work here. */
 const news = (change: Partial<Envelope> = {}) => envelope({ kind: "progress", ...change });
+/** omp is started again, or another one is on this machine: of what was before it knows what is on the disk. */
+const restart = () => void (inbound = new Inbound(host, new Journal(dir)));
+/** The relay lists these as all that waits. */
+const listed = (...messages: Envelope[]) => inbound.held(messages.length, messages.map(({ id }) => ({ delivery: id, from: FROM, age_s: 1, why: "other" })));
 /** A message sent a while ago. */
 const old = (change: Partial<Envelope> = {}) => envelope({ sent_at: Date.now() - 11 * MINUTE, ...change });
 
@@ -674,6 +679,56 @@ describe("a progress note whose answer has been read", () => {
 		const before = handed.length;
 		await prompt(note);
 		expect(handed).toHaveLength(before);
+	});
+
+	test("is not counted or shown after a restart, whether its answer was read before that or after", async () => {
+		for (const before of [true, false]) {
+			const note = news({ sent_at: Date.now() - 1000 });
+			const answer = envelope();
+			await deliver(note);
+			if (before) await deliver(answer);
+			restart();
+			listed(note);
+			expect(inbound.waiting).toBe(before ? 0 : 1);
+			if (!before) await deliver(answer);
+			expect([inbound.waiting, inbound.waitingAtRelay()]).toEqual([0, []]);
+			// This one has read neither.
+			restart();
+			listed(note);
+			expect(inbound.waiting).toBe(0);
+			expect(acks(await prompt(note))).toEqual(["recorded"]);
+			expect(handed.at(-1)?.id).toBe(answer.id);
+		}
+	});
+
+	test("is taken when it is offered again, as after a release in the console: only then does a relay believe that it is done with", async () => {
+		const note = news({ sent_at: Date.now() - 1000 });
+		await deliver(note);
+		await deliver(envelope());
+		expect(await deliver(note)).toMatchObject([
+			{ t: "take", run: false },
+			{ t: "ack", state: "recorded" },
+		]);
+		expect(handed).toHaveLength(1);
+	});
+
+	test("comes with the next prompt after a restart when nothing has overtaken it, and its text is not kept meanwhile", async () => {
+		const note = news({ body: "the port is 6123" });
+		await deliver(note);
+		expect(readFileSync(join(dir, "journal", note.id), "utf8")).not.toContain("6123");
+		// Neither what another agent wrote nor what was written before it.
+		await deliver(envelope({ from: "alice@desktop.9" }));
+		await deliver(envelope({ sent_at: note.sent_at - 5000 }));
+		restart();
+		// The relay never heard that it was left there, and the omp that did so is still running.
+		const file = join(dir, "journal", note.id);
+		writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), pid: process.ppid, started: processStart(process.ppid) }));
+		inbound.reconcile([{ delivery: note.id, attempt: 1 }]);
+		expect(acks(sent.slice(-1))).toEqual(["released"]);
+		listed(note);
+		expect(inbound.waiting).toBe(1);
+		expect(acks(await prompt(note))).toEqual(["recorded"]);
+		expect(handed.at(-1)?.id).toBe(note.id);
 	});
 
 	test("stays when what was read followed another message", async () => {
