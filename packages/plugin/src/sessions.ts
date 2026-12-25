@@ -9,15 +9,15 @@ export interface HoldReason {
 
 export interface SessionRecord {
 	relay: string | null;
+	held?: HoldReason;
 	/**
-	 * `theirs` is missing in a mark of a version before 0.3.0. Those marked a conversation for its person's own repositories
-	 * and files too, under kinds that are read as `unknown` here.
+	 * Of a conversation on no relay: every repository it worked in, and the folder of one that cannot be told. Missing when
+	 * that is not known, as for one from before 0.3.0.
 	 */
-	held?: HoldReason & { theirs?: true };
-	/** Of a conversation on no relay: the repositories it was opened in, and the folder of one that cannot be told. */
 	repos?: string[];
 }
 
+/** Versions before 0.3.0 told more of them apart, and held a conversation for its person's own files too. */
 const KINDS: Record<string, HoldReason["kind"]> = { repository: "repository", transcript: "transcript", unknown: "unknown", push: "unknown", url: "unknown", memory: "unknown", file: "unknown" };
 
 /** Atomic and readable by the owner only, so a concurrent reader sees the old file or the new one. */
@@ -37,15 +37,14 @@ export function writePrivate(file: string, text: string): void {
 	}
 }
 
-function parseHold(value: unknown): SessionRecord["held"] {
+function parseHold(value: unknown): HoldReason | undefined {
 	if (typeof value !== "object" || value === null || !("kind" in value) || !("what" in value)) return undefined;
 	const { kind, what } = value;
 	if (typeof kind !== "string" || typeof what !== "string" || !Object.hasOwn(KINDS, kind)) return undefined;
-	return { kind: KINDS[kind], what, ...("theirs" in value && value.theirs === true ? { theirs: true } : {}) };
+	return { kind: KINDS[kind], what };
 }
 
-/** A record as a file or a conversation's own notes hold it. */
-export function parseRecord(value: unknown): SessionRecord | undefined {
+function parseRecord(value: unknown): SessionRecord | undefined {
 	if (typeof value !== "object" || value === null || !("relay" in value)) return undefined;
 	const { relay } = value;
 	if (relay !== null && typeof relay !== "string") return undefined;
@@ -62,7 +61,7 @@ export function parseRecord(value: unknown): SessionRecord | undefined {
 	return record;
 }
 
-const damaged = (file: string): SessionRecord => ({ relay: null, held: { kind: "unknown", what: `unreadable mesh record ${file}; delete it or start a new conversation with /new`, theirs: true } });
+const damaged = (file: string): SessionRecord => ({ relay: null, held: { kind: "unknown", what: `unreadable mesh record ${file}; delete it or start a new conversation with /new` } });
 
 /**
  * One index for all relays, by omp session id. One file per session, in `<file>.d/`, so that several omp processes never rewrite each

@@ -42,9 +42,9 @@ let cwd: string;
 let sessionId: string;
 let count = 0;
 
-/** Opens a conversation, or the same one again, as omp does when it starts and on a `/resume`. */
-async function open(one: Mesh, id: string, where: () => string): Promise<void> {
-	const sessionManager = { getSessionId: () => id, getEntries: () => entries, getHeader: () => undefined, getCwd: where, getSessionFile: () => undefined, ensureOnDisk: async () => {} };
+/** Opens a conversation, or the same one again, as omp does when it starts and on a `/resume`; a copy names its `parentSession`. */
+async function open(one: Mesh, id: string, where: () => string, parentSession?: string): Promise<void> {
+	const sessionManager = { getSessionId: () => id, getEntries: () => entries, getHeader: () => ({ parentSession }), getCwd: where, getSessionFile: () => undefined, ensureOnDisk: async () => {} };
 	const ui = { confirm: async () => true, notify: () => {}, setStatus: () => {}, setWidget: () => {}, select: async () => undefined };
 	one.bind(ompApi({ appendEntry: (_type: string, note: object) => notes.push(note) }), { sessionManager, hasUI: true, ui, model: {} } as unknown as ExtensionContext);
 	await one.ready;
@@ -412,7 +412,7 @@ describe("what is somebody else's", () => {
 		says({ relay: null, repos: ["github.com/acme/legal", SECRET] });
 		expect(await mesh.apart(other.pid)).toContain(`session ${other.pid} has worked in ${SECRET}, which is somebody else's`);
 		says({ relay: null, repos: ["/srv/client"] });
-		expect(await mesh.apart(other.pid)).toContain("has worked in a folder that may be somebody else's");
+		expect(await mesh.apart(other.pid)).toContain(`session ${other.pid} may have worked in a repository that is somebody else's`);
 		// An older version has no such field, and an omp without the plugin has no record.
 		says({ relay: null });
 		expect(await mesh.apart(other.pid)).toContain("is not known");
@@ -421,8 +421,12 @@ describe("what is somebody else's", () => {
 	});
 
 	test("a session on no relay is no bridge between two: it is kept apart from both", async () => {
+		const { dir, settings } = mesh.store!;
 		says({ relay: null, repos: [] });
-		RelayStore.create(mesh.root, { ...mesh.store!.settings, key: generateKey().publicKey }, generateKey());
+		RelayStore.create(mesh.root, { ...settings, key: generateKey().publicKey }, generateKey());
+		expect(await mesh.apart(other.pid)).toContain("does not belong to the same relay");
+		// Nor when this conversation's own is no longer the one that is left.
+		rmSync(dir, { recursive: true });
 		expect(await mesh.apart(other.pid)).toContain("does not belong to the same relay");
 		says({ relay: "another" });
 		expect(await mesh.apart(other.pid)).toContain("does not belong to the same relay");
@@ -457,35 +461,45 @@ describe("what is somebody else's", () => {
 		await open(outside, "untold", () => where);
 		where = root;
 		says({ relay: relay.publicKey });
-		expect(await outside.apart(other.pid)).toContain("this session has worked in a folder that may be somebody else's");
+		expect(await outside.apart(other.pid)).toContain("this session may have worked in a repository that is somebody else's");
 		expect(mesh.sessions.get("untold")?.repos).toEqual([root]);
 		outside.close("bye");
 	});
 
+	test("what a session on no relay worked in goes with its copies, and is not made up for one from before it was noted", async () => {
+		const plain = path.dirname(world.file(`copies-${count}/notes.txt`));
+		const outside = new Mesh(path.dirname(mesh.root));
+		says({ relay: relay.publicKey });
+		mesh.sessions.set("original", { relay: null, repos: [SECRET] });
+		await open(outside, "copy", () => plain, "original");
+		expect(await outside.apart(other.pid)).toContain(`this session has worked in ${SECRET}`);
+		mesh.sessions.set("older", { relay: null });
+		for (const [id, parent] of [["older", undefined], ["copy of older", "older"]] as const) {
+			await open(outside, id, () => cwd, parent);
+			expect(await outside.apart(other.pid)).toContain("is not known");
+			expect(mesh.sessions.get(id)).toEqual({ relay: null });
+		}
+		outside.close("bye");
+	});
+
+	test("a look at the folder while a conversation is closed leaves its relay on record", async () => {
+		mesh.close("bye");
+		mesh.heartbeat();
+		await Bun.sleep(100);
+		expect(mesh.sessions.get(sessionId)).toEqual({ relay: relay.publicKey });
+	});
+
 	test("another conversation holds for what it has: its mark, its relay or its folder", async () => {
-		const held = { kind: "repository" as const, what: SECRET, theirs: true as const };
+		const held = { kind: "repository" as const, what: SECRET };
 		const heldBy = (record: SessionRecord) => (says(record), mesh.holdScope(cwd)?.heldBy(String(other.pid)));
-		for (const id of ["other", String(other.pid), sessionId]) expect(await mesh.holdScope(cwd)?.heldBy(id)).toBeUndefined();
+		for (const id of ["other", String(other.pid)]) expect(await mesh.holdScope(cwd)?.heldBy(id)).toBeUndefined();
+		expect(await heldBy({ relay: null })).toBeUndefined();
 		expect(await heldBy({ relay: relay.publicKey })).toBeUndefined();
 		expect(await heldBy({ relay: null, repos: ["github.com/acme/legal"] })).toBeUndefined();
 		expect(await heldBy({ relay: relay.publicKey, held })).toEqual(held);
 		expect(await heldBy({ relay: null, repos: [SECRET] })).toEqual({ kind: "repository", what: SECRET });
 		expect(await heldBy({ relay: "another" })).toEqual({ kind: "transcript", what: "other" });
 		expect(await mesh.holdScope(cwd)?.heldBy("other")).toEqual({ kind: "transcript", what: "other" });
-	});
-
-	test.each([
-		["a repository of somebody else, and more,", `${SECRET} and more`, SECRET],
-		["the person's own repository", "github.com/acme/legal and more", undefined],
-		["omp's own folder", "/home/alice/.omp/agent", undefined],
-	])("a mark that an older version made for %s is judged anew when the conversation is opened", async (_name, what, left) => {
-		mesh.sessions.set(sessionId, { relay: relay.publicKey, held: { kind: "unknown", what } });
-		await open(mesh, sessionId, () => cwd);
-		const record = { relay: relay.publicKey, ...(left ? { held: { kind: "repository", what: left, theirs: true } } : {}) };
-		expect(mesh.record).toEqual(record as SessionRecord);
-		expect(mesh.sessions.get(sessionId)).toEqual(record as SessionRecord);
-		// What was already in the conversation when it was marked comes back with a resume, and is not taken for a new mark.
-		expect(notes.at(-1)).toEqual({ record });
 	});
 });
 

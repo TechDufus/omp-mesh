@@ -60,6 +60,13 @@ describe("file paths", () => {
 		expect(await read(path.join(legal, "a.md"), { owners: ["github.com/alice"] })).toEqual({ kind: "repository", what: "github.com/acme/legal" });
 	});
 
+	test("on a server of its own only what the relay lists is the person's: what looks like an owner there can be everybody's", async () => {
+		const hosted = { owners: ["git.example.org/scm"], repos: { "git.example.org/scm/acme/web": ["web"] } };
+		const [web, client] = ["acme/web", "client/secret"].map(name => world.repo(`hosted/${name}`, { origin: `https://git.example.org/scm/${name}.git` }));
+		expect(await read(path.join(web, "README.md"), hosted)).toBeUndefined();
+		expect(await read(path.join(client, "README.md"), hosted)).toEqual({ kind: "repository", what: "git.example.org/scm/client/secret" });
+	});
+
 	test("what names nobody on this machine is the person's own", async () => {
 		const scratch = world.repo("scratch");
 		const hub = path.join(world.dir, "scratch.git");
@@ -318,7 +325,7 @@ describe("what omp keeps", () => {
 
 	test("its other files and its memory do not hold", async () => {
 		for (const file of ["memories/p/MEMORY.md", "history.db", "config.yml", "skills/s/SKILL.md"]) expect(await read(world.file(path.join(world.home, ".omp/agent", file)))).toBeUndefined();
-		for (const tool of ["recall", "reflect"]) expect(await readReason(tool, { query: "carol/secret" }, scope())).toBeUndefined();
+		for (const tool of ["recall", "reflect"]) expect(await readReason(tool, { query: "https://github.com/carol/secret" }, scope())).toBeUndefined();
 	});
 });
 
@@ -353,6 +360,9 @@ describe("URLs", () => {
 		"pr://12",
 		"issue://bob/lib/1",
 		"https://github.com/acme/web/pull/3",
+		"https://github.com/advisories/GHSA-0000-0000-0000",
+		"https://github.com/login/device",
+		"https://gitlab.com/api/v4/projects",
 		"https://example.org/page",
 		"help://read",
 		"omp://docs",

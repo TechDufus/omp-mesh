@@ -12,7 +12,7 @@ afterAll(() => world.dispose());
 
 test("keeps records privately and forgets them on request", () => {
 	const file = path.join(world.dir, "one/sessions.json");
-	const record: SessionRecord = { relay: "r1", held: { kind: "repository", what: "github.com/carol/secret", theirs: true } };
+	const record: SessionRecord = { relay: "r1", held: { kind: "repository", what: "github.com/carol/secret" } };
 	new Sessions(file).set("../a/b", record);
 	const sessions = new Sessions(file);
 	expect(sessions.get("../a/b")).toEqual(record);
@@ -26,7 +26,7 @@ test("keeps records privately and forgets them on request", () => {
 	expect(sessions.get("../a/b")).toBeUndefined();
 });
 
-test("a mark of an older version is told from one made since", () => {
+test("a hold of an older version stays, though there is no such kind any more", () => {
 	const file = path.join(world.dir, "older/sessions.json");
 	const sessions = new Sessions(file);
 	sessions.set("s", { relay: "r1" });

@@ -8,7 +8,8 @@ import type { HoldReason } from "./sessions";
 
 /** By what it is told whose a repository is. */
 export interface Ownership {
-	/** Those the person accepted for the relay. It lists no repository of another owner here. */
+	/** Those the relay lists, of owners the person accepted. */
+	repos: Record<string, string[]>;
 	owners: string[];
 	publicRepos: PublicRepos;
 }
@@ -40,7 +41,10 @@ const PUSH_RUNS = /\s--(?:rece|ex)/;
 
 const WALK_LIMIT = 20_000;
 const SCAN_LIMIT = 1000;
-const NOT_OWNERS: Record<string, true> = { about: true, apps: true, collections: true, features: true, marketplace: true, orgs: true, search: true, settings: true, sponsors: true, topics: true, explore: true, help: true };
+/** What stands where an owner does in the address of a page that is no repository's. */
+const NOT_OWNERS = new Set(
+	"about advisories api apps codespaces collections contact customer-stories dashboard enterprise explore features help issues join login logout marketplace new notifications organizations orgs pricing projects pulls readme resources rest search security sessions settings signup site solutions sponsors stars team topics trending users".split(" "),
+);
 /** Tools that read no repository, whatever their text names. */
 const SILENT_TOOLS: Record<string, true> = { task: true, todo: true, ask: true, yield: true, wait: true, think: true, web_search: true, retain: true, recall: true, reflect: true, memory_edit: true, learn: true, checkpoint: true, rewind: true, context_notes: true, new_context: true };
 const PATH_KEYS: Record<string, true> = { path: true, paths: true, file: true, files: true, file_path: true, cwd: true, program: true, dir: true, directory: true, root: true };
@@ -48,9 +52,14 @@ const PATH_KEYS: Record<string, true> = { path: true, paths: true, file: true, f
 const SELECTOR = /:(?:raw|conflicts|-?\d+(?:[-+]\d*)?(?:,\d+(?:[-+]\d*)?)*)$/i;
 const RANGE_LIST_TAIL = /^-?\d+(?:[-+]\d*)?$/;
 
-/** Whether a repository is somebody else's: of an owner the person did not accept, and not public. */
-export async function isForeign(repo: string, { owners, publicRepos }: Ownership): Promise<boolean> {
-	return !owners.includes(ownerOf(repo)) && !(await publicRepos.isPublic(repo));
+/**
+ * Whether a repository is somebody else's: of an owner the person did not accept, and not public. On a server of its own only
+ * what the relay lists is the person's: what looks like an owner there can stand for everybody, as in
+ * `git.example.org/scm/acme/web`.
+ */
+async function isForeign(repo: string, { repos, owners, publicRepos }: Ownership): Promise<boolean> {
+	if (PUBLIC_HOSTS[repo.split("/", 1)[0]] === true && owners.includes(ownerOf(repo))) return false;
+	return !Object.keys(repos).some(name => (parseRepo(name) ?? name) === repo) && !(await publicRepos.isPublic(repo));
 }
 
 /** What the conversation did, for its person. */
@@ -59,9 +68,9 @@ export function holdText({ kind, what }: HoldReason): string {
 	return kind === "transcript" ? `read conversation ${what}, which belongs to another relay` : `may have read something of somebody else's (${what})`;
 }
 
-/** The first of these repositories that is somebody else's. */
-async function repoReason(repos: readonly string[], scope: HoldScope): Promise<HoldReason | undefined> {
-	for (const repo of repos) if (await isForeign(repo, scope)) return { kind: "repository", what: repo };
+/** The first of these repositories that is somebody else's; what is no repository's name stands for one that cannot be told. */
+export async function repoReason(repos: readonly string[], scope: Ownership): Promise<HoldReason | undefined> {
+	for (const repo of repos) if (await isForeign(repo, scope)) return { kind: parseRepo(repo) === undefined ? "unknown" : "repository", what: repo };
 	return undefined;
 }
 
@@ -227,7 +236,7 @@ function webRepo(url: string, scope: HoldScope): string | undefined {
 	const marker = parts.indexOf("-");
 	if (marker > 0) parts = parts.slice(0, marker);
 	else if (host !== "gitlab.com") parts = parts.slice(0, 2);
-	if (parts.length < 2 || NOT_OWNERS[parts[0].toLowerCase()] === true) return undefined;
+	if (parts.length < 2 || NOT_OWNERS.has(parts[0].toLowerCase())) return undefined;
 	return parseRepo(`${host}/${parts.join("/").replace(/\.git$/i, "")}`);
 }
 

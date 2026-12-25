@@ -87,7 +87,7 @@ The branch shown to others is that of the folder omp is open in. When the main a
 
 A submodule does not decide whether its checkout connects.
 
-**Held** after reading something of somebody else's (D59): a repository that is not public and whose owner was not accepted for this relay, submodules and checkouts that only push there included; `pr://`, `issue://`, `mr://` and web addresses of such a repository; a checkout with a remote that cannot be judged, unless all of it leads to repositories on this machine that name nobody; the transcript of a conversation that is held, is on another relay, or worked in such a repository on none. A command counts as reading the folder it runs in. `@file` mentions and `!` commands count as reads. While held, only idle or busy is published, no branch or issue, and nothing is counted. That is all it does: messages go out and are acted on as in any other conversation (D53).
+**Held** after reading something of somebody else's (D59): a repository that is not public and whose owner was not accepted for this relay, or that this relay does not list when its server is none of the four above, submodules and checkouts that only push there included; `pr://`, `issue://`, `mr://` and web addresses of such a repository; a checkout with a remote that cannot be judged, unless all of it leads to repositories on this machine that name nobody; the transcript of a conversation that is held, is on another relay, or worked in such a repository on none. A command counts as reading the folder it runs in. `@file` mentions and `!` commands count as reads. While held, only idle or busy is published, no branch or issue, and nothing is counted. That is all it does: messages go out and are acted on as in any other conversation (D53).
 
 ## Joining
 
@@ -260,12 +260,12 @@ One row per finding of the [security review](research/07-review-security.md). Te
 | 6 | A code or key is given to an impostor, or used twice | plugin `link`; relay `security`, enrollment |
 | 7 | Accepting an owner connects repositories nobody listed | plugin `binding` "a repository the relay does not list does not connect". Reading one does not hold: an accepted risk (D59) |
 | 8 | The list of projects names hidden ones, or is forged | relay `routing`; plugin `devices`, `binding` |
-| 9 | Mentions, omp URLs or old conversations get past the hold | plugin `hold`, `binding`, `sessions`; `mesh` "another conversation holds for what it has", "a mark that an older version made" |
+| 9 | Mentions, omp URLs or old conversations get past the hold | plugin `hold`, `binding`, `sessions`; `mesh` "another conversation holds for what it has" |
 | 10 | A stolen key takes a person's messages unseen | relay `security`, revocation; e2e "a progress note wakes nobody" |
 | 11 | A relay keeps a signed request back, or repeats one, to have it carried out later | plugin `inbound` "presented as new starts nothing", "granted or offered again is not read again". Signed more than a day ago it starts nothing; ids are remembered for 30 days. Kept back for less than a day it is carried out, with its age beside it: an accepted risk (D54) |
 | 12 | Other people on a project learn which files somebody works on | relay `routing` "goes to its own person's others only" |
 | 13 | What machines install is not what was reviewed | plugin `release`, which CI runs on every change: a file nobody built, a link, a version that is out already, a catalog that leads elsewhere. The relay never hands out code. Whoever can merge to `main` can change what your machines run: an accepted risk (D58) |
-| 14 | What is known on one relay, or in somebody else's repository, reaches another conversation through a session on no relay beside it | plugin `mesh` "what is somebody else's"; e2e "each session talks to its own relay only", "until it moves into somebody else's". What such a session read by path is not seen: an accepted risk (D59) |
+| 14 | What is known on one relay, or in somebody else's repository, reaches another conversation through a session on no relay beside it | plugin `mesh` "what is somebody else's"; e2e "each session talks to its own relay only", "until it moves into somebody else's". What such a session read by path is not seen, nor what it heard on a relay this machine has left: accepted risks (D59) |
 
 Open by design: an unpacked archive whose only planted remote is a project repository connects like a real checkout.
 
@@ -281,7 +281,7 @@ Open by design: an unpacked archive whose only planted remote is a project repos
 - In omp's plan mode a message enters the conversation but wakes nobody, and its sender is not told.
 - A teammate in plan mode, or one that will answer later from a background job, can look to `wait` as having finished without answering.
 - omp blocks a tool call whose check takes 30 seconds, as on a machine out of memory. The plugin's checks give up after 20: a call that writes to another agent is then refused; any other goes on, and what is found out about it later still holds the conversation.
-- A session on no relay that moves into somebody else's repository can be written to for up to 15 seconds more: omp does not say when a session moves.
+- For up to 15 seconds after a session on no relay moved into somebody else's repository, a session on the relay can still write to it, and its subagents on worker threads to that one: omp does not say when a session moves.
 - A backup does not know of machines removed after it was made. `restore` keeps those that the folder's `revoked.json` still names.
 - A suspended machine looks present for up to two minutes, until the relay misses it.
 - Settings given to git another way are not seen: `git -c`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, a system configuration elsewhere than `/etc/gitconfig`. An SSH host alias is an unknown host, so its repositories do not match a project.

@@ -146,6 +146,15 @@ describe("a remote on this machine", () => {
 		expect(await connects(root)).toBe(false);
 	});
 
+	test("of another system than git can be somebody else's, and does not say what the checkout belongs to", async () => {
+		const root = world.repo("local-svn");
+		world.git(root, "config", "svn-remote.svn.url", "https://svn.example.org/client");
+		expect(await checkoutOf(root)).toMatchObject({ repos: [], unclear: false, anyones: true });
+		// One that is the relay's connects as before.
+		world.git(root, "remote", "add", "origin", "https://github.com/acme/web");
+		expect(await connects(root)).toBe(true);
+	});
+
 	test("ends where two repositories name each other", async () => {
 		const one = world.repo("ring-one", { origin: "https://github.com/acme/web" });
 		const two = world.repo("ring-two", { origin: "https://github.com/acme/web", back: one });

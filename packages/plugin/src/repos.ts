@@ -404,6 +404,8 @@ async function remotesOf({ root, gitDir, commonDir }: Repository, visited = new 
 			if (key === "pushurl" && certain) pushurls.add(sub);
 			else if (key === "vcs") doubt(false);
 		} else if (section === "branch" && (key === "remote" || key === "pushremote")) elsewhere.push({ address: value, pushurl: false, push: key === "pushremote", own });
+		// A copy of a repository that is none of git's.
+		else if ((section === "svn-remote" || section === "tfs-remote") && key === "url") anyones = true;
 	}
 	// A branch may push to or pull from an address written where a remote's name belongs.
 	for (const other of elsewhere) if (!names.has(other.address) && other.address !== "." && /[:/]/.test(other.address)) spelled.push(other);
