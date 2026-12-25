@@ -660,7 +660,7 @@ import { readFileSync as readFileSync2, realpathSync } from "fs";
 import { join as join2 } from "path";
 import { getPluginsNodeModules } from "@oh-my-pi/pi-utils";
 // packages/plugin/package.json
-var version2 = "0.3.0";
+var version2 = "0.3.1";
 
 // packages/plugin/src/version.ts
 var RUNNING = version2;
@@ -1444,7 +1444,7 @@ async function checkoutOf(target) {
       } else if (entry?.isFile()) {
         const link = await gitLink(dotGit);
         if (link === undefined)
-          return { root: dir, gitDir: dotGit, commonDir: dotGit, repos: [], pushRepos: [], unclear: "config", anyones: true };
+          return { root: dir, gitDir: dotGit, commonDir: dotGit, repos: [], pushRepos: [], unclear: "config", anyones: entry.size > 0 };
         return checkoutAt(dir, link);
       } else if (path.basename(dir) !== ".git" && await statOf(path.join(dir, "HEAD"))) {
         const names = await readdir(dir).catch(() => []);
@@ -1615,6 +1615,9 @@ var DEEP = { depth: Number.POSITIVE_INFINITY };
 var SHALLOW = { depth: 0 };
 var GIT_PUSH = /(\bgit(?:\s+-[cC]\s+[^\s;&|]+|\s+--?[\w-]+(?:=[^\s;&|]*)?)*\s+push)(?![\w-])([^\n;&|<>`$()]*)(?=$|[\n;&|]|>(?!\())/g;
 var PUSH_RUNS = /\s--(?:rece|ex)/;
+var READERS = /(?:^|[\s(])(?:curl|wget|gh|glab|git(?:\s+-[cC]\s+\S+|\s+--?[\w-]+(?:=\S*)?)*\s+(?:clone|fetch|pull|ls-remote|archive|submodule\s+(?:-\S+\s+)*add|remote\s+(?:update|add\s+(?:\S+\s+)*?(?:-f|--fetch))))(?![\w-])/;
+var CALLS = /\b(?:fetch|get|request|urlopen|urlretrieve|axios|got|goto|navigate|open|read|download\w*)\s*\(/i;
+var STATEMENT_LIMIT = 2000;
 var WALK_LIMIT = 20000;
 var SCAN_LIMIT = 1000;
 var NOT_OWNERS = new Set("about advisories api apps codespaces collections contact customer-stories dashboard enterprise explore features help issues join login logout marketplace new notifications organizations orgs pricing projects pulls readme resources rest search security sessions settings signup site solutions sponsors stars team topics trending users".split(" "));
@@ -1625,18 +1628,26 @@ var RANGE_LIST_TAIL = /^-?\d+(?:[-+]\d*)?$/;
 async function isForeign(repo, { repos, owners, publicRepos }) {
   if (PUBLIC_HOSTS[repo.split("/", 1)[0]] === true && owners.includes(ownerOf(repo)))
     return false;
-  return !Object.keys(repos).some((name) => (parseRepo(name) ?? name) === repo) && !await publicRepos.isPublic(repo);
+  if (Object.keys(repos).some((name) => (parseRepo(name) ?? name) === repo))
+    return false;
+  const open = await publicRepos.verdict(repo);
+  return open === undefined ? undefined : !open;
 }
 function holdText({ kind, what }) {
   if (kind === "repository")
     return `read something of ${what}, which is somebody else's and not public`;
   return kind === "transcript" ? `read conversation ${what}, which belongs to another relay` : `may have read something of somebody else's (${what})`;
 }
-async function repoReason(repos, scope) {
-  for (const repo of repos)
-    if (await isForeign(repo, scope))
+async function repoReason(repos, scope, certain = false) {
+  let doubt;
+  for (const repo of repos) {
+    const foreign = await isForeign(repo, scope);
+    if (foreign)
       return { kind: parseRepo(repo) === undefined ? "unknown" : "repository", what: repo };
-  return;
+    if (foreign === undefined)
+      doubt ??= { kind: "unknown", what: repo };
+  }
+  return certain ? doubt : undefined;
 }
 async function checkoutReason(checkout, scope) {
   return await repoReason(checkout.repos, scope) ?? (checkout.anyones ? { kind: "unknown", what: checkout.root } : undefined);
@@ -1852,10 +1863,18 @@ function cliRepo(name, host) {
     return parseRepo(`${host}/${parts.join("/")}`);
   return parts.length > 2 && parts[0].includes(".") ? parseRepo(parts.join("/")) : undefined;
 }
+function isRead(text, at) {
+  const statement = text.slice(Math.max(0, at - STATEMENT_LIMIT), at).split(/[\n;|&]/).at(-1) ?? "";
+  const quotes = statement.split(/["'`]/);
+  if (quotes.length % 2 === 0 && quotes.at(-1)?.trim() !== "")
+    return false;
+  return READERS.test(statement.replace(/["'`,[\]]/g, " ")) || CALLS.test(statement);
+}
 async function textReason(source, scope) {
   const spelled = source.replace(/\\\n/g, " ").replace(/\$\{?HOME\}?(?=\/|\b)/g, homeDir()).replace(/\$\{?PWD\}?(?=\/|\b)/g, scope.cwd);
   const text = spelled.replace(GIT_PUSH, (all, push, operands) => PUSH_RUNS.test(operands) || operands.split(/["']/).length % 2 === 0 ? all : push);
-  for (const match of text.matchAll(/(>\s*["']?)?\b([a-z][a-z0-9+.-]*):\/\/[^\s'"`<>|;&)\]]*/gi)) {
+  const alone = /^\s*\S+\s*$/.test(text);
+  for (const match of text.matchAll(/(>\s*["']?)?\b([a-z][a-z0-9+.-]{0,30}):\/\/[^\s'"`<>|;&)\]]*/gi)) {
     const url = match[0].slice(match[1]?.length ?? 0).replace(/[.,:]+$/, "");
     const scheme = match[2].toLowerCase();
     if (scheme === "file") {
@@ -1866,34 +1885,37 @@ async function textReason(source, scope) {
     }
     const remote = scheme === "git" || scheme === "ssh" || scheme === "git+ssh" ? repoOf(url) : undefined;
     const forge = remote !== undefined && (PUBLIC_HOSTS[remote.split("/", 1)[0]] === true || /:\/\/git@/.test(url));
+    if ((forge || scheme === "http" || scheme === "https") && !alone && !isRead(text, match.index + (match[1]?.length ?? 0)))
+      continue;
     const reason = forge ? await repoReason([remote], scope) : await urlReason(url, scope, match[1] !== undefined);
     if (reason)
       return reason;
   }
   const named = [];
   for (const match of text.matchAll(/\bgit@[a-z0-9.-]+:[\w./~-]+/gi))
-    named.push(repoOf(match[0]));
+    if (alone || isRead(text, match.index))
+      named.push(repoOf(match[0]));
   for (const match of text.matchAll(/\b(gh|glab)\b([^\n;&|]*)/g)) {
     const host = match[1] === "gh" ? "github.com" : "gitlab.com";
-    const args = match[2].replace(/["',[\]]+/g, " ");
-    for (const flag of args.matchAll(/(?:\s-R\s*|\s--repo(?:\s+|=))([^\s=]+)/g))
-      named.push(cliRepo(flag[1], host));
-    const repo = /\srepo\s+(?:clone|view|fork)\s+([^-\s]\S*)/.exec(args)?.[1];
-    if (repo !== undefined)
-      named.push(cliRepo(repo, host));
-    const api = /\sapi\s[^\n]*?\/?repos\/([\w.-]+\/[\w.-]+)/.exec(args)?.[1];
-    if (api !== undefined)
-      named.push(cliRepo(api, host));
+    const args = match[2].replace(/["',[\]]/g, " ");
+    for (const pattern of [/(?:\s-R\s*|\s--repo(?:\s+|=))([^\s=]+)/g, /\srepo\s+(?:clone|view|fork)\s+([^-\s]\S*)/g, /\sapi\s[^\n]*?(\/?repos\/[\w.-]+\/[\w.-]+)/g]) {
+      for (const found of args.matchAll(pattern)) {
+        const at = match.index + match[1].length + found.index + found[0].length - found[1].length;
+        if (isRead(text, at))
+          named.push(cliRepo(found[1].replace(/^\/?repos\/(?=[^/]+\/)/, ""), host));
+      }
+    }
   }
-  for (const match of text.matchAll(/\bgit\s+clone\b([^\n;&|]*)/g)) {
-    for (const word of match[1].split(/["'\s,]+/))
-      if (/^[^-/.][^/]*:/.test(word))
-        named.push(repoOf(word));
+  for (const match of text.matchAll(/(\bgit\s+clone\b)([^\n;&|]*)/g)) {
+    for (const word of match[2].matchAll(/[^"'\s,]+/g)) {
+      if (/^[^-/.][^/]*:/.test(word[0]) && isRead(text, match.index + match[1].length + word.index))
+        named.push(repoOf(word[0]));
+    }
   }
   const foreign = await repoReason(named.filter((repo) => repo !== undefined), scope);
   if (foreign)
     return foreign;
-  const searches = /(?:^|[;&|(\n`]|\$\()\s*(?:sudo\s+)?(?:rg|ag|find|fd|tree)\b|\bgrep\s+(?:-\S+\s+)*(?:-[a-zA-Z]*[rR]|--recursive)/.test(text);
+  const searches = /(?:^|[;&|(\n`]|\$\()[^\S\n]*(?:sudo\s+)?(?:rg|ag|find|fd|tree)\b|\bgrep\s+(?:-\S+\s+)*(?:-[a-zA-Z]*[rR]|--recursive)/.test(text);
   const bases = [scope.cwd];
   for (const match of text.matchAll(/(?:\bcd|\bpushd|\s-C|--git-dir(?:=|\s)|--work-tree(?:=|\s)|\bchdir\()\s*["']?([^\s'"`;|&)]+)/g)) {
     const target = resolveFrom(scope.cwd, match[1]);
@@ -1908,7 +1930,7 @@ async function textReason(source, scope) {
   const words = new Set;
   for (const match of text.matchAll(/"([^"\n]{1,400})"|'([^'\n]{1,400})'/g))
     words.add(match[1] ?? match[2]);
-  for (const word of text.replace(/[a-z][a-z0-9+.-]*:\/\/[^\s'"`<>|;&)\]]*/gi, " ").split(/[\s'"`;|&()<>=,[\]]+/))
+  for (const word of text.replace(/[a-z][a-z0-9+.-]{0,30}:\/\/[^\s'"`<>|;&)\]]*/gi, " ").split(/[\s'"`;|&()<>=,[\]]+/))
     words.add(word);
   let checked = 0;
   for (const word of words) {
@@ -3946,7 +3968,8 @@ function mainSession() {
 // packages/plugin/src/public.ts
 import { readFileSync as readFileSync9 } from "fs";
 var PUBLIC_MS = 24 * 60 * 60 * 1000;
-var FAILED_MS = 10 * 60 * 1000;
+var REFUSED_MS = 10 * 60 * 1000;
+var UNASKED_MS = 60 * 1000;
 var TIMEOUT_MS = 3000;
 var ADVERTISEMENT = `001e# service=git-upload-pack
 `;
@@ -3961,14 +3984,17 @@ class PublicRepos {
     this.#fetch = options.fetch ?? fetch;
     this.#now = options.now ?? Date.now;
   }
-  isPublic(repo) {
+  async isPublic(repo) {
+    return await this.verdict(repo) === true;
+  }
+  verdict(repo) {
     if (parseRepo(repo) !== repo || PUBLIC_HOSTS[repo.split("/", 1)[0]] !== true)
       return Promise.resolve(false);
     const known = this.#cached().get(repo);
     if (known) {
       const age = this.#now() - known.at;
-      if (age >= 0 && age < (known.public ? PUBLIC_MS : FAILED_MS))
-        return Promise.resolve(known.public);
+      if (age >= 0 && age < (known.public === null ? UNASKED_MS : known.public ? PUBLIC_MS : REFUSED_MS))
+        return Promise.resolve(known.public ?? undefined);
     }
     let asking = this.#asking.get(repo);
     if (!asking) {
@@ -3986,7 +4012,7 @@ class PublicRepos {
       for (const [repo, value] of Object.entries(data)) {
         if (typeof value !== "object" || value === null || !("public" in value) || !("at" in value))
           continue;
-        if (typeof value.public === "boolean" && typeof value.at === "number")
+        if ((typeof value.public === "boolean" || value.public === null) && typeof value.at === "number")
           verdicts.set(repo, { public: value.public, at: value.at });
       }
     } catch {}
@@ -3996,7 +4022,7 @@ class PublicRepos {
     const answer = await this.#serves(repo);
     try {
       const verdicts = this.#cached();
-      verdicts.set(repo, { public: answer, at: this.#now() });
+      verdicts.set(repo, { public: answer ?? null, at: this.#now() });
       writePrivate2(this.#file, `${JSON.stringify(Object.fromEntries(verdicts))}
 `);
     } catch {}
@@ -4012,6 +4038,8 @@ class PublicRepos {
         headers: { "user-agent": "git/2 omp-mesh" },
         signal: abort.signal
       });
+      if (response.status === 408 || response.status === 429 || response.status >= 500)
+        return;
       if (response.status !== 200 || response.headers.get("content-type") !== "application/x-git-upload-pack-advertisement")
         return false;
       const reader = response.body?.getReader();
@@ -4027,7 +4055,7 @@ class PublicRepos {
       }
       return start.startsWith(ADVERTISEMENT);
     } catch {
-      return false;
+      return;
     } finally {
       clearTimeout(timer);
       abort.abort();
@@ -4664,8 +4692,8 @@ Connect it to ${relay.label}? What this conversation knows can then be asked abo
     const outside = this.sessions.get(own === null ? this.#sessionId : other?.sessionId ?? "");
     if (!outside?.repos)
       return untoldText(pid);
-    const theirs = await repoReason(outside.repos, { ...stores[0].scope(), publicRepos: this.publicRepos });
-    return theirs && theirsText(own === null ? undefined : pid, parseRepo(theirs.what));
+    const theirs = await repoReason(outside.repos, { ...stores[0].scope(), publicRepos: this.publicRepos }, true);
+    return theirs && theirsText(own === null ? undefined : pid, theirs.kind === "repository" ? theirs.what : undefined);
   }
   #withFolder(record) {
     const here = this.#checkout;
