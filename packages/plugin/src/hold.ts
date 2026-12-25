@@ -39,6 +39,14 @@ const GIT_PUSH = /(\bgit(?:\s+-[cC]\s+[^\s;&|]+|\s+--?[\w-]+(?:=[^\s;&|]*)?)*\s+
 /** Options of a push that name a command to run. */
 const PUSH_RUNS = /\s--(?:rece|ex)/;
 
+/** A command that reads from the address it is given. */
+const READERS =
+	/(?:^|[\s(])(?:curl|wget|gh|glab|git(?:\s+-[cC]\s+\S+|\s+--?[\w-]+(?:=\S*)?)*\s+(?:clone|fetch|pull|ls-remote|archive|submodule\s+(?:-\S+\s+)*add|remote\s+(?:update|add\s+(?:\S+\s+)*?(?:-f|--fetch))))(?![\w-])/;
+/** A call in a program that does. */
+const CALLS = /\b(?:fetch|get|request|urlopen|urlretrieve|axios|got|goto|navigate|open|read|download\w*)\s*\(/i;
+/** How far before an address is looked for what reads it. */
+const STATEMENT_LIMIT = 2000;
+
 const WALK_LIMIT = 20_000;
 const SCAN_LIMIT = 1000;
 /** What stands where an owner does in the address of a page that is no repository's. */
@@ -57,9 +65,11 @@ const RANGE_LIST_TAIL = /^-?\d+(?:[-+]\d*)?$/;
  * what the relay lists is the person's: what looks like an owner there can stand for everybody, as in
  * `git.example.org/scm/acme/web`.
  */
-async function isForeign(repo: string, { repos, owners, publicRepos }: Ownership): Promise<boolean> {
+async function isForeign(repo: string, { repos, owners, publicRepos }: Ownership): Promise<boolean | undefined> {
 	if (PUBLIC_HOSTS[repo.split("/", 1)[0]] === true && owners.includes(ownerOf(repo))) return false;
-	return !Object.keys(repos).some(name => (parseRepo(name) ?? name) === repo) && !(await publicRepos.isPublic(repo));
+	if (Object.keys(repos).some(name => (parseRepo(name) ?? name) === repo)) return false;
+	const open = await publicRepos.verdict(repo);
+	return open === undefined ? undefined : !open;
 }
 
 /** What the conversation did, for its person. */
@@ -68,10 +78,18 @@ export function holdText({ kind, what }: HoldReason): string {
 	return kind === "transcript" ? `read conversation ${what}, which belongs to another relay` : `may have read something of somebody else's (${what})`;
 }
 
-/** The first of these repositories that is somebody else's; what is no repository's name stands for one that cannot be told. */
-export async function repoReason(repos: readonly string[], scope: Ownership): Promise<HoldReason | undefined> {
-	for (const repo of repos) if (await isForeign(repo, scope)) return { kind: parseRepo(repo) === undefined ? "unknown" : "repository", what: repo };
-	return undefined;
+/**
+ * The first of these repositories that is somebody else's; what is no repository's name stands for one that cannot be told.
+ * One whose host could not be asked whether it is public is a reason only when that has to be `certain`.
+ */
+export async function repoReason(repos: readonly string[], scope: Ownership, certain = false): Promise<HoldReason | undefined> {
+	let doubt: HoldReason | undefined;
+	for (const repo of repos) {
+		const foreign = await isForeign(repo, scope);
+		if (foreign) return { kind: parseRepo(repo) === undefined ? "unknown" : "repository", what: repo };
+		if (foreign === undefined) doubt ??= { kind: "unknown", what: repo };
+	}
+	return certain ? doubt : undefined;
 }
 
 /** A checkout is somebody else's when one of its remotes is, also one it only pushes to. Without any it is the person's own. */
@@ -278,13 +296,25 @@ function cliRepo(name: string, host: string): string | undefined {
 	return parts.length > 2 && parts[0].includes(".") ? parseRepo(parts.join("/")) : undefined;
 }
 
+/** Whether the command or the call that stands before `at` reads from the address there, instead of only naming it. */
+function isRead(text: string, at: number): boolean {
+	const statement = text.slice(Math.max(0, at - STATEMENT_LIMIT), at).split(/[\n;|&]/).at(-1) ?? "";
+	// In the middle of a longer quoted text it is only mentioned.
+	const quotes = statement.split(/["'`]/);
+	if (quotes.length % 2 === 0 && quotes.at(-1)?.trim() !== "") return false;
+	return READERS.test(statement.replace(/["'`,[\]]/g, " ")) || CALLS.test(statement);
+}
+
 /** What a command or a program's source would read, as far as its text says. It only ever adds holds. */
 async function textReason(source: string, scope: HoldScope): Promise<HoldReason | undefined> {
 	const spelled = source.replace(/\\\n/g, " ").replace(/\$\{?HOME\}?(?=\/|\b)/g, homeDir()).replace(/\$\{?PWD\}?(?=\/|\b)/g, scope.cwd);
 	// An odd number of quotes means that the push stands inside a string, which must stay whole.
 	const text = spelled.replace(GIT_PUSH, (all, push: string, operands: string) => (PUSH_RUNS.test(operands) || operands.split(/["']/).length % 2 === 0 ? all : push));
 
-	for (const match of text.matchAll(/(>\s*["']?)?\b([a-z][a-z0-9+.-]*):\/\/[^\s'"`<>|;&)\]]*/gi)) {
+	// All that a tool is given is what it reads.
+	const alone = /^\s*\S+\s*$/.test(text);
+	// A scheme is short: without a limit a long run of letters would be gone through anew from each of them.
+	for (const match of text.matchAll(/(>\s*["']?)?\b([a-z][a-z0-9+.-]{0,30}):\/\/[^\s'"`<>|;&)\]]*/gi)) {
 		const url = match[0].slice(match[1]?.length ?? 0).replace(/[.,:]+$/, "");
 		const scheme = match[2].toLowerCase();
 		if (scheme === "file") {
@@ -295,23 +325,28 @@ async function textReason(source: string, scope: HoldScope): Promise<HoldReason 
 		// `ssh://git@host/owner/repo` is a git address, not omp's remote files.
 		const remote = scheme === "git" || scheme === "ssh" || scheme === "git+ssh" ? repoOf(url) : undefined;
 		const forge = remote !== undefined && (PUBLIC_HOSTS[remote.split("/", 1)[0]] === true || /:\/\/git@/.test(url));
+		if ((forge || scheme === "http" || scheme === "https") && !alone && !isRead(text, match.index + (match[1]?.length ?? 0))) continue;
 		const reason = forge ? await repoReason([remote], scope) : await urlReason(url, scope, match[1] !== undefined);
 		if (reason) return reason;
 	}
 
 	const named: (string | undefined)[] = [];
-	for (const match of text.matchAll(/\bgit@[a-z0-9.-]+:[\w./~-]+/gi)) named.push(repoOf(match[0]));
+	for (const match of text.matchAll(/\bgit@[a-z0-9.-]+:[\w./~-]+/gi)) if (alone || isRead(text, match.index)) named.push(repoOf(match[0]));
 	for (const match of text.matchAll(/\b(gh|glab)\b([^\n;&|]*)/g)) {
 		const host = match[1] === "gh" ? "github.com" : "gitlab.com";
-		const args = match[2].replace(/["',[\]]+/g, " ");
-		for (const flag of args.matchAll(/(?:\s-R\s*|\s--repo(?:\s+|=))([^\s=]+)/g)) named.push(cliRepo(flag[1], host));
-		const repo = /\srepo\s+(?:clone|view|fork)\s+([^-\s]\S*)/.exec(args)?.[1];
-		if (repo !== undefined) named.push(cliRepo(repo, host));
-		const api = /\sapi\s[^\n]*?\/?repos\/([\w.-]+\/[\w.-]+)/.exec(args)?.[1];
-		if (api !== undefined) named.push(cliRepo(api, host));
+		// One blank for each sign, so that a place in it is one in the text.
+		const args = match[2].replace(/["',[\]]/g, " ");
+		for (const pattern of [/(?:\s-R\s*|\s--repo(?:\s+|=))([^\s=]+)/g, /\srepo\s+(?:clone|view|fork)\s+([^-\s]\S*)/g, /\sapi\s[^\n]*?(\/?repos\/[\w.-]+\/[\w.-]+)/g]) {
+			for (const found of args.matchAll(pattern)) {
+				const at = match.index + match[1].length + found.index + found[0].length - found[1].length;
+				if (isRead(text, at)) named.push(cliRepo(found[1].replace(/^\/?repos\/(?=[^/]+\/)/, ""), host));
+			}
+		}
 	}
-	for (const match of text.matchAll(/\bgit\s+clone\b([^\n;&|]*)/g)) {
-		for (const word of match[1].split(/["'\s,]+/)) if (/^[^-/.][^/]*:/.test(word)) named.push(repoOf(word));
+	for (const match of text.matchAll(/(\bgit\s+clone\b)([^\n;&|]*)/g)) {
+		for (const word of match[2].matchAll(/[^"'\s,]+/g)) {
+			if (/^[^-/.][^/]*:/.test(word[0]) && isRead(text, match.index + match[1].length + word.index)) named.push(repoOf(word[0]));
+		}
 	}
 	const foreign = await repoReason(named.filter(repo => repo !== undefined), scope);
 	if (foreign) return foreign;
@@ -330,7 +365,7 @@ async function textReason(source: string, scope: HoldScope): Promise<HoldReason 
 
 	const words = new Set<string>();
 	for (const match of text.matchAll(/"([^"\n]{1,400})"|'([^'\n]{1,400})'/g)) words.add(match[1] ?? match[2]);
-	for (const word of text.replace(/[a-z][a-z0-9+.-]*:\/\/[^\s'"`<>|;&)\]]*/gi, " ").split(/[\s'"`;|&()<>=,[\]]+/)) words.add(word);
+	for (const word of text.replace(/[a-z][a-z0-9+.-]{0,30}:\/\/[^\s'"`<>|;&)\]]*/gi, " ").split(/[\s'"`;|&()<>=,[\]]+/)) words.add(word);
 	let checked = 0;
 	for (const word of words) {
 		if (word === "" || word === "/" || word === "//" || word.startsWith("-") || word.length > 400 || word.includes("://")) continue;

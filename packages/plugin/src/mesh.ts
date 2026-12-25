@@ -23,7 +23,6 @@ import {
 	newSecret,
 	formatCode,
 	parseAddress,
-	parseRepo,
 	type Peer,
 	type Reason,
 	type RelayFrame,
@@ -609,8 +608,8 @@ export class Mesh {
 		if (own === null) await this.#look();
 		const outside = this.sessions.get(own === null ? this.#sessionId : (other?.sessionId ?? ""));
 		if (!outside?.repos) return untoldText(pid);
-		const theirs = await repoReason(outside.repos, { ...stores[0].scope(), publicRepos: this.publicRepos });
-		return theirs && theirsText(own === null ? undefined : pid, parseRepo(theirs.what));
+		const theirs = await repoReason(outside.repos, { ...stores[0].scope(), publicRepos: this.publicRepos }, true);
+		return theirs && theirsText(own === null ? undefined : pid, theirs.kind === "repository" ? theirs.what : undefined);
 	}
 
 	/** Its record with the folder it is in now, where it is on record what it worked in before; the same one when that is no news. */
