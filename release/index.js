@@ -659,7 +659,7 @@ import { readFileSync as readFileSync2, realpathSync } from "fs";
 import { join as join2 } from "path";
 import { getPluginsNodeModules } from "@oh-my-pi/pi-utils";
 // packages/plugin/package.json
-var version2 = "0.2.0";
+var version2 = "0.2.1";
 
 // packages/plugin/src/version.ts
 var RUNNING = version2;
@@ -1919,11 +1919,13 @@ function changingText(path, met, main) {
 var claimFirstText = 'omp-mesh: another of your person\'s agents is at work in this repository; agent://peers says on what. Claim what you are going to work on with the `mesh` tool, so that it is not done twice. If it is not among your tools yet, call it in `eval`: `await tool.mesh({"op": "claim", "issue": 12})`, or with `"paths": ["\u2026"]`. The files you change are shown to them by themselves.';
 var claimMetText = ({ address, item, later }, known) => `\`${address}\` ${workText(item, known)}, which this conversation is at work on too. ${later ? "They came after you: go on unless you hear from them." : `Before you go on, ${askText([address])}.`}`;
 var claimText = ({ repo, issue, paths }) => `${[...issue === undefined ? [] : [`issue ${issue}`], ...paths.map((path) => path === "." ? "the whole repository" : `\`${path}\``)].join(", ")} in ${repo}`;
-function claimedText(claims, met, seen) {
+var alsoText = (met, before) => `Also at work on it: ${met.map(({ meeting, known }) => `\`${meeting.address}\` ${workText(meeting.item, known)}${idleText(meeting.idle_s)}`).join("; ")}. Before you ${before}, ${askText([...new Set(met.map(({ meeting }) => meeting.address))])}.`;
+var claimAnsweredText = (met) => `The relay answers again, and your person's other agents see what you claimed without it. ${alsoText(met, "go on")}`;
+function claimedText(claims, met, current) {
   return [
     `Claimed: ${claims.map(claimText).join("; ")}.`,
-    seen ? "Your person's other agents see it." : "Nobody sees it yet, and who else is at work on it is not known: the relay is not connected, or does not count this machine as your person's yet. They see it once that has changed.",
-    met.length === 0 ? seen ? "Nobody else is at work on it, as far as the relay knows." : "" : `Also at work on it: ${met.map(({ meeting, known }) => `\`${meeting.address}\` ${workText(meeting.item, known)}${idleText(meeting.idle_s)}`).join("; ")}. Before you start, ${askText([...new Set(met.map(({ meeting }) => meeting.address))])}.`,
+    current ? "Your person's other agents see it." : "They may not see it yet, and who else is at work on it is not known: the relay does not answer, or does not count this machine as your person's yet. Once it does, they see it, and you are told when somebody else is at work on it.",
+    met.length === 0 ? current ? "Nobody else is at work on it, as far as the relay knows." : "" : alsoText(met, "start"),
     "It ends when you release it or this conversation is closed, whether or not the work is merged."
   ].filter(Boolean).join(" ");
 }
@@ -3150,10 +3152,10 @@ class Inbound {
   #atRelayAt = 0;
   #wasHeld = new Set;
   #past = new Set;
-  #fetching = false;
+  #fetching = 0;
   #statuses = 0;
   #heartbeats = 0;
-  #awaited;
+  #awaited = [];
   constructor(host, journal) {
     this.#host = host;
     this.#journal = journal;
@@ -3396,7 +3398,7 @@ class Inbound {
   runEnded() {
     this.stepStarted();
     this.#prompted.clear();
-    this.#fetching = false;
+    this.#fetching = 0;
     for (const item of [...this.#ready.values()])
       this.#hand(item, "wake").catch(() => this.#putBack(item));
   }
@@ -3415,11 +3417,9 @@ class Inbound {
       this.#prompted.add(envelope.id);
     }
     if (bytes < MAX_HELD_BYTES && (this.#held > 0 || idle) && this.#host.send({ t: "take_held", max_bytes: MAX_HELD_BYTES - bytes })) {
-      this.#fetching = true;
-      const answered = Promise.withResolvers();
       this.#host.publishStatus();
-      this.#awaited = { at: this.#statuses, resolve: answered.resolve };
-      await Promise.race([answered.promise, Bun.sleep(waitMs)]);
+      this.#fetching = this.#statuses;
+      await Promise.race([this.answered(), Bun.sleep(waitMs)]);
     } else
       this.#host.publishStatus();
     return this.handWaiting();
@@ -3442,13 +3442,20 @@ class Inbound {
   statusSent() {
     this.#statuses++;
   }
+  answered() {
+    const { promise, resolve } = Promise.withResolvers();
+    this.#awaited.push({ at: this.#statuses, resolve });
+    return promise;
+  }
   pong() {
     this.#heartbeats++;
-    if (!this.#awaited || this.#heartbeats < this.#awaited.at)
-      return;
-    this.#awaited.resolve();
-    this.#awaited = undefined;
-    this.#fetching = false;
+    if (this.#heartbeats >= this.#fetching)
+      this.#fetching = 0;
+    const answered = this.#awaited.filter(({ at }) => at <= this.#heartbeats);
+    this.#awaited.splice(0, answered.length);
+    for (const { resolve } of answered)
+      resolve(true);
+    return this.#heartbeats >= this.#statuses;
   }
   async settle() {
     if (this.#handed.size + this.#waiting.size === 0)
@@ -3482,9 +3489,9 @@ class Inbound {
   }
   disconnected() {
     this.#taking.clear();
-    this.#fetching = false;
-    this.#awaited?.resolve();
-    this.#awaited = undefined;
+    this.#fetching = 0;
+    for (const { resolve } of this.#awaited.splice(0))
+      resolve(false);
     this.#statuses = 0;
     this.#heartbeats = 0;
   }
@@ -4305,7 +4312,11 @@ class Work {
       this.#changed.set(`${change.root}/${change.path}`, { ...change, since: change.at });
   }
   unseen(from, to) {
-    this.#unseen.push({ from, to });
+    const last = this.#unseen.at(-1);
+    if (last?.from === from)
+      last.to = to;
+    else
+      this.#unseen.push({ from, to });
   }
   #shown(since, claimed) {
     return since + SAME_MOMENT_MS < claimed && !this.#unseen.some(({ from, to }) => from < claimed && claimed < to + SAME_MOMENT_MS);
@@ -4343,14 +4354,21 @@ class Work {
   fits(claims) {
     return this.#claims.length + claims.filter((claim) => !this.#claims.some((one) => same(one, claim))).length <= MAX_CLAIMS;
   }
-  claim(claim) {
-    if (!this.#claims.some((one) => same(one, claim)))
-      this.#claims.push({ ...claim, at: Date.now() });
+  claim(claim, current = true) {
     const met = this.#others.flatMap((other) => this.#meetings(other, claim));
+    const made = this.#claims.findIndex((one) => same(one, claim));
+    const one = { ...claim, at: this.#claims[made]?.at ?? Date.now(), ...current ? {} : { unanswered: met.map(({ address }) => address) } };
+    this.#claims.splice(made < 0 ? this.#claims.length : made, 1, one);
     for (const { address, item } of met)
       if (item.claimed)
         for (const part of parts(item))
           this.#told.add(named(part, address));
+    return met;
+  }
+  answers() {
+    const late = (address) => this.#claims.filter(({ unanswered }) => unanswered && !unanswered.includes(address));
+    const met = this.#others.flatMap((other) => late(other.address).flatMap((claim) => this.#meetings(other, claim))).filter(({ item }) => !item.claimed);
+    this.#claims = this.#claims.map(({ unanswered: _, ...claim }) => claim);
     return met;
   }
   release(which) {
@@ -4390,7 +4408,8 @@ class Work {
   items() {
     const ago = (at) => Math.max(0, Math.floor((Date.now() - at) / 1000));
     const files = [...this.#changed.values()].reverse();
-    const changed = new Map;
+    const changed = [];
+    const open = new Map;
     const listed = new Set;
     for (const { repo, path, at } of files) {
       const name = named({ repo, paths: [path] });
@@ -4398,14 +4417,17 @@ class Work {
         continue;
       listed.add(name);
       const key = `${repo} ${period(files[0].at - at)}`;
-      const together = changed.get(key) ?? { repo, paths: [], at };
-      if (together.paths.length < MAX_WORK_PATHS)
-        together.paths.push(path);
-      changed.set(key, together);
+      let together = open.get(key);
+      if (!together || together.paths.length === MAX_WORK_PATHS) {
+        together = { repo, paths: [], at };
+        open.set(key, together);
+        changed.push(together);
+      }
+      together.paths.push(path);
     }
     const items = [
       ...this.#claims.map(({ repo, issue, paths, at }) => ({ repo, claimed: true, since_s: ago(at), ...issue === undefined ? {} : { issue }, paths })),
-      ...[...changed.values()].map(({ repo, paths, at }) => ({ repo, claimed: false, since_s: ago(at), paths }))
+      ...changed.map(({ repo, paths, at }) => ({ repo, claimed: false, since_s: ago(at), paths }))
     ].slice(0, MAX_WORK);
     let left = WORK_BYTES;
     return items.flatMap((item) => {
@@ -4483,6 +4505,8 @@ function registerTool(pi, mesh) {
 // packages/plugin/src/mesh.ts
 var ACCEPT_MS = 5000;
 var NOTE_MS = 2000;
+var ANSWER_MS = 2000;
+var SILENCE_MS = HEARTBEAT_MS + 5000;
 var ENTRY = "omp-mesh";
 var OWN = "me@";
 var ADDRESS_IN_CALL = /\b(?:agent|history):\/\/([a-z0-9-]+@[a-z0-9-]+(?:\.[0-9]+)?)/g;
@@ -4982,9 +5006,10 @@ Connect it to ${relay.label}? What this conversation knows can then be asked abo
   }
   #frame(frame) {
     const now = Date.now();
-    if (frame.t === "welcome" || now - this.#heardAt > LEASE_MS)
+    if (frame.t === "welcome" || now - this.#heardAt > SILENCE_MS)
       this.#doing.unseen(this.#heardAt, now);
-    this.#heardAt = now;
+    if (frame.t === "welcome" ? frame.vouched : this.#vouched)
+      this.#heardAt = now;
     switch (frame.t) {
       case "welcome": {
         const left = this.#joined.filter((project) => !frame.joined.includes(project));
@@ -5065,7 +5090,8 @@ Connect it to ${relay.label}? What this conversation knows can then be asked abo
         this.#code?.resolve(frame);
         break;
       case "pong":
-        this.#inbound?.pong();
+        if (this.#inbound?.pong())
+          this.#answerClaims();
         break;
     }
   }
@@ -5223,12 +5249,33 @@ Connect it to ${relay.label}? What this conversation knows can then be asked abo
       return LEFT_MEANWHILE;
     if (typeof claims === "string")
       return claims;
+    const current = await this.#current();
+    if (turn !== this.#turn)
+      return LEFT_MEANWHILE;
     if (!this.#doing.fits(claims))
       return TOO_MANY_CLAIMS;
     this.#compareWork();
-    const met = claims.flatMap((claim) => this.#doing.claim(claim));
+    const met = claims.flatMap((claim) => this.#doing.claim(claim, current));
     this.#keepClaims();
-    return claimedText(claims, met.map((meeting) => ({ meeting, known: this.known(meeting.item) })), this.linkState === "up" && this.#vouched);
+    return claimedText(claims, met.map((meeting) => ({ meeting, known: this.known(meeting.item) })), current);
+  }
+  async#current() {
+    if (this.linkState !== "up" || !this.#vouched || !this.#inbound)
+      return false;
+    this.#publishStatus();
+    return await within(this.#inbound.answered(), ANSWER_MS) === true;
+  }
+  #answerClaims() {
+    if (!this.#vouched || !this.#doing.claims.some(({ unanswered }) => unanswered))
+      return;
+    this.#compareWork();
+    const met = this.#doing.answers();
+    this.#keepClaims();
+    if (met.length === 0)
+      return;
+    const text = claimAnsweredText(met.map((meeting) => ({ meeting, known: this.known(meeting.item) })));
+    this.#tell(text);
+    this.notice(`omp-mesh: ${text}`);
   }
   async release(issue, files, cwd) {
     const turn = this.#turn;
