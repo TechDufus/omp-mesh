@@ -449,6 +449,19 @@ describe("what is somebody else's", () => {
 		outside.close("bye");
 	});
 
+	test("a session on no relay is kept apart when its folder does not say whose it is", async () => {
+		const root = world.repo(`untold-${count}`, { origin: "git@ssh.dev.azure.com:v3/client/app/app" });
+		const outside = new Mesh(path.dirname(mesh.root));
+		// Opened elsewhere, so that no relay is asked for projects added since.
+		let where = path.dirname(world.file(`untold-start-${count}/notes.txt`));
+		await open(outside, "untold", () => where);
+		where = root;
+		says({ relay: relay.publicKey });
+		expect(await outside.apart(other.pid)).toContain("this session has worked in a folder that may be somebody else's");
+		expect(mesh.sessions.get("untold")?.repos).toEqual([root]);
+		outside.close("bye");
+	});
+
 	test("another conversation holds for what it has: its mark, its relay or its folder", async () => {
 		const held = { kind: "repository" as const, what: SECRET, theirs: true as const };
 		const heldBy = (record: SessionRecord) => (says(record), mesh.holdScope(cwd)?.heldBy(String(other.pid)));

@@ -141,7 +141,7 @@ A field with `?` may be left out or be `null`.
 
 - Names are 1 to 24 of `a-z`, `0-9` and `-`, not starting or ending with `-`. Member and device names are not `anyone`, `all`, `peers`, `parent`, `main` or `me`.
 - Addresses are `member@project`, `anyone@project`, or `member@device.number` for one conversation.
-- Ids are lowercase UUIDs. `sent_at`, `accepted_at` and `expires_at` are milliseconds since 1970; fields ending in `_s` are seconds. A repository is written `host/owner/name`.
+- Ids are lowercase UUIDs. `sent_at`, `accepted_at` and `expires_at` are milliseconds since 1970; fields ending in `_s` are seconds. A repository is written `host/owner/name`; a name may begin with a dot, an owner may not.
 
 ### Values
 
