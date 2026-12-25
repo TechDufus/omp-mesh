@@ -18,6 +18,8 @@ Everything is in `omp-mesh/` in the omp agent folder. That folder is `~/.omp/age
 | `sessions.json.d/` | Which relay each conversation has |
 | `public.json` | Which repositories are public, remembered for a while |
 | `join-code` | The last code made here, for ten minutes |
+| `joining-<code>.key` | A key kept only while a join has had no answer |
+| `live/` | Which conversation each running omp shows |
 
 ## relay.json
 
@@ -26,8 +28,8 @@ One per relay. The plugin writes it. Three settings are yours to add by hand, to
 | Setting | Type | Default | Effect |
 |---|---|---|---|
 | `maxRunsPerHour` | whole number from 1 | not set: no limit | How many runs messages may start or join in an hour, in each conversation on this machine |
-| `profile` | string | not set | This relay exists only in omp running under this profile |
-| `daemonDir` | path | not set | This relay exists only in omp whose `OMP_DAEMON_DIR` is this folder |
+| `profile` | string | not set | omp connects to this relay only when it runs under this profile |
+| `daemonDir` | absolute path | not set | omp connects to this relay only when its `OMP_DAEMON_DIR` is this folder. Write it exactly as the variable has it; `~` is not expanded |
 
 ```json
 "maxRunsPerHour": 60,
@@ -45,7 +47,15 @@ One per relay. The plugin writes it. Three settings are yours to add by hand, to
 
 ### profile and daemonDir
 
-Use them to keep two relays apart, for example work and a private one. With its own profile and daemon directory, a group also has its own sessions, memory and local messages. A conversation elsewhere does not connect to this relay, and `/mesh` says why.
+To keep two relays apart, for example work and a private one, give one of them an omp profile and a daemon directory of its own:
+
+```sh
+OMP_DAEMON_DIR=/srv/omp/work-daemon omp --profile work
+```
+
+Install the plugin and join the relay in that omp. A profile has its own agent folder, and with it its own plugins, sessions, memory and relays, so the default profile never learns of this one. The daemon directory keeps local messages between omp sessions apart as well.
+
+The two settings, added to the `relay.json` of that profile, then make sure of it: omp does not connect to the relay when it is started without the variable, and `/mesh` says why. Do not add `profile` to a relay you joined in another profile, or it can be used from nowhere.
 
 ### What the plugin writes
 
@@ -61,7 +71,7 @@ Do not edit these.
 | `minted` | Codes made here and not used yet |
 | `numbers` | What you were told the relay records |
 
-A damaged file is reported, and that relay is then not there until you join again.
+A damaged file is reported, and that relay is then not there. Repair the JSON and restart omp, or [join again](./troubleshooting.md#the-settings-of-relay--are-damaged).
 
 ## Questions the plugin asks
 
@@ -70,10 +80,10 @@ The rest is set by answering. Every question is about setup; no message ever ask
 | Question | Asked | A "No" means |
 |---|---|---|
 | `Join mesh.example.org as alice?` | When you paste a code | Nothing is joined |
-| `mesh.example.org now also covers github.com/acme` | When you open a repository of an owner the relay added later | This machine stays silent in that owner's repositories |
+| `mesh.example.org now also covers github.com/acme` | When you open a repository of an owner the relay added later, or with your next prompt in a connected conversation | This machine stays silent in that owner's repositories |
 | `Connect this folder to the mesh?` | When a folder's remotes belong only partly to the relay | That folder does not connect |
 
-To take back a "No", run `/mesh connect` in the folder.
+To take back a "No", run `/mesh connect` in the folder, in a conversation that is not connected. In a connected one it makes a join code.
 
 ## Environment variables on your machines
 
@@ -95,6 +105,7 @@ A message from your other machine can wake an idle agent, which then works with 
 | `yolo` (default) | Never |
 | `write` | Before commands and other actions that execute |
 | `always-ask` | Before writing files and before executing |
+| `always-ask-cached` | The same, but it can remember what you allowed for files |
 
 ```sh
 omp config set tools.approvalMode write
@@ -107,7 +118,7 @@ An agent woken while you are away waits at the prompt until you answer. omp also
 | `marketplace.autoUpdate` | Effect |
 |---|---|
 | `notify` (default) | Looks when omp starts. Only writes to omp's log: you do not see it |
-| `auto` | Installs new versions by itself |
+| `auto` | Installs new versions by itself when omp starts. It looks at most once a day |
 | `off` | Does not look |
 
 ```sh
@@ -144,7 +155,7 @@ These are options of `omp-mesh-relay serve`. The other commands are in [omp-mesh
 
 With `--behind-proxy` and an https `--public-url`, the proxy must pass the public `Host` on and add `X-Forwarded-For`. The relay refuses anything else, except `/healthz`.
 
-Behind a proxy and without `--public-url`, the relay does not know its own address: `invite` then needs `--url wss://…`, and the console cannot make a join code.
+Without `--public-url`, a relay behind a proxy or on a network address does not know where machines reach it: `invite` then needs `--url wss://…`, and the console cannot make a join code.
 
 ## Relay settings in the console
 

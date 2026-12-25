@@ -128,7 +128,7 @@ omp plugin marketplace add TechDufus/omp-mesh && omp plugin install omp-mesh@omp
 ✓ Installed omp-mesh from omp-mesh (0.3.1)
 ```
 
-omp loads plugins when it starts. Type `/restart` in every omp that was already open.
+omp loads plugins, and reads the certificate variable from step 2, only when it starts. Close every omp that is open and start it in a new terminal. `/restart` is not enough this once: it keeps the environment omp was started with, which does not have the variable.
 
 To check, type `/mesh` in omp. Before you join, it answers that this conversation is not connected, that this machine has not joined a relay, and which version of omp-mesh runs.
 
@@ -248,7 +248,7 @@ That is the whole loop. You can also write to `agent://me@web-app`, and the rela
 
 | What you see | What to do |
 |---|---|
-| `the certificate of the relay at mesh.example.org:7440 is not trusted (UNABLE_TO_VERIFY_LEAF_SIGNATURE)` | This omp was started without `NODE_EXTRA_CA_CERTS`. Set it, then start omp again |
+| `the certificate of the relay at mesh.example.org:7440 is not trusted (UNABLE_TO_VERIFY_LEAF_SIGNATURE)` | This omp was started without `NODE_EXTRA_CA_CERTS`. Set it, close omp, and start it in a new terminal. `/restart` keeps the old environment |
 | `This folder is not a git checkout` or `No relay of this machine lists this folder's repositories` | Open omp in a checkout whose remote you added to the project |
 | `give the address clients use: --url wss://host[:port]` | The relay runs without `--public-url`. Start it with that option |
 | The code is refused | It works once and for ten minutes. Make a new one |

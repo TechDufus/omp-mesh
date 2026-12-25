@@ -51,12 +51,12 @@ Type your next prompt, or `/mesh take` to let them in without one.
 
 | Notice | When |
 |---|---|
-| `alice@desk.1 works on issue 3 of github.com/acme/web-app too, as this conversation does.` | Two of your conversations are on one issue |
-| `desk can now act as you on this relay.` | A machine of yours was added. If you did not add it, have it [removed](./privacy.md#what-a-lost-machine-can-do) |
-| `the relay at mesh.example.org has been out of reach for a minute.` | See [without the relay](#without-the-relay) |
-| `mesh.example.org records numbers about your work` | Once, before the first number is sent. See [metrics](./console.md#metrics) |
+| `alice@desk.1 works on issue 3 of github.com/acme/web-app too, as this conversation does.` | A conversation on another machine is on the same issue as this one |
+| `desk can now act as you on this relay. …` | A machine of yours was added. If you did not add it, have it [removed](./privacy.md#what-a-lost-machine-can-do) |
+| `the relay at mesh.example.org has been out of reach for a minute. …` | See [without the relay](#without-the-relay) |
+| `mesh.example.org records numbers about your work …` | Before the first number is sent, and again if the relay changes how it keeps them. See [metrics](./console.md#metrics) |
 
-A message that arrives shows as omp's card for an incoming message. omp takes the card off the screen after 10 seconds. The message stays in the conversation and is there when you resume it, and `/mesh` lists the last five.
+A message that arrives shows as omp's card for an incoming message. omp takes the card off the screen after 10 seconds. The message stays in the conversation and is there when you resume it, and `/mesh` lists the last five: from whom, and what became of them.
 
 ### `/mesh`
 
@@ -83,7 +83,7 @@ Every part of it, and the other forms, are in [the /mesh command](./commands.md)
 
 | When | Your agent |
 |---|---|
-| Someone joins, leaves or changes issue | Is told in one line who it can write to, and how |
+| Someone joins, leaves or changes issue | Is told in one line, at the start of its next run, who it can write to, and how |
 | It needs to know who is there | Reads `agent://peers`, which lists the conversations and what each works on |
 | It needs another agent | Writes to `agent://alice@desk.1`, as it writes to its own subagents |
 | It waits for an answer | Uses `wait`. It hears when the other finished without answering, or waits for a person |
@@ -108,8 +108,10 @@ Before you start on issue 3, check what my other agents changed, and ask them.
 ```
 
 ```text
-Tell whichever of my agents works on web-app next to run the database migration.
+Tell my other agent on web-app that the staging port changed to 6123.
 ```
+
+An open conversation gets the message at once and is woken by it. It is kept for the next one only when none is open.
 
 Your agent writes a message and is told what became of it:
 
@@ -137,7 +139,7 @@ What to keep in mind:
 | Open, with no model set | It waits for your next prompt there |
 | In omp's plan mode | It enters the conversation but wakes nobody, and the sender is not told |
 
-A message for a conversation you have since closed can go into another of your conversations on that project: one you open later, or one where you type your next prompt. One that waited five minutes or more says how long ago it was sent, since what it asks may be done.
+A message for a conversation you have since left can go into another of yours on that project. After `/new` that is any open one, at once. After you closed omp it is one you open later, or one where you type your next prompt. One that waited five minutes or more says how long ago it was sent, since what it asks may be done.
 
 A progress note (`agent://alice@desk.1?progress`) does not wake an idle agent. It waits for your next prompt there, unless it answers a question that agent is still working on.
 
@@ -153,13 +155,13 @@ omp-mesh sees it in three ways:
 | A claim | Your agent says it is going to work on issue 3, or on `src/login.ts` |
 | Changed files | An agent edits or writes a file another conversation changed |
 
-- **Same branch issue:** you see a notice and each agent reads one sentence. No model starts for it.
+- **Same branch issue, on two machines:** you see a notice and each agent reads one sentence. No model starts for it. Two conversations on one machine are not told: you see both.
 - **Claim:** the answer says who else is at work on it, and asks your agent to check with them first.
 - **Same file:** your agent is told beside its edit, and the edit is made all the same.
 
-A claim is advice. It blocks nobody. It ends when the agent releases it or the conversation is closed. A changed file is listed for four hours. To have an agent claim or release, ask it: "claim issue 3 before you start", or "release your claim".
+A claim is advice. It blocks nobody. It ends when the agent releases it or the conversation is closed, and is back when you resume that conversation. A changed file is listed for four hours. To have an agent claim or release, ask it: "claim issue 3 before you start", or "release your claim".
 
-What an agent changes with a shell command is not seen as its work.
+Only what an agent changes with `edit` or `write` is seen as its work, not what a shell command or another tool changes.
 
 ## Without the relay
 
@@ -167,7 +169,7 @@ omp works as before. Only the mesh waits.
 
 | What | While the relay is away |
 |---|---|
-| Sending | Fails at once. Nothing is stored |
+| Sending | Fails at once. Nothing is stored. Just after the connection broke, your agent may hear instead that there is no answer yet; that message is tried again by itself |
 | Claims | Kept here. The others see them once the relay is back, and your agent is told if someone is at work on the same |
 | Messages the relay already has | Wait there, for their 24 hours |
 | Connecting | Tried again by itself. Nothing to restart |

@@ -29,7 +29,7 @@ omp-mesh-relay serve --host 127.0.0.1 --port 7440
 2026-12-25T05:38:26.268Z serving ws://127.0.0.1:7440
 ```
 
-`--host` and `--port` have no default. Without TLS the relay only listens on the machine itself, and refuses anything else:
+`--host` and `--port` have no default. Without TLS, and without `--behind-proxy`, the relay only listens on the machine itself, and refuses anything else:
 
 ```text
 refusing to listen on 0.0.0.0 without TLS; give --tls-cert and --tls-key, or --behind-proxy when a proxy ends TLS
@@ -65,7 +65,7 @@ omp-mesh-relay serve --host 127.0.0.1 --port 7440 --behind-proxy \
 The proxy has three jobs: pass the public `Host` header on, add the address it saw to `X-Forwarded-For`, and forward WebSockets. With `--behind-proxy` and an https `--public-url`, the relay refuses a request that lacks the first two, answers `421`, and logs why:
 
 ```text
-2026-12-25T05:33:37.901Z refused a request: the proxy sent Host "127.0.0.1:40555", not mesh.example.org:53997; it must pass the public Host on
+2026-12-25T05:33:37.901Z refused a request: the proxy sent Host "127.0.0.1:7440", not mesh.example.org; it must pass the public Host on
 ```
 
 Only `/healthz` is exempt.
@@ -165,7 +165,7 @@ The image runs as user 65532, writes only to `/data`, and stops cleanly on SIGTE
 docker exec omp-mesh omp-mesh-relay status
 ```
 
-Leave that folder where it is when you mount a volume: the relay must own its folder, and the top of a volume often belongs to root. The image has no health check of its own; ask `GET /healthz` from outside.
+Mount a volume at `/data`, as above, and leave the relay's own folder below it at `/data/relay`: the relay must own that folder, and the top of a volume often belongs to root. The image has no health check of its own; ask `GET /healthz` from outside.
 
 ## The first project and the first person
 
@@ -208,11 +208,13 @@ On a relay with no owner yet, this makes `alice` the first. Open the link and pr
 curl https://mesh.example.org/healthz
 ```
 
+Give the port if the public URL has one, and `--cacert <file>` with a certificate authority of your own. If other machines get no answer, let the port through the firewall.
+
 On the relay's machine, `status` shows members, their machines, who is online, projects and messages under way:
 
 ```text
 members:
-  alice  projects: web-app  devices: desk (online: alice@desk.1), laptop (online: alice@laptop.1)
+  alice (owner)  projects: web-app  devices: desk (online: alice@desk.1), laptop (online: alice@laptop.1)
 projects:
   web-app (hidden)  github.com/acme/web-app
 teams:

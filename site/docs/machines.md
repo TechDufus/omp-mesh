@@ -21,7 +21,7 @@ If omp answers `Marketplace "omp-mesh" already exists`, run only the second comm
 
 omp loads plugins when it starts. Type `/restart` in every omp that is open. `omp plugin list` shows which version is installed, and `/mesh` which one runs.
 
-If the relay uses a certificate authority of your own, set `NODE_EXTRA_CA_CERTS` to its certificate file before omp starts.
+If the relay uses a certificate authority of your own, set `NODE_EXTRA_CA_CERTS` to its certificate file before omp starts. `/restart` does not pick it up, since it keeps the environment omp was started with: close omp, and start it in a terminal that has the variable.
 
 ## Join the first machine
 
@@ -59,7 +59,7 @@ It shows a `/mesh connect ompm1:…` line to paste on the new machine within ten
 ssh desk cat .omp/agent/omp-mesh/join-code
 ```
 
-Why the two differ: a code made by one of your machines carries a second secret that the relay never sees. With it the new machine proves its key to your others, so they accept its messages, and a relay on its own cannot add a machine. A code from the command line has no such secret. It is for your first machine, or for when you have lost all the others.
+Why the two differ: a code made by one of your machines carries a second secret that the relay never sees. With it the new machine proves its key to your others, so they accept its messages, and a relay on its own cannot add a machine. A code from the command line has no such secret. It is for your first machine, or for when you have lost all the others and they are removed. **Connect a machine** in the console makes one as well, but only for somebody who never had a machine on this relay.
 
 If you join a second machine with an `invite` code all the same, `invite` warns you first, and the new machine gets no messages and can send none. `member list` marks it `not vouched for`. Run `/mesh connect` on the first machine and paste that code on the new one.
 

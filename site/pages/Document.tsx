@@ -4,8 +4,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { DOCS_INDEX_URL, pageUrl, REPO_URL, rootPrefix, STORAGE_THEME } from "../config";
 import { GitHubMark, MeshMark } from "./icons";
 
-/** Without scripts, `data-js` is missing and the style sheet hides what only works with them. */
-const MARK_JS = `document.documentElement.dataset.js="";`;
+/** Without scripts, or when one of ours does not load, `data-js` is missing and the style sheet shows everything at once. */
+const MARK_JS = `document.documentElement.dataset.js="";addEventListener("error",function(e){if(e.target instanceof HTMLScriptElement)delete document.documentElement.dataset.js},true);`;
 
 /** The page is dark until somebody chose light; applied before first paint. `client/theme.ts` owns the same key and values. */
 const APPLY_THEME = `try{if(localStorage.getItem(${JSON.stringify(STORAGE_THEME)})==="light"){document.documentElement.dataset.theme="light";document.querySelector('meta[name="theme-color"]').content="#fafaf9"}}catch(e){}`;
@@ -71,9 +71,12 @@ function Document({ url, title, description, siteUrl, css, js, icons, kind, mark
 				<script type="module" src={prefix + js} />
 			</head>
 			<body data-kind={kind}>
-				<a className="skip-link" href="#content">
-					Skip to content
-				</a>
+				{/* With a base address, `#content` would lead to another page. */}
+				{baseHref === undefined && (
+					<a className="skip-link" href="#content">
+						Skip to content
+					</a>
+				)}
 				<Topbar prefix={prefix} docs={docs} />
 				{children}
 				{docs && <SearchDialog />}

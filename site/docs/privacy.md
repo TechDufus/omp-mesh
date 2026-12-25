@@ -2,7 +2,7 @@
 
 What leaves your machines, who sees it, how long it stays, and what can go wrong.
 
-Two things to know first. Messages are **not encrypted** from machine to machine: whoever runs the relay can read what was sent in the last 24 hours. And a message from your own machine can make an agent act, with whatever omp allows there without asking.
+Two things to know first. Messages are **not encrypted** from machine to machine: whoever runs the relay can read what was sent in the last 24 hours, and everything that passes from then on. And a message from your own machine can make an agent act, with whatever omp allows there without asking.
 
 ## What your other machines see of a conversation
 
@@ -26,6 +26,7 @@ Messages between people are switched off. Presence is not.
 | That you are there: name, machine name, conversation address | Claimed and changed files |
 | Idle, busy or connection lost, and how long since you typed | Any conversation text |
 | Branch and issue of that project's repositories | Messages between your machines |
+| In the console: your role, your GitHub username, and how you came to the project | |
 
 A machine is called after its host name unless you [name it](./commands.md#mesh-connect-with-a-code). Admins of the relay also see [numbers](./console.md#metrics) and who wrote to whom, never the text.
 
@@ -52,15 +53,16 @@ To decide whether a remote is public, the plugin asks `github.com`, `gitlab.com`
 | Machines: name and public key | Kept, also after removal |
 | Conversations: number, when opened and last seen | Kept |
 | Audit log: who did what and from which address, refused attempts too | Nothing removes it |
-| Console sign-ins | Up to 7 days |
+| Console sign-ins | 7 days at most, 12 hours when unused |
+| Passkeys: the public key | Until removed |
 | GitHub account id and username | While linked |
-| Numbers | By day 13 months, by month 3 years; a person's are deleted 90 days after removal |
+| Numbers: prompts, runs, tool calls by kind, models with tokens and estimated cost, versions ([the whole list](./console.md#metrics)) | By day 13 months, then by month 3 years. A person's own are deleted 90 days after removal; the sums they are part of stay |
 
 The relay also prints a log line when a machine joins, connects, leaves or is refused. It never prints message text; how long the log is kept is up to the machine it runs on.
 
 A [backup](./operate.md) holds no message text and no sign-ins. It does hold the relay's private key, so store it like one.
 
-> **Note:** Until messages are encrypted, run the relay on a machine you trust. Whoever has its disk, or ends TLS in front of it, can read the last 24 hours of messages.
+> **Note:** Until messages are encrypted, run the relay on a machine you trust. Whoever has its disk can read the last 24 hours of messages. Whoever controls it, or ends TLS in front of it, can read every message that passes.
 
 ## When a conversation stops showing its branch and issue
 
@@ -93,7 +95,7 @@ omp-mesh: this conversation read something of github.com/other/client, which is 
 
 It lasts for the life of the conversation. Resume, fork, branch and handoff keep it. Only `/new` starts without it.
 
-This hides a branch name. **It is not a wall.** What the conversation read can leave through its messages, and a path built inside a script escapes the check.
+This hides a branch name. **It is not a wall.** What the conversation read can leave through its messages, and some reads escape the check: a path built inside a script, an address kept in a variable or used in a loop, a command in quotes, as after `bash -c`.
 
 ## How machines prove who they are
 
@@ -101,8 +103,8 @@ This hides a branch name. **It is not a wall.** What the conversation read can l
 - A join code pins the relay's key. The relay proves it holds that key before your machine says anything about itself, and on every connection.
 - Your machine proves its own key on every connection.
 - Every message is signed by the sending machine. The receiver checks the signature against keys it trusts.
-- A new machine is trusted when one you already have vouches for it. The code from `/mesh connect` carries a secret the relay never sees. Until then the new machine gets no messages and sends none.
-- A code works once, for ten minutes. If it is used a second time, the machine that joined with it is removed.
+- Your first machine joins with a code from the relay. Every later one is trusted only when a machine you already have vouches for it: the code from `/mesh connect` carries a secret the relay never sees. Until then the new machine gets no messages and sends none.
+- A code works once, for ten minutes. If another machine tries it again in that time, it is turned away, and the one that joined with it is removed.
 - Connections use `wss://`. Plain `ws://` works only on the relay's own machine.
 
 ## What a lost machine can do
@@ -122,9 +124,11 @@ Remove it at once:
 omp-mesh-relay revoke alice laptop
 ```
 
-Or use **Machines** or **My mesh** in the console, or `/mesh leave` on the machine if you still have it. Revoking closes its connection, returns the messages it took in the last day, and also removes machines added through it (`--keep-added` spares them).
+Or use **Machines** or **My mesh** in the console. This closes its connection, takes back what it wrote and nobody has read yet, gives the messages it took in the last day to your other machines again, and also removes machines that joined with a code from it (`--keep-added` spares them). If it was signed in to the console, end that sign-in and remove its passkey under **My mesh** too.
 
-Removal is enforced by the relay. Your other machines still know the old key.
+`/mesh leave`, typed on a machine you still have, only takes that one machine off.
+
+Removal is enforced by the relay. Your other machines go on knowing the old key as yours, so what keeps a removed machine out is an honest relay.
 
 ## What a bad relay can do
 
@@ -132,12 +136,13 @@ That is a relay whose machine somebody else controls, or whose owner means harm.
 
 | Can | Cannot |
 |---|---|
-| Read messages of the last 24 hours | Pose as one of your machines, or change a message |
+| Read the messages of the last 24 hours, and every one that passes from then on | Pose as one of your machines, or change a message |
 | See who works on what: branches, issues, paths, who wrote to whom | Add a machine that your machines trust |
-| Delay or drop messages | Pass an old message off as new: repeats are caught for 30 days |
+| Delay or drop messages | Pass an old message off as new: its time is signed, and each machine catches repeats for 30 days |
 | Hold one back for up to a day and deliver it then, marked with its age | Start a run by itself with a message signed more than a day ago |
 | List more repositories of an owner you accepted, which then connect without a question | Ask a machine to run something: no such request exists |
 | Make up a first machine for somebody who has none | Update the plugin |
+| Let a machine back in that you removed, for whoever has its key | |
 
 The plugin updates from its repository. Whoever can change that repository can change what your machines run.
 

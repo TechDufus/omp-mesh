@@ -85,9 +85,9 @@ function writeOut(out: string, path: string, content: string | Uint8Array): void
 export async function buildSite({ root, out, siteUrl, allowMissing = false }: BuildOptions): Promise<{ pages: number; entries: number }> {
 	const base = resolve(root);
 	const target = resolve(out);
-	if (target === base || base.startsWith(target + sep) || target === join(base, "docs") || target === join(base, "site")) {
-		throw new Error(`site: refusing to clean ${out}`);
-	}
+	// The folder is emptied first: in the repository that may only be its own.
+	const inside = target === base || target.startsWith(base + sep);
+	if (inside ? target !== join(base, "site/dist") : base.startsWith(target.endsWith(sep) ? target : target + sep)) throw new Error(`site: refusing to clean ${out}`);
 
 	const pages = loadPages(base, NAV, allowMissing);
 	const introFile = join(base, LLMS_INTRO);

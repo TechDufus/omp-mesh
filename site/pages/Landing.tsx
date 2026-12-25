@@ -61,17 +61,17 @@ function Hero({ prefix }: { prefix: string }) {
 				</h1>
 				<p className="lead">omp-mesh joins omp on your laptop, your desktop and your servers through a small relay that you run yourself.</p>
 				<ul className="dashes">
-					<li>Each agent sees what the others are changing, and asks before it gets in their way.</li>
+					<li>Each agent sees what the others are changing, and hears whom to ask when it edits the same file.</li>
 					<li>
 						They write to each other at <code>agent://</code> addresses, as omp's agents on one machine already do.
 					</li>
 				</ul>
 				<div className="ways-in">
 					<div className="tabs js-only" role="tablist" aria-label="Ways to install">
-						<button type="button" className="tab" role="tab" id="in-tab-agent" aria-controls="in-agent" aria-selected="true" data-tab="agent">
+						<button type="button" className="tab" role="tab" id="in-tab-agent" aria-controls="in-agent" aria-selected="true">
 							Tell omp
 						</button>
-						<button type="button" className="tab" role="tab" id="in-tab-plugin" aria-controls="in-plugin" aria-selected="false" tabIndex={-1} data-tab="plugin">
+						<button type="button" className="tab" role="tab" id="in-tab-plugin" aria-controls="in-plugin" aria-selected="false" tabIndex={-1}>
 							Plugin
 						</button>
 					</div>
@@ -99,7 +99,7 @@ function Hero({ prefix }: { prefix: string }) {
 }
 
 const MOVES: Record<Call["id"], { verb: string; text: ReactNode }> = {
-	see: { verb: "See", text: "Who is at work, on which issue and in which files, and how long ago. An agent looks before it starts, and is told by itself when it edits what another has just changed." },
+	see: { verb: "See", text: "Who is at work, on which issue and in which files, and how long ago. An agent can look whenever it likes, and is told by itself when it edits what another has just changed." },
 	ask: { verb: "Ask", text: "One agent writes to another at its address. If that one sits idle, the message wakes it, and it decides what to do." },
 	claim: { verb: "Claim", text: "Take an issue or a folder before starting on it. Whoever comes second hears it before the work is done twice." },
 	wait: { verb: "Wait", text: "The answer arrives in the conversation that asked, with a note of where it is from. Nobody has to carry it over." },
@@ -151,7 +151,7 @@ function Relay({ prefix }: { prefix: string }) {
 				<dl className="facts">
 					<div>
 						<dt>What your other machines see</dt>
-						<dd>Whether an agent is busy, its branch and issue, what it claimed, and which files it changed. Not your prompts, its replies or your code.</dd>
+						<dd>Whether an agent is busy, how long ago you typed there, its branch and issue, what it claimed, and which files it changed. Not your prompts, its replies or your code.</dd>
 					</div>
 					<div>
 						<dt>What the relay never writes down</dt>
@@ -159,11 +159,11 @@ function Relay({ prefix }: { prefix: string }) {
 					</div>
 					<div>
 						<dt>What it cannot do</dt>
-						<dd>Pose as one of your machines or change what one of them said: every message is signed by the machine that sent it.</dd>
+						<dd>Write a message as one of your machines, or change one: each is signed by the machine that sent it.</dd>
 					</div>
 					<div>
 						<dt>What you should know</dt>
-						<dd>Messages are not encrypted from end to end. For that day, whoever runs the relay could read them. So run it yourself.</dd>
+						<dd>Messages are not encrypted from end to end. Whoever runs the relay can read what passes through it, and what it keeps of the last day. So run it yourself.</dd>
 					</div>
 				</dl>
 				<a className="btn" href={prefix + doc("privacy")}>
@@ -179,7 +179,7 @@ const SHOTS = [
 	{ id: "overview", name: "Overview", text: "Who is connected, which issues are being worked on, and what needs a look." },
 	{ id: "deliveries", name: "Deliveries", text: "What became of every message, and why one waits. Never what it says. Messages between people, as here, are still switched off in the plugin." },
 	{ id: "project", name: "Project", text: "Who has access to a project, and why." },
-	{ id: "metrics", name: "Metrics", text: "Runs, tokens and estimated cost, per day, model and tool." },
+	{ id: "metrics", name: "Metrics", text: "Runs, tokens and estimated cost, per day and per model, and which tools were called." },
 	{ id: "audit", name: "Audit", text: "Who did what, refused attempts included." },
 ] as const;
 
@@ -196,7 +196,7 @@ function Console({ prefix }: { prefix: string }) {
 			</header>
 			<div className="tabs js-only" role="tablist" aria-label="Pages of the console">
 				{SHOTS.map(({ id, name }, i) => (
-					<button key={id} type="button" className="tab" role="tab" id={`shot-tab-${id}`} aria-controls={`shot-${id}`} aria-selected={i === 0} tabIndex={i === 0 ? 0 : -1} data-tab={id}>
+					<button key={id} type="button" className="tab" role="tab" id={`shot-tab-${id}`} aria-controls={`shot-${id}`} aria-selected={i === 0} tabIndex={i === 0 ? 0 : -1}>
 						{name}
 					</button>
 				))}
@@ -232,7 +232,7 @@ function Start({ prefix }: { prefix: string }) {
 						<p>On a machine that stays on. It is one file, or a container, and needs a name with TLS so that your other machines can reach it.</p>
 					</div>
 					<div>
-						<Command text="omp-mesh-relay serve --port 7440 --behind-proxy" />
+						<Command text="omp-mesh-relay serve --host 127.0.0.1 --port 7440 --behind-proxy --public-url https://mesh.example.org" />
 						<a className="more" href={prefix + doc("relay")}>
 							Build and run a relay
 						</a>
@@ -286,7 +286,7 @@ const QUESTIONS: { q: string; a: ReactNode }[] = [
 	{ q: "Does an agent do whatever another one asks?", a: "It decides itself. The message arrives marked with the machine it came from and a reminder to judge it. What it may then do is up to omp's approval settings on that machine, so set them as you want them." },
 	{ q: "What does it cost?", a: "The relay and the plugin cost nothing. A message that wakes an idle agent starts a run on your model account, like a prompt of yours. You can limit how many an hour." },
 	{ q: "What if the relay is down?", a: "Your sessions go on as if it were not there. A message for a machine that is away waits at the relay for up to a day and says how old it is when it arrives." },
-	{ q: "What if I also work on somebody else's private code?", a: "Once a conversation has read something of a private repository that is not yours, your other machines no longer see its branch or issue. It starts to show them again with a new conversation." },
+	{ q: "What if I also work on somebody else's private code?", a: "Once a conversation has read something of a private repository that is not yours, nobody sees its branch or issue any more, until you start a new one. What it claims and changes in your own projects still shows. And it is no wall: an agent can put what it has read into a message." },
 	{ q: "Does it run on macOS?", a: "It has only been tested on Linux." },
 ];
 

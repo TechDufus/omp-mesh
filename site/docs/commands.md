@@ -154,9 +154,9 @@ Your agent reads the waiting messages now, without you writing a prompt. At most
 
 Paste the whole code. Line breaks, quotes and a second `/mesh connect` picked up in copying do not matter.
 
-`as <name>` names this machine: up to 24 letters, digits and hyphens, and not `main`, `all`, `peers`, `parent` or `anyone`. Without it the machine is called after its host name. **People on your projects see this name.**
+`as <name>` names this machine: up to 24 letters, digits and hyphens, and not `main`, `me`, `all`, `peers`, `parent` or `anyone`. Without it the machine is called after its host name. **People on your projects see this name.**
 
-omp asks before anything is sent:
+omp asks before it joins:
 
 ```text
 Join mesh.example.org as alice?
@@ -169,7 +169,7 @@ It covers repositories of:
 When you work in one of its repositories, omp connects by itself. People on that project see that you are there, your branch and issue, and can ask your agents. Any other repository of these owners counts as yours too: reading it hides neither.
 ```
 
-"Can ask your agents" means your own, in this version. Then:
+In this version only your own agents can write to yours, whatever the question says about people on the project. Then:
 
 ```text
 Joined as alice on desk. This conversation is connected; from now on omp connects by itself.
@@ -180,8 +180,8 @@ Joined as alice on desk. This conversation is connected; from now on omp connect
 | `Not joined.` | You said no |
 | `… omp connects by itself in the next conversation you start in one of its repositories.` | This conversation cannot switch to the relay |
 | `(desk is taken there)` | The relay gave the machine another name |
-| `This machine had joined before as alice on desk; the relay has removed that one.` | Joining again replaces the old membership |
-| `omp-mesh: none of your other machines has vouched for this one yet, …` | You joined with a code from the relay's command line although you have other machines. See [troubleshooting](./troubleshooting.md#none-of-your-other-machines-has-vouched-for-this-one-yet) |
+| `This machine had joined before as alice on desk; the relay has removed that one. …` | Joining again replaces the old membership |
+| `omp-mesh: none of your other machines has vouched for this one yet, …` | You joined with a code made on the relay, by `invite` or in the console, although you have other machines. See [troubleshooting](./troubleshooting.md#none-of-your-other-machines-has-vouched-for-this-one-yet) |
 
 The first machine uses a code from the relay (`invite`, see [relay commands](./relay-cli.md)). Every other one uses a code from `/mesh connect` on a machine that is already in.
 
@@ -203,7 +203,8 @@ It works once: pasting it a second time removes the machine that used it first. 
 
 - The code works once, for ten minutes. It is for you. Send it to nobody.
 - The same line is in the file it names, readable by you only. The file is removed after ten minutes while omp runs, or by `/mesh leave`.
-- With the relay out of reach it says: `a code can only be made while the relay is connected. Try again when /mesh says connected`.
+- With the relay out of reach it makes none and says why, such as `omp-mesh: the relay at mesh.example.org is not reachable. …`
+- Ten unused codes at a time are the most.
 
 ### In a conversation on no relay
 
@@ -221,7 +222,7 @@ It takes back an earlier "No" about this folder or its owner and asks again.
 /mesh leave
 ```
 
-It asks first. With several relays it asks which one.
+It asks first. In a connected conversation it leaves the relay of that conversation. In any other, on a machine that joined several relays, it asks which one.
 
 ```text
 Leave mesh.example.org?
@@ -250,4 +251,4 @@ On a machine that never joined: `omp-mesh: this machine has not joined a relay, 
 
 ## The mesh tool
 
-`/mesh` is for you. Your agent has a tool called `mesh`, to claim and release what it works on. It exists only in the main agent of a connected conversation. See the [guide for agents](./agents.md).
+`/mesh` is for you. Your agent has a tool called `mesh`, to claim and release what it works on. The main agent gets it once a conversation is connected; subagents never do. See the [guide for agents](./agents.md).

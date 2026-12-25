@@ -15,7 +15,7 @@ omp-mesh-relay console alice
 It prints a link. Open it and press **Sign in**. The link works once, for one minute. On a relay without an owner, `alice` becomes the first one.
 
 - Give the same `--dir` as for `serve`, and run it as the same user.
-- The link opens at the `--public-url`, or else at the address the relay listens on.
+- The link opens at the `--public-url`. Without one it opens only on the relay's own machine, unless the relay listens on one network address.
 - In a container, run it from outside: `docker exec <container> omp-mesh-relay console alice`.
 
 Later, `omp-mesh-relay console` without a name prints a link for the first owner.
@@ -34,7 +34,7 @@ It needs no GitHub and always works for owners. It is the way back in when somet
 
 ### GitHub
 
-An owner sets it up under **Settings**: register a GitHub App from there, or enter one that exists. The relay needs a public https address for this, unless the browser is on the relay's own machine.
+An owner sets it up under **Settings**: register a GitHub App from there, or enter one that exists. The relay needs a public https address for this, unless only its own machine can reach it.
 
 | Who may sign in | How |
 |---|---|
@@ -48,28 +48,28 @@ To invite, use the **People** page or the command line:
 omp-mesh-relay invite --github bob --project web-app --ends 2027-06-30
 ```
 
-It prints an address to send to the person. The address by itself grants nothing: they sign in with that GitHub account. `--team` and `--ends` are optional.
+It prints an address to send to the person. The address by itself grants nothing: they sign in with that GitHub account. `--project`, `--team` and `--ends` are optional.
 
 Someone let in for the first time is a member with no projects, except those of the invitation.
 
-With an organization, the relay compares its members every hour and suspends whoever left: their browser and machines are out at once. If GitHub cannot be asked for seven days, new connections of people who are here only as members wait.
+With an organization, the relay compares its members every hour and suspends whoever left: their browser and machines are out at once. If an owner or more than three people would go together, it suspends nobody and warns, until an owner confirms. If GitHub cannot be asked for seven days, new connections of people who are let in only because they belong to the organization wait.
 
 > **Note:** Sign-in with GitHub has been tested against a stand-in for GitHub, not yet against GitHub itself.
 
 ### Passkeys
 
-Owners and admins also confirm with a passkey on every relay others can reach. That is every relay except one on a loopback `--host`, without TLS, without `--behind-proxy` and without an https `--public-url`. Members never need one.
+Owners and admins also confirm with a passkey on every relay others can reach. That is every relay except one on a loopback `--host`, without TLS, without `--behind-proxy` and without an https `--public-url`. Members never need one. Signing in with a one-time link counts as confirmed.
 
 - Without confirming, an owner or admin has a member's rights: their own things only, and no join code.
 - Passkeys work at the https `--public-url`, which needs a name and not a bare IP address, or at `http://localhost:<port>` on a loopback relay.
 - The first passkey needs a one-time link, or a code an owner makes on your person page (it works once, for 15 minutes, for you only). A GitHub sign-in alone cannot set one up.
 - Add and remove passkeys under **My mesh**.
 - Lost it? Another owner removes it on your page and makes you a new code. The last owner uses the one-time link.
-- Changing the public address makes every passkey useless. Register new ones.
+- Changing the name in the public address makes every passkey useless. Register new ones.
 
 ### How long a sign-in lasts
 
-A sign-in ends after 12 idle hours, and after 7 days at most. Giving more access, making a key or a join code needs a confirmation from the last 15 minutes: a passkey, or for members a new sign-in. **My mesh** lists your signed-in browsers; end one or all others there.
+A sign-in ends after 12 idle hours, and after 7 days at most. Giving more access, making a key or a join code needs a confirmation from the last 15 minutes: a passkey, or a new sign-in where no passkey is needed. **My mesh** lists your signed-in browsers; end one or all others there.
 
 ## The pages
 
@@ -81,8 +81,8 @@ Press `g` and then the letter to jump to a page.
 | Metrics | admins | `m` | Numbers for people, teams, projects and the relay; compare and export |
 | People | admins | `p` | Everyone; open a person for access and why, teams, machines and history |
 | Teams | admins | `t` | Give several people the same projects |
-| Projects | admins; members see their own | `j` | Repositories, who is on it, who is working now |
-| Machines | admins | `c` | Every computer that joined. Remove one that is lost: it is disconnected at once |
+| Projects | admins; members open theirs from My mesh | `j` | Repositories, who is on it, who is working now |
+| Machines | admins | `c` | Every computer that joined. Remove one that is lost: it is disconnected at once, and so are those that joined with a code from it, unless you keep them |
 | Deliveries | admins | `d` | Who wrote to whom, when, what became of it and why one waits |
 | Audit log | admins | `a` | Who did what, refused attempts too. Export as JSON lines |
 | Service keys | admins | `k` | Keys for scripts |
@@ -92,9 +92,9 @@ Press `g` and then the letter to jump to a page.
 
 ### My mesh
 
-- **Machines:** remove one of yours. **Connect a machine** makes a code only while you have no machine. For more, run `/mesh connect` on one you have.
-- **Messages under way:** release one that waits for your agents, or drop one nobody has taken. The sender is told that a person dropped it.
-- **Everything recorded about me:** the same numbers an admin sees.
+- **My machines:** remove one of yours, and with it those that joined with a code from it, unless you tick **Keep machines that joined with a code from this one**. **Connect a machine** makes a code for your very first machine. For more, run `/mesh connect` on one you have. If you had machines before and removed them all, a code from here does not help: use `omp-mesh-relay invite` on the relay's machine.
+- **My messages under way:** release one that waits for your agents, or drop one nobody has taken. The sender is told that a person dropped it.
+- **Everything recorded about you:** the same numbers an admin sees.
 
 ### Backups
 
@@ -105,12 +105,13 @@ A backup is written on the relay's machine, without message text. It cannot be d
 | | Member | Admin | Owner | Service key |
 |---|---|---|---|---|
 | Use the mesh, manage own machines, see own numbers | yes | yes | yes | no |
-| See who is on their own projects | yes | yes | yes | by scope |
+| See who is on their own projects, with role, GitHub username, how they came to it, and who is working now | yes | yes | yes | by scope |
 | People, teams, projects, repositories, members' machines | no | yes | yes | by scope |
 | Others' numbers, audit log, health | no | yes | yes | by scope |
 | Make service keys | no | yes | yes | no |
 | Change roles; act on an admin or owner | no | no | yes | no |
 | GitHub sign-in, settings, backups, sign everybody out | no | no | yes | no |
+| Other people's passkeys and GitHub accounts; delete a person's numbers | no | no | yes | no |
 
 The last owner cannot be removed. Whoever has a shell on the relay's machine stands above all of this: the command line acts as an owner.
 
@@ -128,11 +129,11 @@ curl -H "Authorization: Bearer $KEY" https://mesh.example.org/api/v1/people
 
 Scopes are `read` or `write` for `people`, `teams`, `projects` and `machines`, and `read` for `deliveries`, `audit`, `health` and `metrics`. That example needs `people:read`.
 
-A key can never touch admins or owners, change roles, make a join code or see message text. It ends when its maker stops being an admin, unless another admin rotated it first, and after a restore from backup. **Rotate** gives it a new secret and lifetime. Every operation is in the [API reference](../../docs/api.md).
+A key can never act on an admin or owner, change roles, make a join code or see message text. It can still change what a team or project has, and with it what an admin on it reaches. It ends when its maker stops being an admin, unless another admin rotated it first, and after a restore from backup. **New secret** replaces its secret and starts its lifetime again, as long as it was made for. Every operation is in the [API reference](../../docs/api.md).
 
 ## Metrics
 
-Numbers are counted only for connected conversations in your projects' repositories, and not while a conversation [hides its branch and issue](./privacy.md#when-a-conversation-stops-showing-its-branch-and-issue). Each person gets a notice before the first number is sent, and `/mesh` shows today's.
+Numbers are counted only for connected conversations in repositories of the relay's projects, and not while a conversation [hides its branch and issue](./privacy.md#when-a-conversation-stops-showing-its-branch-and-issue). Each person gets a notice before the first number is sent, and `/mesh` shows today's.
 
 | Recorded for each person, day and project | Never recorded |
 |---|---|
@@ -142,6 +143,7 @@ Numbers are counted only for connected conversations in your projects' repositor
 | Tokens and estimated cost, by model | Commands |
 | Tool calls and subagents, by kind | Branches and titles |
 | Messages that waited or were refused, limits reached, secrets stopped | |
+| How often you were on the same issue as somebody else | |
 | omp and plugin version, system, machines | |
 
 - Models are named as in omp's own catalog; any other counts as `other`, since a custom name could say too much.
@@ -149,8 +151,8 @@ Numbers are counted only for connected conversations in your projects' repositor
 - Counts of messages between different people stay empty while those are switched off.
 - Look at 7, 30 or 90 days, and export CSV.
 
-**Per person or groups only.** An owner chooses under Settings. Per person, you see your own numbers and admins see everyone's. With groups only, nothing is kept per person, and what there is gets folded into sums of groups. This cannot be undone. A group of fewer than five then shows nothing.
+**Per person or groups only.** An owner chooses under Settings. Per person, you see your own numbers and admins see everyone's. With groups only, nothing is kept per person, and what there is gets folded into sums of groups. This cannot be undone. A group of fewer than five then shows nothing. It is no wall against an admin who looks for one person: a day on which only one of a group worked is that person's day.
 
-**How long:** by day for 13 months, then by month for 3 years. A person's numbers are deleted 90 days after they are removed, or at once by an owner.
+**How long:** by day for 13 months, then by month for 3 years. A person's numbers are deleted 90 days after they are removed, or at once by an owner. What they added to the sums of teams, projects and the relay stays, without their name.
 
 In many places staff must be told about numbers per person, and in some a works council has to agree.

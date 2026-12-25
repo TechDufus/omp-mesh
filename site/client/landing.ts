@@ -56,16 +56,16 @@ function follow(sky: Sky | undefined, holder: HTMLElement): void {
 		asked = false;
 		const tall = innerHeight;
 		const middles = sections.map(section => {
-			const { top, bottom } = section.getBoundingClientRect();
 			// A long section holds its scene while it fills the screen.
-			return { name: section.dataset.scene as SceneName, start: top, end: bottom, section };
+			return { name: section.dataset.scene as SceneName, start: section.getBoundingClientRect().top, section };
 		});
 		const line = tall * 0.5;
 		const n = Math.max(0, middles.findLastIndex(({ start }) => start <= line));
 		const [now, next] = [middles[n]!, middles[n + 1]];
 		// The last half screen of a section leads over to the next one.
 		const t = next ? Math.min(1, Math.max(0, 1 - (next.start - line) / (tall * 0.5))) : 0;
-		const eased = t * t * (3 - 2 * t);
+		// Where nothing is to move by itself, the sky changes once instead of sliding.
+		const eased = still ? Math.round(t) : t * t * (3 - 2 * t);
 		sky?.aim(now.name, next?.name ?? now.name, eased);
 		holder.dataset.scene = eased < 0.3 ? now.name : "";
 		root.dataset.past = scrollY > tall * 0.6 ? "hero" : "";
@@ -134,7 +134,15 @@ if (holder && canvas) {
 		canvas.dataset.live = "";
 		sky.run(!document.hidden);
 		const live = sky;
-		document.addEventListener("visibilitychange", () => live.run(!document.hidden));
+		let lost = false;
+		document.addEventListener("visibilitychange", () => live.run(!document.hidden && !lost));
+		// The graphics card may take its memory back: then the picture behind the canvas stays.
+		canvas.addEventListener("webglcontextlost", () => {
+			lost = true;
+			live.run(false);
+			delete canvas.dataset.live;
+			seats?.remove();
+		});
 		if (!still) void chatter(sky);
 	}
 	follow(sky, holder);

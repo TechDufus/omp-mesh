@@ -6,7 +6,7 @@ export const BLOB_URL = `${REPO_URL}/blob/main/`;
 export const TREE_URL = `${REPO_URL}/tree/main/`;
 export const EDIT_URL = `${REPO_URL}/edit/main/`;
 
-/** localStorage key of the theme preference, "system" | "light" | "dark". */
+/** localStorage key of the theme somebody chose, "light" | "dark". */
 export const STORAGE_THEME = "omp-mesh:theme";
 
 export const DOCS_INDEX_URL = "docs/";

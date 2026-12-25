@@ -202,7 +202,6 @@ html[data-theme="light"] .theme-to-dark {
 		margin: 0 -8px 8px auto;
 	}
 
-	.topbar-actions .doc-nav-close,
 	.doc-nav-close[data-icon] {
 		width: 44px;
 		min-height: 44px;
