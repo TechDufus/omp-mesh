@@ -63,6 +63,21 @@ For example:
 
 Alice sees Bob in `web-app` and Carol in `api`. Bob and Carol share no project, so neither sees the other.
 
+### Try it on one computer
+
+You can try adding a colleague without having one, and without touching your own omp. It takes git, tmux, [Bun](https://bun.sh) 1.4.4 or later and omp 19.8 or later:
+
+```sh
+git clone https://github.com/TechDufus/omp-mesh
+cd omp-mesh
+bun install
+bun run try:team
+```
+
+It opens a terminal with three panes: the omp of Alice, who runs a relay and is connected, the omp of Bob, who has not joined yet, and the relay's command line with a short guide. You add Bob, connect his omp, and see what each of them sees. The relay, both homes and both checkouts are made for this and deleted when you type `exit`. No model account is needed: a stand-in repeats what omp-mesh told the agent.
+
+### Where omp connects
+
 omp connects by itself when you open it in a git checkout of one of a project's repositories, and does nothing in other folders. Which checkouts count is under [which folders connect](./machines.md#which-folders-connect). A conversation keeps its relay, or its lack of one, for life. `/new` starts one that is decided afresh.
 
 ## Machines

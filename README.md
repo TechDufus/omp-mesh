@@ -72,6 +72,8 @@ The message started a run of the idle agent on the desktop, which answered. An a
 
 ## Set it up
 
+**To try it first,** on one computer and without a colleague: `bun install && bun run try:team` in a clone of this repository opens the omps of two invented people and the command line of a relay. You add one to the other's project and see what each sees. It needs tmux, uses nothing of your own omp and deletes everything at the end.
+
 **With an agent.** On each machine, tell omp:
 
 ```text
