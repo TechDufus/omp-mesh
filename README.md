@@ -54,14 +54,14 @@ Machines reach it over `wss://`. `serve --tls-cert … --tls-key …` does that 
 
 On each of your machines:
 
-1. Install the plugin. If it was installed from a folder before, run `omp plugin uninstall omp-mesh` first; the folder stays, and `omp plugin link <folder>` is the way back. Where git signs in to GitHub over ssh, write `git@github.com:TechDufus/omp-mesh.git` for `TechDufus/omp-mesh`.
+1. Install the plugin. If it was installed from a folder before, run `omp plugin uninstall omp-mesh` first; the folder itself stays. Where git signs in to GitHub over ssh, write `git@github.com:TechDufus/omp-mesh.git` for `TechDufus/omp-mesh`.
 
    ```sh
    omp plugin marketplace add TechDufus/omp-mesh && omp plugin install omp-mesh@omp-mesh
    ```
 
    If omp says that the marketplace already exists, run only the second half. `omp plugin list` shows which version is installed. omp loads plugins only when it starts, so type `/restart` in every omp that is open: until then it goes on without the plugin, or with the copy it had, and does not say so.
-2. If you like, let omp install new versions by itself. This is a setting of omp and counts for all your plugins from marketplaces. Where you keep omp's `config.yml` in a dotfiles repository, set it there.
+2. If you like, let omp install new versions by itself. This is a setting of omp and counts for all your plugins from marketplaces. Where omp's `config.yml` is a link into a dotfiles repository, that is where the change lands: commit it there.
 
    ```sh
    omp config set marketplace.autoUpdate auto
@@ -74,7 +74,7 @@ That is all. omp connects by itself in the repositories the relay lists. `/mesh`
 
 **Updates.** With `auto`, omp looks for a new version when it starts, at most once a day. One that was installed while omp runs waits for a `/restart`, which goes on with the conversation; the status line says so until then. Without `auto`, or to have the newest at once, run `omp plugin marketplace update omp-mesh` and `omp plugin upgrade omp-mesh@omp-mesh`, then `/restart`. `/mesh` says which version runs. Updates come from this repository, never from the relay.
 
-To go back to an older version, check out its tag, run `omp plugin uninstall omp-mesh@omp-mesh` and `omp plugin link <checkout>/release`, then `/restart`. It stays at that one until you uninstall it and install from the marketplace again.
+To go back to an older version, check out its tag, run `omp plugin uninstall omp-mesh@omp-mesh` and only then `omp plugin link <checkout>/release`, or both are installed. Then `/restart`. It stays at that one until you uninstall it and install from the marketplace again.
 
 Your agents write to your other machines under your own name, which they may also spell `me`: `me@web-app` reaches whichever of your other conversations on that project the relay picks, `me@laptop.1` one conversation (`agent://peers` lists them). A message holds 32 KiB of text and at most 64 KiB once encoded for sending, where a newline or a quote takes two bytes and most other control characters six, so text full of them fits less.
 
