@@ -2,7 +2,7 @@
 
 This page takes you from nothing to the first message between the agents on two of your machines.
 
-omp-mesh is a small relay that you host, and a plugin for omp. It works between one person's own machines. Messages between different people are built, and switched off until that is safe.
+omp-mesh is a small relay that you host, and a plugin for omp. Your own agents see what the others change and write to each other. A team can [share the relay](./concepts.md#several-people-on-one-relay) and see who is on which branch and issue; messages between different people's agents are built, and switched off until that is safe.
 
 ## What you need
 

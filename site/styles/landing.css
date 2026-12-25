@@ -70,6 +70,7 @@
 .head p {
 	max-width: 58ch;
 	margin: 20px auto 0;
+	text-wrap: balance;
 }
 
 .landing p code,
@@ -306,10 +307,16 @@
 	font-size: 13px;
 }
 
+/* It says what does not work yet, so it is read wherever a world stands behind it. */
 .fits {
-	margin-top: 18px;
-	color: var(--ink-faint);
+	width: fit-content;
+	max-width: 38em;
+	margin: 14px 0 0 -8px;
+	padding: 3px 8px;
+	background: rgb(0 0 0 / 0.72);
+	color: var(--ink-dim);
 	font-size: 14px;
+	text-wrap: balance;
 }
 
 @media screen and (prefers-reduced-motion: no-preference) {
@@ -334,12 +341,12 @@
 	}
 
 	/* What comes into view rises into place, once. Set by the page's script, so without it nothing is hidden. */
-	:root[data-motion] .landing > section:not(.hero, [data-seen]) :is(.head, .tabs, .play, .move, .relay-copy, .shots, .steps > li, .handover, .question-list, .close-copy) {
+	:root[data-motion] .landing > section:not(.hero, [data-seen]) :is(.head, .tabs, .play, .move, .team-desks, .team-point, .team-state, .relay-copy, .shots, .steps > li, .handover, .question-list, .close-copy) {
 		opacity: 0;
 		transform: translateY(26px);
 	}
 
-	:root[data-motion] .landing > section:not(.hero) :is(.head, .tabs, .play, .move, .relay-copy, .shots, .steps > li, .handover, .question-list, .close-copy) {
+	:root[data-motion] .landing > section:not(.hero) :is(.head, .tabs, .play, .move, .team-desks, .team-point, .team-state, .relay-copy, .shots, .steps > li, .handover, .question-list, .close-copy) {
 		transition:
 			opacity 900ms var(--ease),
 			transform 1100ms var(--ease);
@@ -357,6 +364,14 @@
 
 	.landing .move:nth-child(4) {
 		transition-delay: 270ms;
+	}
+
+	.landing .team-desks {
+		transition-delay: 120ms;
+	}
+
+	.landing .team-point {
+		transition-delay: 240ms;
 	}
 }
 
@@ -443,6 +458,10 @@
 	line-height: 1.6;
 	list-style: none;
 	scrollbar-width: none;
+}
+
+.term-lines:focus-visible {
+	outline-offset: -3px;
 }
 
 :root:not([data-js]) .term-lines {
@@ -658,6 +677,117 @@
 	color: var(--ink-dim);
 }
 
+/* The team ------------------------------------------------------------------------------------------------- */
+
+/* Nothing plays here: both desks stand side by side, and the relay shows between them. */
+.team-desks .term-lines {
+	height: auto;
+}
+
+.term-lines [data-kind="listing"] {
+	grid-template-columns: minmax(0, 1fr);
+}
+
+.term-lines [data-kind="listing"] .term-tag {
+	display: none;
+}
+
+.term-lines [data-kind="notice"] {
+	margin-top: 8px;
+	color: var(--ink);
+}
+
+.term-lines [data-kind="notice"] .term-tag {
+	color: var(--warn);
+}
+
+.team-point {
+	margin-top: 22px;
+	padding: 17px 24px;
+	font-size: clamp(17px, 1.5vw, 21px);
+	letter-spacing: -0.012em;
+	line-height: 1.4;
+	text-align: center;
+}
+
+.team-state {
+	display: grid;
+	grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+	gap: 22px;
+	margin-top: clamp(40px, 7vh, 72px);
+}
+
+.team-state > .panel {
+	padding: clamp(24px, 3.2vw, 42px);
+}
+
+.team-state h3 {
+	font-size: 27px;
+	line-height: 1.15;
+}
+
+.team-today .facts {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	column-gap: clamp(24px, 3vw, 44px);
+}
+
+/* What is not there yet has an edge that is not closed. */
+.landing .team-later {
+	border: 1px dashed rgb(255 255 255 / 0.34);
+	background: rgb(7 7 8 / 0.88);
+}
+
+.team-later .label {
+	display: flex;
+	align-items: center;
+	gap: 9px;
+	margin-bottom: 14px;
+	color: var(--warn);
+}
+
+.team-later .label i {
+	width: 8px;
+	height: 8px;
+	border: 1px solid currentColor;
+}
+
+.team-later p:not(.label) {
+	margin-top: 14px;
+	color: var(--ink-dim);
+	font-size: 15px;
+}
+
+.team-later a,
+.question-list details a {
+	color: var(--ink);
+	text-decoration: underline;
+	text-decoration-color: var(--magenta);
+	text-decoration-thickness: 1px;
+	text-underline-offset: 4px;
+}
+
+.team-later a:hover,
+.question-list details a:hover {
+	text-decoration-thickness: 2px;
+}
+
+.landing .team-later .team-refused {
+	display: grid;
+	gap: 6px;
+	padding: 13px 16px;
+	border: 1px solid var(--line);
+	background: var(--raise);
+	font-family: var(--mono);
+	font-size: 13px;
+	line-height: 1.6;
+	overflow-wrap: anywhere;
+}
+
+.landing .team-refused code {
+	color: var(--magenta);
+}
+
 /* The relay ------------------------------------------------------------------------------------------------ */
 
 .landing > .relay {
@@ -720,7 +850,11 @@
 	aspect-ratio: 1440 / 900;
 }
 
-.shot figcaption {
+.shot-frame:focus-visible {
+	outline-offset: -3px;
+}
+
+.shot-text {
 	padding: 17px 24px;
 	border-top: 1px solid var(--line);
 	color: var(--ink-dim);
@@ -1026,6 +1160,8 @@
 	}
 
 	.handover,
+	.team-state,
+	.team-today .facts,
 	.landing > .questions {
 		grid-template-columns: minmax(0, 1fr);
 	}

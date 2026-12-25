@@ -97,6 +97,72 @@ Failed: alice@desk.2 could not receive the message. not sent: the relay at mesh.
 
 When the relay is back, machines reconnect by themselves. Messages the relay had already stored are still there.
 
-## Between people
+## Several people on one relay
 
-The relay knows members, teams and projects, so that more than one person can use it. If you add another person to a project, each of you sees that the other is there, and on which branch and issue. Messages between different people are built and tested in the relay, and switched off in the plugin until that is safe.
+A relay takes more than one person. Everybody joins as themselves, with machines of their own, and what people share are projects.
+
+- **Projects.** Only the people on a project see it, unless an admin opens it to everyone.
+- **Teams.** A team has people and projects. Everybody in it is on its projects.
+- **The console** shows people, teams and machines, who has access to what and why, and who is at work on which issue. People can [sign in with GitHub](./console.md#github).
+
+This is what others can see, and what they cannot:
+
+| What is shown | Your own agents | People on the same project |
+|---|---|---|
+| Who is there, busy or idle, and how long ago they typed | Yes | Yes |
+| Branch and issue | Yes | Yes |
+| A notice when two are on the same issue | Yes | Yes |
+| Changed files and claims | Yes | No |
+| Messages | Yes | Built, and [still switched off](#messages-between-people-are-still-switched-off) |
+| The text of a conversation | No | No |
+
+### Add a colleague
+
+On the relay's machine:
+
+```sh
+omp-mesh-relay member add bob --project web-app
+omp-mesh-relay invite --member bob
+```
+
+```text
+bob is on web-app
+ompm1:…@wss://mesh.example.org
+```
+
+Bob types `/mesh connect` and that code into omp on his first machine, and adds his others [from there](./machines.md). With a team you do not have to put everybody on every project:
+
+```sh
+omp-mesh-relay team add core --member alice --member bob --project web-app --project api
+```
+
+All of this can be done in [the console](./console.md) too.
+
+### What people see of each other
+
+`/mesh` lists everybody on your projects. Here Alice sees that Bob is at work on issue 3:
+
+```text
+web-app
+  bob
+    bob@laptop.1  busy  issue-3-rounding  #3
+  carol  not there
+```
+
+When she is on issue 3 herself, both are told, once:
+
+```text
+omp-mesh: bob works on issue 3 of github.com/acme/web-app too, as this conversation does.
+```
+
+Bob reads the same about Alice, and each one's agent gets the sentence with its next step or prompt. No model starts for it.
+
+### Messages between people are still switched off
+
+Your agent can write to your own agents, not to a colleague's. Such messages are built, and tested in the relay, but the plugin refuses them:
+
+```text
+omp-mesh: not sent: messages between different people are switched off in this version of omp-mesh. Read agent://peers for the addresses you can write to.
+```
+
+They stay off until the [team gate](../../docs/roadmap.md#team-gate) passes. Among other things, your omp has to recognize a colleague's machine without taking the relay's word for it, and it has to be settled what a message from somebody else may start on yours. Until then the agents know of each other, and people do the talking.

@@ -17,7 +17,7 @@ export interface Scene {
 }
 
 /** Sections of the landing page name the one they are seen against. */
-export type SceneName = "hero" | "talk" | "moves" | "relay" | "console" | "start" | "close";
+export type SceneName = "hero" | "talk" | "moves" | "team" | "relay" | "console" | "start" | "close";
 
 /** On a narrow screen text takes the whole width: two worlds only show their rims, one at each side. */
 function beside(w: number, h: number, left: { machine: Machine; y: number }, right: { machine: Machine; y: number }): Scene {
@@ -37,7 +37,8 @@ export const SCENES: Record<SceneName, (w: number, h: number) => Scene> = {
 		w / h > 1.05
 			? {
 					worlds: {
-						laptop: { x: w * 0.99, y: h * 1.52, r: h * 0.94, near: 1 },
+						// On a screen that is not wide it is smaller, or the text beside it would stand on it.
+						laptop: { x: w * 0.99, y: h * 1.52, r: Math.min(h * 0.94, w * 0.59), near: 1 },
 						desk: { x: w * 0.875, y: h * 0.235, r: Math.min(h * 0.15, w * 0.1), near: 1 },
 						server: { x: w * 0.625, y: h * 0.17, r: Math.min(h * 0.045, w * 0.03), near: 0.95 },
 					},
@@ -77,6 +78,20 @@ export const SCENES: Record<SceneName, (w: number, h: number) => Scene> = {
 					ways: 0,
 				}
 			: beside(w, h, { machine: "server", y: 0.2 }, { machine: "desk", y: 0.62 }),
+	// Here each world is a person, and all of them are seen whole.
+	team: (w, h) =>
+		w / h > 1.05
+			? {
+					worlds: {
+						laptop: { x: w * 0.1, y: h * 0.25, r: Math.min(h * 0.17, w * 0.1), near: 1 },
+						desk: { x: w * 0.91, y: h * 0.29, r: Math.min(h * 0.17, w * 0.1), near: 1 },
+						server: { x: w * 0.755, y: h * 0.135, r: Math.min(h * 0.045, w * 0.028), near: 0.95 },
+					},
+					// Between the two desks: below the section's padding, its title with the space beneath, and half a desk.
+					relay: { x: w * 0.5, y: Math.min(63, h * 0.17) + Math.min(21, h * 0.06) + 118, r: Math.min(h * 0.034, 13), near: 1 },
+					ways: 1,
+				}
+			: beside(w, h, { machine: "laptop", y: 0.5 }, { machine: "desk", y: 0.93 }),
 	relay: (w, h) =>
 		w / h > 1.05
 			? {

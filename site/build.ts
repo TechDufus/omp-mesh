@@ -140,14 +140,14 @@ export async function buildSite({ root, out, siteUrl, allowMissing = false }: Bu
 	write("index.html", {
 		url: "",
 		title: "omp-mesh: omp agents that reach across your machines",
-		description: "A relay you host and a plugin for omp. The agents on your laptop, desktop and servers see what the others work on and write to each other.",
+		description: "A relay you host and a plugin for omp. The agents on all your machines see what the others work on and write to each other, and a team sees who is on which branch and issue.",
 		kind: "landing",
 		children: createElement(Landing, { version, prefix: rootPrefix("") }),
 	});
 	write(`${DOCS_INDEX_URL}index.html`, {
 		url: DOCS_INDEX_URL,
 		title: "Documentation · omp-mesh",
-		description: "How to run a relay, connect your machines and work with the agents on them.",
+		description: "How to run a relay, connect your machines, work with the agents on them, and share it with a team.",
 		kind: "docs",
 		markdown: "llms.txt",
 		children: createElement(DocsIndex, { pages }),

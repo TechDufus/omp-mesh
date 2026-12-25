@@ -58,13 +58,15 @@
 	line-height: 1.5;
 	white-space: nowrap;
 	color: var(--from);
+	opacity: 0;
 	transform: translateY(-50%);
 	transition: opacity 400ms var(--ease);
 }
 
 /* Names only where there is room beside the text. */
-.sky:not([data-scene="hero"]) .seat-name {
-	opacity: 0;
+.sky[data-scene="hero"] .seat-name[data-in="hero"],
+.sky[data-scene="team"] .seat-name[data-in="team"] {
+	opacity: 1;
 }
 
 @media (max-width: 1100px) {

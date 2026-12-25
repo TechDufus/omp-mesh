@@ -7,7 +7,8 @@ import * as wording from "../../../packages/plugin/src/wording";
 import type { Meeting } from "../../../packages/plugin/src/work";
 
 export type Machine = "laptop" | "desk" | "server";
-export type LineKind = "person" | "agent" | "call" | "result" | "message";
+/** `notice`: what the plugin tells a person by itself. `listing`: what a command of theirs prints. */
+export type LineKind = "person" | "agent" | "call" | "result" | "message" | "notice" | "listing";
 export interface Line {
 	kind: LineKind;
 	text: string;
@@ -80,7 +81,7 @@ function shorten(of: Said | readonly Said[], keep: readonly number[]): { text: s
 	return { text, quote: { of: list, keep: kept } };
 }
 
-function quoted(kind: "result" | "message", of: Said | readonly Said[], ...keep: number[]): Line {
+function quoted(kind: "result" | "message" | "notice", of: Said | readonly Said[], ...keep: number[]): Line {
 	const { text, quote } = shorten(of, keep);
 	const line: Line = { kind, text };
 	sources.set(line, quote);
@@ -312,4 +313,47 @@ export const calls: readonly Call[] = [
 	answered("ask", writeCall(desk, "What did you change in total(), and why?"), sent(desk, true)),
 	answered("claim", claimCall("claim", 12), secondClaim),
 	answered("wait", "wait", reply, 0, 1, 6),
+];
+
+const colleague = "bob@desk.1";
+const bothOn = { repo, number: 12 };
+
+/** The people on a project of Alice's, as the relay tells her omp. */
+export const mates: wording.Roster["joined"][number] = {
+	project,
+	peers: [
+		{ member: "bob", conversations: [{ address: colleague, state: "busy", branch: "issue-12-form", issue: bothOn }] },
+		{ member: "carol", conversations: [{ address: "carol@desk.2", state: "idle", branch: "fix/search" }] },
+		{ member: "dave", conversations: [] },
+	],
+};
+
+/** How `/mesh` lists them. The command writes this for a person, not `wording.ts`; the test holds it against the command. */
+function listing({ project, peers }: typeof mates): string {
+	const lines = peers.flatMap(({ member, conversations }) => [
+		`  ${member}${conversations.length ? "" : "  not there"}`,
+		...conversations.map(({ address, state, branch, issue }) => `    ${address}  ${state}${branch ? `  ${branch}` : ""}${issue ? `  #${issue.number}` : ""}`),
+	]);
+	return [project, ...lines].join("\n");
+}
+
+/** Two people, each with an omp of their own, on one project and one issue. */
+export const team: readonly { who: string; address: string; at: Machine; lines: Line[] }[] = [
+	{
+		who: "alice",
+		address: laptop,
+		at: "laptop",
+		lines: [person("/mesh"), { kind: "listing", text: listing(mates) }, quoted("notice", { say: "sameIssueText", args: [colleague, member, bothOn] })],
+	},
+	{
+		who: "bob",
+		address: colleague,
+		at: "desk",
+		lines: [
+			person("Start on the checkout form, issue 12."),
+			call("bash git switch -c issue-12-form"),
+			quoted("notice", { say: "sameIssueText", args: [laptop, "bob", bothOn] }),
+			agent("Alice is on 12 as well. Shall I wait until the two of you have spoken?"),
+		],
+	},
 ];

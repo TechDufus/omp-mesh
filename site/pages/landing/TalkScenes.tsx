@@ -10,19 +10,21 @@ export function Marked({ text }: { text: string }): ReactNode {
 	return text.split("`").map((part, i) => (i % 2 === 1 ? <code key={i}>{part}</code> : part));
 }
 
-function tagOf({ kind, text }: Line): string {
-	if (kind === "person") return "alice";
+function tagOf({ kind, text }: Line, who: string): string {
+	if (kind === "person") return who;
 	if (kind === "agent") return "omp";
+	if (kind === "notice") return "mesh";
 	if (kind === "call") return text.split(" ", 1)[0] ?? "";
 	return kind === "message" && text.startsWith("> ") ? "mail" : "";
 }
 
-function TermLine({ line, step }: { line: Line; step: number }) {
+/** `who` types in that omp. */
+export function TermLine({ line, step, who = "alice" }: { line: Line; step?: number; who?: string }) {
 	const text = line.kind === "call" ? line.text.slice(line.text.indexOf(" ") + 1 || line.text.length) : line.text;
 	const kind = line.kind === "message" && !line.text.startsWith("> ") ? "note" : line.kind;
 	return (
 		<li data-step={step} data-kind={kind}>
-			<span className="term-tag">{tagOf(line)}</span>
+			<span className="term-tag">{tagOf(line, who)}</span>
 			<span className="term-text">
 				<Marked text={text} />
 			</span>
@@ -30,14 +32,17 @@ function TermLine({ line, step }: { line: Line; step: number }) {
 	);
 }
 
-function Terminal({ scene, machine }: { scene: Scene; machine: Machine }) {
+/** One conversation of omp, in the colour of its world. One that `scrolls` can be reached by keyboard. */
+export function Terminal({ address, machine, label, scrolls, children }: { address: string; machine: Machine; label: string; scrolls?: boolean; children: ReactNode }) {
 	return (
-		<article className="panel term" data-from={machine} aria-label={`omp on the ${machine}`}>
+		<article className="panel term" data-from={machine} aria-label={label}>
 			<div className="panel-name">
 				<i className="pixel" aria-hidden="true" />
-				{addressOf(machine)}
+				{address}
 			</div>
-			<ol className="term-lines">{scene.steps.flatMap((step, n) => (step.at === machine ? step.lines.map((line, i) => <TermLine key={`${n}.${i}`} line={line} step={n} />) : []))}</ol>
+			<ol className="term-lines" tabIndex={scrolls ? 0 : undefined}>
+				{children}
+			</ol>
 		</article>
 	);
 }
@@ -48,7 +53,9 @@ function PlayedScene({ scene, first }: { scene: Scene; first: boolean }) {
 		<div className="play" id={`talk-${scene.id}`} role="tabpanel" aria-labelledby={`talk-tab-${scene.id}`} data-play={scene.id} data-active={first ? "true" : "false"}>
 			<div className="play-panels" data-count={machines.length}>
 				{machines.map(machine => (
-					<Terminal key={machine} scene={scene} machine={machine} />
+					<Terminal key={machine} address={addressOf(machine)} machine={machine} label={`omp on the ${machine}`} scrolls>
+						{scene.steps.flatMap((step, n) => (step.at === machine ? step.lines.map((line, i) => <TermLine key={`${n}.${i}`} line={line} step={n} />) : []))}
+					</Terminal>
 				))}
 			</div>
 			<div className="play-foot">

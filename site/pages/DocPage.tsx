@@ -164,7 +164,7 @@ export function DocsIndex({ pages }: { pages: readonly Page[] }) {
 						<h1>Overview</h1>
 					</header>
 					<p className="doc-lede">
-						With omp-mesh, the omp agents on your laptop, your desktop and your servers see what the others are working on and write to each other. It connects one person’s own machines.
+						With omp-mesh, the omp agents on your laptop, your desktop and your servers see what the others are working on and write to each other. A team can share one relay: then everybody sees who is at work on their projects, on which branch and on which issue.
 					</p>
 					<ul className="doc-ways">
 						<li>
@@ -180,6 +180,13 @@ export function DocsIndex({ pages }: { pages: readonly Page[] }) {
 								<ArrowRight size={20} aria-hidden="true" />
 							</a>
 							<p>Paste one prompt into omp; it runs the commands and stops where the decision is yours.</p>
+						</li>
+						<li>
+							<a href={`${prefix}${pageUrl("site/docs/concepts.md")}#several-people-on-one-relay`}>
+								Share it with a team
+								<ArrowRight size={20} aria-hidden="true" />
+							</a>
+							<p>Projects, teams, who is on what, and one console for all of it. Messages between the agents of different people are built, and still switched off.</p>
 						</li>
 						<li>
 							<a href="#find">

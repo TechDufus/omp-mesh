@@ -1,11 +1,17 @@
 import { initPlays } from "./plays";
-import type { SceneName } from "./sky/scenes";
+import type { Machine, SceneName } from "./sky/scenes";
 import { createSky, SATELLITES, type Sky } from "./sky/sky";
 import { initTabs } from "./tabs";
 
 const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const root = document.documentElement;
 const all = (selector: string): HTMLElement[] => [...document.querySelectorAll<HTMLElement>(selector)];
+
+/** Whose worlds they are: machines of one person in the first scene, people where the page speaks of a team. */
+const NAMES: Partial<Record<SceneName, Record<Machine, string>>> = {
+	hero: { laptop: "alice@laptop.1", desk: "alice@desk.1", server: "alice@server.1" },
+	team: { laptop: "alice@laptop.1", desk: "bob@desk.1", server: "carol@desk.2" },
+};
 
 /** Conversations as round badges on their machine's rim, above the canvas. */
 function seatBadges(sky: Sky, holder: HTMLElement): void {
@@ -15,10 +21,13 @@ function seatBadges(sky: Sky, holder: HTMLElement): void {
 		badge.dataset.from = machine;
 		badge.append(String(n));
 		if (n === 1) {
-			const name = document.createElement("span");
-			name.className = "seat-name";
-			name.textContent = `alice@${machine}.${n}`;
-			badge.append(name);
+			for (const [scene, names] of Object.entries(NAMES)) {
+				const name = document.createElement("span");
+				name.className = "seat-name";
+				name.dataset.in = scene;
+				name.textContent = names[machine];
+				badge.append(name);
+			}
 		}
 		holder.append(badge);
 		return badge;
