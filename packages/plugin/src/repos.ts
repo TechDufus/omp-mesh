@@ -1,5 +1,5 @@
-import { createReadStream, type Stats } from "node:fs";
-import { lstat, readdir, readFile, readlink, realpath, stat } from "node:fs/promises";
+import type { Stats } from "node:fs";
+import { readdir, readFile, readlink, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,6 +14,11 @@ export interface Checkout {
 	pushRepos: string[];
 	/** Something cannot be judged: an unreadable include, or an address that names no repository. "push" when only pushing is affected. */
 	unclear: Doubt;
+	/**
+	 * That may be a repository of somebody else. Not when it is one on this machine which names nobody: like a checkout without
+	 * a remote, that is the person's own, though it still does not say what this one belongs to.
+	 */
+	anyones: boolean;
 	branch?: string;
 }
 
@@ -56,21 +61,18 @@ interface Repository {
 }
 
 interface Remotes {
-	/** Remotes fetched from a named repository, whose tracking refs hold what that one has; and all the others. */
-	published: string[];
-	other: string[];
 	/** Each repository named, and whether only pushes go there. */
 	repos: Map<string, boolean>;
 	/** How many addresses the configuration names, judged or not, and whether any is a repository's own. */
 	addresses: number;
 	named: boolean;
 	unclear: Doubt;
+	anyones: boolean;
 }
 
 const CONFIG_LIMIT = 1 << 20;
 /** git's own limit on includes within includes. */
 const INCLUDE_DEPTH = 10;
-const GIT_TIMEOUT_MS = 10_000;
 
 export const homeDir = (): string => process.env.HOME || homedir();
 
@@ -374,8 +376,6 @@ async function remotesOf({ root, gitDir, commonDir }: Repository, visited = new 
 	for (const file of [path.join(commonDir, "config"), path.join(gitDir, "config.worktree")]) await readConfig(reading, file, true);
 
 	const names = new Set<string>();
-	const published = new Set<string>();
-	const unpublished = new Set<string>();
 	const spelled: Spelled[] = [];
 	const elsewhere: Spelled[] = [];
 	const insteadOf: Rewrite[] = [];
@@ -383,9 +383,11 @@ async function remotesOf({ root, gitDir, commonDir }: Repository, visited = new 
 	const pushurls = new Set<string>();
 	const repos = new Map<string, boolean>();
 	let unclear: Doubt = false;
-	const doubt = (push: boolean) => {
+	let anyones = false;
+	const doubt = (push: boolean, own = false) => {
 		if (!push) unclear = "config";
 		else unclear ||= "push";
+		anyones ||= !own;
 	};
 	const found = (repo: string, push: boolean) => repos.set(repo, push && (repos.get(repo) ?? true));
 	if (!reading.complete) doubt(false);
@@ -410,7 +412,6 @@ async function remotesOf({ root, gitDir, commonDir }: Repository, visited = new 
 	for (const { address, pushurl, push, own, name } of spelled) {
 		for (const target of rewritten(address, insteadOf, true)) {
 			addresses.push({ address: target, push: pushurl || push, own });
-			if (!pushurl && name !== undefined) (repoOf(target) === undefined ? unpublished : published).add(name);
 		}
 		// git rewrites where it pushes to only for a remote that has no `pushurl`.
 		if (pushurl || (name !== undefined && pushurls.has(name))) continue;
@@ -427,8 +428,8 @@ async function remotesOf({ root, gitDir, commonDir }: Repository, visited = new 
 		if (visited.has(target.commonDir)) return;
 		visited.add(target.commonDir);
 		const theirs = await remotesOf(target, visited);
-		// A repository that names nobody could be anyone's.
-		if (theirs.unclear || theirs.addresses === 0) doubt(push);
+		// A repository that names nobody does not say what this one belongs to.
+		if (theirs.unclear || theirs.addresses === 0) doubt(push, !theirs.anyones);
 		for (const [name, pushOnly] of theirs.repos) found(name, push || pushOnly);
 	};
 	// What is fetched from first, so that a repository met twice is not taken for a mere push address.
@@ -449,22 +450,21 @@ async function remotesOf({ root, gitDir, commonDir }: Repository, visited = new 
 		// Nothing can be read from a directory that is not there.
 		else if (await statOf(borrowed)) await follow(await repositoryAt(path.dirname(await realish(borrowed))), false);
 	}
-	const fetched = [...published].filter(name => !unpublished.has(name));
-	return { published: fetched, other: [...names].filter(name => !fetched.includes(name)), repos, addresses: addresses.length, named, unclear };
+	return { repos, addresses: addresses.length, named, unclear, anyones };
 }
 
 async function checkoutAt(root: string, gitDir: string): Promise<Checkout> {
 	const commonDir = await commonDirOf(gitDir);
 	const head = await textOf(path.join(gitDir, "HEAD"));
-	if (typeof head !== "string") return { root, gitDir, commonDir, repos: [], pushRepos: [], unclear: "config" };
+	if (typeof head !== "string") return { root, gitDir, commonDir, repos: [], pushRepos: [], unclear: "config", anyones: true };
 	const remotes = await remotesOf({ root, gitDir, commonDir });
-	const { repos } = remotes;
+	const { repos, anyones } = remotes;
 	// A directory on this machine, or a remote from the person's own settings, adds to what a checkout is but is never all of it: a
 	// private repository that pulls from a project's clone would otherwise pass for the project.
 	const unclear = !remotes.named && repos.size > 0 ? "config" : remotes.unclear;
 	const pushRepos = [...repos].filter(([, pushOnly]) => pushOnly).map(([repo]) => repo);
 	const branch = /^ref: refs\/heads\/(.+)$/.exec(head.trim())?.[1];
-	return { root, gitDir, commonDir, repos: [...repos.keys()], pushRepos, unclear, ...(branch !== undefined && isBranch(branch) ? { branch } : {}) };
+	return { root, gitDir, commonDir, repos: [...repos.keys()], pushRepos, unclear, anyones, ...(branch !== undefined && isBranch(branch) ? { branch } : {}) };
 }
 
 /** Whether a directory with these entries is itself a repository, as a bare one is. */
@@ -484,7 +484,7 @@ export async function checkoutOf(target: string): Promise<Checkout | undefined> 
 				if (await statOf(path.join(dotGit, "HEAD"))) return checkoutAt(dir, await realish(dotGit));
 			} else if (entry?.isFile()) {
 				const link = await gitLink(dotGit);
-				if (link === undefined) return { root: dir, gitDir: dotGit, commonDir: dotGit, repos: [], pushRepos: [], unclear: "config" };
+				if (link === undefined) return { root: dir, gitDir: dotGit, commonDir: dotGit, repos: [], pushRepos: [], unclear: "config", anyones: true };
 				return checkoutAt(dir, link);
 			} else if (path.basename(dir) !== ".git" && (await statOf(path.join(dir, "HEAD")))) {
 				const names = await readdir(dir).catch(() => []);
@@ -495,148 +495,4 @@ export async function checkoutOf(target: string): Promise<Checkout | undefined> 
 		if (parent === dir) return undefined;
 		dir = parent;
 	}
-}
-
-/**
- * git on a repository that may be hostile: nothing its configuration names may run. No user or system configuration, no transport, so no
- * lazy fetch either, and only plumbing that applies no filters.
- */
-async function git(checkout: Checkout, args: string[], input?: string): Promise<string | undefined> {
-	const command = ["git", "--no-pager", "--no-replace-objects", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "core.untrackedCache=false"];
-	try {
-		const child = Bun.spawn([...command, "-c", "protocol.allow=never", ...args], {
-			cwd: checkout.root,
-			env: {
-				PATH: process.env.PATH ?? "/usr/bin:/bin",
-				HOME: "/nonexistent",
-				XDG_CONFIG_HOME: "/nonexistent",
-				LC_ALL: "C",
-				GIT_DIR: checkout.gitDir,
-				GIT_WORK_TREE: checkout.root,
-				GIT_CONFIG_NOSYSTEM: "1",
-				GIT_CONFIG_GLOBAL: "/dev/null",
-				GIT_ALLOW_PROTOCOL: "",
-				GIT_NO_LAZY_FETCH: "1",
-				GIT_NO_REPLACE_OBJECTS: "1",
-				GIT_TERMINAL_PROMPT: "0",
-				GIT_OPTIONAL_LOCKS: "0",
-			},
-			stdin: input === undefined ? "ignore" : new TextEncoder().encode(input),
-			stdout: "pipe",
-			stderr: "ignore",
-			timeout: GIT_TIMEOUT_MS,
-		});
-		const [output, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
-		return code === 0 ? output : undefined;
-	} catch {
-		return undefined;
-	}
-}
-
-/** Commits that tracking refs of remotes on a named repository point at. A local remote's refs hold what may never have left. */
-async function trackingTips(checkout: Checkout): Promise<string[]> {
-	const { published, other } = await remotesOf(checkout);
-	const output = await git(checkout, ["for-each-ref", "--format=%(objectname) %(refname)", "refs/remotes"]);
-	const tips = new Set<string>();
-	const under = (ref: string, names: string[]) => names.some(name => ref.startsWith(`refs/remotes/${name}/`));
-	for (const line of output?.split("\n") ?? []) {
-		const [oid, ref] = line.split(" ");
-		// `ovnfs/x` lies inside the refs of a remote called `ovnfs`.
-		if (ref !== undefined && under(ref, published) && !under(ref, other)) tips.add(oid);
-	}
-	return [...tips];
-}
-
-async function blobId(file: string, size: number, algorithm: "sha1" | "sha256"): Promise<string | undefined> {
-	const hasher = new Bun.CryptoHasher(algorithm);
-	hasher.update(`blob ${size}\0`);
-	try {
-		for await (const chunk of createReadStream(file)) hasher.update(chunk);
-	} catch {
-		return undefined;
-	}
-	return hasher.digest("hex");
-}
-
-/** The first of these files, relative to the root, whose content no tracking ref holds at that path. */
-async function firstUnpublished(checkout: Checkout, files: readonly string[]): Promise<string | undefined> {
-	if (files.length === 0) return undefined;
-	const tips = await trackingTips(checkout);
-	if (tips.length === 0) return files[0];
-	const algorithm = tips[0].length === 64 ? "sha256" : "sha1";
-	const pending = new Map<string, string>();
-	for (const file of files) {
-		const full = path.join(checkout.root, file);
-		const info = await statOf(full);
-		// A tracked file that is gone has no content to leak.
-		if (!info?.isFile()) continue;
-		const oid = await blobId(full, info.size, algorithm);
-		if (oid === undefined || file.includes("\n")) return file;
-		pending.set(file, oid);
-	}
-	// One batch per tip: most files are on the first, so the others are asked only about what is left.
-	for (const tip of tips) {
-		if (pending.size === 0) return undefined;
-		const asked = [...pending.keys()];
-		const output = await git(checkout, ["cat-file", "--batch-check=%(objectname)"], asked.map(file => `${tip}:${file}\n`).join(""));
-		if (output === undefined) break;
-		const answers = output.split("\n");
-		for (const [index, file] of asked.entries()) if (answers[index] === pending.get(file)) pending.delete(file);
-	}
-	return pending.keys().next().value;
-}
-
-/**
- * Whether git could print something of this checkout that no published tracking ref reaches: a commit, also one only a stash or a
- * reflog still has, or a change not committed. A checkout that is merely behind its remote holds nothing of its own.
- */
-export async function hasUnpublished(checkout: Checkout): Promise<boolean> {
-	const tips = await trackingTips(checkout);
-	if (tips.length === 0) return true;
-	// Each answer is empty when there is nothing to report; a git that fails answers undefined, which is not.
-	if ((await git(checkout, ["rev-list", "--max-count=1", "--all", "--reflog", "--stdin"], tips.map(tip => `^${tip}\n`).join(""))) !== "") return true;
-	if ((await git(checkout, ["diff-index", "--cached", "--name-only", "HEAD", "--"])) !== "") return true;
-	if ((await git(checkout, ["ls-files", "-z", "--others", "--exclude-standard"])) !== "") return true;
-	const tracked = await git(checkout, ["ls-files", "-z", "--stage"]);
-	if (tracked === undefined) return true;
-	const algorithm = tips[0].length === 64 ? "sha256" : "sha1";
-	// Compared by content here: `git status` would run whatever filters the repository configures.
-	for (const line of tracked.split("\0")) {
-		if (!line.startsWith("100")) continue;
-		const full = path.join(checkout.root, line.slice(line.indexOf("\t") + 1));
-		const info = await lstat(full).catch(() => undefined);
-		if (!info) continue;
-		if (!info.isFile() || (await blobId(full, info.size, algorithm)) !== line.split(" ", 2)[1]) return true;
-	}
-	return false;
-}
-
-/** Unmodified content that a remote-tracking ref contains. */
-export async function isPublishedFile(checkout: Checkout, file: string): Promise<boolean> {
-	const real = await realish(file);
-	if (!isInside(real, checkout.root) || isInside(real, checkout.gitDir) || isInside(real, checkout.commonDir)) return false;
-	if (!(await statOf(real))?.isFile()) return false;
-	return (await firstUnpublished(checkout, [path.relative(checkout.root, real)])) === undefined;
-}
-
-/** For a search of `dir`: the first file it would see that is not published; `dir` itself when that cannot be told. */
-export async function unpublishedUnder(checkout: Checkout, dir: string, includeIgnored: boolean): Promise<string | undefined> {
-	if (isInside(dir, checkout.gitDir) || isInside(dir, checkout.commonDir)) return dir;
-	const scope = path.relative(checkout.root, dir) || ".";
-	const tracked = await git(checkout, ["--literal-pathspecs", "ls-files", "-z", "--stage", "--", scope]);
-	const others = await git(checkout, ["--literal-pathspecs", "ls-files", "-z", "--others", "--exclude-standard", "--", scope]);
-	const ignored = includeIgnored
-		? await git(checkout, ["--literal-pathspecs", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", scope])
-		: "";
-	if (tracked === undefined || others === undefined || ignored === undefined) return dir;
-	// A trailing slash is a nested repository, which is judged as one.
-	const untracked = `${others}${ignored}`.split("\0").find(file => file !== "" && !file.endsWith("/"));
-	if (untracked !== undefined) return path.join(checkout.root, untracked);
-	const files = new Set<string>();
-	for (const line of tracked.split("\0")) {
-		// Symlinks and submodules hold no file content of this repository.
-		if (line.startsWith("100")) files.add(line.slice(line.indexOf("\t") + 1));
-	}
-	const first = await firstUnpublished(checkout, [...files]);
-	return first === undefined ? undefined : path.join(checkout.root, first);
 }

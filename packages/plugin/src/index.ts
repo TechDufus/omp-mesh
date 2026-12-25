@@ -4,12 +4,12 @@ import type { EditToolDetails } from "@oh-my-pi/pi-coding-agent/tools/details/ed
 import { getAgentDir } from "@oh-my-pi/pi-utils";
 import { HEARTBEAT_MS } from "@omp-mesh/protocol";
 import { registerCommands } from "./commands";
-import { editTargets, mentionReason, readReason, readsNothing, recalls } from "./hold";
+import { editTargets, mentionReason, readReason, readsNothing } from "./hold";
 import { LATE, within } from "./late";
 import { localTargets } from "./local";
 import { Mesh } from "./mesh";
 import { BATCH_MS } from "./numbers";
-import { rosterJson, rosterText } from "./wording";
+import { rosterJson, rosterText, UNNAMED_SESSION } from "./wording";
 
 const LOADED = Symbol.for("omp-mesh.loaded");
 /** omp blocks a call whose `tool_call` hook takes 30 s, whatever the call is: the checks give up on their own before that. */
@@ -130,8 +130,6 @@ function guard(pi: ExtensionAPI, mesh: Mesh): void {
 			);
 			if (refused === LATE) {
 				if (sends) return { block: true, reason: NOT_CHECKED };
-				// Too long to tell counts as outside the relay, as too much to look through does.
-				mesh.hold({ kind: "unknown", what: `it took too long to tell what a ${toolName} call reads` });
 			} else if (refused) return { block: true, reason: refused };
 		}
 		mesh.alias(input);
@@ -175,15 +173,14 @@ function changedBy(event: ToolResultEvent): string[] {
 	return perFileResults.filter(file => file.diff || !(event.isError || file.isError)).flatMap(({ path, sourcePath }) => (sourcePath ? [sourcePath, path] : [path]));
 }
 
-/** Why the call may not be made. Marks the conversation that made it when it reads something outside the relay. */
+/** Why the call may not be made. Marks the conversation that made it when it reads something of somebody else's. */
 async function check(mesh: Mesh, toolName: string, input: Record<string, unknown>, cwd: string, ready: Promise<void>): Promise<string | undefined> {
 	const address = writtenTo(toolName, input);
-	const refused = localRefusal(mesh, toolName, input) ?? (address === undefined ? undefined : mesh.writeRefusal(address));
+	const refused = (await localRefusal(mesh, toolName, input)) ?? (address === undefined ? undefined : mesh.writeRefusal(address));
 	if (refused) return refused;
-	const scope = mesh.holdScope(cwd);
-	// A hold of an unknown kind already says all that a further one could.
-	if (!scope || mesh.record.held?.kind === "unknown") return undefined;
-	const reason = await readReason(toolName, input, { ...scope, memoryIsLocal: recalls(toolName) && (await mesh.memoryIsLocal()) });
+	// Once it is marked there is nothing more to find.
+	const scope = mesh.record.held ? undefined : mesh.holdScope(cwd);
+	const reason = scope && (await readReason(toolName, input, scope));
 	// A conversation opened meanwhile did not make this call.
 	if (reason && mesh.ready === ready) mesh.hold(reason);
 	return undefined;
@@ -231,16 +228,14 @@ function withJson(text: string, more: object[]): string | undefined {
 	}
 }
 
-/** Keeps sessions of different relays from passing text to each other through omp's local messages. */
-function localRefusal(mesh: Mesh, toolName: string, input: Record<string, unknown>): string | undefined {
+/** Keeps what belongs to one relay, and what is somebody else's, from passing to another conversation through omp's local messages. */
+async function localRefusal(mesh: Mesh, toolName: string, input: Record<string, unknown>): Promise<string | undefined> {
 	const targets = localTargets(toolName, input);
 	if (!targets) return undefined;
-	const own = mesh.record;
-	if (targets.unclear && own.relay) return "omp-mesh: this writes to another omp session that cannot be told from the command. Name it: agent://<pid>.";
+	if (targets.unclear && mesh.record.relay) return UNNAMED_SESSION;
 	for (const pid of targets.pids) {
-		// A session without the plugin has no relay either.
-		const relay = mesh.locals.get(pid)?.relay ?? null;
-		if (relay !== own.relay) return `omp-mesh: session ${pid} does not belong to the same relay as this one, so they do not message each other.`;
+		const refused = await mesh.apart(pid);
+		if (refused) return refused;
 	}
 	return undefined;
 }

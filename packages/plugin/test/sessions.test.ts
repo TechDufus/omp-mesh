@@ -12,7 +12,7 @@ afterAll(() => world.dispose());
 
 test("keeps records privately and forgets them on request", () => {
 	const file = path.join(world.dir, "one/sessions.json");
-	const record: SessionRecord = { relay: "r1", held: { kind: "url", what: "pr://acme/x/1" } };
+	const record: SessionRecord = { relay: "r1", held: { kind: "repository", what: "github.com/carol/secret", theirs: true } };
 	new Sessions(file).set("../a/b", record);
 	const sessions = new Sessions(file);
 	expect(sessions.get("../a/b")).toEqual(record);
@@ -26,7 +26,15 @@ test("keeps records privately and forgets them on request", () => {
 	expect(sessions.get("../a/b")).toBeUndefined();
 });
 
-test.each(["not json", '{"relay":5}', '{"relay":"r","held":{"kind":"nope","what":"x"}}', ""])("a record that cannot be read (%p) holds and connects nowhere", text => {
+test("a mark of an older version is told from one made since", () => {
+	const file = path.join(world.dir, "older/sessions.json");
+	const sessions = new Sessions(file);
+	sessions.set("s", { relay: "r1" });
+	writeFileSync(path.join(`${file}.d`, "s.json"), '{"relay":"r1","held":{"kind":"file","what":"/home/alice/.omp/agent"},"updated":1}\n');
+	expect(sessions.get("s")).toEqual({ relay: "r1", held: { kind: "unknown", what: "/home/alice/.omp/agent" } });
+});
+
+test.each(["not json", '{"relay":5}', '{"relay":"r","held":{"kind":"nope","what":"x"}}', '{"relay":null,"repos":[1]}', ""])("a record that cannot be read (%p) holds and connects nowhere", text => {
 	const file = path.join(world.dir, "bad/sessions.json");
 	const sessions = new Sessions(file);
 	sessions.set("s", { relay: "r1" });

@@ -83,14 +83,7 @@ export function createWorld(): World {
 		},
 		scope(cwd, change = {}) {
 			const { public: open = [], ...rest } = change;
-			return {
-				cwd,
-				repos: { "github.com/acme/web": ["web"] },
-				publicRepos: world.publics(...open).publicRepos,
-				ownRoots: [],
-				transcriptAllowed: () => false,
-				...rest,
-			};
+			return { cwd, owners: ["github.com/acme"], publicRepos: world.publics(...open).publicRepos, heldBy: async () => undefined, ...rest };
 		},
 		dispose() {
 			for (const [name, value] of Object.entries(saved)) {

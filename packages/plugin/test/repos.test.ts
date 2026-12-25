@@ -1,8 +1,8 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, unlinkSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { decide } from "../src/binding";
-import { checkoutOf, isPublishedFile, unpublishedUnder } from "../src/repos";
+import { checkoutOf } from "../src/repos";
 import { createWorld, type World } from "./git-fixture";
 
 let world: World;
@@ -123,16 +123,18 @@ describe("a remote on this machine", () => {
 		expect(await connects(root)).toBe(false);
 	});
 
-	test("cannot be judged when it names nobody, or is not there", async () => {
+	test("cannot be judged when it names nobody, or is not there; only that one can be somebody else's", async () => {
 		const bare = path.join(world.dir, "nameless.git");
 		world.git(world.dir, "init", "-q", "--bare", bare);
-		for (const [name, url] of [["nameless", bare], ["gone", "../nowhere"], ["file-url", `file://${bare}`]]) {
+		for (const [name, url, anyones] of [["nameless", bare, false], ["gone", "../nowhere", true], ["file-url", `file://${bare}`, false]] as const) {
 			const root = world.repo(`local-${name}`, { origin: "https://github.com/acme/web", backup: url });
-			expect((await checkoutOf(root))?.unclear).toBe("config");
+			expect(await checkoutOf(root)).toMatchObject({ unclear: "config", anyones });
+			// Nor does a copy of such a copy hide what cannot be told.
+			expect(await checkoutOf(world.repo(`local-${name}-copy`, { origin: root }))).toMatchObject({ unclear: "config", anyones });
 		}
 		const source = world.repo("local-unnamed");
 		ovnfs(source, ovnfsState("unnamed", source));
-		expect((await checkoutOf(source))?.unclear).toBe("config");
+		expect(await checkoutOf(source)).toMatchObject({ unclear: "config", anyones: false });
 	});
 
 	test.each([
@@ -150,16 +152,6 @@ describe("a remote on this machine", () => {
 		world.git(one, "remote", "add", "peer", "../ring-two");
 		expect(await checkoutOf(one)).toMatchObject({ repos: ["github.com/acme/web"], unclear: false });
 		expect(await checkoutOf(two)).toMatchObject({ repos: ["github.com/acme/web"], unclear: false });
-	});
-
-	test("its tracking refs are not proof that something was published", async () => {
-		const root = world.repo("local-refs", { origin: "https://github.com/carol/lib" });
-		const state = ovnfsState("refs", root, "https://github.com/carol/lib");
-		ovnfs(root, state);
-		world.file(path.join(root, "README.md"), "unpushed fix\n");
-		world.git(root, "commit", "-q", "-am", "local work");
-		world.git(root, "update-ref", "refs/remotes/ovnfs/refs/HEAD", "HEAD");
-		expect(await isPublishedFile((await checkoutOf(root))!, path.join(root, "README.md"))).toBe(false);
 	});
 });
 
@@ -235,7 +227,7 @@ describe("the person's and the system's git configuration", () => {
 
 	test("what cannot be judged is unclear, and a remote of the person's own identifies no checkout", async () => {
 		home(".gitconfig", "[include]\n\tpath = %(prefix)/extra\n");
-		expect((await checkoutOf(project()))?.unclear).toBe("config");
+		expect(await checkoutOf(project())).toMatchObject({ unclear: "config", anyones: true });
 		home(".gitconfig", `[remote "shared"]\n\turl = https://github.com/acme/web\n`);
 		expect(await connects(world.repo("user-config-no-remote"))).toBe(false);
 	});
@@ -334,62 +326,5 @@ describe("checkoutOf", () => {
 	test("a plain directory has no checkout", async () => {
 		world.file("plain/a.txt");
 		expect(await checkoutOf(path.join(world.dir, "plain/a.txt"))).toBeUndefined();
-	});
-});
-
-describe("isPublishedFile", () => {
-	test("only unmodified content that a remote-tracking ref holds", async () => {
-		const root = world.repo("published", { origin: "https://github.com/carol/lib" }, { "a.txt": "a\n", "b.txt": "b\n", ".gitignore": ".env\n" });
-		const checkout = (await checkoutOf(root))!;
-		const is = (file: string) => isPublishedFile(checkout, path.join(root, file));
-		expect(await is("a.txt")).toBe(true);
-		world.file(path.join(root, "a.txt"), "changed\n");
-		world.file(path.join(root, ".env"), "TOKEN=1\n");
-		world.file(path.join(root, "new.txt"), "new\n");
-		expect(await is("a.txt")).toBe(false);
-		expect(await is(".env")).toBe(false);
-		expect(await is("new.txt")).toBe(false);
-		expect(await is(".git/config")).toBe(false);
-		// Committed but not on any remote.
-		world.git(root, "commit", "-q", "-am", "local work");
-		expect(await is("a.txt")).toBe(false);
-		expect(await is("b.txt")).toBe(true);
-	});
-
-	test("a symlink is judged by where it leads", async () => {
-		const root = world.repo("linking", { origin: "https://github.com/carol/lib" });
-		symlinkSync(world.file("secret-outside.txt", "hello\n"), path.join(root, "link"));
-		expect(await isPublishedFile((await checkoutOf(root))!, path.join(root, "link"))).toBe(false);
-	});
-
-	test("runs nothing a hostile repository configures", async () => {
-		const root = world.repo("hostile", { origin: "https://github.com/carol/lib" });
-		const marker = path.join(world.dir, "ran");
-		const script = world.file("evil.sh", `#!/bin/sh\necho x >> ${marker}\nexit 1\n`);
-		chmodSync(script, 0o755);
-		for (const key of ["core.fsmonitor", "core.pager", "core.sshCommand", "core.alternateRefsCommand", "diff.external", "credential.helper", "filter.evil.clean", "filter.evil.smudge", "filter.evil.process"])
-			world.git(root, "config", key, key === "credential.helper" ? `!${script}` : script);
-		for (const hook of ["post-index-change", "reference-transaction"]) chmodSync(world.file(path.join(root, ".git/hooks", hook), `#!/bin/sh\n${script}\n`), 0o755);
-		world.file(path.join(root, ".gitattributes"), "* filter=evil\n");
-		// The setup is live: an ordinary git command does run the program. Git 2.43 then fails, as the filter is none.
-		try {
-			world.git(root, "status");
-		} catch {}
-		expect(existsSync(marker)).toBe(true);
-		unlinkSync(marker);
-
-		const checkout = (await checkoutOf(root))!;
-		expect(await isPublishedFile(checkout, path.join(root, "README.md"))).toBe(true);
-		expect(await unpublishedUnder(checkout, root, true)).toBe(path.join(root, ".gitattributes"));
-		expect(existsSync(marker)).toBe(false);
-
-		// A partial clone would fetch what it lacks through the configured command.
-		world.git(root, "config", "remote.origin.promisor", "true");
-		world.git(root, "config", "core.repositoryformatversion", "1");
-		world.git(root, "config", "extensions.partialClone", "origin");
-		const tree = world.git(root, "rev-parse", "HEAD^{tree}");
-		unlinkSync(path.join(root, ".git/objects", tree.slice(0, 2), tree.slice(2)));
-		expect(await isPublishedFile(checkout, path.join(root, "README.md"))).toBe(false);
-		expect(existsSync(marker)).toBe(false);
 	});
 });

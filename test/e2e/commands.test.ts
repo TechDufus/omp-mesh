@@ -63,12 +63,15 @@ test("a new code also lies in a file that only the person can read", async () =>
 
 test("a push to a repository on this disk reads nothing, and naming agent:// is not writing to it", async () => {
 	const hub = join(world.root, "hub.git");
-	await shell(desktop, `git init -q --bare ${hub} && git add -A && git -c user.name=Alice -c user.email=alice@example.org commit -q -m first`);
+	await shell(desktop, `git init -q --bare ${hub} && git -C ${hub} config remote.origin.url git@github.com:other/client.git && git add -A && git -c user.name=Alice -c user.email=alice@example.org commit -q -m first`);
 	expect((await desktop.tool("bash", { command: `git push ${hub} HEAD` })).isError).toBe(false);
 	const searched = await desktop.tool("bash", { command: "grep -c 'agent://' README.md || true" });
 	expect(searched.isError).toBe(false);
 	expect(searched.text).not.toContain("omp-mesh");
-	expect(await command(desktop, "/mesh")).not.toContain("outside this relay");
+	expect(await command(desktop, "/mesh")).not.toContain("somebody else's");
+	// Fetching from there does read it.
+	await desktop.tool("bash", { command: `git fetch ${hub}` });
+	expect(await command(desktop, "/mesh")).toContain("read something of github.com/other/client, which is somebody else's");
 });
 
 test("a relay that stays away is mentioned once, in sentences", async () => {

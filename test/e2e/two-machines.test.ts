@@ -262,6 +262,28 @@ describe("safety", () => {
 	}, 60_000);
 });
 
+// Before a second relay is joined on this machine: from then on such an omp is kept apart from both.
+describe("an omp beside the relay", () => {
+	test("in a repository of the person's own writes to one on it and hears from it, until it moves into somebody else's", async () => {
+		const client = await world.checkout("desktop", "beside-client", "git@github.com:other/client.git");
+		const beside = await world.omp("desktop", await world.checkout("desktop", "unlisted", "git@github.com:acme/unlisted.git"));
+		expect(await command(beside, "/mesh")).toContain("No relay of this machine lists this folder's repositories");
+		const [there, here] = [desktop.requests.length, beside.requests.length];
+		expect(await write(beside, String(desktop.pid), "FROM-BESIDE")).toMatchObject({ isError: false });
+		await until("the one on the relay to read it", () => (heard(desktop, there).includes("FROM-BESIDE") ? true : undefined));
+		expect(await write(desktop, String(beside.pid), "TO-BESIDE")).toMatchObject({ isError: false });
+		await until("the one beside it to read it", () => (heard(beside, here).includes("TO-BESIDE") ? true : undefined));
+
+		await beside.rpc("prompt", { message: `/move ${client}` });
+		await until("the move", async () => ((await beside.tool("bash", { command: "pwd" })).text.includes(client) ? true : undefined));
+		expect((await write(beside, String(desktop.pid), "AFTER-MOVE")).text).toContain("this session has worked in github.com/other/client");
+		expect((await write(desktop, String(beside.pid), "AFTER-MOVE")).text).toContain(`session ${beside.pid} has worked in github.com/other/client`);
+		await Bun.sleep(1000);
+		expect(peerMessages(desktop, "AFTER-MOVE") + peerMessages(beside, "AFTER-MOVE")).toBe(0);
+		await beside.close();
+	}, 60_000);
+});
+
 describe("lifecycle", () => {
 	test("resuming keeps the address, /new gives another, and local:// stays the conversation's own", async () => {
 		// omp keeps `local://` with the first `main` agent of its registry when a caller names none, and teammates are
@@ -461,6 +483,11 @@ describe("two relays", () => {
 		expect(heard(laptop, fromLaptop)).not.toContain("CROSSED");
 		for (const host of [relay, other]) expect(await host.admin("status")).toContain("open deliveries: 0");
 		expect(gardenAddress).toContain("alice@");
+		// One on no relay would be a bridge between the two, though it is in a repository of the person's own.
+		const between = await world.omp("desktop", await world.checkout("desktop", "between", "git@github.com:acme/between.git"));
+		await command(between, "/mesh");
+		for (const [one, to] of [[desktop, between], [between, desktop], [between, garden]] as const) expect((await write(one, String(to.pid), "BRIDGED")).text).toContain("does not belong to the same relay");
+		await between.close();
 		await garden.close();
 		await plain.close();
 	}, 60_000);

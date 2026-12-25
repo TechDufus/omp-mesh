@@ -20,6 +20,15 @@ export interface Roster {
 export const SWITCHED_OFF = "messages between different people are switched off in this version of omp-mesh";
 export const NOT_CONNECTED = "this conversation is not connected to a relay, so it cannot write to teammates. /mesh tells your person why";
 
+/** What a write to another omp session on this machine is answered when it is not let through. */
+export const UNNAMED_SESSION = "omp-mesh: this writes to another omp session that cannot be told from the command. Name it: agent://<pid>.";
+export const otherRelayText = (pid: number): string => `omp-mesh: session ${pid} does not belong to the same relay as this one, so they do not message each other.`;
+export const untoldText = (pid: number): string =>
+	`omp-mesh: only one of this session and session ${pid} is on the mesh, and what the other works in is not known, so they do not message each other. That is so when it runs without omp-mesh, or with a version older than 0.3.0 until its person types /restart there.`;
+/** `pid`: the session that works there; undefined for this one. `repo`: undefined for a folder that does not say whose it is. */
+export const theirsText = (pid: number | undefined, repo: string | undefined): string =>
+	`omp-mesh: ${pid === undefined ? "this session" : `session ${pid}`} has worked in ${repo === undefined ? "a folder that may be somebody else's" : `${repo}, which is somebody else's and not public`}, so it does not message a session that is on the mesh, nor that one it.`;
+
 /** Whether messages can go to this address at all. Until the team gate, only to the person's own conversations. */
 export function reachable(address: string, member: string): boolean {
 	const parsed = parseAddress(address);
