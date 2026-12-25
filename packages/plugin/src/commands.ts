@@ -120,7 +120,7 @@ async function connect(pi: ExtensionAPI, mesh: Mesh, text: string, ctx: Extensio
 		const before = known && member !== undefined && known.settings.member !== member ? `\nIt is joined there as ${known.settings.member} now; going on replaces that.` : "";
 		return ctx.ui.confirm(
 			member === undefined ? `Join ${host}?` : `Join ${host} as ${member}?`,
-			`${whose}${before}\n\nIt covers repositories of:\n${list}\n\nWhen you work in one of its repositories, omp connects by itself. People on that project see that you are there, your branch and issue, and can ask your agents.${owners.length ? " Any other repository of these owners counts as yours too: reading it hides neither." : ""}`,
+			`${whose}${before}\n\nIt covers repositories of:\n${list}\n\nWhen you work in one of its repositories, omp connects by itself. People on that project see that you are there, your branch and issue. Only your own agents can write to yours.${owners.length ? " Any other repository of these owners counts as yours too: reading it hides neither." : ""}`,
 		);
 	});
 	if (!joined) return ctx.ui.notify("Not joined.");

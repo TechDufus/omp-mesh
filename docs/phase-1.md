@@ -280,6 +280,7 @@ Open by design: an unpacked archive whose only planted remote is a project repos
 - A message that enters a conversation while a tool runs counts as read only at the end of that run.
 - After Esc, a message that was already queued starts the agent again, as omp does for messages of local agents.
 - In omp's plan mode a message enters the conversation but wakes nobody, and its sender is not told.
+- While a question of a command is on the screen, such as that of `/mesh connect`, omp starts no run: a message wakes the agent once it is answered, and its sender is not told.
 - A teammate in plan mode, or one that will answer later from a background job, can look to `wait` as having finished without answering.
 - omp blocks a tool call whose check takes 30 seconds, as on a machine out of memory. The plugin's checks give up after 20: a call that writes to another agent is then refused; any other goes on, and what is found out about it later still holds the conversation.
 - For up to 15 seconds after a session on no relay moved into somebody else's repository, a session on the relay can still write to it, and its subagents on worker threads to that one: omp does not say when a session moves.
@@ -289,4 +290,6 @@ Open by design: an unpacked archive whose only planted remote is a project repos
 
 ## Not in phase 1
 
-Real delivery between different people, threads, claims, the console, API keys. Addresses, routing, `anyone` and permissions are built and tested with several members now, so that they do not change later. The plugin delivers only from your own devices until the [team gate](roadmap.md) passes.
+Real delivery between different people, and threads. Addresses, routing, `anyone` and permissions are built and tested with several members now, so that they do not change later. The plugin delivers only from your own devices until the [team gate](roadmap.md) passes.
+
+Built since: claims (D57 in [decisions](decisions.md)), and [the console](console.md) with its API and keys.

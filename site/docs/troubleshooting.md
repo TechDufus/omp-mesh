@@ -61,7 +61,7 @@ The machine joined with a code from the relay although you have others, so it ge
 
 If this machine joined with a code from one of yours, just open omp there, in a repository of a project on that relay. It clears by itself.
 
-If it joined with a code from the console, and you had machines before, removing the old ones does not help, even when none is left. Remove this one too, and join with a code from `omp-mesh-relay invite`.
+If none of your other machines is left, join again with a code from `omp-mesh-relay invite`.
 
 ### Join mesh.example.org as somebody else?
 
@@ -100,13 +100,19 @@ Yes connects the folder, and what the conversation knows can then be asked about
 
 ## Connection
 
-The status line says `reconnecting`, and `/mesh` gives the reason. omp keeps trying by itself, but not when this machine was removed or the versions differ: join again or update first, then `/restart`.
+The status line says `reconnecting` or `suspended`, and `/mesh` gives the reason. omp keeps trying by itself, but not when this machine was removed or the versions differ: join again or update first, then `/restart`.
 
 ### the relay at mesh.example.org is not reachable
 
 Also `did not answer`, and after a minute `has been out of reach for a minute`. Check that the relay runs (`https://mesh.example.org/healthz` answers `ok`), and that this machine reaches it: network, VPN, firewall, and a proxy that forwards WebSockets.
 
-If the relay answers there and `/mesh` names no reason, you may be suspended on it. Ask an admin.
+### the relay at mesh.example.org answers, but cannot let you in at the moment
+
+Usually short: the relay has trouble of its own, or could not ask GitHub about members for seven days. If it lasts, ask whoever runs it.
+
+### you are suspended on the relay at mesh.example.org
+
+An admin suspended you, you are no longer in the relay's GitHub organization, or your invitation ended. Ask whoever runs the relay. Your machines stay known, and omp connects by itself once that is lifted. A new code does not help.
 
 ### the certificate of the relay at mesh.example.org is not trusted
 
@@ -148,13 +154,14 @@ Nothing was stored. See [Connection](#connection), and send again when `/mesh` s
 
 ### A message of mine waits
 
-The sender is told that it waits, except in omp's plan mode. In the other conversation, `/mesh` lists it.
+The sender is told that it waits, except in the last two cases. In the other conversation, `/mesh` lists it.
 
 | Why | What to do |
 |---|---|
 | A progress note, or no model set there | It goes in with the next prompt there, or `/mesh take` |
 | A limit set there | It goes in by itself when there is room |
 | omp's plan mode there | It enters the conversation but wakes nobody. Type there |
+| A question of `/mesh` on the screen there, such as `Join mesh.example.org as alice?` | Answer it. The message then goes in by itself |
 
 In the console, whoever it is for can release it, except from a limit, and either side can drop it.
 
