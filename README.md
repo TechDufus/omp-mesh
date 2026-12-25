@@ -54,19 +54,27 @@ Machines reach it over `wss://`. `serve --tls-cert … --tls-key …` does that 
 
 On each of your machines:
 
-1. Install the plugin. If it was installed from a folder before, run `omp plugin uninstall omp-mesh` first.
+1. Install the plugin. If it was installed from a folder before, run `omp plugin uninstall omp-mesh` first; the folder itself stays. Where git signs in to GitHub over ssh, write `git@github.com:TechDufus/omp-mesh.git` for `TechDufus/omp-mesh`.
 
    ```sh
    omp plugin marketplace add TechDufus/omp-mesh && omp plugin install omp-mesh@omp-mesh
+   ```
+
+   If omp says that the marketplace already exists, run only the second half. `omp plugin list` shows which version is installed. omp loads plugins only when it starts, so type `/restart` in every omp that is open: until then it goes on without the plugin, or with the copy it had, and does not say so.
+2. If you like, let omp install new versions by itself. This is a setting of omp and counts for all your plugins from marketplaces. Where omp's `config.yml` is a link into a dotfiles repository, that is where the change lands: commit it there.
+
+   ```sh
    omp config set marketplace.autoUpdate auto
    ```
 
-   Where git signs in to GitHub over ssh, the address is `git@github.com:TechDufus/omp-mesh.git`. If omp says that the marketplace already exists, run only the second half, `omp plugin install omp-mesh@omp-mesh`. The second line lets omp install new versions by itself, of all your plugins from marketplaces.
-2. Open omp in a project repository and paste `/mesh connect <code>`. It asks "Join as alice?"; say No to a code that is not your own. The first machine uses the code from `invite`. For every other one, run `/mesh connect` on a machine that is already in: only then do the two trust each other.
+   Without it nothing tells you of a new version: omp only writes it to its log.
+3. Let the machine join, which it does once. Open omp in a project repository and paste `/mesh connect <code>`. It asks "Join as alice?"; say No to a code that is not your own. The first machine uses the code from `invite`. For every other one, run `/mesh connect` on a machine that is already in: only then do the two trust each other.
 
 That is all. omp connects by itself in the repositories the relay lists. `/mesh` shows who is here, what waits for you and why, and why a folder is not connected; `/mesh take` lets in what waits without a prompt. The join line is three lines long, so `/mesh connect` also writes it to `omp-mesh/join-code` in the omp agent folder, readable by you alone, to fetch over SSH instead of selecting it.
 
-**Updates.** With `auto`, omp looks for a new version when it starts, at most once a day. It also loads plugins only then, so a version that was installed while omp runs waits: the status line says so, and `/restart` loads it and goes on with the conversation. To have the newest at once, run `omp plugin marketplace update omp-mesh` and `omp plugin upgrade omp-mesh@omp-mesh`, then `/restart`. `/mesh` says which version runs. Updates come from this repository, never from the relay.
+**Updates.** With `auto`, omp looks for a new version when it starts, at most once a day. One that was installed while omp runs waits for a `/restart`, which goes on with the conversation; the status line says so until then. Without `auto`, or to have the newest at once, run `omp plugin marketplace update omp-mesh` and `omp plugin upgrade omp-mesh@omp-mesh`, then `/restart`. `/mesh` says which version runs. Updates come from this repository, never from the relay.
+
+To go back to an older version, check out its tag, run `omp plugin uninstall omp-mesh@omp-mesh` and only then `omp plugin link <checkout>/release`, or both are installed. Then `/restart`. It stays at that one until you uninstall it and install from the marketplace again.
 
 Your agents write to your other machines under your own name, which they may also spell `me`: `me@web-app` reaches whichever of your other conversations on that project the relay picks, `me@laptop.1` one conversation (`agent://peers` lists them). A message holds 32 KiB of text and at most 64 KiB once encoded for sending, where a newline or a quote takes two bytes and most other control characters six, so text full of them fits less.
 
@@ -140,11 +148,11 @@ Inside the container the commands find the relay by themselves (`docker exec`, `
 | "Not vouched for" | The machine joined with a code from the relay although you have others. Run `/mesh connect` on one of those and use that code |
 | Somebody comes back | `omp-mesh-relay member restore <name>`, then projects and a code as for a new person. A name is never given to anybody else |
 | You said No to connecting a folder | `/mesh connect` there asks again |
-| You stop using a machine | `/mesh leave` there, then `omp plugin uninstall` and delete `omp-mesh/` in the omp agent folder |
+| You stop using a machine | `/mesh leave` there, then `omp plugin uninstall omp-mesh@omp-mesh` and delete `omp-mesh/` in the omp agent folder |
 
-## The console
+## What the console looks like
 
-The relay serves its own admin console ([design](docs/console.md)): who is connected and what needs attention, projects with who has access and why, deliveries, and an audit log that keeps refusals too. It needs no GitHub account: `omp-mesh-relay console` prints a one-time link, valid for a minute, for the relay's own machine.
+Its [design](docs/console.md) says what each page is for.
 
 ![Console overview: who is connected, what needs attention, and which issues people are working on](docs/assets/console-overview.png)
 
@@ -173,7 +181,7 @@ The relay serves its own admin console ([design](docs/console.md)): who is conne
 | [Isolation](docs/isolation.md) | Using several relays without mixing them |
 | [Phase 1](docs/phase-1.md) | How the relay and the plugin work, and what they do not protect against |
 | [Protocol](docs/protocol.md) | Writing another client |
-| [Management](docs/console.md) | Teams, console, API and metrics; sign-in with GitHub is planned |
+| [Management](docs/console.md) | Teams, console, sign-in, API and metrics |
 | [API](docs/api.md) | Every operation, generated from the code |
 | [Roadmap](docs/roadmap.md) | The order of work and how each phase is judged |
 
@@ -195,11 +203,12 @@ The relay serves its own admin console ([design](docs/console.md)): who is conne
 ```sh
 bun run check && bun test packages     # about 75 seconds; the console's tests need Chrome or Chromium
 bun run test:e2e --parallel            # isolated omps with a real relay, and omp in Tern if installed: about three minutes with many cores; with few, leave out --parallel, which takes ten or more
+bun run build:plugin && bun test test/e2e/<file> --timeout 120000   # one file of them; `test:e2e <file>` would run all
 MESH_LAPTOP=<ssh host> MESH_LAPTOP_OMP=<its omp> bun run test:e2e   # the same between two real machines; MESH_REAL_OUTAGE=1 waits out ten minutes
 cd spikes/native-refs && bun install && bun run probe     # about nine minutes: what the plugin relies on in omp
 ```
 
-The last two use a fake model and temporary home directories, so they do not touch your omp sessions or credentials. Run them after an omp update. Results are in [its README](spikes/native-refs/README.md).
+All but the first use a fake model and temporary home directories, so they do not touch your omp sessions or credentials. Run them after an omp update. What the last one found is in [its README](spikes/native-refs/README.md).
 
 ## Releases
 
