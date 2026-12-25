@@ -14,7 +14,7 @@ omp plugin marketplace add TechDufus/omp-mesh && omp plugin install omp-mesh@omp
 
 ```text
 ✓ Added marketplace: TechDufus/omp-mesh
-✓ Installed omp-mesh from omp-mesh (0.3.1)
+✓ Installed omp-mesh from omp-mesh (…)
 ```
 
 If omp answers `Marketplace "omp-mesh" already exists`, run only the second command. Where git signs in to GitHub over ssh, write `git@github.com:TechDufus/omp-mesh.git` in place of `TechDufus/omp-mesh`.

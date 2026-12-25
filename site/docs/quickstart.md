@@ -125,7 +125,7 @@ omp plugin marketplace add TechDufus/omp-mesh && omp plugin install omp-mesh@omp
 
 ```text
 ✓ Added marketplace: TechDufus/omp-mesh
-✓ Installed omp-mesh from omp-mesh (0.3.1)
+✓ Installed omp-mesh from omp-mesh (…)
 ```
 
 omp loads plugins, and reads the certificate variable from step 2, only when it starts. Close every omp that is open and start it in a new terminal. `/restart` is not enough this once: it keeps the environment omp was started with, which does not have the variable.

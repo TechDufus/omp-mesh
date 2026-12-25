@@ -39,13 +39,13 @@ Run these before you change anything.
 | --- | --- | --- |
 | omp version | `omp --version` | Prints `omp/19.8.14` or similar. It MUST be 19.8 or later. Older: ask your person to update omp. |
 | Operating system | `uname -s` | `Linux` is tested. Anything else is not tested: say so and ask whether to go on. |
-| Plugin installed | `omp plugin list` | `omp-mesh@omp-mesh (0.3.1) (user)`: installed, the number is its version. `omp-mesh@0.3.1` under `npm Plugins:`: installed from a folder. No `omp-mesh`: not installed. |
+| Plugin installed | `omp plugin list` | `omp-mesh@omp-mesh (<version>) (user)`: installed. `omp-mesh@<version>` under `npm Plugins:`: installed from a folder. No `omp-mesh`: not installed. |
 | Machine joined | `ls "$(omp config path)/omp-mesh/relays"` | Lists a folder: this machine has joined a relay. `No such file or directory` or nothing: it has not. |
 | This conversation connected | look at your tools | A `mesh` tool means this conversation is, or was, on a relay. |
 | git reaches the source | `GIT_TERMINAL_PROMPT=0 git ls-remote https://github.com/TechDufus/omp-mesh.git HEAD` | A commit hash: yes. An error: try the next row. |
 | The same over SSH | `GIT_SSH_COMMAND='ssh -o BatchMode=yes' git ls-remote git@github.com:TechDufus/omp-mesh.git HEAD` | A commit hash: use the SSH address wherever this page names the repository. Both fail: stop and tell your person that git here cannot read the repository. |
 | Repository of this folder | `git remote get-url origin` | The machine connects only in checkouts of repositories the relay lists. |
-| Updates | `omp config get marketplace.autoUpdate` | `auto` means omp installs new versions of all marketplace plugins by itself. |
+| Updates | `omp config get marketplace.autoUpdate` | `auto` means omp installs new versions of all marketplace plugins by itself. With `notify` or `off` it installs none. |
 
 `omp config path` follows the omp profile in use (`OMP_PROFILE`). Check from the same profile your person works in.
 
@@ -59,20 +59,27 @@ Ask everything you need in one message, with what you found. NEVER decide these 
 - **Who they are there**, only for a new relay or their first machine: a code from another machine of theirs already says it. Their member name on the relay, for example `alice`. Joining means this machine acts as that person. NEVER let a machine join as somebody else.
 - **The machine's name.** The default is the host name. The people on their projects can see it. `/mesh connect <code> as <name>` sets another: up to 24 letters, digits and hyphens, and not `main`, `me`, `all`, `peers`, `parent` or `anyone`.
 - **Automatic updates.** Yes or no. It counts for all their plugins from marketplaces.
-- **For a new relay:** which machine runs it, under which name (for example `mesh.example.org`), who provides TLS (a proxy that is already there, or a certificate), the member name, a project name, and which repositories belong to it.
+- **That the relay records numbers.** It counts each person's prompts, runs, tokens and estimated cost, never text. They see their own, and the relay's admins see everyone's, unless an owner has set it to keep only sums of groups. omp says so when the machine joins. Tell them before. [What is recorded](./console.md#metrics).
+- **For a new relay:** which machine runs it, under which name (for example `mesh.example.org`) and port, the member name, a project name, and which repositories belong to it. And who provides TLS: a proxy that is already there, a certificate they have for that name, or [an authority of their own](#b2-get-a-certificate), which you make.
 - **Anything that opens a port, needs root, installs a service, or changes a proxy, DNS or a firewall.** Show the exact command or change first and wait for a yes.
 
 ## Path A: join a relay that exists
 
 ### A1. Check that this machine reaches the relay
 
-Ask your person for the relay's address if you do not know it. Then:
+Ask your person for the relay's address if you do not know it, with its port unless that is 443. Then:
 
 ```sh
 curl -fsS https://mesh.example.org/healthz
 ```
 
-Good: `ok`. Otherwise the relay is down, or this machine cannot reach it: check the network, VPN and firewall with your person. If curl says that it does not trust the certificate, the relay has one of an authority of their own: ask for that authority's certificate file, and add `--cacert <file>`. omp on this machine then has to be started with `NODE_EXTRA_CA_CERTS=<file>` set.
+Good: `ok`. Otherwise the relay is down, or this machine cannot reach it: check the network, VPN and firewall with your person.
+
+If curl says that it does not trust the certificate, the relay has one of an authority of their own. Ask where that authority's certificate is, for example `scp mesh.example.org:omp-mesh-ca.crt ~/`, and add `--cacert ~/omp-mesh-ca.crt` to the check. omp on this machine needs it as well: after a yes, add this line to the file that a new terminal reads, `~/.bashrc` for bash or `~/.zshrc` for zsh. It counts for an omp started in a new terminal.
+
+```sh
+export NODE_EXTRA_CA_CERTS="$HOME/omp-mesh-ca.crt"
+```
 
 ### A2. Install the plugin
 
@@ -90,7 +97,7 @@ Any other failure: stop. Do not run the next command. Without the marketplace, o
 omp plugin install omp-mesh@omp-mesh
 ```
 
-Good: `✓ Installed omp-mesh from omp-mesh (0.3.1)`, and `omp plugin list` shows it.
+Good: `✓ Installed omp-mesh from omp-mesh (<version>)`, and `omp plugin list` shows it.
 
 To update a plugin that is installed but old, run `omp plugin marketplace update omp-mesh` and `omp plugin upgrade omp-mesh@omp-mesh`. Your person then types `/restart`.
 
@@ -113,7 +120,8 @@ Your turn:
    - This is your first machine: on the relay's machine, in your own terminal, run
      omp-mesh-relay invite --member alice
      (same user as the relay runs as; add --dir if the relay has its own,
-     and --url wss://mesh.example.org if the code does not end in that address)
+     and --url wss://mesh.example.org if the code does not end in the relay's
+     address, with its port unless that is 443)
    The code works once, for ten minutes. Do not paste it to me.
 2. On this machine, open omp in a checkout of a repository the relay lists.
    If omp is already open, type /restart and then /new.
@@ -126,7 +134,7 @@ Your turn:
 
 `/new` matters: a conversation that was used before the join stays unconnected for life, this one included.
 
-A `/mesh connect` with no code, which makes a code, works only in a conversation where `/mesh` says connected.
+A `/mesh connect` with no code, which makes a code, works only in a conversation where `/mesh` says connected. Once the new machine has joined, omp warns on the one that made the code that the new one can act as your person. That is expected.
 
 ### A5. What your person may see instead
 
@@ -149,7 +157,7 @@ Settle the questions in [Ask your person](#ask-your-person) first.
 
 ### B1. Build the relay
 
-It needs [Bun](https://bun.sh) 1.4.4 or later (`bun --version`). Build on the machine that runs the relay, or on one with the same system and processor.
+It needs [Bun](https://bun.sh) 1.4.4 or later (`bun --version`). Build on the machine that runs the relay, or on one with the same system and processor. Clone it outside your person's projects, for example in `~`.
 
 ```sh
 git clone https://github.com/TechDufus/omp-mesh.git
@@ -158,19 +166,42 @@ bun install
 bun run build:relay
 ```
 
-Good: the file `dist/omp-mesh-relay` exists. Put it in a folder on the `PATH` of the relay's machine. There is no published binary, image or npm package. To run it in a container that you build yourself, follow [Run a relay](./relay.md).
+Good: the file `dist/omp-mesh-relay` exists. Put it in a folder on the `PATH` of the relay's machine, for example `cp dist/omp-mesh-relay ~/.local/bin/`. There is no published binary, image or npm package. To run it in a container that you build yourself, follow [Run a relay](./relay.md).
 
-### B2. Start it
+### B2. Get a certificate
 
-Other machines MUST reach the relay over `wss://`. Plain `ws://` works only on the relay's own machine. Behind a proxy that ends TLS:
+Other machines MUST reach the relay over `wss://`. Plain `ws://` works only on the relay's own machine.
+
+- **A proxy** in front of the relay brings its own certificate. Go on with B3.
+- **A certificate your person has** for the relay's name: ask for its file and that of its key.
+- **An authority of their own:** run the `openssl` and `cp` commands of [step 2 of the quickstart](./quickstart.md#2-make-a-certificate) on the relay's machine, with the relay's name in place of `mesh.example.org`. They make `ca.crt`, `ca.key`, `mesh.crt` and `mesh.key` in `~/omp-mesh-tls`, and `~/omp-mesh-ca.crt` for the machines that join. NEVER copy `ca.key` to another machine: whoever has it can make certificates that your person's omp trusts.
+
+With an authority of their own, every machine that joins needs `~/omp-mesh-ca.crt` and the `NODE_EXTRA_CA_CERTS` line of [A1](#a1-check-that-this-machine-reaches-the-relay). That includes this one.
+
+### B3. Start it
+
+Behind a proxy that ends TLS:
 
 ```sh
 omp-mesh-relay serve --host 127.0.0.1 --port 7440 --behind-proxy --public-url https://mesh.example.org
 ```
 
-Without a proxy, the relay ends TLS itself: `serve --host <host> --port <port> --tls-cert <file> --tls-key <file> --public-url https://mesh.example.org`.
+With a certificate, the relay ends TLS itself:
 
-Good: it prints a line ending in `serving ws://127.0.0.1:7440` (`wss://` with a certificate) and keeps running. Then, in another shell, `curl -fsS http://127.0.0.1:7440/healthz` prints `ok`.
+```sh
+omp-mesh-relay serve --host 0.0.0.0 --port 7440 \
+  --tls-cert ~/omp-mesh-tls/mesh.crt --tls-key ~/omp-mesh-tls/mesh.key \
+  --public-url https://mesh.example.org:7440
+```
+
+`--public-url` is the address the other machines use. Name its port unless that is 443. The command does not return. To go on, start it as `nohup omp-mesh-relay serve … > ~/omp-mesh-relay.log 2>&1 &` and read the log.
+
+Good: it prints a line ending in `serving ws://127.0.0.1:7440`, or `serving wss://0.0.0.0:7440` with a certificate, and keeps running. Then, in another shell, this prints `ok`:
+
+| The relay runs | Check |
+| --- | --- |
+| Behind a proxy | `curl -fsS http://127.0.0.1:7440/healthz` |
+| With a certificate | `curl -fsS https://mesh.example.org:7440/healthz`, and `--cacert ~/omp-mesh-ca.crt` with an authority of their own |
 
 `refusing to listen on … without TLS` means you picked an address other machines can reach and gave neither a certificate nor `--behind-proxy`. NEVER answer that with `--behind-proxy` when no proxy is there.
 
@@ -178,13 +209,13 @@ The relay keeps its data in `--dir`, else `OMP_MESH_RELAY_DIR`, else `~/.local/s
 
 A relay left as your background job ends with your session. To keep it running, follow [Run a relay](./relay.md) for a service. That needs your person's yes.
 
-### B3. Set up the proxy
+### B4. Set up the proxy
 
-The proxy MUST pass the public `Host` on, add the address it saw to `X-Forwarded-For`, and forward WebSockets. [Run a relay](./relay.md) has the configuration. Show your person the change before you make it.
+Skip this without a proxy. It MUST pass the public `Host` on, add the address it saw to `X-Forwarded-For`, and forward WebSockets. [Run a relay](./relay.md) has the configuration. Show your person the change before you make it.
 
 Good: `curl -fsS https://mesh.example.org/healthz` prints `ok`.
 
-### B4. Add the project and your person
+### B5. Add the project and your person
 
 ```sh
 omp-mesh-relay project add web-app git@github.com:acme/web-app.git
@@ -202,11 +233,11 @@ Run `project add` with more remotes to add more repositories. `omp-mesh-relay st
 
 These commands talk to the running relay. `no relay is serving …`, or `the relay is not running` from `status`, means it is stopped, or you are using another folder than it does.
 
-### B5. Install the plugin and hand over
+### B6. Install the plugin and hand over
 
-Do [A2](#a2-install-the-plugin), [A3](#a3-automatic-updates-only-after-a-yes) and [A4](#a4-hand-over-to-your-person) on this machine. This is the first machine, so your person runs `omp-mesh-relay invite --member alice` themselves. With `--public-url` set, the code already carries the public address. For a relay used only on its own machine, without it, the code says `ws://127.0.0.1:…`.
+Do [A2](#a2-install-the-plugin), [A3](#a3-automatic-updates-only-after-a-yes) and [A4](#a4-hand-over-to-your-person) on this machine, if your person works on it. This is the first machine, so they run `omp-mesh-relay invite --member alice` themselves. With `--public-url` set, the code already carries the public address. For a relay used only on its own machine, without it, the code says `ws://127.0.0.1:…`.
 
-Every further machine joins by [Path A](#path-a-join-a-relay-that-exists) with a code from `/mesh connect` on the first. A second code from `invite` would leave the two machines not trusting each other.
+Every further machine joins by [Path A](#path-a-join-a-relay-that-exists) with a code from `/mesh connect` on the first. A second code from `invite` would leave the two machines not trusting each other. omp there can do it: give your person the first [prompt](#the-prompt) of this page, the relay's address with its port, and, with an authority of their own, the `scp` line of A1.
 
 The web console is optional. Your person runs `omp-mesh-relay console alice` and opens the link it prints; you never see it. On a relay others can reach, owners need a passkey. See [The console](./console.md).
 
