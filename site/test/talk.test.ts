@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import * as wording from "../../packages/plugin/src/wording";
 import { calls, type LineKind, pieces, quotes, type Said, scenes } from "../pages/landing/talk";
 
-const PLUGINS_OWN: Partial<Record<LineKind, true>> = { result: true, message: true, notice: true };
+const PLUGINS_OWN: Partial<Record<LineKind, true>> = { result: true, message: true };
 const steps = scenes.flatMap(scene => scene.steps);
 const lines = steps.flatMap(step => step.lines);
 

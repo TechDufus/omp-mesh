@@ -32,7 +32,7 @@ function TermLine({ line, step }: { line: Line; step: number }) {
 
 function Terminal({ scene, machine }: { scene: Scene; machine: Machine }) {
 	return (
-		<article className="panel term" data-from={machine} data-at={machine} aria-label={`omp on the ${machine}`}>
+		<article className="panel term" data-from={machine} aria-label={`omp on the ${machine}`}>
 			<div className="panel-name">
 				<i className="pixel" aria-hidden="true" />
 				{addressOf(machine)}
@@ -90,11 +90,11 @@ export function Talk() {
 					<br />
 					<em>between themselves.</em>
 				</h2>
-				<p>Alice and her shop are invented. What omp-mesh says is not: every such line is produced by the released plugin.</p>
+				<p>Alice and her shop are invented. What omp-mesh says is not: the plugin's own code writes each of those lines.</p>
 			</header>
 			<div className="tabs js-only" role="tablist" aria-label="Scenes">
 				{scenes.map((scene, i) => (
-					<button key={scene.id} type="button" className="tab" role="tab" id={`talk-tab-${scene.id}`} aria-controls={`talk-${scene.id}`} aria-selected={i === 0} tabIndex={i === 0 ? 0 : -1} data-tab={scene.id}>
+					<button key={scene.id} type="button" className="tab" role="tab" id={`talk-tab-${scene.id}`} aria-controls={`talk-${scene.id}`} aria-selected={i === 0} tabIndex={i === 0 ? 0 : -1}>
 						{scene.title}
 					</button>
 				))}

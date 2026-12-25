@@ -104,6 +104,7 @@
 	display: flex;
 	flex-direction: column;
 	border-right: 1px solid var(--line);
+	background: rgb(0 0 0 / 0.72);
 	font-family: var(--mono);
 	font-size: 11px;
 	letter-spacing: 0.12em;
@@ -164,10 +165,6 @@
 
 .rail a[aria-current]::after {
 	transform: none;
-}
-
-.rail {
-	background: rgb(0 0 0 / 0.72);
 }
 
 /* Beneath this width it would stand on the content. */
@@ -292,10 +289,6 @@
 	min-height: calc(3.1em + 26px);
 }
 
-.ways-in > div + div {
-	margin-top: 0;
-}
-
 .hero-actions {
 	display: flex;
 	flex-wrap: wrap;
@@ -319,7 +312,7 @@
 	font-size: 14px;
 }
 
-@media (prefers-reduced-motion: no-preference) {
+@media screen and (prefers-reduced-motion: no-preference) {
 	.hero-copy > * {
 		animation: rise 900ms var(--ease) backwards;
 	}
@@ -389,8 +382,17 @@
 	margin-top: 14px;
 }
 
-.talk .tabs {
+/* On a middling screen a world may stand behind them. */
+.talk .tabs,
+.console .tabs {
+	width: fit-content;
+	max-width: 100%;
 	justify-content: center;
+	margin-inline: auto;
+	background: rgb(0 0 0 / 0.78);
+}
+
+.talk .tabs {
 	margin-bottom: 28px;
 }
 
@@ -696,7 +698,6 @@
 /* The console ---------------------------------------------------------------------------------------------- */
 
 .console .tabs {
-	justify-content: center;
 	margin-bottom: 22px;
 }
 

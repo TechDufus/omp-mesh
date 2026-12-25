@@ -2,6 +2,7 @@ type Send = (from: string, to: string) => Promise<void>;
 
 const wait = (ms: number, signal: AbortSignal): Promise<void> =>
 	new Promise(done => {
+		if (signal.aborted) return done();
 		const timer = setTimeout(done, ms);
 		signal.addEventListener("abort", () => {
 			clearTimeout(timer);
@@ -43,8 +44,7 @@ class Player {
 			// Nothing moves by itself: the whole scene is there, and the buttons walk through what it means.
 			this.#pause(true);
 			this.#show(this.#steps - 1);
-			this.#caption(0);
-			for (const list of root.querySelectorAll(".term-lines")) list.scrollTop = 0;
+			this.#point(0);
 		} else this.#show(-1);
 	}
 
@@ -92,8 +92,16 @@ class Player {
 		this.#stop();
 		this.#pause(true);
 		this.#at = Math.min(this.#steps - 1, Math.max(0, to));
-		if (this.#still) this.#caption(this.#at);
+		if (this.#still) this.#point(this.#at);
 		else this.#show(this.#at);
+	}
+
+	/** With everything on the screen, this moves each terminal to where the step's lines begin. */
+	#point(step: number): void {
+		this.#caption(step);
+		const first = this.#lines(step)[0];
+		const list = first?.parentElement;
+		if (first && list) list.scrollTop = first.offsetTop - list.offsetTop - 26;
 	}
 
 	#lines(step: number): HTMLElement[] {
@@ -110,6 +118,11 @@ class Player {
 	}
 
 	#caption(step: number): void {
+		const talking = this.#lines(step)[0]?.closest<HTMLElement>(".term");
+		for (const terminal of this.#root.querySelectorAll<HTMLElement>(".term")) {
+			if (terminal === talking && this.#at < this.#steps) terminal.dataset.talking = "";
+			else delete terminal.dataset.talking;
+		}
 		for (const item of this.#root.querySelectorAll<HTMLElement>(".play-captions li")) {
 			if (Number(item.dataset.step) === step) item.dataset.now = "";
 			else delete item.dataset.now;
@@ -144,9 +157,6 @@ class Player {
 			const step = this.#at;
 			this.#caption(step);
 			const lines = this.#lines(step);
-			const terminal = lines[0]?.closest<HTMLElement>(".term");
-			for (const other of this.#root.querySelectorAll<HTMLElement>(".term")) delete other.dataset.talking;
-			if (terminal) terminal.dataset.talking = "";
 			await wait(420, signal);
 			for (const line of lines) {
 				if (signal.aborted) return this.#settle(step);

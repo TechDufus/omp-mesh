@@ -7,7 +7,7 @@ import * as wording from "../../../packages/plugin/src/wording";
 import type { Meeting } from "../../../packages/plugin/src/work";
 
 export type Machine = "laptop" | "desk" | "server";
-export type LineKind = "person" | "agent" | "call" | "result" | "message" | "notice";
+export type LineKind = "person" | "agent" | "call" | "result" | "message";
 export interface Line {
 	kind: LineKind;
 	text: string;
@@ -61,7 +61,7 @@ function spoken({ say, args }: Said): string {
 }
 
 const sources = new Map<Line | Call, Quote>();
-/** How each `result`, `message`, `notice` and `answer` was shortened. */
+/** How each `result`, `message` and `answer` was shortened. */
 export const quotes: ReadonlyMap<Line | Call, Quote> = sources;
 
 /** `keep`: the pieces to show; none of them named shows all. */

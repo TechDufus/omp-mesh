@@ -135,6 +135,7 @@ export function createSky(canvas: HTMLCanvasElement, still: boolean): Sky | unde
 	let flights: Flight[] = [];
 	let placed: (spots: Spot[], ways: number) => void = () => {};
 	let running = false;
+	let frame = 0;
 	let last = 0;
 	const began = performance.now();
 
@@ -239,7 +240,7 @@ export function createSky(canvas: HTMLCanvasElement, still: boolean): Sky | unde
 
 	function tick(stamp: number) {
 		if (!running) return;
-		requestAnimationFrame(tick);
+		frame = requestAnimationFrame(tick);
 		if (stamp - last < FRAME_MS - 2) return;
 		last = stamp;
 		draw(stamp);
@@ -266,12 +267,13 @@ export function createSky(canvas: HTMLCanvasElement, still: boolean): Sky | unde
 		run(on) {
 			if (on === running) return;
 			running = on;
+			cancelAnimationFrame(frame);
 			if (!on) {
 				// Nobody watches: whoever waits for a landing goes on.
 				for (const { landed } of flights) landed();
 				flights = [];
 			} else if (still) redraw();
-			else requestAnimationFrame(tick);
+			else frame = requestAnimationFrame(tick);
 		},
 	};
 }

@@ -33,9 +33,6 @@
 	--topbar: 60px;
 	--gutter: clamp(20px, 4vw, 56px);
 
-	/* One cell of the sky: everything drawn in pixels sits on this grid. */
-	--cell: 3px;
-
 	--ease: cubic-bezier(0.16, 1, 0.3, 1);
 	--dur: 220ms;
 }

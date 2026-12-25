@@ -12,4 +12,7 @@ initCopy();
 initSearch();
 initToc();
 // The sky and everything else only the landing page has, in a file of its own.
-if (document.body.dataset.kind === "landing") void import("./landing");
+if (document.body.dataset.kind === "landing") {
+	// Without its script the page shows everything at once, as without any.
+	import("./landing").catch(() => delete document.documentElement.dataset.js);
+}
