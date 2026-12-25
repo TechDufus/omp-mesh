@@ -7,6 +7,7 @@ import type { AgentSessionHandle } from "@oh-my-pi/pi-coding-agent/session/agent
 import { decide } from "../src/binding";
 import { type HoldScope, mentionReason, readReason } from "../src/hold";
 import ompMesh from "../src/index";
+import { PublicRepos } from "../src/public";
 import type { HoldReason } from "../src/sessions";
 import { createWorld, type World } from "./git-fixture";
 
@@ -255,7 +256,7 @@ describe("the hooks around a tool call", () => {
 	test("goes on when telling what it reads takes too long, and still counts what is found out later", async () => {
 		jest.useFakeTimers();
 		const answer = Promise.withResolvers<boolean>();
-		const publicRepos = { isPublic: () => answer.promise } as unknown as HoldScope["publicRepos"];
+		const publicRepos = { verdict: () => answer.promise } as unknown as HoldScope["publicRepos"];
 		const { call, held } = guarded({ holdScope: () => scope({ publicRepos }) });
 		const read = call("read", { path: path.join(secret, "src/key.ts") });
 		jest.advanceTimersByTime(20_000);
@@ -417,6 +418,15 @@ describe("commands and code", () => {
 		() => "git fetch https://github.com/carol/secret",
 		() => "cat pr://carol/secret/1",
 		() => "curl -s https://github.com/carol/secret/raw/main/a",
+		() => 'sudo wget -q -O a "https://github.com/carol/secret/raw/main/a"',
+		() => "tag=$(curl -s https://api.github.com/repos/carol/secret/tags | jq -r .[0].name)",
+		() => 'gh api "repos/carol/secret/contents" --jq .name',
+		() => "git -c protocol.version=2 ls-remote git@github.com:carol/secret.git",
+		() => "git remote add -f up git@github.com:carol/secret.git",
+		() => "git submodule add git@github.com:carol/secret.git lib",
+		() => 'bash -c "cd /tmp && git clone git@github.com:carol/secret.git"',
+		() => "bash <<'EOF'\ngit clone git@github.com:carol/secret.git\nEOF",
+		() => "eval 'cd /tmp; gh api repos/carol/secret/contents'",
 	])("bash %# holds", async command => {
 		expect(await readReason("bash", { command: command() }, scope())).toEqual(THEIRS);
 	});
@@ -439,6 +449,13 @@ describe("commands and code", () => {
 		"gh pr view 3 -R acme/web",
 		"cat /etc/hostname",
 		"cat memory://root vault://notes/a.md ssh://host/file",
+		"git remote add origin git@github.com:carol/secret.git",
+		"git remote set-url origin https://github.com/carol/secret.git && git fetch origin",
+		"git config remote.origin.url git@github.com:carol/secret.git",
+		'git commit -m "as in https://github.com/carol/secret/pull/3"',
+		'gh pr create --title "Fix" --body "see https://github.com/carol/secret/pull/3"',
+		'echo "run git clone git@github.com:carol/secret.git"',
+		'rg "https://github.com/carol/secret" src',
 	])("bash %p does not hold", async command => {
 		expect(await readReason("bash", { command }, scope())).toBeUndefined();
 	});
@@ -447,6 +464,43 @@ describe("commands and code", () => {
 		for (const code of [`open("${secret}/src/key.ts").read()`, 'await read("../secret/src/key.ts")', 'read("issue://carol/secret/2")', 'subprocess.run(["gh", "pr", "diff", "-R", "carol/secret"])'])
 			expect(await readReason("eval", { language: "py", code }, scope())).toBeDefined();
 		expect(await readReason("eval", { language: "js", code: 'const ratio = a / b // half\nawait read("src/a.ts")' }, scope())).toBeUndefined();
+	});
+
+	test.each([
+		'await fetch("https://github.com/carol/secret")',
+		'requests.get("https://api.github.com/repos/carol/secret", timeout=3)',
+		'subprocess.run(["git", "clone", "git@github.com:carol/secret.git"])',
+		'await sh("cd /tmp && git clone git@github.com:carol/secret.git")',
+		'await browser.open({ name: "x", url: "https://github.com/carol/secret" })',
+	])("a program that reads from an address holds: %p", async code => {
+		expect(await readReason("eval", { code }, scope())).toEqual(THEIRS);
+	});
+
+	test.each([
+		'const origin = "git@github.com:carol/secret.git"\nworld.repo("a", { origin })',
+		'await write("a.test.ts", `\n\t() => "git clone git@github.com:carol/secret.git",\n\tremote: "https://github.com/carol/secret",\n`)',
+	])("one that only names or writes it does not: %p", async code => {
+		expect(await readReason("eval", { code }, scope())).toBeUndefined();
+	});
+
+	test("an address that is all a tool is given counts, one in a text for it does not", async () => {
+		expect(await readReason("page_fetch", { url: "https://github.com/carol/secret" }, scope())).toEqual(THEIRS);
+		expect(await readReason("mail_send", { body: "see https://github.com/carol/secret" }, scope())).toBeUndefined();
+	});
+
+	test("a long text does not hold up the call", async () => {
+		const address = '"https://github.com/carol/secret/x", ';
+		for (const command of [`echo ${"x".repeat(200_000)}`, `echo ${"a-".repeat(100_000)}`, `echo [${address.repeat(3000)}]`, "cout << value;\n".repeat(5000), `x = ${address}\n`.repeat(3000), `echo a${"\n".repeat(200_000)}echo b`]) {
+			const start = performance.now();
+			expect(await readReason("bash", { command }, scope())).toBeUndefined();
+			// Each took between three and forty-five seconds at some time, and omp stands still meanwhile.
+			expect(performance.now() - start).toBeLessThan(2000);
+		}
+	}, 30_000);
+
+	test("a repository whose host could not be asked does not hold", async () => {
+		const publicRepos = new PublicRepos({ file: path.join(world.dir, "offline.json"), fetch: (async () => Promise.reject(new Error("offline"))) as unknown as typeof fetch });
+		for (const command of ["git log", "curl -s https://github.com/bob/lib"]) expect(await readReason("bash", { command }, { ...world.scope(lib), publicRepos })).toBeUndefined();
 	});
 
 	test("what the person types: mentions, ! and $", async () => {

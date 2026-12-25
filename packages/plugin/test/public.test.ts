@@ -34,6 +34,25 @@ test.each([
 	expect(await publics.isPublic("github.com/acme/web")).toBe(false);
 });
 
+test("a host that could not be asked is no refusal, and is asked again after a minute", async () => {
+	const file = path.join(world.dir, "unasked.json");
+	let now = 1_000_000;
+	let answer: () => Response | Promise<Response> = () => Promise.reject(new Error("offline"));
+	const ask = () => new PublicRepos({ file, fetch: (async () => answer()) as unknown as typeof fetch, now: () => now }).verdict("github.com/acme/web");
+	expect(await ask()).toBeUndefined();
+	answer = () => new Response("", { status: 429 });
+	expect(await ask()).toBeUndefined();
+	now += 61_000;
+	expect(await ask()).toBeUndefined();
+	answer = () => new Response("", { status: 503 });
+	now += 61_000;
+	expect(await ask()).toBeUndefined();
+	answer = () => new Response("", { status: 401 });
+	expect(await ask()).toBeUndefined();
+	now += 61_000;
+	expect(await ask()).toBe(false);
+});
+
 test("remembers a public answer for a day and a failure for ten minutes, across instances", async () => {
 	const file = path.join(world.dir, "cache.json");
 	let now = 1_000_000;

@@ -413,6 +413,10 @@ describe("what is somebody else's", () => {
 		expect(await mesh.apart(other.pid)).toContain(`session ${other.pid} has worked in ${SECRET}, which is somebody else's`);
 		says({ relay: null, repos: ["/srv/client"] });
 		expect(await mesh.apart(other.pid)).toContain(`session ${other.pid} may have worked in a repository that is somebody else's`);
+		// Nobody could say whether this one is public.
+		world.file(path.join(mesh.root, "public.json"), JSON.stringify({ "github.com/bob/lib": { public: null, at: Date.now() } }));
+		says({ relay: null, repos: ["github.com/bob/lib"] });
+		expect(await mesh.apart(other.pid)).toContain(`session ${other.pid} may have worked in a repository that is somebody else's`);
 		// An older version has no such field, and an omp without the plugin has no record.
 		says({ relay: null });
 		expect(await mesh.apart(other.pid)).toContain("is not known");

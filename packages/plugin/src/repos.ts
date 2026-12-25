@@ -486,7 +486,8 @@ export async function checkoutOf(target: string): Promise<Checkout | undefined> 
 				if (await statOf(path.join(dotGit, "HEAD"))) return checkoutAt(dir, await realish(dotGit));
 			} else if (entry?.isFile()) {
 				const link = await gitLink(dotGit);
-				if (link === undefined) return { root: dir, gitDir: dotGit, commonDir: dotGit, repos: [], pushRepos: [], unclear: "config", anyones: true };
+				// An empty one leads to no repository that could be anybody's: tools put it where git is to stop looking further up.
+				if (link === undefined) return { root: dir, gitDir: dotGit, commonDir: dotGit, repos: [], pushRepos: [], unclear: "config", anyones: entry.size > 0 };
 				return checkoutAt(dir, link);
 			} else if (path.basename(dir) !== ".git" && (await statOf(path.join(dir, "HEAD")))) {
 				const names = await readdir(dir).catch(() => []);

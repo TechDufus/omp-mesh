@@ -6,7 +6,7 @@
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { type Relay, startRelay } from "../../packages/relay/src/server";
 import { textOf } from "../harness/fake-provider";
 import { leftovers, type Omp, type StartOptions, startOmp, until } from "../harness/omp";
@@ -23,6 +23,8 @@ export const PATH = (process.env.PATH ?? "").split(":").filter(dir => !dir.inclu
 export const OMP = process.env.OMP_BIN ?? Bun.which("omp", { PATH }) ?? "omp";
 
 export const WEB_APP = "git@github.com:acme/web-app.git";
+/** A repository of somebody else that is not public. */
+const CLIENT = "github.com/other/client";
 
 export class RelayHost {
 	readonly dir: string;
@@ -129,6 +131,11 @@ export class World {
 		const host = this.#host(machine);
 		const name = `omp${++this.#started}`;
 		const all: StartOptions = { project, ui: true, control: false, host, ...options };
+		// The network is cut here, and what could not be asked is nobody's: this is what GitHub answers about the one that is.
+		const asked = join(root, "agent/omp-mesh/public.json");
+		const answers = JSON.stringify({ [CLIENT]: { public: false, at: Date.now() - 1000 } });
+		await host?.mkdir([dirname(asked)]);
+		await (host ? host.write(asked, answers) : Bun.write(asked, answers));
 		await mkdir(root, { recursive: true });
 		const omp = host
 			? await startOmp([LAPTOP_OMP], root, name, LAPTOP_PATH, join(this.root, "plugin.js"), undefined, undefined, all)

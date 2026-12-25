@@ -242,6 +242,13 @@ describe("the person's and the system's git configuration", () => {
 	});
 });
 
+test("an empty .git file is nobody's repository and connects nothing; a link that leads nowhere may be anybody's", async () => {
+	const cache = path.dirname(world.file("cache/uv/.git", ""));
+	expect(await checkoutOf(cache)).toMatchObject({ repos: [], unclear: "config", anyones: false });
+	expect(await connects(cache)).toBe(false);
+	expect(await checkoutOf(path.dirname(world.file("lost/.git", "not a link\n")))).toMatchObject({ unclear: "config", anyones: true });
+});
+
 describe("borrowed objects", () => {
 	const borrow = (root: string, from: string) => world.file(path.join(root, ".git/objects/info/alternates"), `${from}/.git/objects\n`);
 
