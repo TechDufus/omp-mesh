@@ -163,7 +163,7 @@ function Relay({ prefix }: { prefix: string }) {
 					</div>
 					<div>
 						<dt>What you should know</dt>
-						<dd>Messages are not encrypted from end to end. For that day, whoever runs the relay could read them. So run it yourself.</dd>
+						<dd>Messages are not encrypted from end to end. Whoever runs the relay can read what passes through it, and what it keeps of the last day. So run it yourself.</dd>
 					</div>
 				</dl>
 				<a className="btn" href={prefix + doc("privacy")}>
