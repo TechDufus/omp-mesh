@@ -29,7 +29,7 @@ const CODE_FILE = "join-code";
 /** How long the relay takes a code. */
 const CODE_MS = 10 * MINUTE;
 
-const STATES = { connecting: "connecting", up: "connected", down: "reconnecting", untrusted: "not connected", revoked: "removed", version: "not connected", replaced: "open in another omp" };
+const STATES = { connecting: "connecting", up: "connected", down: "reconnecting", untrusted: "not connected", suspended: "suspended", revoked: "removed", version: "not connected", replaced: "open in another omp" };
 const OUTCOMES = { read: "read by", answered: "answered by", refused: "refused by", unknown: "taken, maybe not read, by" };
 
 export function registerCommands(pi: ExtensionAPI, mesh: Mesh): void {
@@ -89,7 +89,7 @@ const asker =
 export function joinArguments(text: string): { code: EnrollCode; name?: string } {
 	const as = /\s+as\s+(\S+)$/.exec(text);
 	const name = as?.[1].toLowerCase();
-	if (name !== undefined && !isMemberName(name)) throw new Error(`a machine cannot be called ${name}. Use up to 24 letters, digits and hyphens, and not main, all, peers, parent or anyone`);
+	if (name !== undefined && !isMemberName(name)) throw new Error(`a machine cannot be called ${name}. Use up to 24 letters, digits and hyphens, and not main, me, all, peers, parent or anyone`);
 	// A code holds no white space, so any there is came from copying it; the command may have been copied along.
 	const pasted = text
 		.slice(0, as?.index)
@@ -120,7 +120,7 @@ async function connect(pi: ExtensionAPI, mesh: Mesh, text: string, ctx: Extensio
 		const before = known && member !== undefined && known.settings.member !== member ? `\nIt is joined there as ${known.settings.member} now; going on replaces that.` : "";
 		return ctx.ui.confirm(
 			member === undefined ? `Join ${host}?` : `Join ${host} as ${member}?`,
-			`${whose}${before}\n\nIt covers repositories of:\n${list}\n\nWhen you work in one of its repositories, omp connects by itself. People on that project see that you are there, your branch and issue, and can ask your agents.${owners.length ? " Any other repository of these owners counts as yours too: reading it hides neither." : ""}`,
+			`${whose}${before}\n\nIt covers repositories of:\n${list}\n\nWhen you work in one of its repositories, omp connects by itself. People on that project see that you are there, your branch and issue. Only your own agents can write to yours.${owners.length ? " Any other repository of these owners counts as yours too: reading it hides neither." : ""}`,
 		);
 	});
 	if (!joined) return ctx.ui.notify("Not joined.");

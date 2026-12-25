@@ -95,7 +95,7 @@ omp-mesh: this conversation read something of github.com/other/client, which is 
 
 It lasts for the life of the conversation. Resume, fork, branch and handoff keep it. Only `/new` starts without it.
 
-This hides a branch name. **It is not a wall.** What the conversation read can leave through its messages, and some reads escape the check: a path built inside a script, an address kept in a variable or used in a loop, a command in quotes, as after `bash -c`.
+This hides a branch name. **It is not a wall.** What the conversation read can leave through its messages, and some reads escape the check: a path built inside a script, an address kept in a variable or used in a loop, a command piped into a shell, or one given in quotes to a program that is not known to run it. After `bash -c`, `ssh`, `eval` and the like it is seen.
 
 ## How machines prove who they are
 

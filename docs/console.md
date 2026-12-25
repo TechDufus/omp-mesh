@@ -1,6 +1,6 @@
 # Management: teams, API, console, metrics
 
-Status: **step A, the console, the metrics and sign-in with GitHub are built**; sign-in has been tried against an invented GitHub only, not yet a real one. Missing from A: asking for access, and "Start over". Decisions D45 to D50. Corrected after two reviews (access, data and API). Builds on [phase 1](phase-1.md) and replaces the console part of [the research](research/05-console.md) where they differ.
+Status: **step A, the console, the metrics and sign-in with GitHub are built**; sign-in has been tried against an invented GitHub only, not yet a real one. Missing from A: asking for access, teams that follow a GitHub team, and "Start over". Decisions D45 to D50. Corrected after two reviews (access, data and API). Builds on [phase 1](phase-1.md) and replaces the console part of [the research](research/05-console.md) where they differ.
 
 ## In short
 
@@ -25,7 +25,7 @@ Every operation has a rule for the caller **and** for whom it is done to. The la
 ```mermaid
 flowchart LR
   GH[GitHub organization] -->|may sign in| P[Person]
-  GT[GitHub team, optional] -.->|keeps in step| T
+  GT[GitHub team, not built yet] -.->|keeps in step| T
   P -->|member of| T[Team]
   P -->|directly| J[Project]
   T -->|has access to| J
@@ -35,7 +35,7 @@ flowchart LR
 
 - **Access** is the sum of a person's own membership and that of their teams. The console shows every reason: "through team platform", "added by Alice". Taking one away leaves the other.
 - Whatever changes access (a person, a team, a project, GitHub) goes through one function: it compares who had access before and after, in one transaction, and ends only what was really lost. Then waiting messages are refused, the right to reply ends, and open connections learn it at once.
-- **A team may follow a GitHub team**, by its id. GitHub's list includes child teams, so the console shows who that would be before it is linked. If the team cannot be read, it freezes and an admin is told; it is never emptied.
+- **A team may follow a GitHub team** (not built yet), by its id. GitHub's list includes child teams, so the console shows who that would be before it is linked. If the team cannot be read, it freezes and an admin is told; it is never emptied.
 - **A new project is visible only to those on it.** An admin can open it, so that everyone sees its name and repositories, may ask it questions (`anyone@…`) and may ask to join.
 
 ## Signing in
@@ -80,7 +80,7 @@ Later through the same table: OIDC for Google, Microsoft and Okta.
 
 ## Connecting a machine
 
-"Connect a machine" makes a code for the person's **own** machines only; an admin who could make one for somebody else could speak as them. The join prompt names the person, "Join as alice?", so that a code slipped to you by somebody else is noticed.
+"Connect a machine" makes a code for the first machine a person ever had, and only for themselves: an admin who could make one for somebody else could speak as them. Later machines take a code from one that is in, or from the command line when none is left. Whoever stole a browser session could otherwise remove every machine and join their own. The join prompt names the person, "Join as alice?", so that a code slipped to you by somebody else is noticed.
 
 - **The first machine ever** is trusted because GitHub said who they are.
 - **Further ones** need `/mesh connect` on a machine that is already in, as today (D40). Until such a machine vouches, a new one gets no messages and does not appear to others. So a stolen browser session cannot collect anybody's mail.
@@ -134,7 +134,7 @@ Owner's decision (D45). Three lines keep it honest:
 | `/me`, `/me/machines`, `/me/codes`, `/me/metrics` | Own profile, machines, a join code, own numbers |
 | `/me/deliveries`, and below `/{id}` | Own messages, never text; `release` one that waits for your agents, or drop one nobody has taken. Signed-in people only, no key; both are in the audit log. Whoever was picked for your `anyone@` question is not named until they answer |
 | `/people`, `/people/{id}` and below it `/machines`, `/access`, `/metrics` | List, invite, link, rename, suspend, restore, delete |
-| `/teams`, and below `/members`, `/projects`, `/github` | Create, change, delete; who; which projects; the GitHub team it follows |
+| `/teams`, and below `/members`, `/projects` | Create, change, delete; who; which projects. Not built yet: `/github`, the GitHub team it follows |
 | `/projects`, and below `/repositories`, `/people`, `/teams`, `/access` | Create, change, open or hide, archive, delete; `/access` lists everyone and why |
 | `/access-requests` | Ask, approve, decline |
 | `/machines/{id}` | See, remove |
@@ -160,7 +160,7 @@ Owner's decision (D45). Three lines keep it honest:
 |---|---|---|
 | Overview | admin | Who is connected, activity, what needs attention: requests, failing deliveries, old plugins, GitHub trouble, backup age |
 | People, person | admin | Table with numbers; one person: access and why, machines, trends, audit |
-| Teams, team | admin | Members, projects, the GitHub team behind it, numbers |
+| Teams, team | admin | Members, projects, numbers |
 | Projects, project | admin, its members | Repositories, people, who is on which issue now; numbers for admins |
 | Metrics | admin | Everything, compared and exported |
 | Deliveries | admin | What became of each message and why one waits; your own can be released or dropped there |

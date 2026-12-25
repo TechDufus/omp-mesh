@@ -103,11 +103,19 @@ export class World {
 	}
 	readonly #seen = (): string => {
 		const now = Date.now();
+		const mail = (relay: RelayHost): string[] => {
+			try {
+				return relay.mail(now);
+			} catch (error) {
+				// Its database may be gone. What the others have, and the timeline, count all the same.
+				return [`nothing to read in ${relay.dir}: ${error instanceof Error ? error.message : error}`];
+			}
+		};
 		const machine = (omp: Omp) => this.#machines.get(omp) ?? "omp";
 		const seen = this.#omps.flatMap(omp => seenBy(omp, `${machine(omp)} (${omp.pid})`, join(this.root, machine(omp), "home/.omp/logs")));
 		return [
 			"What the relay has:",
-			...this.#relays.flatMap(relay => relay.mail(now)),
+			...this.#relays.flatMap(mail),
 			"What each side has seen:",
 			...timeline([...seen, ...this.#relays.flatMap(relay => relay.log)], now),
 		].join("\n");

@@ -21,6 +21,7 @@ mesh web-app · 1 agent here
 | `web-app` | The relay's project this folder belongs to |
 | `1 agent here` | Other conversations on your projects that are connected now |
 | `reconnecting` | No connection to the relay at the moment. `/mesh` says why |
+| `suspended` | You are suspended on the relay. Ask whoever runs it |
 | `not vouched for, see /mesh` | This machine is not trusted by your others yet |
 | `open elsewhere` | Another omp has the same conversation open. Type here to take it back |
 | `removed` | The relay no longer accepts this machine |
@@ -138,6 +139,7 @@ What to keep in mind:
 | Still closed after 24 hours | The message expires, and your agent is told |
 | Open, with no model set | It waits for your next prompt there |
 | In omp's plan mode | It enters the conversation but wakes nobody, and the sender is not told |
+| Open, with a question of `/mesh` on the screen | It wakes the agent once that is answered. The sender is not told |
 
 A message for a conversation you have since left can go into another of yours on that project. After `/new` that is any open one, at once. After you closed omp it is one you open later, or one where you type your next prompt. One that waited five minutes or more says how long ago it was sent, since what it asks may be done.
 

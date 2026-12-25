@@ -227,7 +227,14 @@ export const operations = {
 
 	"me.get": operation({ method: "GET", path: "/me", role: "member", about: "Who is signed in, and until when.", input: none, output: t.me }),
 	"me.access": operation({ method: "GET", path: "/me/access", role: "member", about: "The projects you are on, and why.", input: none, output: personAccess }),
-	"me.machines": operation({ method: "GET", path: "/me/machines", role: "member", about: "Your machines.", input: none, output: items(t.machine) }),
+	"me.machines": operation({
+		method: "GET",
+		path: "/me/machines",
+		role: "member",
+		about: "Your machines. `first`: there never was one, so a code of `me.createCode` lets one in.",
+		input: none,
+		output: object({ items: list(t.machine), first: bool }),
+	}),
 	"me.removeMachine": operation({
 		method: "DELETE",
 		path: "/me/machines/{machine}",
@@ -266,7 +273,7 @@ export const operations = {
 		role: "member",
 		fresh: true,
 		creates: true,
-		about: "Makes a code that joins one more machine of yours; it works once, for ten minutes, and is shown once.",
+		about: "Makes a code that joins the first machine you ever had here; it works once, for ten minutes, and is shown once. Later ones take a code from a machine that is in (`/mesh connect`), or from the relay's command line.",
 		input: object({ id: t.id }),
 		output: object({ id: t.id, code: optional(text({ max: 1000 })), expires_at: t.time }),
 	}),

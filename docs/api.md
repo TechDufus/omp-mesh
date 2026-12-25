@@ -220,11 +220,11 @@ Returns: `{items: [{project: Ref, reasons: [Reason]}]}`
 
 #### me.machines
 
-`GET /me/machines` — Your machines.
+`GET /me/machines` — Your machines. `first`: there never was one, so a code of `me.createCode` lets one in.
 
 who: member.
 
-Returns: `{items: [Machine]}`
+Returns: `{items: [Machine], first: boolean}`
 
 #### me.removeMachine
 
@@ -264,7 +264,7 @@ Returns: `{}`
 
 #### me.createCode
 
-`POST /me/codes` — Makes a code that joins one more machine of yours; it works once, for ten minutes, and is shown once.
+`POST /me/codes` — Makes a code that joins the first machine you ever had here; it works once, for ten minutes, and is shown once. Later ones take a code from a machine that is in (`/mesh connect`), or from the relay's command line.
 
 who: member; fresh sign-in; `Idempotency-Key`.
 

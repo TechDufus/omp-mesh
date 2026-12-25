@@ -29,7 +29,7 @@ One per relay. The plugin writes it. Three settings are yours to add by hand, to
 |---|---|---|---|
 | `maxRunsPerHour` | whole number from 1 | not set: no limit | How many runs messages may start or join in an hour, in each conversation on this machine |
 | `profile` | string | not set | omp connects to this relay only when it runs under this profile |
-| `daemonDir` | absolute path | not set | omp connects to this relay only when its `OMP_DAEMON_DIR` is this folder. Write it exactly as the variable has it; `~` is not expanded |
+| `daemonDir` | absolute path | not set | omp connects to this relay only when its `OMP_DAEMON_DIR` is this folder. `~` is not expanded |
 
 ```json
 "maxRunsPerHour": 60,

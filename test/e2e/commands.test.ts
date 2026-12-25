@@ -75,6 +75,21 @@ test("a push to a repository on this disk reads nothing, and naming agent:// is 
 	expect(await command(desktop, "/mesh")).toContain("read something of github.com/other/client, which is somebody else's");
 });
 
+test("a suspended person is told so once, and is back by itself when that is lifted", async () => {
+	const mark = desktop.frames.length;
+	const told = () => desktop.frames.slice(mark).filter(frame => frame.type === "extension_ui_request" && frame.method === "notify" && String(frame.message).startsWith("omp-mesh: you are suspended on the relay at "));
+	const first = async () => (await command(desktop, "/mesh")).split("\n", 2);
+	await relay.admin("member", "suspend", "alice");
+	await until("/mesh to say so", async () => ((await first())[1].startsWith("You are suspended on the relay at ") ? true : undefined));
+	expect((await first())[0]).toContain(": suspended as ");
+	// Some tries later.
+	await Bun.sleep(5000);
+	expect((await first())[0]).toContain(": suspended as ");
+	expect(told()).toHaveLength(1);
+	await relay.admin("member", "resume", "alice");
+	await until("the connection again", async () => ((await first())[0].includes("connected as") ? true : undefined), 40_000);
+}, 90_000);
+
 test("a relay that stays away is mentioned once, in sentences", async () => {
 	const mark = desktop.frames.length;
 	const lost = () => desktop.frames.slice(mark).filter(frame => frame.type === "extension_ui_request" && frame.method === "notify" && String(frame.message).includes("out of reach for a minute"));
