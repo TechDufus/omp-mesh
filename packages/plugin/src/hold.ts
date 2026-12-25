@@ -351,7 +351,8 @@ async function textReason(source: string, scope: HoldScope): Promise<HoldReason 
 	const foreign = await repoReason(named.filter(repo => repo !== undefined), scope);
 	if (foreign) return foreign;
 
-	const searches = /(?:^|[;&|(\n`]|\$\()\s*(?:sudo\s+)?(?:rg|ag|find|fd|tree)\b|\bgrep\s+(?:-\S+\s+)*(?:-[a-zA-Z]*[rR]|--recursive)/.test(text);
+	// Blanks only: with line breaks among them, many empty lines would be gone through anew from each.
+	const searches = /(?:^|[;&|(\n`]|\$\()[^\S\n]*(?:sudo\s+)?(?:rg|ag|find|fd|tree)\b|\bgrep\s+(?:-\S+\s+)*(?:-[a-zA-Z]*[rR]|--recursive)/.test(text);
 	const bases = [scope.cwd];
 	for (const match of text.matchAll(/(?:\bcd|\bpushd|\s-C|--git-dir(?:=|\s)|--work-tree(?:=|\s)|\bchdir\()\s*["']?([^\s'"`;|&)]+)/g)) {
 		const target = resolveFrom(scope.cwd, match[1]);

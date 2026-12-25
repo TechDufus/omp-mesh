@@ -490,10 +490,10 @@ describe("commands and code", () => {
 
 	test("a long text does not hold up the call", async () => {
 		const address = '"https://github.com/carol/secret/x", ';
-		for (const command of [`echo ${"x".repeat(200_000)}`, `echo ${"a-".repeat(100_000)}`, `echo [${address.repeat(3000)}]`, "cout << value;\n".repeat(5000), `x = ${address}\n`.repeat(3000)]) {
+		for (const command of [`echo ${"x".repeat(200_000)}`, `echo ${"a-".repeat(100_000)}`, `echo [${address.repeat(3000)}]`, "cout << value;\n".repeat(5000), `x = ${address}\n`.repeat(3000), `echo a${"\n".repeat(200_000)}echo b`]) {
 			const start = performance.now();
 			expect(await readReason("bash", { command }, scope())).toBeUndefined();
-			// Each took between three and twenty seconds at some time, and omp stands still meanwhile.
+			// Each took between three and forty-five seconds at some time, and omp stands still meanwhile.
 			expect(performance.now() - start).toBeLessThan(2000);
 		}
 	}, 30_000);
