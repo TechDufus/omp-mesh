@@ -19,6 +19,8 @@ The result is one file, `dist/omp-mesh-relay`. It runs without Bun. Build it on 
 sudo install -m 755 dist/omp-mesh-relay /usr/local/bin/
 ```
 
+> **Note:** If the relay is to run on another machine, build it with Bun from [bun.sh](https://bun.sh), not with one from your distribution's packages. Arch's Bun, for example, needs libraries of that system, and so does every program it builds. The [container](#in-a-container) is built with the right one.
+
 ## Start it
 
 ```sh
