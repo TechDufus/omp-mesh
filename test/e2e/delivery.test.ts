@@ -76,6 +76,38 @@ describe("delivery", () => {
 		await resumed.close();
 	}, 90_000);
 
+	test("a progress note a later message has overtaken is not shown after a restart, one that came after it is, and its sender is told once that each waits", async () => {
+		const { relay, desktop, laptop, lap } = await pair(world, "overtaken");
+		const waiting = (count: number) => until(`${count} to wait`, async () => ((await relay.admin("status")).split(`→ ${lap}  held`).length === count + 1 ? true : undefined));
+		await write(desktop, `${lap}?progress`, "JUST-NEWS FIRST-NOTE");
+		await waiting(1);
+		await write(desktop, lap, "JUST-NEWS ITS-ANSWER");
+		await until("the answer", () => (heard(laptop).includes("ITS-ANSWER") ? true : undefined));
+		await write(desktop, `${lap}?progress`, "JUST-NEWS SECOND-NOTE");
+		await waiting(2);
+		/** How often the sender's model has read that a message waits. */
+		const told = async () => {
+			await desktop.turn([], "go on\n").done();
+			return JSON.stringify(desktop.requests.at(-1)?.messages).split("waits until alice types there").length - 1;
+		};
+		expect(await told()).toBe(2);
+		await relay.stop();
+		await until("the desktop to notice", async () => ((await command(desktop, "/mesh")).includes("connected as") ? undefined : true));
+		await relay.start();
+		await connected(desktop);
+		expect(await told()).toBe(2);
+
+		await laptop.close();
+		const resumed = await world.omp("laptop", join(world.root, "laptop/code/overtaken"), { args: ["--continue"] });
+		expect(await connected(resumed)).toBe(lap);
+		await resumed.turn([], "good morning\n").done();
+		expect(heard(resumed)).toContain("ITS-ANSWER");
+		expect(heard(resumed)).toContain("SECOND-NOTE");
+		expect(heard(resumed)).not.toContain("FIRST-NOTE");
+		await waiting(0);
+		await resumed.close();
+	}, 90_000);
+
 	test("mail for a closed conversation is written for a project it serves, not for the sender's first", async () => {
 		const relay = await world.relay("overlap");
 		const [both, one] = ["git@github.com:acme/shared.git", "git@github.com:acme/single.git"];

@@ -192,6 +192,19 @@ describe("what the agent is told of a message that waits", () => {
 		expect(mesh.takeFacts()).toBeUndefined();
 	});
 
+	test("once, however often the relay says it again, and anew for another reason", async () => {
+		const sent = await write("which port?");
+		const told = async (...receipts: Pick<Extract<RelayFrame, { t: "receipt" }>, "reason" | "why">[]) => {
+			for (const receipt of receipts) say({ t: "receipt", id: sent.id, state: "held", ...receipt });
+			await heardOut();
+			return mesh.takeFacts();
+		};
+		expect(await told({ reason: "limit", why: "rate" })).toContain("It goes in by itself");
+		expect(await told({ reason: "limit", why: "rate" }, { reason: "limit", why: "rate" })).toBeUndefined();
+		expect(await told({ reason: "waiting", why: "other" }, { reason: "waiting", why: "other" })).toContain("waits until alice types there");
+		expect(await told({ reason: "waiting", why: "other" })).toBeUndefined();
+	});
+
 	test("which one it was, where several are under way", async () => {
 		const first = await write("one");
 		const second = await write("two");

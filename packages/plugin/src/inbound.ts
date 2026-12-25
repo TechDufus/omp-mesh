@@ -14,7 +14,7 @@
  * Only messages of the person's own machines get here at all. What the agent then may do is up to omp's own approvals.
  */
 import { type ClientFrame, type ClientFrameOf, type Envelope, HOUR, MAX_HELD_BYTES, MESSAGE_TTL_MS, parseAddress, type Reason, type RelayFrameOf, verifyStatement, type WaitingItem } from "@omp-mesh/protocol";
-import type { Journal, JournalEntry } from "./journal";
+import type { Journal, JournalEntry, Origin } from "./journal";
 import { framed, LATE_MS } from "./wording";
 
 type Offer = RelayFrameOf<"offer">;
@@ -37,9 +37,6 @@ const SHOW_MS = 5_000;
 const PROMPT_WAIT_MS = 300;
 /** How many read messages are remembered to tell which progress notes are past. */
 const READ_KEPT = 32;
-
-/** What tells a message that waits here, or is read, apart from others: who wrote it, to what, and when. */
-type Origin = Pick<Envelope, "kind" | "sender" | "sent_at" | "reply_to">;
 
 /** Whether reading `answer` leaves nothing to say for `note`, a progress note that announced it. */
 function supersedes(answer: Origin, note: Origin): boolean {
@@ -243,7 +240,11 @@ export class Inbound {
 		this.#held = count;
 		this.#atRelay = items;
 		this.#atRelayAt = Date.now();
-		for (const { delivery } of items) this.#wasHeld.add(delivery);
+		for (const { delivery } of items) {
+			// Its answer may have been read before this omp was started.
+			if (!this.#wasHeld.has(delivery) && this.#journal.get(delivery)?.done) this.#past.add(delivery);
+			this.#wasHeld.add(delivery);
+		}
 		if (items.length < count) return;
 		// All that waits is listed: what else was left to the relay was taken elsewhere, dropped, or has expired.
 		const listed = new Set(items.map(item => item.delivery));
@@ -253,10 +254,11 @@ export class Inbound {
 	offer(offer: Offer): void {
 		const { delivery, attempt, sender } = offer;
 		if (sender.member !== this.#host.member) return this.#ack(delivery, attempt, "refused", "own_devices_only");
-		const entry = this.#journal.get(delivery);
-		if (entry?.done) return this.#ack(delivery, attempt, entry.done);
+		const done = this.#journal.get(delivery)?.done;
+		if (done === "refused") return this.#ack(delivery, attempt, done);
 		if (this.#tracked(delivery)) return this.#ack(delivery, attempt, "queued");
-		const lane = this.#lane({ kind: offer.kind, reply_to: offer.reply_to, offMs: 0 });
+		// That something was read the relay believes only once it has granted it; until then it would offer it again and again.
+		const lane = done ? "waiting" : this.#lane({ kind: offer.kind, reply_to: offer.reply_to, offMs: 0 });
 		const over = this.#over.get(delivery);
 		if (lane === "limit" && over) return this.#park({ ...over.item, attempt }, "limit");
 		this.#taking.set(delivery, { lane, at: Date.now(), offer });
@@ -301,7 +303,7 @@ export class Inbound {
 		if (envelope.id !== delivery || !this.#genuine(envelope)) return this.#refuse(envelope, attempt, delivery, "it is not signed by a machine you added");
 		if (!this.#here(envelope)) return this.#refuse(envelope, attempt, delivery, "it was written for another project");
 		if (taking && Date.now() - taking.at > GRANT_MS) return this.#ack(delivery, attempt, "released");
-		if (this.#past.has(delivery) || this.#read.some(one => supersedes(one, envelope))) return this.#discard(delivery, attempt);
+		if (this.#read.some(one => supersedes(one, envelope))) return this.#discard(delivery, attempt);
 		this.#journal.set(delivery, this.#entry(attempt, false));
 		const { kind, reply_to, sent_at } = envelope;
 		const now = Date.now();
@@ -390,11 +392,13 @@ export class Inbound {
 			this.#discard(envelope.id, attempt);
 			dropped = true;
 		}
-		for (const { envelope } of this.#parked.values()) {
-			if (!supersedes(answer, envelope)) continue;
-			// The relay has it: it is done with when it is granted again.
-			this.#parked.delete(envelope.id);
-			this.#past.add(envelope.id);
+		// What the relay has is done with when it is granted again, to whichever omp of this machine. An earlier one may have left it there.
+		for (const id of new Set([...this.#parked.keys(), ...this.#atRelay.map(({ delivery }) => delivery)])) {
+			const entry = this.#journal.get(id);
+			if (!entry?.left || !supersedes(answer, entry.left)) continue;
+			this.#journal.set(id, this.#entry(entry.attempt, false, "recorded"));
+			this.#parked.delete(id);
+			this.#past.add(id);
 			dropped = true;
 		}
 		if (dropped) this.#host.waits();
@@ -412,7 +416,9 @@ export class Inbound {
 		} else this.#over.delete(envelope.id);
 		// Without a connection to say so, it stays here.
 		if (this.#host.send({ t: "ack", delivery: envelope.id, attempt, state: "held", reason: wait })) {
-			this.#journal.delete(envelope.id);
+			const { kind, sender, sent_at, reply_to } = envelope;
+			if (kind === "progress") this.#journal.set(envelope.id, { ...this.#entry(attempt, false), left: { kind, sender, sent_at, reply_to } });
+			else this.#journal.delete(envelope.id);
 			this.#parked.set(envelope.id, { ...item, wait, waited: true });
 		} else this.#waiting.set(envelope.id, { ...item, wait, waited: true });
 		this.#host.waits();
