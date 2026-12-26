@@ -1,6 +1,6 @@
 # Management: teams, API, console, metrics
 
-Status: **step A, the console, the metrics and sign-in with GitHub are built**; sign-in has been tried against an invented GitHub only, not yet a real one. Missing from A: asking for access, teams that follow a GitHub team, and "Start over". Decisions D45 to D50. Corrected after two reviews (access, data and API). Builds on [phase 1](phase-1.md) and replaces the console part of [the research](research/05-console.md) where they differ.
+Status: **step A, the console, the metrics and sign-in with GitHub are built**. Invite-only sign-in has been tested with real GitHub accounts. Organization-based sign-in and membership changes have only been tested against a GitHub stand-in. Missing from A: asking for access, teams that follow a GitHub team, and "Start over". Decisions D45 to D50. Corrected after two reviews (access, data and API). Builds on [phase 1](phase-1.md) and replaces the console part of [the research](research/05-console.md) where they differ.
 
 ## In short
 

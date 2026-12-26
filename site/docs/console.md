@@ -54,7 +54,7 @@ Someone let in for the first time is a member with no projects, except those of 
 
 With an organization, the relay compares its members every hour and suspends whoever left: their browser and machines are out at once. If an owner or more than three people would go together, it suspends nobody and warns, until an owner confirms. If GitHub cannot be asked for seven days, new connections of people who are let in only because they belong to the organization wait.
 
-> **Note:** Sign-in with GitHub has been tested against a stand-in for GitHub, not yet against GitHub itself.
+> **Tested:** Invite-only sign-in has been tested with real GitHub accounts. Organization-based sign-in and membership changes have only been tested against a GitHub stand-in.
 
 #### Try member sign-in on loopback
 
