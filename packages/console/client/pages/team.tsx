@@ -248,7 +248,7 @@ function Projects({ team, projects }: { team: TeamDetail; projects: readonly Pro
 			end: true,
 			cell: project => (
 				<button type="button" className="btn btn-small btn-danger" onClick={() => setRemoving(project)}>
-					Take away<span className="sr-only">: {project.name}</span>
+					Take away: {project.name}
 				</button>
 			),
 		},

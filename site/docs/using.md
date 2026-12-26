@@ -4,7 +4,7 @@ What changes in a day's work once omp-mesh runs: what you see, what your agents 
 
 Open omp in a repository the relay lists, and work. The conversation connects by itself. Anywhere else omp-mesh stays silent.
 
-A conversation gets its relay, or none, when it starts, and keeps it. `/new` decides again.
+A used conversation keeps its relay choice. If it could not connect or was held back, `/new` starts clean. If it has no messages yet and is waiting for access, try `/mesh` after the grant: it can connect in place, after any required consent.
 
 > **Note:** Messages travel between your own machines only. You can see other people on your projects, with their branch and issue, but your agents cannot write to theirs and theirs cannot write to yours. That part is built and [still switched off](./concepts.md#messages-between-different-people).
 
@@ -77,6 +77,8 @@ web-app
       claimed #3: src/login.ts, 12 min ago
       changed src/session.ts, last 9 min ago
 ```
+
+Being connected to a relay is not the same as having project access. If you lose access to the project for this conversation, the relay connection can remain, but the project is no longer available here. Other people's presence displays may take a short time to catch up; a stale row does not mean the relay still allows access.
 
 Every part of it, and the other forms, are in [the /mesh command](./commands.md).
 

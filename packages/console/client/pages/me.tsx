@@ -149,7 +149,7 @@ export function MePage({ me }: { me: Me }) {
 								)}
 							</Section>
 							<MyMessages me={me} />
-							<Section title="My projects" count={access.length}>
+							<Section title="My projects" count={access.length} note="This list checks the relay periodically for changes to your project access.">
 								{access.length === 0 ? (
 									<Empty title="You are on no project">Ask an admin to add you, or to add you to a team that has one.</Empty>
 								) : (

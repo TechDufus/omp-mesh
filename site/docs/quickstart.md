@@ -34,7 +34,9 @@ sudo install -m 755 dist/omp-mesh-relay /usr/local/bin/
 omp-mesh-relay --version
 ```
 
-The last command prints the relay's version, such as `0.1.0`. The relay and the plugin have version numbers of their own.
+This builds from the default branch. To pin a public source release such as `v0.3.3`, follow [Build from a release tag](./relay.md#build-from-a-release-tag) instead. The relay is built from source either way; there is no published binary or image.
+
+The last command prints the relay's own version. A build from `v0.3.3` intentionally reports `0.1.0`: the tag identifies the source release and plugin version `0.3.3`, not the relay version.
 
 ## 2. Make a certificate
 
@@ -154,7 +156,7 @@ Still on `desk`, open omp in your checkout of the repository, and type `/mesh co
 /mesh connect ompm1:…@wss://mesh.example.org:7440 as desk
 ```
 
-omp asks **Join mesh.example.org:7440 as alice?** and names the owners of the repositories the relay covers, here `github.com/acme`. Answer yes. Then it says:
+omp asks **Join mesh.example.org:7440 as alice?** and names the owners of the repositories the relay covers, here `github.com/acme`. This consent allows omp to share repository information with the relay from eligible checkouts. It does not grant project access. Answer yes. Then it says:
 
 ```text
 Joined as alice on desk. This conversation is connected; from now on omp connects by itself.
@@ -249,7 +251,8 @@ That is the whole loop. You can also write to `agent://me@web-app`, and the rela
 | What you see | What to do |
 |---|---|
 | `the certificate of the relay at mesh.example.org:7440 is not trusted (UNABLE_TO_VERIFY_LEAF_SIGNATURE)` | This omp was started without `NODE_EXTRA_CA_CERTS`. Set it, close omp, and start it in a new terminal. `/restart` keeps the old environment |
-| `This folder is not a git checkout` or `No relay of this machine lists this folder's repositories` | Open omp in a checkout whose remote you added to the project |
+| `This folder is not a git checkout` | Open omp in a git checkout |
+| `This conversation could not connect for this checkout` | Ask an admin to check that the repository is registered and that you have access to the project |
 | `give the address clients use: --url wss://host[:port]` | The relay runs without `--public-url`. Start it with that option |
 | The code is refused | It works once and for ten minutes. Make a new one |
 

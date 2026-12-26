@@ -56,6 +56,29 @@ With an organization, the relay compares its members every hour and suspends who
 
 > **Note:** Sign-in with GitHub has been tested against a stand-in for GitHub, not yet against GitHub itself.
 
+#### Try member sign-in on loopback
+
+Use only invented accounts and a fresh, private data directory. This simulates GitHub on your own machine; never point a shared relay at the stand-in or enter real credentials. Use separate disposable browser contexts for Alice and Bob so they do not share a sign-in.
+
+1. From the [v0.3.3 source release](https://github.com/TechDufus/omp-mesh/tree/v0.3.3), run `bun install && bun run build:relay`. Start the seed in one terminal and leave it running:
+
+   ```sh
+   bun packages/relay/src/seed-github.ts --port 0
+   ```
+
+2. In another terminal in the same source directory, start the relay with the `http://127.0.0.1:<port>` URL printed by the seed in place of `SEED_URL`:
+
+   ```sh
+   dir=$(mktemp -d)
+   printf 'Relay data directory: %s\n' "$dir"
+   dist/omp-mesh-relay serve --host 127.0.0.1 --port 0 --dir "$dir" --github-url 'SEED_URL'
+   ```
+
+3. From another terminal, run `dist/omp-mesh-relay console alice --dir <data-directory>` with the same data directory and open its one-time link in Alice's browser context. This makes Alice the owner. One-time links are still owner-only; `console bob` will not sign in a member. Keep the fixture's sign-in and invitation links within the disposable browser exercise; do not save or share them.
+4. In Alice's **Settings**, choose **Set up on GitHub**, **Continue to GitHub**, then **Create GitHub App** on the stand-in. In **People**, use **Add a person** to add `bob` without a project.
+5. In **People**, choose **Invite a GitHub account**, look up `bob`, and select the existing `bob` under **Is this somebody added by hand?** Leave any project and team grant empty and invite. Open the invitation in Bob's separate browser context. Choose **Sign in with GitHub** and **continue as bob**. Bob's **My mesh** should show no projects.
+6. When finished, stop both processes and remove the disposable relay directory and browser profiles.
+
 ### Passkeys
 
 Owners and admins also confirm with a passkey on every relay others can reach. That is every relay except one on a loopback `--host`, without TLS, without `--behind-proxy` and without an https `--public-url`. Members never need one. Signing in with a one-time link counts as confirmed.
@@ -92,6 +115,7 @@ Press `g` and then the letter to jump to a page.
 
 ### My mesh
 
+- **Projects:** the list polls for changes. A grant or removal may take a few seconds to appear, or you can reload the page. The relay checks access on each request, independently of the list; it can refuse an already-open project link before the row disappears.
 - **My machines:** remove one of yours, and with it those that joined with a code from it, unless you tick **Keep machines that joined with a code from this one**. **Connect a machine** makes a code for your very first machine, and is there only until you have one. For more, run `/mesh connect` on one you have. If you had machines before and removed them all, whoever runs the relay makes you a code with `omp-mesh-relay invite`; the page names the command.
 - **My messages under way:** release one that waits for your agents, or drop one nobody has taken. The sender is told that a person dropped it.
 - **Everything recorded about you:** the same numbers an admin sees.

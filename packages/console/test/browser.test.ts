@@ -13,6 +13,13 @@ describe.skipIf(!chrome)("the console in a browser", () => {
 	let browser: Browser;
 	let link: () => Promise<string>;
 
+	async function accessibleControl(role: string, name: string) {
+		const { nodes } = (await browser.view.cdp("Accessibility.getFullAXTree")) as {
+			nodes: { role?: { value: string }; name?: { value: string }; description?: { value: string }; ignored: boolean }[];
+		};
+		return nodes.find(node => !node.ignored && node.role?.value === role && node.name?.value === name);
+	}
+
 	/** A relay whose clock starts at `time`. The pages go by the real time, and the relay's clock never goes back. */
 	const relayAt = async (time: number) => {
 		const started = new Mesh();
@@ -165,6 +172,12 @@ describe.skipIf(!chrome)("the console in a browser", () => {
 		await browser.choose("Project", "web-app");
 		await browser.click("Give project");
 		await browser.closed();
+		await browser.see("Take away: web-app");
+		expect(await accessibleControl("button", "Take away: web-app")).toBeDefined();
+		await browser.click("Take away: web-app");
+		await browser.see("Take web-app away from team platform?");
+		await browser.view.press("Escape");
+		await browser.closed();
 
 		await browser.go("#/people");
 		await browser.click("carol");
@@ -196,6 +209,7 @@ describe.skipIf(!chrome)("the console in a browser", () => {
 		await browser.view.evaluate(`document.activeElement.select()`);
 		await browser.view.type("7");
 		await browser.focus("See people");
+		expect((await accessibleControl("checkbox", "See people"))?.description?.value).toBe("people:read");
 		await browser.view.press("Space");
 		await browser.click("Make key");
 		await browser.see("It is shown only this once");

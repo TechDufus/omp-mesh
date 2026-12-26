@@ -37,6 +37,9 @@ let enrolling: { others: number } | "refused";
 /** Devices that signed off, and whether the relay answers that. */
 let left: string[];
 let confirmsLeaving: boolean;
+/** Only live status tests answer the conversation handshake. */
+let onHello: ((socket: Bun.ServerWebSocket<undefined>) => void) | undefined;
+let onStatus: (() => void) | undefined;
 
 beforeEach(() => {
 	relay = generateKey();
@@ -50,6 +53,7 @@ beforeEach(() => {
 	enrolling = { others: 0 };
 	left = [];
 	confirmsLeaving = true;
+	onHello = onStatus = undefined;
 	agentDir = path.join(world.dir, `agent-${count++}`);
 	mesh = new Mesh(agentDir);
 	const catalog = (): RelayFrame => {
@@ -78,7 +82,9 @@ beforeEach(() => {
 						socket.send(JSON.stringify(catalog()));
 					}
 					socket.close();
-				} else if (frame.t === "leave") {
+				} else if (frame.t === "hello") onHello?.(socket);
+				else if (frame.t === "status") onStatus?.();
+				else if (frame.t === "leave") {
 					if (confirmsLeaving) {
 						left.push(frame.device);
 						socket.send(JSON.stringify({ t: "left" } satisfies RelayFrame));
@@ -163,6 +169,7 @@ describe("a machine that joined before the relay listed a repository", () => {
 		listed = { ...then, tool: ["github.com/acme-labs/tool"] };
 		await open(repo("tool", "https://github.com/acme-labs/tool"));
 		expect(asked).toEqual([`${host()} now also covers github.com/acme-labs`]);
+		expect(details).toContain("does not give you access to projects");
 		expect(mesh.record.relay).toBe(store.settings.key);
 	});
 
@@ -208,10 +215,12 @@ describe("/mesh", () => {
 		expect(await command("leave", ctx)).toContain("there is nothing to leave");
 	});
 
-	test("says that a repository no relay lists is why", async () => {
-		joinedThen([]);
-		const ctx = await open(repo("unlisted", "https://github.com/alice/blog"));
-		expect(await command("", ctx)).toContain("lists this folder's repositories (github.com/alice/blog)");
+	test("asks the relay operator to check registration and access when a repository is not visible", async () => {
+		joinedThen(["github.com/acme"]);
+		const ctx = await open(repo("unlisted", "https://github.com/acme/web"));
+		const text = await command("", ctx);
+		expect(text).toContain("could not connect for this checkout (github.com/acme/web)");
+		expect(text).toContain("check that the repository is on a project and that you have access to it");
 	});
 
 	test("leave tells the relay, forgets the key and says what stays behind", async () => {
@@ -260,6 +269,32 @@ describe("/mesh on a conversation of a relay", () => {
 		listed = then;
 		return open(repo(name, "https://github.com/acme/web"));
 	};
+
+	test("distinguishes loss of the last project from loss of the relay connection", async () => {
+		const address = "alice@laptop.1";
+		const epoch = Bun.randomUUIDv7();
+		const welcome = (socket: Bun.ServerWebSocket<undefined>, joined: string[]) =>
+			socket.send(JSON.stringify({ t: "welcome", address, member: "alice", joined, visiting: [], open: [], epoch, vouched: true } satisfies RelayFrame));
+		const live = Promise.withResolvers<Bun.ServerWebSocket<undefined>>();
+		const admitted = Promise.withResolvers<void>();
+		onHello = socket => {
+			welcome(socket, ["web-app"]);
+			live.resolve(socket);
+		};
+		onStatus = admitted.resolve;
+		const ctx = await connected("revoked-project");
+		const socket = await live.promise;
+		await admitted.promise;
+		expect((await command("", ctx)).split("\n", 1)[0]).toBe(`${host()}: connected as ${address}`);
+
+		const revoked = Promise.withResolvers<void>();
+		onStatus = revoked.resolve;
+		welcome(socket, []);
+		await revoked.promise;
+		const text = await command("", ctx);
+		expect(text.split("\n", 1)[0]).toBe(`${host()}: relay connected as ${address}; no project access for this conversation`);
+		expect(text).not.toContain("web-app: nobody else here yet");
+	});
 
 	test("says why the relay is away in sentences of its own", async () => {
 		await server.stop(true);

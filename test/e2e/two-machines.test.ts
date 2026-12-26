@@ -268,7 +268,7 @@ describe("an omp beside the relay", () => {
 	test("in a repository of the person's own writes to one on it and hears from it, until it moves into somebody else's", async () => {
 		const client = await world.checkout("desktop", "beside-client", "git@github.com:other/client.git");
 		const beside = await world.omp("desktop", await world.checkout("desktop", "unlisted", "git@github.com:acme/unlisted.git"));
-		expect(await command(beside, "/mesh")).toContain("No relay of this machine lists this folder's repositories");
+		expect(await command(beside, "/mesh")).toContain("This conversation could not connect for this checkout (github.com/acme/unlisted)");
 		const [there, here] = [desktop.requests.length, beside.requests.length];
 		expect(await write(beside, String(desktop.pid), "FROM-BESIDE")).toMatchObject({ isError: false });
 		await until("the one on the relay to read it", () => (heard(desktop, there).includes("FROM-BESIDE") ? true : undefined));
@@ -462,7 +462,7 @@ describe("two relays", () => {
 		await command(garden, `/mesh connect ${await other.invite("alice")}`);
 		const gardenAddress = await connected(garden);
 		const plain = await world.omp("desktop", plainDir);
-		expect(await command(plain, "/mesh")).toContain("No relay of this machine lists this folder's repositories");
+		expect(await command(plain, "/mesh")).toContain("This conversation could not connect for this checkout (github.com/other/plain)");
 
 		const [first, second] = [await relay.admin("status"), await other.admin("status")];
 		expect(first).not.toContain("garden");

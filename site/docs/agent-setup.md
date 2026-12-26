@@ -124,15 +124,18 @@ Your turn:
      address, with its port unless that is 443)
    The code works once, for ten minutes. Do not paste it to me.
 2. On this machine, open omp in a checkout of a repository the relay lists.
-   If omp is already open, type /restart and then /new.
+   If omp is already open and has not loaded the plugin, type /restart.
+   If this conversation already has messages and is not on the relay, type /new.
    (With NODE_EXTRA_CA_CERTS newly set: close omp and start it in a new
    terminal instead. /restart keeps the old environment.)
 3. Type /mesh connect <code>        (or: /mesh connect <code> as laptop)
-4. omp asks "Join mesh.example.org as alice?". Say Yes only if that name is you.
+4. omp asks "Join mesh.example.org as alice?". Say Yes only if that name is you
+   and you agree to the disclosure described for the repository owners it lists.
+   That consent does not grant project access.
 5. Type /mesh. It should say: connected as alice@laptop.1
 ```
 
-`/new` matters: a conversation that was used before the join stays unconnected for life, this one included.
+An untouched conversation can connect during the join. If it is still waiting for a project grant, use `/mesh` after the grant and answer any consent question; no `/new` is needed if it connects. A conversation already on that relay does not need `/new` just to join again. A previously used conversation that was held back or already decided against connecting needs `/new` to start clean.
 
 A `/mesh connect` with no code, which makes a code, works only in a conversation where `/mesh` says connected. Once the new machine has joined, omp warns on the one that made the code that the new one can act as your person. That is expected.
 
@@ -243,7 +246,7 @@ The web console is optional. Your person runs `omp-mesh-relay console alice` and
 
 ## Check that it works
 
-The conversation you set things up in stays unconnected. So your person checks in the new one:
+If the join says this conversation is connected, your person checks it here. If it says the next conversation will connect, they start it with `/new` first:
 
 ```text
 /mesh
@@ -265,7 +268,7 @@ A test message wakes the other agent and costs a model run. Send one only if you
 | --- | --- |
 | `This machine has not joined a relay. …` | The join did not happen. Back to A4. |
 | `This folder is not a git checkout. …` | Open omp in a checkout. |
-| `No relay of this machine lists this folder's repositories (…)` | Whoever runs the relay adds the repository with `omp-mesh-relay project add`. |
+| `This conversation could not connect for this checkout (…)` | Ask whoever runs the relay to check that the repository is on a project and that your person has access to it. |
 | `You said No to connecting this folder …` or `You said No to …` | `/mesh connect` there asks again. Only if your person wants that. |
 | `This conversation was decided before this folder could connect, …` | Type `/new`. |
 

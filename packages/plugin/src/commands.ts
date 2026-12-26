@@ -120,7 +120,7 @@ async function connect(pi: ExtensionAPI, mesh: Mesh, text: string, ctx: Extensio
 		const before = known && member !== undefined && known.settings.member !== member ? `\nIt is joined there as ${known.settings.member} now; going on replaces that.` : "";
 		return ctx.ui.confirm(
 			member === undefined ? `Join ${host}?` : `Join ${host} as ${member}?`,
-			`${whose}${before}\n\nIt covers repositories of:\n${list}\n\nWhen you work in one of its repositories, omp connects by itself. People on that project see that you are there, your branch and issue. Only your own agents can write to yours.${owners.length ? " Any other repository of these owners counts as yours too: reading it hides neither." : ""}`,
+			`${whose}${before}\n\nIt covers repositories of:\n${list}\n\nomp connects by itself in listed repositories of owners you accept, and only for projects you have access to. Joining this machine does not give you project access; whoever runs the relay controls that. People on your project see that you are there, your branch and issue. Only your own agents can write to yours.${owners.length ? " On GitHub, GitLab, Bitbucket and Codeberg, reading another repository of an accepted owner does not by itself hide your branch or issue." : ""}`,
 		);
 	});
 	if (!joined) return ctx.ui.notify("Not joined.");
@@ -273,7 +273,12 @@ function workLine(mesh: Mesh, item: WorkItem): string {
 function describe(mesh: Mesh, store: RelayStore): string {
 	const { record, linkState = "connecting" } = mesh;
 	const { member, deviceName } = store.settings;
-	const lines = [`${store.label}: ${STATES[linkState]} as ${mesh.address ?? `${member} (${deviceName})`}`];
+	const roster = mesh.roster();
+	const identity = mesh.address ?? `${member} (${deviceName})`;
+	const headline = linkState === "up" && mesh.vouched && roster?.joined.length === 0
+		? `relay connected as ${identity}; no project access for this conversation`
+		: `${STATES[linkState]} as ${identity}`;
+	const lines = [`${store.label}: ${headline}`];
 	// The link words a problem to go on within a sentence; here it stands as its own.
 	const problem = mesh.linkProblem;
 	if (problem) lines.push(`${problem.charAt(0).toUpperCase()}${problem.slice(1)}${problem.endsWith(".") ? "" : "."}`);
@@ -288,7 +293,6 @@ function describe(mesh: Mesh, store: RelayStore): string {
 	const numbers = mesh.numbers();
 	if (numbers) lines.push(numbers);
 	lines.push(versionText());
-	const roster = mesh.roster();
 	for (const { project, peers } of roster?.joined ?? []) {
 		lines.push("", peers.length ? project : `${project}: nobody else here yet`);
 		for (const peer of peers) {

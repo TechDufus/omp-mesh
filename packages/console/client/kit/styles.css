@@ -959,7 +959,7 @@ textarea.input {
 	accent-color: var(--accent);
 }
 
-.check span span {
+.check-hint {
 	display: block;
 	max-width: 72ch;
 	font-size: 12.5px;

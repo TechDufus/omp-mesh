@@ -538,7 +538,7 @@ Returns: `TeamDetail`
 
 #### projects.list
 
-`GET /projects` — The projects you may know of; admins see all.
+`GET /projects` — Members see non-archived public projects and non-archived hidden projects they are on. Owners, admins, and service keys with `projects:read` see all projects.
 
 who: member; key: `projects:read`.
 
@@ -546,7 +546,7 @@ Returns: `{items: [Project]}`
 
 #### projects.get
 
-`GET /projects/{project}` — One project.
+`GET /projects/{project}` — One project. Returns `404 Not Found` if it does not exist or if a member who is not on it requests a hidden or archived project. Members can look up non-archived public projects without being on them.
 
 who: member; key: `projects:read`.
 
@@ -564,7 +564,7 @@ Returns: `MetricsReport`
 
 #### projects.access
 
-`GET /projects/{project}/access` — Everyone on a project, and why. For those on it, and admins.
+`GET /projects/{project}/access` — Everyone on a project, and why. For members on it, owners, admins, and service keys with `projects:read`. Like `projects.get`, returns `404 Not Found` for a missing project or one concealed from the member. A member who is not on a listed public project gets `403 Forbidden` here even though they can look it up.
 
 who: member; key: `projects:read`.
 

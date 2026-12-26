@@ -250,10 +250,9 @@ export async function runAdmin(env: AdminEnv, command: AdminCommand): Promise<Ad
 	}
 }
 
-/** The person called `name`, added when nobody ever had that name. */
-async function addedMember(env: Env, name: string): Promise<MemberRow> {
+/** Finds the member or checks that their name is free to add. */
+function memberBeforeAdd(db: Database, name: string): MemberRow | undefined {
 	if (!isMemberName(name)) throw new Refused(`${name} is not a member name; use a-z, 0-9 and -, at most 24`);
-	const db = env.hub.store.db;
 	const member = memberByName(db, name);
 	if (member) return member;
 	const known = everNamed(db, name);
@@ -265,8 +264,12 @@ async function addedMember(env: Env, name: string): Promise<MemberRow> {
 				: `${name} was the name of ${known.name}; names are never given out twice, so add another person as ${other}`,
 		);
 	}
+	return undefined;
+}
+
+async function createMember(env: Env, name: string): Promise<MemberRow> {
 	await run(env, "people.create", { id: crypto.randomUUID(), name });
-	return requireMember(db, name);
+	return requireMember(env.hub.store.db, name);
 }
 
 async function execute(env: AdminEnv, command: AdminCommand): Promise<AdminReply> {
@@ -280,7 +283,7 @@ async function execute(env: AdminEnv, command: AdminCommand): Promise<AdminReply
 			// A typing mistake must not make a person up.
 			const member = memberByName(db, command.member);
 			if (!member) {
-				const way = everNamed(db, command.member) ? `they were removed; \`member restore ${command.member}\` brings them back` : `add them first: \`member add ${command.member} --project <project>\``;
+				const way = everNamed(db, command.member) ? `they were removed; \`member restore ${command.member}\` brings them back` : `add them first: \`member add ${command.member}\``;
 				throw new Refused(`there is no member ${command.member}; ${way}`);
 			}
 			if (member.suspended_at !== null) throw new Refused(`${command.member} is suspended; \`member resume ${command.member}\` lifts that`);
@@ -341,8 +344,17 @@ async function execute(env: AdminEnv, command: AdminCommand): Promise<AdminReply
 		}
 		case "member-add": {
 			// All of them first, so that a typing mistake changes nothing.
-			const projects = command.projects.map(name => requireProject(db, name, `\`project list\` shows them, \`project add ${name} <remote>\` creates one`));
-			const member = await addedMember(env, command.name);
+			const projects = command.projects.length
+				? command.projects.map(name => requireProject(db, name, `\`project list\` shows them, \`project add ${name} <remote>\` creates one`))
+				: undefined;
+			const existing = memberBeforeAdd(db, command.name);
+			const member = existing ?? (await createMember(env, command.name));
+			if (!projects) {
+				if (existing) return { ok: true, message: `${command.name} is already a member; no changes made` };
+				const message = `added ${command.name} with no project access`;
+				hub.log(message);
+				return { ok: true, message };
+			}
 			for (const project of projects) await run(env, "projects.addPerson", { project: project.id, person: member.id });
 			const on = db
 				.query<{ name: string }, [string]>("SELECT p.name FROM access a JOIN projects p ON p.id = a.project_id WHERE a.member_id = ? ORDER BY p.name")
@@ -471,7 +483,7 @@ async function consoleLink(env: AdminEnv, name: string | undefined): Promise<Adm
 	const wanted = name ?? owners[0];
 	if (wanted === undefined) throw new Refused("there is no owner yet: `console <name>` makes that person the first one");
 	if (owners.length === 0) {
-		const member = await addedMember(env, wanted);
+		const member = memberBeforeAdd(db, wanted) ?? (await createMember(env, wanted));
 		if (member.suspended_at !== null) throw new Refused(`${wanted} is suspended; \`member resume ${wanted}\` lifts that`);
 		if (member.lapsed_at !== null) throw new Refused(`${wanted} left the organization or their invitation ended; unlink their GitHub account first (\`api people.unlinkGithub\`)`);
 		await run(env, "people.setRole", { person: member.id, role: "owner", version: member.version });

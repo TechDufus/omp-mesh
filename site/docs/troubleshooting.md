@@ -78,9 +78,9 @@ If none of your other machines is left, join again with a code from `omp-mesh-re
 | `This machine has not joined a relay.` | Get a code and run `/mesh connect <code>` |
 | `This folder is not a git checkout.` | Open omp in a checkout of a listed repository |
 | `This checkout has no remote a relay could list.` | Add the remote, then `/new` |
-| `No relay of this machine lists this folder's repositories (…)` | Ask whoever runs the relay to add the repository to a project you are on, then `/new`. An SSH host alias in the remote does not match: use the real host name |
-| `You said No to …` | `/mesh connect` asks again, in a conversation that has messages after the next `/new` |
-| `This conversation was decided before this folder could connect` | A conversation keeps its relay, or none, for life. Type `/new` |
+| `This conversation could not connect for this checkout (…)` | Ask whoever runs the relay to check that the repository is on a project and that you have access to it. An SSH host alias in the remote does not match: use the real host name |
+| `You said No to …` | `/mesh connect` lets you reconsider. If this conversation already has messages, use `/new` after that |
+| `This conversation was decided before this folder could connect` | In a used conversation, type `/new`. In a conversation with no messages yet, `/mesh` can check again after a grant |
 | `… pinned to another omp profile or daemon directory` | Open the folder in the omp that [relay.json](./configuration.md#profile-and-daemondir) names |
 | `This conversation belongs to a relay this machine is no longer on.` | `/mesh connect <code>` of that relay |
 
@@ -97,6 +97,10 @@ omp asks when a folder belongs only partly to a relay. The question starts with 
 | `its git configuration has a remote or url rewrite that cannot be judged` | Simplify the git configuration, or answer yes |
 
 Yes connects the folder, and what the conversation knows can then be asked about from that relay.
+
+### mesh.example.org now also covers …
+
+omp is asking for consent to connect this machine in eligible repositories of newly listed owners, not offering project membership. Whoever runs the relay controls access to each project. On GitHub, GitLab, Bitbucket and Codeberg, reading another repository of an accepted owner does not by itself hide your branch or issue.
 
 ## Connection
 
@@ -228,11 +232,15 @@ A machine of yours was added. If you did not add it, [remove it](./privacy.md#wh
 
 ### you are no longer on web-app
 
-Somebody took you off the project. Its people and messages are not reached from here.
+You no longer have access to the named project. Its people and messages are not reached from here.
 
 ### mesh.example.org no longer lists this repository
 
-It was taken off its project. This conversation stays connected until `/new`, and others no longer see its branch and issue.
+omp no longer has an eligible project for this checkout. The conversation can stay connected to the relay until `/new`, but others no longer see its branch and issue. To check the setup, ask whoever runs the relay to verify both repository registration and your access.
+
+### `relay connected as alice@laptop.1; no project access for this conversation`
+
+The relay connection remains, but this conversation has lost access to its projects. Other people's presence displays may briefly lag behind the relay's access checks. `/new` starts a fresh conversation; it cannot restore access.
 
 ### this conversation read something … which is somebody else's and not public
 
