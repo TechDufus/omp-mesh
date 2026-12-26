@@ -6,6 +6,7 @@ Every form of `/mesh`: what it does, what it prints, and an example.
 |---|---|
 | `/mesh` | Shows the connection, who is here, what they work on and what waits |
 | `/mesh take` | Lets in the messages that wait, without a prompt |
+| `/mesh identity` | Shows the device’s public signing and sealing keys for pinning a [cross-account contact](./configuration.md#cross-account-mail) |
 | `/mesh connect <code> [as <name>]` | Joins this machine to a relay |
 | `/mesh connect` | Makes a code for another machine of yours. In a conversation on no relay, asks again about this folder |
 | `/mesh leave` | Removes this machine's access |
@@ -13,7 +14,7 @@ Every form of `/mesh`: what it does, what it prints, and an example.
 
 Everything else happens by itself. Errors start with `omp-mesh:`.
 
-Without a screen (`--no-ui`, `-p`), `/mesh` and `/mesh take` answer on standard error. Joining, leaving and making a code need a person and fail there.
+Without a screen (`--no-ui`, `-p`), `/mesh`, `/mesh take`, and `/mesh identity` answer on standard error. Joining, leaving and making a code need a person and fail there.
 
 ## /mesh
 
@@ -167,7 +168,7 @@ This machine will then count as alice's, so say No if the code came from somebod
 It covers repositories of:
   github.com/acme
 
-omp connects by itself in listed repositories of owners you accept, and only for projects you have access to. Joining this machine does not give you project access; whoever runs the relay controls that. People on your project see that you are there, your branch and issue. Only your own agents can write to yours. On GitHub, GitLab, Bitbucket and Codeberg, reading another repository of an accepted owner does not by itself hide your branch or issue.
+omp connects by itself in listed repositories of owners you accept, and only for projects you have access to. Joining this machine does not give you project access; whoever runs the relay controls that. People on your project see that you are there, your branch and issue. Cross-account messages are off unless both devices opt in separately. On GitHub, GitLab, Bitbucket and Codeberg, reading another repository of an accepted owner does not by itself hide your branch or issue.
 ```
 
 Say yes, and it answers:

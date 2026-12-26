@@ -15,6 +15,7 @@ import {
 	OPEN_ANYONE_PER_PROJECT,
 	OPEN_ANYONE_TOTAL,
 	parseAddress,
+	PEER_MAIL_PREFIX,
 	type SendEnvelope,
 	SENDS_PER_MINUTE,
 	sha256,
@@ -210,8 +211,9 @@ function resolve(hub: Hub, conversation: Conversation, envelope: SendEnvelope, n
 	const onIt = isOnProject(db, conversation.memberId, project.id);
 	const visible = !project.hidden || onIt;
 
+	const sealed = envelope.body.startsWith(PEER_MAIL_PREFIX);
 	if (address.kind === "anyone") {
-		if (!visible) return "not_found";
+		if (!visible || sealed) return "not_found";
 		const open = db
 			.query<{ here: number; total: number }, [string, string, number]>(
 				`SELECT count(*) FILTER (WHERE d.project_id = ?1) AS here, count(*) AS total FROM envelopes e JOIN deliveries d ON d.envelope_id = e.id
@@ -224,6 +226,7 @@ function resolve(hub: Hub, conversation: Conversation, envelope: SendEnvelope, n
 
 	const member = memberByName(db, address.member);
 	if (!member) return "not_found";
+	if (sealed && member.id !== conversation.memberId && (!onIt || !conversation.declared.includes(project.name) || !isOnProject(db, member.id, project.id))) return "not_found";
 	if (address.kind === "person") {
 		if (!onIt || !isOnProject(db, member.id, project.id)) return "not_found";
 		return { toMember: member.id, anyone: false, wantAgent: null, projectId: project.id };

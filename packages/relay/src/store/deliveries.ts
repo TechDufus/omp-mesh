@@ -13,6 +13,7 @@ import {
 	MAX_RUN_AGE_MS,
 	MINUTE,
 	OFFER_MS,
+	PEER_MAIL_PREFIX,
 	type Reason,
 	type RelayFrameOf,
 	RETENTION_MS,
@@ -398,12 +399,15 @@ function mayRun(db: Database, row: DeliveryRow, now: number): boolean {
 }
 
 /**
- * The relay holds nothing one's own agents write to each other (D56). What a machine gave back for the limit its person
- * set there is offered again, oldest first, until that machine has room.
+ * Local limits and sealed direct mail retry without a person. Legacy cross-account traffic keeps its original lanes.
  */
 export function freeLimited(db: Database, fx: Effects, now: number): void {
-	const due = "d.state = 'held' AND d.reason = 'limit' AND d.to_member = d.from_member AND d.side_answered = 0 AND d.expires_at > ? AND coalesce(d.deadline, 0) <= ?";
-	for (const row of rows(db, due, now, now)) back(db, fx, row, now, {});
+	const due = "d.state = 'held' AND d.reason = 'limit' AND d.side_answered = 0 AND d.expires_at > ? AND coalesce(d.deadline, 0) <= ? AND (d.to_member = d.from_member OR (d.anyone = 0 AND e.body LIKE ?))";
+	for (const row of rows(db, due, now, now, `${PEER_MAIL_PREFIX}%`)) {
+		if (row.to_member === row.from_member || mayRun(db, row, now)) back(db, fx, row, now, {});
+		else if (row.hops > MAX_HOPS || row.accepted_at <= now - MAX_RUN_AGE_MS) dismiss(db, fx, row, "refused", "limit");
+		else db.query("UPDATE deliveries SET deadline = ? WHERE envelope_id = ?").run(now + RATE_RETRY_MS, row.envelope_id);
+	}
 }
 
 /** The granted row, or undefined when there is nothing to grant: not this offer any more, or over a limit and so held. */
@@ -427,7 +431,9 @@ export function takeHeld(db: Database, fx: Effects, holder: Holder, projects: Re
 	const limit = Math.min(maxBytes, MAX_HELD_BYTES);
 	const granted: DeliveryRow[] = [];
 	let bytes = 0;
-	for (const row of rows(db, "d.state IN ('held','pending') AND d.to_member = ? AND d.expires_at > ?", holder.memberId, now)) {
+	// Typing a prompt must not claim a sealed message on behalf of the standalone wake lane.
+	const due = "d.state IN ('held','pending') AND d.to_member = ? AND d.expires_at > ? AND (d.to_member = d.from_member OR e.body NOT LIKE ?)";
+	for (const row of rows(db, due, holder.memberId, now, `${PEER_MAIL_PREFIX}%`)) {
 		if (!comesWithPrompt(row, holder, projects, ended)) continue;
 		bytes += row.bytes;
 		if (bytes > limit || granted.length === MAX_HELD_GRANTS) break;

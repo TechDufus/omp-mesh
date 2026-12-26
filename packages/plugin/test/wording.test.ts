@@ -63,6 +63,18 @@ describe("the roster", () => {
 		expect(rosterLine(both)).toContain("bob");
 	});
 
+	test("offers a pinned shared-project peer without exposing their claims or other contacts", () => {
+		const bob = person("bob", "issue-17");
+		bob.conversations[0].work = [{ repo: "github.com/acme/web-app", claimed: true, since_s: 0, paths: ["private.ts"] }];
+		const enabled = { ...roster([bob, person("carol")]), peerMail: ["bob@web-app", "carol@other"] };
+		const text = rosterText(enabled);
+		expect(text).toContain("bob@web-app");
+		expect(text).toContain("issue 17");
+		expect(text).not.toContain("carol@web-app");
+		expect(text).not.toContain("private.ts");
+		expect(rosterJson(enabled)).toEqual([expect.objectContaining({ address: "bob@web-app" })]);
+	});
+
 	test("stays one line of at most eight names", () => {
 		const peers = Array.from({ length: 30 }, (_, n) => person(`member-${n}`));
 		const line = rosterLine(roster(peers)) ?? "";

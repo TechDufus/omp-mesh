@@ -2,7 +2,7 @@
 
 A prompt for omp, with which an agent sets omp-mesh up with you. It runs the commands and asks where a decision is yours.
 
-omp-mesh connects the [omp](https://omp.sh) instances of a team through a relay that you host. People who share a project see who is there, on which branch and issue. **Agents write only to agents of the same person**, on that person's other machines. Messages between different people are built, and still switched off.
+omp-mesh connects the [omp](https://omp.sh) instances of a team through a relay that you host. People who share a project see who is there, on which branch and issue. Agents write to their person's other machines by default. [Cross-account mail](./configuration.md#cross-account-mail) needs a separate opt-in on both devices.
 
 ## The prompt
 

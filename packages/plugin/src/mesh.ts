@@ -1,6 +1,6 @@
 /** The mesh side of the conversation omp shows right now: which relay it has, who it can reach, and what it sends. */
 import { existsSync } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { IrcMessage } from "@oh-my-pi/pi-coding-agent/irc/irc-types";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
 import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
@@ -45,9 +45,11 @@ import { Link, type LinkState } from "./link";
 import { type LocalSession, LocalSessions } from "./local";
 import { Meter, type Target } from "./meter";
 import { BATCH_MS, Courier, numbersLine, numbersNotice, today } from "./numbers";
+import { type PeerContact, peerContacts, PeerWakeBudget } from "./peer-mail";
 import { isTeammate, mainSession, StandIns } from "./peers";
 import { PublicRepos } from "./public";
 import { type Checkout, checkoutOf, expandHome, realish } from "./repos";
+import { SealedMail } from "./sealed-mail";
 import { type HoldReason, type SessionRecord, Sessions } from "./sessions";
 import { registerTool } from "./tool";
 import { RUNNING, waitingVersion } from "./version";
@@ -72,6 +74,7 @@ import {
 	neverAnsweredText,
 	notSentText,
 	neverSeenText,
+	PROJECT_CONTACT_ONLY,
 	reachable,
 	receiptText,
 	refusedText,
@@ -101,6 +104,12 @@ const ANSWER_MS = 2_000;
 /** The relay answers every heartbeat: after a longer silence than this, what it was told meanwhile came late or not at all. */
 const SILENCE_MS = HEARTBEAT_MS + 5_000;
 const ENTRY = "omp-mesh";
+
+/** A peer-mail conversation works only in a checkout whose every remote belongs to the pinned project. */
+function suppliedProject(scope: RelayScope, checkout: Checkout | undefined, project: string): boolean {
+	return Boolean(checkout && !checkout.unclear && !checkout.anyones && checkout.repos.length > 0 &&
+		checkout.repos.every(repo => Object.hasOwn(scope.repos, repo) && scope.repos[repo].includes(project)));
+}
 /** The status line's word for a connection that is not there, where `reconnecting` would mislead. */
 const NOT_UP: Partial<Record<LinkState, string>> = { replaced: "open elsewhere", revoked: "removed", suspended: "suspended" };
 /** The person's own name in an address, as the agent may write it: `me@web-app`, `me@laptop.1`. */
@@ -178,6 +187,9 @@ export class Mesh {
 	#store: RelayStore | undefined;
 	#link: Link | undefined;
 	#inbound: Inbound | undefined;
+	#contacts: readonly PeerContact[] = [];
+	#peerBudget: PeerWakeBudget | undefined;
+	#sealedMail: SealedMail | undefined;
 	#opened = false;
 	#address: string | undefined;
 	#joined: string[] = [];
@@ -400,6 +412,10 @@ export class Mesh {
 	/** Closes everything of the conversation, before anything of the next one exists. */
 	#leave(farewell: "bye" | "retire"): void {
 		this.#inbound?.close();
+		this.#peerBudget?.close();
+		this.#peerBudget = undefined;
+		this.#sealedMail = undefined;
+		this.#contacts = [];
 		// Sent without waiting: what the relay does not confirm stays in its file for the next omp.
 		this.meter.tick();
 		this.meter.tally.freeze();
@@ -520,12 +536,27 @@ export class Mesh {
 			if (turn !== this.#turn) return;
 		}
 		if (record) record = this.#withFolder(record);
+		const store = stores.find(one => one.settings.key === record?.relay);
+		const env = currentEnv();
+		const settings = store?.settings;
+		if (record && store && settings?.profile && settings.daemonDir && isAbsolute(settings.daemonDir) && stores.length === 1 && existsHere(settings, env)) {
+			const contacts = peerContacts(settings.peerMail, settings.member);
+			const project = contacts[0]?.project;
+			if (project && contacts.every(one => one.project === project) && suppliedProject(store.scope(), checkout, project)) {
+				if (!past.hasHistory && !parentSession && !entries.some(entry => entry.type === "custom_message")) {
+					record = { ...record, peerProject: project, peerDevice: settings.device };
+				}
+				if (record.peerProject === project && record.peerDevice === settings.device) {
+					this.#contacts = contacts;
+					this.#sealedMail = new SealedMail(store.dir, settings.key);
+				}
+			}
+		}
 		// Without any relay there is nothing to remember: joining one later makes the next conversation the first to count.
 		this.#record = record ?? { relay: null };
 		if (record) this.#save();
 		this.#publishLocal();
-		const store = stores.find(one => one.settings.key === this.#record.relay);
-		if (store && existsHere(store.settings, currentEnv())) await this.#connect(store, turn);
+		if (store && existsHere(store.settings, env)) await this.#connect(store, turn);
 		this.#showStatus();
 	}
 
@@ -577,7 +608,11 @@ export class Mesh {
 
 	/** By what is judged what a call reads; undefined for a conversation on no relay, or on one this machine has left. */
 	holdScope(cwd: string): HoldScope | undefined {
-		const relay = this.#store?.settings.key === this.#record.relay ? this.#store?.scope() : undefined;
+		let relay = this.#store?.settings.key === this.#record.relay ? this.#store?.scope() : undefined;
+		const project = this.#record.peerProject;
+		if (relay && project) {
+			relay = { ...relay, owners: [], repos: Object.fromEntries(Object.entries(relay.repos).filter(([, projects]) => projects.includes(project))) };
+		}
 		return relay && { cwd, repos: relay.repos, owners: relay.owners, publicRepos: this.publicRepos, heldBy: id => this.#heldBy(id, relay) };
 	}
 
@@ -586,6 +621,7 @@ export class Mesh {
 		const pid = Number(id);
 		const session = (Number.isSafeInteger(pid) && pid > 0 ? this.locals.get(pid)?.sessionId : undefined) ?? id;
 		const record = this.sessions.get(session);
+		if (this.#record.peerProject && (record?.relay !== relay.key || record.peerProject !== this.#record.peerProject)) return { kind: "transcript", what: session };
 		if (!record) return undefined;
 		if (record.relay !== null && record.relay !== relay.key) return { kind: "transcript", what: session };
 		return record.held ?? repoReason(record.repos ?? [], { ...relay, publicRepos: this.publicRepos });
@@ -600,6 +636,9 @@ export class Mesh {
 		const other = this.locals.get(pid);
 		const own = this.#record.relay;
 		const relay = other?.relay ?? null;
+		const peerProject = this.#record.peerProject;
+		const otherProject = other && this.sessions.get(other.sessionId)?.peerProject;
+		if (peerProject || otherProject) return relay === own && peerProject === otherProject ? undefined : otherRelayText(pid);
 		if (relay === own) return undefined;
 		const stores = own !== null && relay !== null ? [] : RelayStore.all(this.#root, () => {});
 		if (stores.length !== 1 || stores[0].settings.key !== (own ?? relay)) return otherRelayText(pid);
@@ -774,8 +813,8 @@ export class Mesh {
 				this.#receipt(frame.id, frame.state, frame.reason, frame.why);
 				break;
 			case "offer":
-				// What may answer a question is on its way: the one asked has not ended without a word.
-				if (frame.reply_to) this.#read.delete(frame.reply_to);
+				// Foreign offer metadata cannot change which local question is waiting.
+				if (frame.reply_to && frame.sender.member === this.#store?.settings.member) this.#read.delete(frame.reply_to);
 				this.#inbound?.offer(frame);
 				this.#showStatus();
 				break;
@@ -1137,7 +1176,27 @@ export class Mesh {
 				.map(peer => ({ ...peer, conversations: peer.conversations.filter(one => one.address !== this.#address) }))
 				.filter(peer => peer.member !== member || peer.conversations.length > 0),
 		}));
-		return { self: this.#address, member, joined };
+		const peerMail = this.#contacts.filter(one => this.#peerKey(one.member, one.project)).map(({ member, project }) => `${member}@${project}`);
+		return { self: this.#address, member, joined, ...(this.#record.peerProject ? { peerMail, peerOnly: true } : {}) };
+	}
+
+	#peerKey(member: string, project: string): string | undefined {
+		if (this.#record.peerProject !== project || this.#record.held || this.sessions.get(this.#sessionId)?.held) return undefined;
+		if (this.linkState !== "up" || !this.#vouched || !this.#joined.includes(project) || !this.#projects.includes(project)) return undefined;
+		const allowed = this.#store?.catalog.projects.find(one => one.name === project)?.remotes;
+		if (!allowed || !this.#checkout || this.#checkout.unclear || this.#checkout.anyones || !this.#checkout.repos.every(repo => allowed.includes(repo))) return undefined;
+		return this.#contacts.find(one => one.member === member && one.project === project)?.key;
+	}
+
+	/** Cross-account addresses are available only in the shared project, never by a fallback project. */
+	#peerTarget(address: string, selected?: string): PeerContact | undefined {
+		const parsed = parseAddress(address);
+		const project = this.#record.peerProject;
+		if (!parsed || parsed.kind === "anyone" || !project || (selected !== undefined && selected !== project) || !this.#peerKey(parsed.member, project)) return undefined;
+		if (parsed.kind === "person" ? parsed.project !== project : !this.#peersNow(project).some(peer => peer.member === parsed.member && peer.conversations.some(one => one.address === address))) {
+			return undefined;
+		}
+		return this.#contacts.find(one => one.member === parsed.member && one.project === project);
 	}
 
 	#syncPeers(): void {
@@ -1145,9 +1204,12 @@ export class Mesh {
 		const addresses = new Set<string>([...this.#asked.values(), ...this.#owed.keys(), ...this.#followUps]);
 		// Only what can be written to is an agent here: an address that always fails is not offered.
 		for (const project of this.#joined) {
-			addresses.add(`${member}@${project}`);
+			if (!this.#record.peerProject) addresses.add(`${member}@${project}`);
 			for (const peer of this.#peers.get(project) ?? []) {
-				if (peer.member === member) for (const { address } of peer.conversations) addresses.add(address);
+				if (peer.member === member ? !this.#record.peerProject : this.#peerKey(peer.member, project)) {
+					addresses.add(`${peer.member}@${project}`);
+					for (const { address } of peer.conversations) addresses.add(address);
+				}
 			}
 		}
 		if (this.#address) addresses.delete(this.#address);
@@ -1278,7 +1340,8 @@ export class Mesh {
 		const parsed = parseAddress(real);
 		const own = this.#joined.map(project => `${member}@${project}`);
 		const refused = (why: string) => `omp-mesh: not sent: ${why}`;
-		if (parsed && !reachable(real, member)) {
+		if (parsed && this.#record.peerProject && !this.#peerTarget(real)) return refused(PROJECT_CONTACT_ONLY);
+		if (parsed && !reachable(real, member) && !this.#peerTarget(real)) {
 			const there = parsed.kind === "anyone" && this.#joined.includes(parsed.project);
 			return refused(there ? somebodyElseText(written, `${member}@${parsed.project}`) : `${SWITCHED_OFF}. Read agent://peers for the addresses you can write to.`);
 		}
@@ -1382,17 +1445,21 @@ export class Mesh {
 		if (message.broadcast) throw new Error("teammates do not get messages to all; write to one of them");
 		if (message.from !== "Main" || message.wakeRelay) throw new Error("only the main agent writes to teammates. Tell it what you need to know");
 		const real = this.#real(to);
-		if (!reachable(real, this.#store?.settings.member ?? "")) throw new Error(`not sent: ${SWITCHED_OFF}`);
+		const own = reachable(real, this.#store?.settings.member ?? "");
+		const peer = own ? undefined : this.#peerTarget(real);
+		if (this.#record.peerProject && !peer) throw new Error(`not sent: ${PROJECT_CONTACT_ONLY}`);
+		if (!own && !peer) throw new Error(`not sent: ${SWITCHED_OFF}`);
+		if (peer && message.progress) throw new Error("not sent: use a plain message for a project contact");
 		// What the model has read by now; what it wrote cannot follow anything else.
 		await this.#inbound?.settle();
 		const owed = this.#owed.to(real);
 		const parsed = parseAddress(real);
 		// A conversation takes only what is written for a project it serves: one it is listed on, or the one its question
 		// was signed for. The relay's own word of where the asker works is not used.
-		const project =
-			parsed && parsed.kind !== "conversation"
+		const project = peer?.project ??
+			(parsed && parsed.kind !== "conversation"
 				? parsed.project
-				: (owed?.project ?? this.#joined.find(one => this.#peers.get(one)?.some(peer => peer.conversations.some(there => there.address === real))) ?? this.#seen.get(real) ?? this.#joined[0] ?? this.#projects[0]);
+				: (owed?.project ?? this.#joined.find(one => this.#peers.get(one)?.some(peer => peer.conversations.some(there => there.address === real))) ?? this.#seen.get(real) ?? this.#joined[0] ?? this.#projects[0]));
 		if (!project) throw new Error("not sent: this conversation is on no project of the relay");
 		const state = await this.#deliver(
 			{
@@ -1402,7 +1469,7 @@ export class Mesh {
 				project,
 				// Half a character, as a cut emoji leaves behind, cannot be signed and checked as written.
 				body: message.body.toWellFormed(),
-				reply_to: owed?.id,
+				reply_to: own ? owed?.id : undefined,
 				hops: this.#cause === undefined ? 0 : Math.min(this.#cause + 1, MOST_HOPS),
 			},
 			to,
@@ -1458,7 +1525,12 @@ export class Mesh {
 	 */
 	async #deliver(draft: Omit<SendEnvelope, "from" | "sent_at" | "sig">, written: string): Promise<{ id: string; state: DeliveryState | "unanswered" }> {
 		const store = this.#store;
+		const sealed = this.#sealedMail;
 		if (!store) throw new Error("not sent: this conversation has no relay");
+		const own = reachable(draft.to, store.settings.member);
+		const peer = own ? undefined : this.#peerTarget(draft.to, draft.project);
+		if (this.#record.peerProject && !peer) throw new Error(`not sent: ${PROJECT_CONTACT_ONLY}`);
+		if (!own && (!peer || !sealed)) throw new Error(`not sent: ${SWITCHED_OFF}`);
 		if (Buffer.byteLength(draft.body) > MAX_BODY_BYTES) throw new Error(`not sent: ${refusedText(draft.to, "too_large")}`);
 		const secrets = secretsIn(draft.body);
 		if (secrets.length) {
@@ -1466,14 +1538,27 @@ export class Mesh {
 			throw new Error(`not sent: it contains what looks like a secret (${secrets.join(", ")}). Leave it out`);
 		}
 		const down = () => new Error(`not sent: ${this.#link?.problem ?? "the relay is not reachable right now. Nothing was stored; try again later or go on without it"}`);
-		if (this.#link?.state !== "up" || !this.#address) throw down();
-		if (!fitsFrame({ ...draft, from: this.#address, sent_at: Date.now() })) throw new Error(`not sent: ${refusedText(draft.to, "frame_too_large")}`);
+		const link = this.#link;
 		const from = this.#address;
+		if (link?.state !== "up" || !from) throw down();
+		const { id, kind, to, project, reply_to, hops } = draft;
+		let body = draft.body;
+		if (peer && sealed) {
+			try {
+				body = await sealed.seal(peer.encryptionKey, body, { id, from, to, project });
+			} catch {
+				throw new Error("not sent: could not encrypt for this project contact");
+			}
+			if (this.#link !== link || link.state !== "up" || this.#address !== from || this.#peerTarget(to, project) !== peer) {
+				throw new Error("not sent: the conversation or project access changed meanwhile");
+			}
+		}
+		if (Buffer.byteLength(body) > MAX_BODY_BYTES) throw new Error(`not sent: ${refusedText(to, "too_large")}`);
 		const sent_at = Date.now();
-		const { id, kind, to, project, body, reply_to, hops } = draft;
+		if (!fitsFrame({ ...draft, body, from, sent_at })) throw new Error(`not sent: ${refusedText(to, "frame_too_large")}`);
 		const sig = signStatement(store.deviceKey, ["message", store.settings.key, id, kind, from, to, project, body, reply_to ?? "", hops, sent_at]);
 		const { promise, resolve } = Promise.withResolvers<Parameters<Sending["settle"]>[0]>();
-		const envelope: SendEnvelope = { ...draft, from, sent_at, sig };
+		const envelope: SendEnvelope = { ...draft, body, from, sent_at, sig };
 		const auto = this.#cause !== undefined;
 		const sending: Sending = {
 			envelope,
@@ -1487,7 +1572,7 @@ export class Mesh {
 			},
 		};
 		this.#sending.set(id, sending);
-		this.#link.send({ t: "send", envelope, ...(auto ? { auto } : {}) });
+		link.send({ t: "send", envelope, ...(auto ? { auto } : {}) });
 		// No answer in time is not a failure: the message may be stored. It is sent again under the same id when the relay is back.
 		const result = await Promise.race([promise, Bun.sleep(ACCEPT_MS).then(() => "slow" as const)]);
 		if (result === "slow") {
@@ -1517,7 +1602,10 @@ export class Mesh {
 	/** After a reconnect: repeats what had no answer while that is still recent, and asks about everything else. */
 	#resend(): void {
 		this.#giveUp();
-		for (const { envelope, auto } of this.#sending.values()) this.#link?.send({ t: "send", envelope, ...(auto ? { auto } : {}) });
+		for (const { envelope, auto, settle } of this.#sending.values()) {
+			if (!reachable(envelope.to, this.#store?.settings.member ?? "") && !this.#peerTarget(envelope.to, envelope.project)) settle({ code: "forbidden" });
+			else this.#link?.send({ t: "send", envelope, ...(auto ? { auto } : {}) });
+		}
 		const ids = [...this.#asked.keys()].filter(id => !this.#sending.has(id)).slice(-100);
 		if (ids.length) this.#link?.send({ t: "query", ids });
 	}
@@ -1639,8 +1727,17 @@ export class Mesh {
 			get address() {
 				return mesh.#address;
 			},
-			trusts: publicKey => store.settings.trusted.includes(publicKey),
+			trusts: publicKey => !this.#record.peerProject && store.settings.trusted.includes(publicKey),
 			deviceKey: device => this.#devices.find(one => one.id === device)?.key,
+			peerKey: (member, project) => this.#peerKey(member, project),
+			openPeerBody: async envelope => this.#sealedMail?.open(envelope.body, envelope),
+			reservePeerRun: (member, delivery, now) => {
+				try {
+					return (this.#peerBudget ??= new PeerWakeBudget(store.dir)).reserve(member, delivery, now);
+				} catch {
+					return false;
+				}
+			},
 			send: frame => link.send(frame),
 			asked: id => this.#asked.get(id),
 			projects: () => this.#projects,

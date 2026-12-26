@@ -2,7 +2,7 @@
 
 Every setting of the plugin, the omp settings that matter here, and what configures the relay.
 
-The plugin needs no settings. Joining a relay is enough.
+The plugin needs no settings for your own machines. Cross-account mail is off unless you opt in on both endpoints.
 
 ## The plugin's files
 
@@ -12,6 +12,8 @@ Everything is in `omp-mesh/` in the omp agent folder. That folder is `~/.omp/age
 |---|---|
 | `relays/<relay key>/relay.json` | What this machine knows about one relay it joined |
 | `relays/<relay key>/device.key` | This machine's private key, readable by you only |
+| `relays/<relay key>/peer-mail.key` | This device's private cross-account sealing key, created by `/mesh identity` |
+| `relays/<relay key>/peer-wakes.sqlite` | Device-local wake counts and replay IDs, never message text |
 | `relays/<relay key>/catalog.json` | The relay's signed list of projects and repositories |
 | `relays/<relay key>/journal/` | What became of each message this machine took. No text |
 | `relays/<relay key>/numbers/` | Counts not yet confirmed by the relay |
@@ -23,13 +25,14 @@ Everything is in `omp-mesh/` in the omp agent folder. That folder is `~/.omp/age
 
 ## relay.json
 
-One per relay. The plugin writes it. Three settings are yours to add by hand, to the object that is there. Restart omp afterwards.
+One per relay. The plugin writes it. Add settings to the existing object and restart omp afterwards.
 
 | Setting | Type | Default | Effect |
 |---|---|---|---|
 | `maxRunsPerHour` | whole number from 1 | not set: no limit | How many runs messages may start or join in an hour, in each conversation on this machine |
 | `profile` | string | not set | omp connects to this relay only when it runs under this profile |
 | `daemonDir` | absolute path | not set | omp connects to this relay only when its `OMP_DAEMON_DIR` is this folder. `~` is not expanded |
+| `peerMail` | array of contacts | not set | Exchanges sealed direct messages with pinned devices on one shared project, in a dedicated profile and daemon |
 
 ```json
 "maxRunsPerHour": 60,
@@ -56,6 +59,16 @@ OMP_DAEMON_DIR=/srv/omp/work-daemon omp --profile work
 Install the plugin and join the relay in that omp. A profile has its own agent folder, and with it its own plugins, sessions, memory and relays, so the default profile never learns of this one. The daemon directory keeps local messages between omp sessions apart as well.
 
 The two settings, added to the `relay.json` of that profile, then make sure of it: omp does not connect to the relay when it is started without the variable, and `/mesh` says why. Do not add `profile` to a relay you joined in another profile, or it can be used from nowhere.
+
+### Cross-account mail
+
+Use a dedicated fresh profile and daemon for this project, with both `profile` and `daemonDir` pinned above. Do not reuse a profile that has other relays or private conversations. To keep contexts apart, these conversations do not exchange mail with your other devices or with local conversations outside the project. Both accounts need explicit access to the same project. This is an opt-in path for a private rollout, not general team delivery.
+
+1. In omp on each device, run `/mesh identity`. It displays that device’s public signing and sealing keys. Verify and exchange both keys directly through a trusted channel, not through the relay.
+2. In that profile’s `relay.json`, add a `peerMail` array of contacts. For example, Alice adds `{"project":"web-app","member":"bob","key":"<Bob's signing key>","encryptionKey":"<Bob's sealing key>"}` as one array entry, and Bob pins Alice’s keys. All contacts in a profile must belong to the same project. Never copy a device’s private key.
+3. Restart omp and open a **new** conversation in the shared checkout. Look for the contact in `agent://peers`, then use `write` to send text to their listed address.
+
+A verified message may wake an idle agent directly. It does not choose or authorize tool calls; the recipient decides under their local instructions and approvals. No per-message confirmation is needed. Busy, stale, and rate-limited messages do not take over a turn. The relay can see routing and status but cannot read the message body. Remove the pin and restart to stop peer mail on that device; changing devices requires verifying and pinning its new keys.
 
 ### What the plugin writes
 

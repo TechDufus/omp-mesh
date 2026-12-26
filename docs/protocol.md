@@ -139,6 +139,8 @@ A field with `?` may be left out or be `null`.
 | `agent` | `kind`, `n` | `usage.agents`: subagents of one kind |
 | `model` | `model`, `caused`, `calls`, `input`, `output`, `cache_read`, `cache_write`, `cost_microusd`, `unpriced` | `usage.models` |
 
+Opt-in direct cross-account mail (D61) carries a sealed body, `hpke1.<ephemeral-public-key>.<ciphertext-and-tag>`, with canonical unpadded base64url fields. Endpoints use RFC 9180 P-256/HKDF-SHA256/AES-128-GCM and the UTF-8 JSON associated data `["omp-mesh:peer-mail:hpke1", relay_key, id, from, to, project]`. The existing signature covers the ciphertext and all ordinary signed fields. The relay never has the body key. Sealed cross-account mail held for a run limit retries through offers, not `take_held`. Same-account text and the frame shapes are unchanged.
+
 - Names are 1 to 24 of `a-z`, `0-9` and `-`, not starting or ending with `-`. Member and device names are not `anyone`, `all`, `peers`, `parent`, `main` or `me`.
 - Addresses are `member@project`, `anyone@project`, or `member@device.number` for one conversation.
 - Ids are lowercase UUIDs. `sent_at`, `accepted_at` and `expires_at` are milliseconds since 1970; fields ending in `_s` are seconds. A repository is written `host/owner/name`; a name may begin with a dot, an owner may not.

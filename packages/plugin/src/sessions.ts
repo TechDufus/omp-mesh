@@ -1,5 +1,6 @@
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { isName, isUuid } from "@omp-mesh/protocol";
 
 /** What a conversation read of somebody else's: a repository, a conversation of another relay, or what cannot be told. */
 export interface HoldReason {
@@ -10,6 +11,10 @@ export interface HoldReason {
 export interface SessionRecord {
 	relay: string | null;
 	held?: HoldReason;
+	/** The one peer-mail project this conversation was isolated to from its first prompt. */
+	peerProject?: string;
+	/** Device that opted this conversation in. A new enrollment cannot use the old session's peer-mail context. */
+	peerDevice?: string;
 	/**
 	 * Of a conversation on no relay: every repository it worked in, and the folder of one that cannot be told. Missing when
 	 * that is not known, as for one from before 0.3.0.
@@ -49,6 +54,14 @@ function parseRecord(value: unknown): SessionRecord | undefined {
 	const { relay } = value;
 	if (relay !== null && typeof relay !== "string") return undefined;
 	const record: SessionRecord = { relay };
+	if ("peerProject" in value) {
+		if (typeof value.peerProject !== "string" || !isName(value.peerProject)) return undefined;
+		record.peerProject = value.peerProject;
+	}
+	if ("peerDevice" in value) {
+		if (typeof value.peerDevice !== "string" || !isUuid(value.peerDevice)) return undefined;
+		record.peerDevice = value.peerDevice;
+	}
 	if ("held" in value) {
 		record.held = parseHold(value.held);
 		if (!record.held) return undefined;

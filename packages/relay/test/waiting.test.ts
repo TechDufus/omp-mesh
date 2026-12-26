@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { ApiError, createClient } from "@omp-mesh/api";
-import { DAY, HOUR, MAX_HOPS, MAX_OPEN_BYTES, MAX_WAITING_ITEMS, MINUTE, newSecret, OFFER_MS, RUNS_PER_SENDER, sha256 } from "@omp-mesh/protocol";
+import { DAY, HOUR, MAX_HOPS, MAX_OPEN_BYTES, MAX_WAITING_ITEMS, MINUTE, newSecret, OFFER_MS, PEER_MAIL_PREFIX, RUNS_PER_SENDER, RUNS_PER_SENDER_WINDOW_MS, sha256 } from "@omp-mesh/protocol";
 import { restoreBackup } from "../src/store/backup";
 import { type Device, Mesh, type Peer } from "./harness";
 
@@ -279,6 +279,28 @@ describe("release", () => {
 		expect((await bob.next("gone")).delivery).toBe(id);
 		expect(await sender.stateOf(id)).toBe("refused");
 	});
+});
+
+test("sealed direct mail cannot borrow a grant from another shared project", async () => {
+	const body = `${PEER_MAIL_PREFIX}opaque.ciphertext`;
+	expect(await alice.say({ to: bob.address, project: "api", body })).toMatchObject({ error: "not_found" });
+	expect(await bob.say({ to: alice.address, project: "api", body })).toMatchObject({ error: "not_found" });
+	expect(await alice.say({ to: "anyone@web-app", project: "web-app", body })).toMatchObject({ error: "not_found" });
+	expect((await alice.say({ ...toBob, body })).error).toBeUndefined();
+});
+
+test("sealed peer mail held at the relay retries after quota opens, not when the recipient types", async () => {
+	for (let i = 0; i < RUNS_PER_SENDER; i++) {
+		const id = (await alice.say(toDesk())).id;
+		await bob.ack(id, (await bob.accept(id, true)).attempt, "recorded");
+	}
+	mesh.advance(MINUTE);
+	const id = (await alice.say({ ...toDesk(), body: `${PEER_MAIL_PREFIX}opaque.ciphertext` })).id;
+	expect(await take(bob, id)).toBe("gone");
+	bob.write({ t: "take_held", max_bytes: 65_536 });
+	expect(await bob.drain("grant")).toEqual([]);
+	mesh.advance(RUNS_PER_SENDER_WINDOW_MS - MINUTE + 1);
+	expect(await take(bob, id)).toBe("grant");
 });
 
 describe("what a waiting message costs its sender", () => {

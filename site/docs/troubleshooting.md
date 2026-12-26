@@ -171,7 +171,7 @@ In the console, whoever it is for can release it, except from a limit, and eithe
 
 ### messages between different people are switched off
 
-`not sent:` You wrote to somebody else's address or to `anyone@…`. Write to your own: `me@web-app`, or one listed in `agent://peers`.
+`not sent:` If the address is a contact, check that both devices [pinned each other's keys](./configuration.md#cross-account-mail) for this project and that both accounts still have access. Use a new conversation when opting in. `anyone@…` does not reach another account.
 
 ### is not an address of a teammate
 

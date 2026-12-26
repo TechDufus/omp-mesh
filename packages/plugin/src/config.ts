@@ -3,6 +3,7 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync
 import { join } from "node:path";
 import { type Catalog, exportKey, importKey, type KeyPair, type MeshDevice, ownerOf, parseCatalog, sameText, signStatement, type UsageMode, verifyStatement, vouchMac } from "@omp-mesh/protocol";
 import type { RelayScope } from "./binding";
+import type { PeerContact } from "./peer-mail";
 
 export interface RelaySettings {
 	key: string;
@@ -23,6 +24,8 @@ export interface RelaySettings {
 	/** Set by hand to keep this relay to one omp profile and daemon directory. */
 	profile?: string;
 	daemonDir?: string;
+	/** Public device keys verified out of band for this profile's one shared project. Off unless explicitly set. */
+	peerMail?: readonly PeerContact[];
 	/** Set by hand: how many runs in an hour messages may start or join in each conversation on this machine. Absent: no limit (D56). */
 	maxRunsPerHour?: number;
 	/** Absent until the person was told that this relay records numbers. */
@@ -59,6 +62,7 @@ export class RelayStore {
 		mkdirSync(dir, { recursive: true, mode: 0o700 });
 		// Written whole: what an earlier membership left there belongs to a key that is gone, and so do its numbers.
 		rmSync(join(dir, "numbers"), { recursive: true, force: true });
+		rmSync(join(dir, "peer-mail.key"), { force: true });
 		writePrivate(join(dir, "device.key"), exportKey(key));
 		writePrivate(join(dir, "relay.json"), JSON.stringify(settings, null, "\t"));
 		return new RelayStore(dir, settings, key, { version: 0, projects: [] });

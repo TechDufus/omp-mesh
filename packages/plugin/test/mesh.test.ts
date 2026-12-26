@@ -1,14 +1,16 @@
 /** What a conversation writes to teammates and is told about it, against a relay that does as the test says. */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
-import { rmSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
 import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
 import type { AgentSessionHandle } from "@oh-my-pi/pi-coding-agent/session/agent-session-handle";
+import { getActiveProfile, setProfile } from "@oh-my-pi/pi-utils";
 import { type ClientFrame, type Envelope, generateKey, HOUR, type KeyPair, MINUTE, MOST_HOPS, newNonce, parseClientFrame, type RelayFrame, type SendEnvelope, signStatement, verifyStatement } from "@omp-mesh/protocol";
 import { RelayStore } from "../src/config";
 import { processStart } from "../src/local";
 import { Mesh } from "../src/mesh";
+import { SealedMail } from "../src/sealed-mail";
 import type { SessionRecord } from "../src/sessions";
 import { MAX_CLAIMS } from "../src/work";
 import { createWorld, type World } from "./git-fixture";
@@ -33,6 +35,7 @@ let heard: ClientFrame[];
 let stored: Map<string, Envelope>;
 /** The conversation's session: what omp records of what it was given. */
 let entries: unknown[];
+let handed: { id: string; body: string }[];
 /** What the plugin wrote into the conversation, which a resume reads back. */
 let notes: object[];
 /** While the connection is stalled, how many statuses the relay has yet to answer. */
@@ -63,7 +66,7 @@ async function until(done: () => boolean): Promise<void> {
 }
 
 beforeEach(async () => {
-	[relay, peer, device, heard, stored, entries, notes, stalled] = [generateKey(), generateKey(), Bun.randomUUIDv7(), [], new Map(), [], [], undefined];
+	[relay, peer, device, heard, stored, entries, handed, notes, stalled] = [generateKey(), generateKey(), Bun.randomUUIDv7(), [], new Map(), [], [], [], undefined];
 	server = Bun.serve({
 		hostname: "127.0.0.1",
 		port: 0,
@@ -107,7 +110,8 @@ beforeEach(async () => {
 		isStreaming: false,
 		ircWakesPending: false,
 		hasQueuedIrcFrom: () => false,
-		deliverIrcMessage: async (message: { id: string }) => {
+		deliverIrcMessage: async (message: { id: string; body: string }) => {
+			handed.push(message);
 			entries.push({ type: "custom_message", customType: "irc:incoming", details: { id: message.id } });
 			return "woken";
 		},
@@ -279,6 +283,58 @@ test("a relay pinned to a daemon directory is connected to there, however its pa
 	} finally {
 		if (before === undefined) delete process.env.OMP_DAEMON_DIR;
 		else process.env.OMP_DAEMON_DIR = before;
+	}
+});
+
+test("exchanges sealed text with a pinned contact without exposing it to the relay", async () => {
+	const address = "bob@desk.1";
+	const signing = generateKey();
+	const dir = path.join(mesh.root, "peer-bob");
+	mkdirSync(dir, { mode: 0o700 });
+	const bob = new SealedMail(dir, relay.publicKey);
+	const store = RelayStore.all(mesh.root, () => {})[0];
+	const alice = new SealedMail(store.dir, relay.publicKey);
+	const oldProfile = getActiveProfile();
+	const oldDaemon = process.env.OMP_DAEMON_DIR;
+	const daemonDir = path.join(mesh.root, "peer-daemon");
+	try {
+		setProfile("peer-project");
+		process.env.OMP_DAEMON_DIR = daemonDir;
+		store.update({ profile: "peer-project", daemonDir, peerMail: [{ member: "bob", project: "web", key: signing.publicKey, encryptionKey: await bob.publicKey() }] });
+		await open(mesh, Bun.randomUUIDv7(), () => cwd);
+		await until(() => mesh.address === SELF);
+		expect(mesh.writeRefusal(PEER)).toContain("only to pinned contacts");
+		say({ t: "presence", project: "web", peers: [{ member: "bob", conversations: [{ address, state: "idle" }] }] });
+		await until(() => AgentRegistry.global().get("bob@web") !== undefined);
+		const target = AgentRegistry.global().get("bob@web")?.session;
+		if (!target) throw new Error("the pinned contact does not have a write address");
+		const question = "The migration still needs a review.";
+		await target.deliverIrcMessage({ id: Bun.randomUUIDv7(), from: "Main", to: "bob@web", body: question, ts: Date.now() });
+		const outgoing = sends().at(-1);
+		if (!outgoing) throw new Error("the relay saw no envelope");
+		expect(outgoing.body).not.toContain(question);
+		expect(await bob.open(outgoing.body, outgoing)).toBe(question);
+		expect(outgoing.project).toBe("web");
+
+		const id = Bun.randomUUIDv7();
+		const reply = "I reviewed the migration.";
+		const scope = { id, from: address, to: "alice@web", project: "web" };
+		const body = await bob.seal(await alice.publicKey(), reply, scope);
+		const sent_at = Date.now();
+		const sig = signStatement(signing, ["message", relay.publicKey, id, "message", address, scope.to, scope.project, body, "", 1, sent_at]);
+		const sender = { member: "bob", address, device: Bun.randomUUIDv7(), project: "web", on_project: true };
+		stored.set(id, { ...scope, kind: "message", sender, body, hops: 1, sig, sent_at, accepted_at: sent_at, expires_at: sent_at + MINUTE });
+		say({ t: "offer", delivery: id, attempt: 1, kind: "message", sender, to: scope.to, hops: 1, age_s: 0 });
+		await until(() => handed.some(message => message.id === id));
+		expect(handed.find(message => message.id === id)?.body).toContain(reply);
+		expect(handed.find(message => message.id === id)?.body).not.toContain(body);
+
+		mesh.hold({ kind: "repository", what: "github.com/alice/not-shared" });
+		expect(mesh.writeRefusal("bob@web")).toContain("not sent");
+	} finally {
+		setProfile(oldProfile);
+		if (oldDaemon === undefined) delete process.env.OMP_DAEMON_DIR;
+		else process.env.OMP_DAEMON_DIR = oldDaemon;
 	}
 });
 

@@ -15,10 +15,13 @@ export interface Roster {
 	member: string;
 	/** Projects the person is on that this conversation serves, with who is there. */
 	joined: { project: string; peers: Peer[] }[];
+	peerMail?: readonly string[];
+	peerOnly?: true;
 }
 
-export const SWITCHED_OFF = "messages between different people are switched off in this version of omp-mesh";
+export const SWITCHED_OFF = "messages between different people are switched off unless both devices opt in on a shared project";
 export const NOT_CONNECTED = "this conversation is not connected to a relay, so it cannot write to teammates. /mesh tells your person why";
+export const PROJECT_CONTACT_ONLY = "this conversation can send only to pinned contacts in its shared project";
 
 /** What a write to another omp session on this machine is answered when it is not let through. */
 export const UNNAMED_SESSION = "omp-mesh: this writes to another omp session that cannot be told from the command. Name it: agent://<pid>.";
@@ -302,30 +305,31 @@ export const remoteReadText = (address: string, main: boolean): string =>
 const count = (n: number, one: string): string => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 /** The people whose conversations can be written to, each with what is worth knowing before doing so. */
-function reachablePeople({ joined, member }: Roster) {
+function reachablePeople({ joined, member, peerMail, peerOnly }: Roster) {
 	return joined.flatMap(({ project, peers }) =>
 		peers.flatMap(peer => {
 			const address = `${peer.member}@${project}`;
-			if (!reachable(address, member)) return [];
+			const own = reachable(address, member);
+			if (own ? peerOnly : !peerMail?.includes(address)) return [];
 			const issues = [...new Set(peer.conversations.flatMap(one => (one.issue ? [one.issue.number] : [])))].sort((a, b) => a - b).slice(0, 3);
 			const here = peer.conversations.filter(one => one.state !== "away").length;
 			const away = peer.conversations.length - here;
 			const notes = [
-				"your person's other agents",
+				own ? "your person's other agents" : "verified shared-project contact",
 				// Not how many are busy: that changes all the time, and the line is told again whenever it differs.
 				here === 0 ? "not there now" : count(here, "agent"),
 				...(away ? [`${away} away (connection lost)`] : []),
 				...(issues.length ? [`issue ${issues.join(", ")}`] : []),
 			];
-			return [{ address, notes: notes.join("; "), conversations: peer.conversations }];
+			return [{ address, own, notes: notes.join("; "), conversations: peer.conversations }];
 		}),
 	);
 }
 
 /** Teammates who are there but cannot be written to yet: names, never an address. */
-function others({ joined, member }: Roster): string[] {
+function others({ joined, member, peerMail }: Roster): string[] {
 	return joined.flatMap(({ project, peers }) => {
-		const names = peers.filter(peer => peer.member !== member).map(peer => peer.member);
+		const names = peers.filter(peer => peer.member !== member && !peerMail?.includes(`${peer.member}@${project}`)).map(peer => peer.member);
 		return names.length ? [`Also on ${project}: ${some(names)} (${SWITCHED_OFF}).`] : [];
 	});
 }
@@ -362,7 +366,8 @@ export function rosterText(roster: Roster, own: readonly WorkItem[] = [], known:
 		"A message wakes an idle agent, and a busy one reads it at its next step. Each decides itself what to do about it, and may do what you ask with the tools it has there. If a message of yours has to wait there, you are told. One that waited says how old it is.",
 		"",
 	];
-	for (const { address, notes, conversations } of reachablePeople(roster)) {
+	if (roster.peerMail?.length) lines.push("A verified project contact can wake an idle agent, but does not interrupt work or grant tool permission.", "");
+	for (const { address, own: samePerson, notes, conversations } of reachablePeople(roster)) {
 		lines.push(`- \`${address}\` (${notes})`);
 		for (const one of conversations) {
 			const facts = [
@@ -371,7 +376,7 @@ export function rosterText(roster: Roster, own: readonly WorkItem[] = [], known:
 				typedText(one.typed_ago_s),
 			];
 			lines.push(`  - \`${one.address}\`: ${facts.join(", ")}${idleText(one.idle_s)}`);
-			for (const item of one.work ?? []) lines.push(`    - ${workText(item, known(item))}`);
+			if (samePerson) for (const item of one.work ?? []) lines.push(`    - ${workText(item, known(item))}`);
 		}
 	}
 	lines.push(...others(roster));

@@ -17,7 +17,7 @@ omp agents can write to each other on one machine. Agents in omp instances on ot
 | omp instances on different machines are not connected | Each connects to [a relay](#the-relay) that the team hosts. Access is granted [per project](#people-teams-and-projects) | Works | Works |
 | No agent knows what the others are working on | It shows [who is there](#what-others-see), on which branch and issue | Works. Agents also see claimed and changed files | Partly. You see it with `/mesh`. Your agent only sees who is on the project |
 | The same issue or file can be worked on twice | When two are on the same issue, both are told. Agents can [claim](#claims) issues and files | Works. An agent is also told when it edits a file that another one has changed | Partly. For the same issue only. Files and claims are not shown |
-| People carry questions and answers between agents by hand | Agents [write to each other](#messages) at `agent://` addresses | Works | Not yet. Built, but [still switched off](#messages-between-different-people) in the plugin |
+| People carry questions and answers between agents by hand | Agents [write to each other](#messages) at `agent://` addresses | Works | Off by default; [opt-in direct mail](#messages-between-different-people) for pinned devices on a shared project |
 
 Agents use omp's own tools for this. The plugin adds one, `mesh`, to claim work. Nobody is shown the text of a conversation.
 
@@ -51,7 +51,7 @@ Projects are separate from each other:
 - Besides the relay's admins, only the people on a project know that it exists.
 - When access is taken away, it ends at once, also for open connections. Messages that still wait are refused.
 
-An admin can [list a project for everyone](./relay-cli.md#project) on the relay. Others then see its name and repositories, but not who is on it. The relay also accepts a question from them to `anyone@` that project, and one answer to it. Like all messages between different people, the plugin refuses these today.
+An admin can [list a project for everyone](./relay-cli.md#project) on the relay. Others then see its name and repositories, but not who is on it. The relay also accepts a question from them to `anyone@` that project, and one answer to it. Cross-account `anyone@` remains disabled in the plugin.
 
 For example:
 
@@ -172,13 +172,13 @@ Between your own agents nothing limits how long they go on answering each other.
 
 ### Messages between different people
 
-Your agent can write to your own agents, not to a colleague's. Such messages are built, and tested in the relay, but the plugin refuses them:
+Your agent can always write to your own agents. Across accounts, both devices must [opt in and pin each other's public keys](./configuration.md#cross-account-mail) for a shared project. Unpinned addresses are refused:
 
 ```text
-omp-mesh: not sent: messages between different people are switched off in this version of omp-mesh. Read agent://peers for the addresses you can write to.
+omp-mesh: not sent: messages between different people are switched off unless both devices opt in on a shared project. Read agent://peers for the addresses you can write to.
 ```
 
-They stay off until the [team gate](../../docs/roadmap.md#team-gate) passes. Two of its conditions: your omp checks the signature of a colleague's machine without relying on the relay for its key, and it is decided what a message from another person may start on your machine. Until then the agents know of each other, and the people talk.
+A verified message can wake an idle agent without per-message approval. The receiving agent decides what to do under its local permissions; the sender cannot invoke or authorize a tool. This does not expose paths or file claims across accounts and does not enable general team delivery. The [team gate](../../docs/roadmap.md#team-gate) still governs wider rollout.
 
 ## Claims
 
@@ -195,7 +195,7 @@ The answer also names who else is at work there. A claim is advice and blocks no
 - **TLS.** Machines connect over `wss://`. Plain `ws://` works only on the relay's own machine.
 - **Keys.** A join code contains the relay's public key. On every connection the relay proves that it holds the private one, and the machine proves its own key.
 - **Signatures.** Each message is signed by the machine that sent it. The relay checks the signature. The receiving omp checks it again, against the keys of its owner's other machines, so the relay cannot write or change a message in their name. For machines of other people this second check is still missing; the team gate requires it.
-- **No end-to-end encryption.** Whoever runs the relay, or a proxy that ends TLS in front of it, can read every message that passes, and what is stored of the last 24 hours. Run it on a machine you trust.
+- **Body privacy.** Cross-account peer mail is sealed to the pinned recipient device. For same-account messages, the relay or TLS proxy can still read the body. Routing and delivery status are visible to the relay in both cases. Run it on a machine you trust.
 
 [Privacy and security](./privacy.md) lists what is stored for how long, and what a lost machine or a bad relay can do.
 

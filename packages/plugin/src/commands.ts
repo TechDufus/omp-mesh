@@ -11,11 +11,12 @@ import { holdText } from "./hold";
 import { join, leaveRelay } from "./link";
 import type { Mesh } from "./mesh";
 import { checkoutOf, homeDir, isInside } from "./repos";
+import { SealedMail } from "./sealed-mail";
 import { versionText } from "./version";
 import { UNVOUCHED } from "./wording";
 
 const HELP =
-	"/mesh shows who is here and what waits. /mesh take lets in what waits. /mesh connect <code> [as <name>] joins a relay; without a code it makes one for another machine of yours. /mesh leave removes this machine's access.";
+	"/mesh shows who is here and what waits. /mesh take lets in what waits. /mesh connect <code> [as <name>] joins a relay; without a code it makes one for another machine of yours. /mesh leave removes this machine's access. /mesh identity shows its public keys.";
 
 /** What a message that only the relay still has waits for, by the relay's word for it. */
 const WHY: Record<WaitWhy, string> = {
@@ -46,6 +47,12 @@ export function registerCommands(pi: ExtensionAPI, mesh: Mesh): void {
 				await mesh.ready;
 				if (verb === "") say(ctx, await status(pi, mesh, ctx));
 				else if (verb === "take") await take(mesh, ctx);
+				else if (verb === "identity" && !rest) {
+					const store = mesh.store;
+					if (!store) throw new Error("open a conversation connected to your relay first");
+					const encryptionKey = await new SealedMail(store.dir, store.settings.key).publicKey();
+					say(ctx, `${store.settings.member}'s public keys for ${store.label}:\n  Signing: ${store.deviceKey.publicKey}\n  Sealing: ${encryptionKey}`);
+				}
 				else if (verb === "connect" && rest) await connect(pi, mesh, rest, ctx);
 				else if (verb === "connect" && mesh.store) await makeCode(mesh, ctx);
 				else if (verb === "connect") await askAgain(pi, mesh, ctx);
@@ -120,7 +127,7 @@ async function connect(pi: ExtensionAPI, mesh: Mesh, text: string, ctx: Extensio
 		const before = known && member !== undefined && known.settings.member !== member ? `\nIt is joined there as ${known.settings.member} now; going on replaces that.` : "";
 		return ctx.ui.confirm(
 			member === undefined ? `Join ${host}?` : `Join ${host} as ${member}?`,
-			`${whose}${before}\n\nIt covers repositories of:\n${list}\n\nomp connects by itself in listed repositories of owners you accept, and only for projects you have access to. Joining this machine does not give you project access; whoever runs the relay controls that. People on your project see that you are there, your branch and issue. Only your own agents can write to yours.${owners.length ? " On GitHub, GitLab, Bitbucket and Codeberg, reading another repository of an accepted owner does not by itself hide your branch or issue." : ""}`,
+			`${whose}${before}\n\nIt covers repositories of:\n${list}\n\nomp connects by itself in listed repositories of owners you accept, and only for projects you have access to. Joining this machine does not give you project access; whoever runs the relay controls that. People on your project see that you are there, your branch and issue. Cross-account messages are off unless both devices opt in separately.${owners.length ? " On GitHub, GitLab, Bitbucket and Codeberg, reading another repository of an accepted owner does not by itself hide your branch or issue." : ""}`,
 		);
 	});
 	if (!joined) return ctx.ui.notify("Not joined.");
@@ -284,6 +291,7 @@ function describe(mesh: Mesh, store: RelayStore): string {
 	if (problem) lines.push(`${problem.charAt(0).toUpperCase()}${problem.slice(1)}${problem.endsWith(".") ? "" : "."}`);
 	if (!mesh.vouched) lines.push(`Not vouched for: ${UNVOUCHED}.`);
 	if (record.held) lines.push(`This conversation ${holdText(record.held)}: others see no branch or issue of it, and nothing of it is counted.`);
+	if (record.peerProject) lines.push(roster?.peerMail?.length ? `Peer mail is enabled in ${record.peerProject}.` : `Peer mail is unavailable in ${record.peerProject} right now; check the connection, grants and pinned contacts.`);
 	const file = path.join(store.dir, "relay.json");
 	if (store.maxRunsPerHour !== undefined) lines.push(`Messages may start or join at most ${store.maxRunsPerHour} run(s) an hour in a conversation here, as you set in ${file}; more wait until there is room.`);
 	if (store.ignoredLimit !== undefined) lines.push(`There is no limit on runs here: maxRunsPerHour is ${store.ignoredLimit} in ${file}, and only a whole number from 1, without quotes, sets one.`);
