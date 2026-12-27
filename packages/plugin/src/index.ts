@@ -63,16 +63,20 @@ export default function ompMesh(pi: ExtensionAPI): void {
 	pi.on("turn_start", main(() => mesh.stepStarted()));
 	pi.on("message_end", main(() => mesh.changed()));
 
+	pi.on("context", (event, ctx) => mesh.context(event, ctx.agent.kind === "main" ? ctx.sessionManager.getSessionId() : undefined));
 	pi.on("input", async (event, ctx) => {
 		if (ctx.agent.kind !== "main" || event.source === "extension") return;
-		await mesh.ready;
-		const scope = mesh.holdScope(ctx.cwd);
-		if (scope) {
-			const reason = await mentionReason(event.text, scope);
-			if (reason) mesh.hold(reason);
-		}
 		// Commands start no run, so nothing may be handed over on them.
-		if (!/^\s*[/!$]/.test(event.text)) await mesh.typed();
+		const prompt = !/^\s*[/!$]/.test(event.text);
+		await mesh.input(prompt, async () => {
+			await mesh.ready;
+			const scope = mesh.holdScope(ctx.cwd);
+			if (scope) {
+				const reason = await mentionReason(event.text, scope);
+				if (reason) mesh.hold(reason);
+			}
+			if (prompt) await mesh.typed();
+		});
 	});
 	pi.on("before_agent_start", async (_event, ctx) => {
 		if (ctx.agent.kind !== "main") return undefined;

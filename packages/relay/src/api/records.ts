@@ -1,7 +1,7 @@
 /** What happened: deliveries, without ever their text, and the audit log. */
 import { ApiError, type AuditEntry, type Delivery, type Input } from "@omp-mesh/api";
 import type { Reason } from "@omp-mesh/protocol";
-import { cancel, deliveryById, type DeliveryRow as Stored, release, waitsFor, whyWaits } from "../store/deliveries";
+import { cancel, deliveryById, type DeliveryRow as Stored, RATE_HOLD, release, waitsFor, whyWaits } from "../store/deliveries";
 import { labelOf } from "../store/directory";
 import { type Ctx, found, type Handlers, record, signedIn } from "./context";
 
@@ -29,7 +29,7 @@ interface DeliveryRow {
 	sealed: number;
 	held_at: number | null;
 	released: number;
-	side_answered: number;
+	rate: number;
 	hops: number;
 	anyone: number;
 	/** When the person picked for an `anyone@` question answered it. */
@@ -64,7 +64,7 @@ function deliveries(ctx: Ctx, filter: Input<"deliveries.list">, member?: string)
 	const rows = ctx.db
 		.query<DeliveryRow, (string | number)[]>(
 			`SELECT e.id, e.rowid AS row, d.from_member, s.name AS sender, e.from_address, e.to_text, d.to_member, r.name AS recipient,
-				d.project_id, p.name AS project, e.kind, d.state, d.reason, e.accepted_at, d.bytes, d.want_agent, d.held_at, d.released, d.side_answered, e.hops,
+				d.project_id, p.name AS project, e.kind, d.state, d.reason, e.accepted_at, d.bytes, d.want_agent, d.held_at, d.released, ${RATE_HOLD} AS rate, e.hops,
 				d.anyone, e.answered_at, d.mail_to IS NOT NULL AS sealed
 			 FROM envelopes e JOIN deliveries d ON d.envelope_id = e.id
 			 JOIN members s ON s.id = d.from_member LEFT JOIN members r ON r.id = d.to_member JOIN projects p ON p.id = d.project_id

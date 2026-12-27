@@ -22,9 +22,12 @@ function devices(db: Database, memberId: string): MailDevice[] {
 			 WHERE member_id = ? AND vouched = 1 AND revoked_at IS NULL AND mail_key IS NOT NULL ORDER BY created_at, rowid LIMIT 65`,
 		)
 		.all(memberId);
+	// A planned departure preserves endorsements made before leaving, never the departed route.
 	const certs = db.query<MailDevice["certs"][number], [string, string]>(
 		`SELECT c.by_key AS by, c.sig FROM device_certs c JOIN devices d ON d.key = c.by_key
-		 WHERE c.device_id = ? AND d.member_id = ? AND d.revoked_at IS NULL AND d.vouched = 1 ORDER BY c.created_at, c.by_key LIMIT 65`,
+		 WHERE c.device_id = ? AND d.member_id = ? AND d.vouched = 1
+		 AND (d.revoked_at IS NULL OR (d.revoked_why = 'left' AND c.created_at <= d.revoked_at))
+		 ORDER BY c.created_at, c.by_key LIMIT 65`,
 	);
 	return rows.map(row => ({ ...row, certs: certs.all(row.id, memberId) }));
 }

@@ -289,6 +289,64 @@ test("sealed direct mail cannot borrow a grant from another shared project", asy
 	expect((await alice.say({ ...toBob, body })).error).toBeUndefined();
 });
 
+test.each(["alice", "bob"])("legacy sealed mail cannot outlive the last project grant of %s", async name => {
+	const project = toBob.project;
+	await mesh.admin({ cmd: "team-add", name: "platform", members: [name], projects: [project] });
+	const draft = { ...toDesk(), body: `${PEER_MAIL_PREFIX}opaque.ciphertext` };
+	const granted = await alice.say(draft);
+	const { attempt } = await bob.accept(granted.id);
+	const held = await alice.say(draft);
+	await overItsLimit(held.id);
+	const pending = await alice.say(draft);
+	await bob.ack(pending.id, (await bob.next("offer", f => f.delivery === pending.id)).attempt, "released");
+	const offered = await alice.say(draft);
+	await bob.next("offer", f => f.delivery === offered.id);
+
+	await mesh.admin({ cmd: "member-remove", name, projects: [project] });
+	expect(await alice.stateOf(granted.id)).toBe("granted");
+	expect(await alice.stateOf(held.id)).toBe("held");
+	expect(await alice.stateOf(pending.id)).toBe("pending");
+	expect(await alice.stateOf(offered.id)).toBe("offered");
+	await mesh.admin({ cmd: "team-remove", name: "platform", members: [name], projects: [] });
+	expect((await bob.drain("gone")).map(f => f.delivery).sort()).toEqual([granted.id, offered.id].sort());
+	expect(await alice.next("receipt", f => f.id === granted.id)).toMatchObject({ state: "unconfirmed", reason: "not_member" });
+	for (const { id } of [pending, offered, held]) {
+		expect(await alice.next("receipt", f => f.id === id)).toMatchObject({ state: "refused", reason: "not_member" });
+	}
+
+	await mesh.admin({ cmd: "member-add", name, projects: [project] });
+	await bob.ack(granted.id, attempt, "recorded");
+	expect(await alice.stateOf(granted.id)).toBe("unconfirmed");
+	expect(await refusal(browser("bob")("me.releaseDelivery", { delivery: held.id }))).toBe("conflict");
+	mesh.advance(MINUTE);
+	expect(await bob.drain("offer")).toEqual([]);
+	expect((await bob.accept((await alice.say(draft)).id)).envelope.body).toBe(draft.body);
+});
+
+test("removing a machine cannot recycle its granted or recorded legacy sealed messages", async () => {
+	const draft = { ...toBob, body: `${PEER_MAIL_PREFIX}opaque.ciphertext` };
+	sender.write({ t: "bye" });
+	await sender.closed;
+	const read = await alice.say(draft);
+	await bob.ack(read.id, (await bob.accept(read.id)).attempt, "recorded");
+	const granted = await alice.say(draft);
+	await bob.accept(granted.id);
+	const other = await mesh.open(laptop);
+	await mesh.admin({ cmd: "revoke", member: "bob", device: desk.name });
+	expect(await alice.stateOf(read.id)).toBe("recorded");
+	expect(await alice.stateOf(granted.id)).toBe("unconfirmed");
+	expect(await other.drain("offer")).toEqual([]);
+});
+
+test("a seal prefix in a person's own text does not change prompt delivery", async () => {
+	const body = `${PEER_MAIL_PREFIX}ordinary text`;
+	const { id } = await sender.say({ ...toDesk(), body });
+	await bob.ack(id, (await bob.accept(id)).attempt, "held", "waiting");
+	expect(await sender.stateOf(id)).toBe("held");
+	bob.write({ t: "take_held", max_bytes: 65_536 });
+	expect((await bob.next("grant", f => f.delivery === id)).envelope.body).toBe(body);
+});
+
 test("sealed peer mail held at the relay retries after quota opens, not when the recipient types", async () => {
 	for (let i = 0; i < RUNS_PER_SENDER; i++) {
 		const id = (await alice.say(toDesk())).id;
@@ -297,6 +355,10 @@ test("sealed peer mail held at the relay retries after quota opens, not when the
 	mesh.advance(MINUTE);
 	const id = (await alice.say({ ...toDesk(), body: `${PEER_MAIL_PREFIX}opaque.ciphertext` })).id;
 	expect(await take(bob, id)).toBe("gone");
+	expect(await alice.next("receipt", f => f.id === id)).toMatchObject({ state: "held", reason: "limit", why: "rate" });
+	expect((await bob.drain("waiting")).at(-1)?.items).toEqual([expect.objectContaining({ delivery: id, why: "rate" })]);
+	expect((await browser("bob")("me.deliveries", { state: "held" })).items[0]).toMatchObject({ id, waiting: { rule: "rate" } });
+	expect((await mesh.admin({ cmd: "status" })).status?.open.find(row => row.id === id)?.waiting?.rule).toBe("rate");
 	bob.write({ t: "take_held", max_bytes: 65_536 });
 	expect(await bob.drain("grant")).toEqual([]);
 	mesh.advance(RUNS_PER_SENDER_WINDOW_MS - MINUTE + 1);

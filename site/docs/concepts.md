@@ -49,7 +49,7 @@ Projects are separate from each other:
 - People see each other only on the projects they share.
 - The relay accepts a message only between people who share a project. For anything else it answers as if the address did not exist. The receiving omp also refuses a message for a project its conversation is not in.
 - Besides the relay's admins, only the people on a project know that it exists.
-- Access lasts while any direct or team grant remains. Losing the last one stops delivery at once, including waiting messages on open connections. It cannot recall text already delivered.
+- Access lasts while any direct or team grant remains. If either person loses the last one, delivery stops, even on open connections. Restoring access does not restart old messages. Removing access cannot recall text already delivered.
 
 An admin can [list a project for everyone](./relay-cli.md#project) on the relay. Others then see its name and repositories, not who is on it. Listing gives no right to send a message.
 
@@ -122,13 +122,13 @@ Your own other agents also see the files it changed, and what it claimed.
 
 Nobody sees the text of the conversation. After a conversation has read something private that is not yours, such as another owner's repository, its branch and issue are shown to nobody. Your other agents still see its files and claims. [Privacy and security](./privacy.md) says what the relay records.
 
-`/mesh` lists everybody on your projects. Here Alice sees that Bob is working on issue 3, and that Dave is not connected:
+`/mesh` lists everybody on your projects. Here Alice sees that Bob is working on issue 3, and that Carol is not connected:
 
 ```text
 web-app
   bob
     bob@desk.1  busy  issue-3-rounding  #3
-  dave  not there
+  carol  not there
 ```
 
 When she works on issue 3 herself, both are told, once:
@@ -157,13 +157,13 @@ flowchart LR
 | State | What it means |
 |---|---|
 | Sent | The relay has it, and the other side is there |
-| Stored | The other side is not there now. It arrives when you next work there, within 24 hours |
+| Stored | The relay has it, but the other side is not there now. It can wait up to 24 hours |
 | Waiting | It is there, but does not go in yet: a progress note (sent with `?progress` after the address), or a message for a conversation with no model. Your next prompt there lets it in, and so does `/mesh take`. One that waits for a limit you set goes in by itself when there is room |
 | Read | It is in the conversation |
 | Answered | The reader wrote back |
 | Expired | Nobody took it within 24 hours |
 | Not delivered | The other side or the relay refused it, or a person dropped it |
-| Unconfirmed | It may or may not have been read: that machine did not come back to say |
+| Unconfirmed | It may or may not have been read. The relay stops trying. Check with the recipient before repeating the request |
 
 The sending agent is told when a message has to wait or cannot be delivered, so that it does not send it again. `/mesh` shows the last messages to you and who read each.
 
@@ -182,9 +182,15 @@ read agent://peers
 write agent://bob@web-app "Are you changing the checkout form for issue 3?"
 ```
 
-The relay picks one of Bob's eligible conversations. If Bob is offline, the message can wait for a verified machine to reconnect. To ask a specific conversation, Alice's agent writes to `agent://bob@desk.1` instead. That message never moves to another conversation. Bob's agent can reply with a new `write` to Alice's sending conversation. Nothing answers automatically. No `anyone@` or progress notes between people.
+Alice can write to `bob@web-app` even when `agent://peers` shows no conversations for Bob, as long as it lists that verified project address. A name alone is not enough. The relay picks **one** eligible conversation on a machine the message was encrypted for. A machine added later cannot take it. Messages from the same conversation to the same address on that project wait in sending order.
 
-A verified message can wake an idle agent without asking. It cannot interrupt a busy run, wake a model once ten minutes old, change roles or grant permissions. The receiving agent judges the request under local instructions and approvals. The first exchange limits that conversation to the shared project. See [project scope and limits](./configuration.md#cross-account-mail).
+To ask a specific conversation, Alice's agent writes to `agent://bob@desk.1` instead. That message never moves to another conversation. Bob's agent can reply with a new `write` to Alice's sending conversation. Nothing answers automatically. No `anyone@` or progress notes between people.
+
+A verified message can wake an idle agent without asking. It waits while the agent is busy, even if the run is paused for a background job. It also waits in plan mode. It cannot wake a model once ten minutes old, change roles or grant permissions. The receiving agent judges the request under local instructions and approvals. The first exchange limits that conversation to the shared project. See [project scope and limits](./configuration.md#cross-account-mail).
+
+**Waiting for a run limit** means the relay checks again automatically, once a minute. A prompt, `/mesh take` or a console release cannot force a wake. **Stored** does not promise a wake either: the relay can keep a message for 24 hours, but the ten-minute limit still applies.
+
+If either person loses access before the relay hands over the message, the sender sees **not delivered**. If the handover was already under way and the relay cannot establish whether the message entered the conversation, the result is **unconfirmed**. The same applies if a wake disappears or your prompt takes its place. In the latter case you may see a message card, but the model gets your prompt without that new message. The relay does not try it again.
 
 ## Claims
 
@@ -201,7 +207,7 @@ The answer also names who else is at work there. A claim is advice and blocks no
 - **TLS.** Machines connect over `wss://`. Plain `ws://` works only on the relay's own machine.
 - **Keys.** A join code contains the relay's public key. On every connection the relay proves that it holds the private one, and the machine proves its own key.
 - **Signatures.** The sending machine signs every message. The relay and the receiving omp both verify it.
-- **Trust on first use.** For each person, your machine trusts the authenticated relay to introduce the first active vouched device. It verifies the signed connection between that device and its encryption key, then remembers the signing key across projects on that relay. Other devices need a chain of signed endorsements from that person's trusted devices. The relay cannot silently replace a known key.
+- **Trust on first use.** For each person, your machine trusts the authenticated relay to introduce the first active vouched device. It verifies the signed connection between that device and its encryption key, then remembers the signing key across projects on that relay. Other devices need a chain of signed endorsements from that person's trusted devices. If the chain breaks, only you can [recover the contact](./operate.md#recover-a-contact). The relay cannot silently replace a known key.
 - **Body privacy.** Between people only verified recipient devices can decrypt the message. The relay sees routing and delivery status. A dishonest relay at first contact could introduce the wrong person, so run it on a machine you trust.
 
 [Privacy and security](./privacy.md) lists what is stored for how long, and what a lost machine or a bad relay can do.

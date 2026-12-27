@@ -3,7 +3,10 @@ import { createECDH } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { ExtensionAPI, ExtensionCommandContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
 import { generateKey, type KeyPair, type MailDevice, type RelayFrameOf, signStatement } from "@omp-mesh/protocol";
+import { registerCommands } from "../src/commands";
+import type { Mesh } from "../src/mesh";
 import { PeerDirectory } from "../src/peer-directory";
 
 const relay = generateKey().publicKey;
@@ -108,6 +111,48 @@ describe("peer trust", () => {
 		expect(restarted.sender(project, member, first.id, "bob@desk.1")).toBeUndefined();
 	});
 
+	test("learns an endorsed successor only when its predecessor first disappears", () => {
+		const a = generateKey();
+		const b = generateKey();
+		const old = device("desk", a);
+		const replacement = device("laptop", b);
+		const extra = device("tablet");
+		const late = device("spare");
+		endorse(a, replacement);
+		endorse(b, extra);
+		endorse(a, late);
+		const before = open();
+		before.update(frame(1, old));
+		before.clear();
+
+		const after = open();
+		after.update({ ...frame(2), unavailable: true });
+		after.update(frame(3, extra, replacement));
+		expect(after.devices(project, member)).toEqual([extra, replacement]);
+		expect(after.sender(project, member, old.id, "bob@desk.1")).toBeUndefined();
+		expect(after.sender(project, member, replacement.id, "bob@laptop.1")).toBe(b.publicKey);
+		after.clear();
+
+		const restarted = open();
+		restarted.update(frame(2, old, late));
+		expect(restarted.members(project)).toEqual([]);
+		restarted.update(frame(4, old, late, replacement));
+		expect(restarted.devices(project, member)).toEqual([replacement]);
+	});
+
+	test("a disappeared key cannot endorse a successor on a later snapshot, even after an invalid handoff", () => {
+		const signer = generateKey();
+		const peers = open();
+		const first = device("desk", signer);
+		const successor = device("laptop");
+		endorse(signer, successor);
+		peers.update(frame(1, first));
+		peers.update(frame(2, { ...successor, name: "tampered" }));
+		expect(peers.members(project)).toEqual([]);
+		peers.update(frame(3, successor));
+		expect(peers.members(project)).toEqual([]);
+	});
+
 	test("live handles agree on one identity; stale snapshots cannot retire a new device or bring back one removed", () => {
 		const left = open();
 		const right = open();
@@ -188,13 +233,127 @@ describe("peer trust", () => {
 		settings(dir, [pin]);
 		const peers = open();
 		peers.update(frame(1)); // The contact has not upgraded yet.
+		const successor = device("tablet");
+		endorse(signer, successor);
+		peers.update(frame(2, successor)); // The manual pin has never announced its own binding.
+		expect(peers.members(project)).toEqual([]);
 		peers.clear();
 		settings(dir, undefined);
 		const restarted = open();
-		restarted.update({ ...frame(2, other, first), project: "api" });
+		restarted.update({ ...frame(3, other, first), project: "api" });
 		expect(restarted.devices("api", member)).toEqual([first]);
-		restarted.update(frame(3, other));
+		restarted.update(frame(4, other));
 		expect(restarted.members(project)).toEqual([]);
+	});
+
+	test("recovery requires a known member, exact current keys and a person's confirmation", async () => {
+		const peers = open();
+		const old = device("desk");
+		const replacement = device("desk");
+		const stranger = device("other");
+		const args = `recover bob ${replacement.key} ${replacement.encryption_key}`;
+		let handler!: (args: string, ctx: ExtensionCommandContext) => Promise<void>;
+		const pi = { registerCommand: (_name: string, options: { handler: typeof handler }) => (handler = options.handler) };
+		const mesh = { root: dir, store: { label: "mesh.example.org" }, recoveryDirectory: () => peers };
+		registerCommands(pi as unknown as ExtensionAPI, mesh as unknown as Mesh);
+		const questions: string[] = [];
+		const errors: string[] = [];
+		let agree = false;
+		const ui = {
+			confirm: async (title: string, message: string) => {
+				questions.push(`${title}\n${message}`);
+				return agree;
+			},
+			notify: (text: string, kind: string) => {
+				if (kind === "error") errors.push(text);
+			},
+		};
+		const ctx = { hasUI: true, ui } as unknown as ExtensionCommandContext;
+
+		await handler(args, ctx);
+		// An invalid first binding and a signed alternative do not establish a known identity.
+		peers.update(frame(1, { ...stranger, name: "tampered" }, replacement));
+		await handler(args, ctx);
+		peers.update(frame(2, old));
+		peers.update(frame(3, { ...replacement, name: "tampered" }));
+		await handler(args, ctx);
+		peers.update(frame(4, replacement, stranger));
+		await handler(`recover carol ${replacement.key} ${replacement.encryption_key}`, ctx);
+		await handler(`recover bob ${replacement.key} ${stranger.encryption_key}`, ctx);
+		await handler(`recover bob ${stranger.key} ${replacement.encryption_key}`, ctx);
+		await expect(handler(args, { ...ctx, hasUI: false })).rejects.toThrow(/person/);
+		expect(questions).toEqual([]);
+		expect(errors).toHaveLength(6);
+		await handler(args, ctx);
+		expect(questions).toHaveLength(1);
+		for (const part of ["bob", "mesh.example.org", replacement.key, replacement.encryption_key]) expect(questions[0]).toContain(part);
+		expect(peers.members(project)).toEqual([]);
+
+		agree = true;
+		await handler(args, ctx);
+		expect(questions).toHaveLength(2);
+		expect(peers.devices(project, member)).toEqual([replacement]);
+		expect(peers.sender(project, member, old.id, "bob@desk.1")).toBeUndefined();
+		expect(peers.sender(project, member, replacement.id, "bob@desk.1")).toBe(replacement.key);
+		const restarted = open();
+		restarted.update({ ...frame(4, replacement, stranger), project: "api" });
+		expect(restarted.devices("api", member)).toEqual([replacement]);
+		restarted.update(frame(5, old));
+		expect(restarted.members(project)).toEqual([]);
+		expect(() => restarted.prepareRecovery(member, old.key, old.encryption_key)).toThrow();
+	});
+
+	test("recovery cannot override live trust, stale access, a newer snapshot or another person's decision", () => {
+		const peers = open();
+		const other = open();
+		const first = device("desk");
+		const laptop = device("laptop");
+		const tablet = device("tablet");
+		const prepare = () => peers.prepareRecovery(member, laptop.key, laptop.encryption_key);
+		peers.update(frame(1, first, laptop));
+		expect(prepare).toThrow();
+		peers.update(frame(2, laptop));
+		const lostAccess = prepare();
+		peers.remove(project, member);
+		expect(lostAccess).toThrow();
+		peers.update(frame(2, laptop));
+		const stale = prepare();
+		other.update(frame(3, laptop, tablet));
+		expect(stale).toThrow();
+		expect(prepare).toThrow();
+		peers.update(frame(3, laptop, tablet));
+		const superseded = prepare();
+		other.prepareRecovery(member, tablet.key, tablet.encryption_key)();
+		expect(superseded).toThrow();
+		expect(peers.devices(project, member)).toEqual([tablet]);
+		expect(other.devices(project, member)).toEqual([tablet]);
+	});
+
+	test("a recovery refreshes the same member's other conversations but not another relay or member", () => {
+		const here = open();
+		const other = open();
+		const anotherRelay = generateKey().publicKey;
+		const elsewhere = open(anotherRelay);
+		const old = device("desk");
+		const laptop = device("laptop");
+		const signer = generateKey();
+		const route = device("tablet", signer);
+		const binding = (where: string, who: string) => ({
+			...route, sig: signStatement(signer, ["mail-device", where, who, route.id, route.name, route.key, route.encryption_key]),
+		});
+		const carol = binding(relay, "carol");
+		const bobElsewhere = binding(anotherRelay, member);
+		here.update(frame(1, old));
+		here.update(frame(2, laptop));
+		other.update({ ...frame(2, laptop), project: "api" });
+		other.update({ ...frame(2, carol), member: "carol" });
+		elsewhere.update(frame(2, bobElsewhere));
+		expect(other.unverified("api")).toEqual([member]);
+		here.prepareRecovery(member, laptop.key, laptop.encryption_key)();
+		expect(other.unverified("api")).toEqual([]);
+		expect(other.devices("api", member)).toEqual([laptop]);
+		expect(other.devices(project, "carol")).toEqual([carol]);
+		expect(elsewhere.devices(project, member)).toEqual([bobElsewhere]);
 	});
 
 	test("an unavailable pin store never authorizes a first contact", () => {

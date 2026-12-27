@@ -116,6 +116,8 @@ export interface InboundHost {
 	/** Whether this conversation is still the one on screen and has a model to work with. */
 	able(): boolean;
 	idle(): boolean;
+	/** A paused run can still own the conversation even when it is not streaming. */
+	peerIdle?(): boolean;
 	/** The message is about to be given to omp: whatever must be true before the model can read it is made so here. */
 	entering(envelope: Envelope, how: Entry): void;
 	/** Gives the text to omp as a message from a teammate. */
@@ -155,6 +157,8 @@ interface Item {
 	/** It did not go in when it came. */
 	waited: boolean;
 	handedAt?: number;
+	/** A project IRC record is not a receipt until its standalone turn's context admitted it. */
+	peerWake?: "pending" | "projected";
 	/** Set from the hand-over until the model has it: it asks something back. */
 	owes?: { late: boolean };
 }
@@ -269,7 +273,9 @@ export class Inbound {
 		if (peer && (offer.kind !== "message" || offer.reply_to !== undefined || !this.#host.openPeerBody || !this.#host.reservePeerRun || !this.#peerKey(offer))) {
 			return this.#ack(delivery, attempt, "refused", "own_devices_only");
 		}
-		const done = this.#journal.get(delivery)?.done;
+		const entry = this.#journal.get(delivery);
+		if (entry?.peerWake) return this.#report(delivery, attempt, entry);
+		const done = entry?.done;
 		if (done === "refused") return this.#ack(delivery, attempt, done);
 		if (this.#tracked(delivery)) return this.#ack(delivery, attempt, "queued");
 		if (peer && !done && !this.#peerIdle()) return this.#ack(delivery, attempt, "released");
@@ -317,6 +323,7 @@ export class Inbound {
 		const parked = this.#parked.get(delivery);
 		this.#parked.delete(delivery);
 		const entry = this.#journal.get(delivery);
+		if (entry?.peerWake) return this.#report(delivery, attempt, entry);
 		if (entry?.done) return this.#ack(delivery, attempt, entry.done);
 		if (this.#tracked(delivery)) return this.#ack(delivery, attempt, "queued");
 		if (envelope.sender.member !== this.#host.member || (taking && taking.offer.sender.member !== this.#host.member)) {
@@ -360,7 +367,7 @@ export class Inbound {
 
 	/** A wake is reserved for an idle recipient, including while another hand-over is still in flight. */
 	#peerIdle(): boolean {
-		return !this.#left && this.#fetching === 0 && this.#handed.size === 0 && this.#host.able() && this.#host.idle();
+		return !this.#left && this.#fetching === 0 && this.#handed.size === 0 && this.#host.able() && (this.#host.peerIdle?.() ?? this.#host.idle());
 	}
 
 	#peerKey({ sender, to }: Pick<Offer, "sender" | "to">, signedProject?: string): string | undefined {
@@ -407,12 +414,20 @@ export class Inbound {
 		if (now - taking.at > GRANT_MS) return this.#ack(delivery, attempt, "released");
 		if (Math.abs(now - sent_at) >= MAX_RUN_AGE_MS) return this.#ack(delivery, attempt, "refused", "limit");
 		if (this.#host.address !== address || !this.#peerIdle()) return this.#ack(delivery, attempt, "released");
-		if (!this.#host.reservePeerRun?.(sender.member, delivery, now)) return this.#ack(delivery, attempt, "held", "limit");
+		// Journal first: a crash after the durable reservation must never release this delivery as unread.
+		if (!this.#journal.claimWake(delivery, this.#entry(attempt, true))) {
+			const prior = this.#journal.get(delivery);
+			if (prior) return this.#report(delivery, attempt, prior);
+			return this.#ack(delivery, attempt, "held", "limit");
+		}
+		if (!this.#host.reservePeerRun?.(sender.member, delivery, now)) {
+			this.#journal.delete(delivery);
+			return this.#ack(delivery, attempt, "held", "limit");
+		}
 		// No await or queue between these checks and hand-over. A prompt never substitutes for a new offer and grant.
 		const item = { envelope, attempt, since: Math.min(grantedAt - age_s * 1000, sent_at), waited: offer.released === true || this.#wasHeld.has(delivery) };
 		this.#hand(item, "wake", body).catch(() => {
-			// If omp may have received it, settle it against the session before allowing another attempt.
-			if (!this.#handed.has(id)) this.#putBack(item);
+			if (this.#handed.has(id)) this.#putBack(item);
 		});
 	}
 
@@ -513,14 +528,14 @@ export class Inbound {
 		this.#host.waits();
 	}
 
-	/** A lost hand-over waits again, but only one's own devices may come in with the next prompt. */
+	/** Only one's own devices may try again with a prompt. A project wake stays spent even if omp lost it. */
 	#putBack(item: Item): void {
 		if (this.#left) return;
 		const { id, sender } = item.envelope;
 		this.#ready.delete(id);
 		this.#handed.delete(id);
-		if (sender.member === this.#host.member) this.#waiting.set(id, item);
-		else this.#ack(id, item.attempt, "held", "waiting");
+		if (sender.member !== this.#host.member) return this.#ack(id, item.attempt, "unconfirmed");
+		this.#waiting.set(id, item);
 		this.#host.waits();
 	}
 
@@ -529,18 +544,31 @@ export class Inbound {
 		const { id, kind, sender, to, reply_to } = envelope;
 		this.#ready.delete(id);
 		this.#waiting.delete(id);
-		this.#journal.set(id, this.#entry(attempt, true));
+		if (sender.member === this.#host.member) this.#journal.set(id, this.#entry(attempt, true));
 		const asked = reply_to === undefined ? undefined : this.#host.asked(reply_to);
 		const ageMs = Date.now() - item.since;
 		// An answer to a question of this conversation asks nothing back.
 		const owes = kind === "message" && asked === undefined ? { late: how === "prompt" || item.waited || ageMs >= LATE_MS } : undefined;
-		this.#handed.set(id, { ...item, owes, handedAt: Date.now() });
+		this.#handed.set(id, { ...item, owes, handedAt: Date.now(), peerWake: sender.member === this.#host.member ? undefined : "pending" });
 		const sentTo = parseAddress(to)?.kind === "conversation" && to !== this.#host.address ? to : undefined;
 		const text = framed(body, { from: sender.address, project: envelope.project, member: this.#host.member, asked, note: kind === "progress", sentTo, ageMs });
 		this.#host.entering(envelope, how);
-		await this.#host.hand(envelope, text);
-		this.#host.entered(envelope);
+		try {
+			await this.#host.hand(envelope, text);
+		} catch (error) {
+			// A failed native wake can already have entered the session. Persist that evidence if it did.
+			if (sender.member === this.#host.member || !this.#host.recorded().has(id)) throw error;
+		}
+		if (sender.member === this.#host.member) this.#host.entered(envelope);
 		await this.settle();
+	}
+
+	/** Called synchronously by the model context hook. A lost or abandoned hand-over cannot be revived. */
+	project(id: string): boolean {
+		const item = this.#handed.get(id);
+		if (item?.peerWake !== "pending") return false;
+		item.peerWake = "projected";
+		return true;
 	}
 
 	/** Gives the run going on what waits to join it. */
@@ -656,9 +684,20 @@ export class Inbound {
 	async settle(): Promise<void> {
 		if (this.#handed.size + this.#waiting.size === 0) return;
 		const recorded = this.#host.recorded();
-		const seen = [...this.#handed.values(), ...this.#due()].filter(({ envelope }) => recorded.has(envelope.id));
+		const seen: Item[] = [];
 		// Before anything is awaited: what the agent writes meanwhile has to know what its model has.
-		for (const item of seen) {
+		for (const item of [...this.#handed.values(), ...this.#due()]) {
+			if (!recorded.has(item.envelope.id)) continue;
+			// A standalone wake is projected before message_end. A prompt fold is persisted first.
+			if (item.peerWake === "pending") {
+				this.#putBack(item);
+				continue;
+			}
+			if (item.peerWake === "projected") {
+				this.#host.entered(item.envelope);
+				item.peerWake = undefined;
+			}
+			seen.push(item);
 			if (item.owes) this.#host.read(item.envelope, item.owes.late);
 			item.owes = undefined;
 		}
@@ -693,10 +732,15 @@ export class Inbound {
 	reconcile(open: { delivery: string; attempt: number }[]): void {
 		for (const { delivery, attempt } of open) {
 			if (this.#taking.has(delivery) || this.#opening.has(delivery)) continue;
-			const verdict = this.#journal.verdict(delivery);
-			if (verdict === "busy") continue;
-			this.#ack(delivery, attempt, this.#tracked(delivery) ? "queued" : verdict);
+			this.#report(delivery, attempt);
 		}
+	}
+
+	/** A replay and a reconnect get the same answer, even when the original acknowledgement was lost. */
+	#report(delivery: string, attempt: number, entry?: JournalEntry): void {
+		if (this.#tracked(delivery)) return this.#ack(delivery, attempt, "queued");
+		const verdict = this.#journal.verdict(delivery, entry);
+		if (verdict !== "busy") this.#ack(delivery, attempt, verdict);
 	}
 
 	/**
@@ -714,7 +758,12 @@ export class Inbound {
 		this.#parked.clear();
 	}
 
-	#ack(delivery: string, attempt: number, state: AckState, reason?: Reason): void {
+	#ack(delivery: string, attempt: number, state: AckState | "unconfirmed", reason?: Reason): void {
+		// An issued sealed grant cannot come in with a prompt. The relay ends it unconfirmed on this signal.
+		if (state === "unconfirmed") {
+			state = "held";
+			reason = "waiting";
+		}
 		this.#host.send({ t: "ack", delivery, attempt, state, reason });
 	}
 

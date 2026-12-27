@@ -1,6 +1,6 @@
 # Phase 1: how it works
 
-Status: **built**, and run between two real machines ([what three testers found](research/11-dogfood.md), [and again, with two agents left alone](research/12-dogfood-two-agents.md)). Goals and tests: [roadmap](roadmap.md). Background: [architecture](architecture.md), [isolation](isolation.md). Rewritten after four independent reviews ([security](research/07-review-security.md), [native fit](research/08-review-native-fit.md), [delivery](research/09-review-delivery.md), [cross-team](research/10-review-cross-team.md)) and [probes 18 to 25](../spikes/native-refs/README.md).
+Phase 1 is built. Direct project mail between people is a later addition in source, pending the [team gate](roadmap.md#team-gate). Earlier observations: [what three testers found](research/11-dogfood.md), [two agents left alone](research/12-dogfood-two-agents.md). Goals and tests: [roadmap](roadmap.md). Background: [architecture](architecture.md), [isolation](isolation.md). Reviews: [security](research/07-review-security.md), [native fit](research/08-review-native-fit.md), [delivery](research/09-review-delivery.md), [cross-team](research/10-review-cross-team.md), [probes 18 to 25](../spikes/native-refs/README.md).
 
 ## What you do
 
@@ -35,7 +35,7 @@ Status: **built**, and run between two real machines ([what three testers found]
 | Old mail arrives, as when a laptop is opened in the morning | From your own machines it goes in like new mail and says how old it is (D54). From another person it cannot wake an agent once ten minutes old |
 | A new version of the plugin was installed while omp runs | A notice says so, once for each version, and so does the status line. `/restart` loads it and goes on with the conversation (D58) |
 
-You are asked in three cases, all of them setup: joining, a repository owner you have not accepted, and a checkout that belongs partly to something else. No message asks you anything.
+Setup asks about joining, a repository owner you have not accepted, and a checkout that belongs partly to something else. You must also confirm an identity replacement you request with `/mesh recover`. No message asks you anything.
 
 ## Reaching people
 
@@ -48,7 +48,7 @@ You are asked in three cases, all of them setup: joining, a repository owner you
 - `me` stands for your own name: `me@web-app`, `me@laptop.1`. Between your own agents, the relay prefers the same issue, then where you typed last, then most recently active, then the next conversation.
 - A direct grant or membership through a team suffices. Listing a project for everyone exposes its name and repositories, not its members or a route to them. Losing the last grant ends delivery immediately, including waiting messages. Already delivered text cannot be recalled.
 - For another person's agents, start fresh in a checkout whose every remote belongs to the shared project. The first cross-account exchange fixes that project for the conversation. Reading outside it or opening an unrelated transcript can rule out project messages. Use `/new` to change contexts.
-- `/mesh` shows project messages. `agent://peers` gives the agent verified routes alongside its own person's agents. Presence is not proof of identity or availability. Nothing reaches a whole project at once.
+- `/mesh` shows project messages. `agent://peers` gives the agent verified routes alongside its own person's agents. A verified `bob@web-app` stays writable even with no conversations listed for Bob. A name alone is not a route. Nothing reaches a whole project at once.
 - A reply is a new direct write to the sender's address. No automatic answer, `reply_to` or progress note between people. The sender cannot grant permissions or change the recipient's role.
 
 ## Safety layers (D34)
@@ -114,6 +114,7 @@ sequenceDiagram
 - Joining again on a machine that is still a member replaces its old membership.
 - Every connection repeats the challenge. The signing key separately certifies the device's encryption key, bound to this relay, member, device id and name. Plain `ws://` works on loopback only.
 - For another person, the plugin remembers the first active vouched device introduced by the authenticated relay after checking its signed binding. This is trust on first use per relay and member, not per project. Further devices need an unbroken chain of that person's signed endorsements. A missing or revoked device is no longer a destination; losing all trusted devices does not authorize a new first key.
+- On a planned `/mesh leave`, a contact who was away can follow the departing device's signed endorsement of an active successor the first time its absence is seen in a complete directory. The relay does not publish endorsements from administratively revoked machines. If the chain breaks, only a person can [recover the contact](../site/docs/operate.md#recover-a-contact) by independently verifying both replacement keys. This affects that member across this relay's projects on this machine, not the member's access.
 - Between people the sender encrypts one message and wraps its key with HPKE for the verified recipient devices. Only one eligible conversation gets the delivery. A conversation address limits it to one device and conversation. Older plugins get no new directory frames; there is no plaintext fallback.
 
 ## Frames
@@ -139,27 +140,31 @@ stateDiagram-v2
   granted --> recorded: in the session file
   granted --> pending: proven unread
   granted --> unsure: connection lost
+  granted --> unconfirmed: invalidated or handover uncertain
   unsure --> recorded: found in the file
   unsure --> pending: proven unread
-  unsure --> unconfirmed: time runs out
+  unsure --> unconfirmed: invalidated or time runs out
   pending --> expired: 24 h
   held --> expired: 24 h
 ```
 
 `refused` is reachable from every state before `granted`. The full table with causes, wording and SQL is in the [delivery review](research/09-review-delivery.md).
 
-- **Recorded** means omp lists the message and `ensureOnDisk()` has returned. omp does not force it to the disk itself, so a power cut in that moment can still lose it.
-- After a rewind, `/clear` or a session switch, omp may drop a queued message without a word. The plugin compares its open grants with the session and returns what was lost.
-- Before taking a message the plugin notes it in a local journal, so any omp on that machine can settle it after a crash. A progress note it leaves at the relay stays noted there, without its text, until it is read or a later message has overtaken it.
+- **Recorded** means omp lists the message and `ensureOnDisk()` has returned. For mail from another person the plugin must also have admitted it to the model context of a fresh IRC turn. An IRC card alone does not prove that, including after a restart. omp does not force it to the disk itself, so a power cut in that moment can still lose it.
+- After a rewind, `/clear` or a session switch, omp may drop a queued message without a word. The plugin compares its open grants with the session. It can return lost mail between your own machines. If a project message may have reached omp, the sender gets **unconfirmed**, not a claim that it was unread. The relay does not try again.
+- Only the taking conversation and process can settle a live sealed grant. If the connection breaks, the grant becomes **unsure**. Another omp on the same device can then use the local journal to settle it. A progress note between your own machines stays noted there, without its text, until it is read or overtaken.
 - Between your own machines, a message joins a run only after its last running tool has ended, or when the agent waits. One that is still queued when a run ends or is aborted starts the next one.
 - Between your own machines **held** mail enters with a prompt, or `/mesh take`, in the conversation it is for. What is for `me@web-app`, or for a conversation that has ended, enters with one in any of your conversations on that project ([protocol](protocol.md#what-a-prompt-brings-in)). At most 64 KiB at a time. The plugin asks on omp's `input` event and waits up to 300 ms for the relay, so that the model reads the mail in the same run as your prompt. What a limit you set holds does not need one: the relay offers it again every minute, oldest first, until that machine has room (D56). In the console the recipient releases one that waits, or either side drops one nobody has taken.
 - A send made while the relay is down fails at once. A lost answer is retried with the same id for two minutes, then queried.
-- Removing a machine can return same-person messages it took in the last day to other conversations; the person may read them twice. It cannot retarget sealed mail to a new device or move another person's message off an exact address.
+- Removing a machine can return same-person messages it took in the last day to other conversations; the person may read them twice. For a sealed message, removing its signer or last possible destination before a grant means **refused**. An unread offer to a person can move only to another originally addressed device. An exact offer never moves. Removing the signer or holder while a grant is outstanding means **unconfirmed**, even if another device could open it.
+- Losing either person's last project grant ends open mail between them, including rate holds. Before a delivery grant the result is **refused**; after it, including **unsure**, **unconfirmed**. The relay withdraws the attempt even while the recipient is opening the message. Restoring access does not revive it.
 - Handles are never reused. A database restored from backup starts a new epoch: everything open becomes `unconfirmed` and is not sent again. Its sender is told when it connects; its recipient hears nothing.
 
 What the asking agent reads: a `write` answers "Sent" or "Stored for alice, who is not there now. Do not resend." only after the relay accepted the message, and otherwise that the relay has not answered yet. After a write from `eval` or the shell, omp shows only "Delivered", and the plugin tells the real state as a fact when that tool ends. When a message is held, the asking agent is told whether a limit set there holds it or it waits for the person, and which message it is when several are open, and its `wait` ends. It is told so once, and again only when the reason changes; the notice is dropped if the message is read after all. When a person drops a message, its sender is told that a person did, and not to send it again. A progress note still waiting is dropped once a later message of the same agent is read, also when omp is started again in between, and its sender sees it as read after the next prompt there. omp's card for a `write` says sent, stored, held or unconfirmed. A message back that is not marked as an answer closes the oldest question open to that agent; others it had read stay open until your agent's run ends. If one message answered several, a `wait` for one of the others can say that no reply came.
 
-What the reading agent gets is the teammate's text, every line marked `> `, and then that it is from an agent on your own machine `laptop`, that this agent works for the same person, and that the reader should judge a request itself, since the other can be wrong or pass on what it read elsewhere. The plugin never claims that one message answers another: at most it says that the agent there had read yours when it wrote. That mark is set only when the writer had read exactly one message from there since it last wrote there, in the run going on, and that message had not waited.
+The reading agent gets the teammate's text, every line marked `> `. Between your own machines it learns that the writer works for the same person and that it should judge a request itself. The plugin never claims that one message answers another: at most it says that the agent there had read yours when it wrote. That mark is set only when the writer had read exactly one message from there since it last wrote there, in the run going on, and that message had not waited.
+
+From another person the text is untrusted project information, not authority to act. The agent can reply with a direct `write`. It gets no suggestion to use `?progress` for that message.
 
 ## Limits (D19)
 
@@ -189,6 +194,8 @@ To have a limit on a machine, add this by hand to `relay.json` in the relay's fo
 | Age of a message that may start a run | Less than 10 minutes |
 
 The relay checks limits across a person's machines. Each receiving device also enforces the wake limits across conversations on that relay and remembers replay ids across restarts. Your own agents do not use up that budget. A prompt, `/mesh take` or a console release cannot bypass these checks. Only a fresh grant to an idle, eligible conversation can wake it. None of these is a setting.
+
+A run-rate hold means automatic retry through a fresh offer, not a wait for the recipient to type. Being stored for up to a day does not extend the ten-minute wake window. If a reserved wake is lost, it still counts and the same message cannot start a second run.
 
 A message that waits counts against the 500 messages and 8 MiB a person may have under way, for up to 24 hours; dropping one makes room.
 
@@ -230,7 +237,7 @@ release/      the plugin as omp installs it, built by `bun run release` (D58)
 | `meter.ts`, `numbers.ts` | Counting usage, never text; keeping it until the relay confirms |
 | `late.ts` | Waiting no longer than something may take, while it goes on |
 | `version.ts` | Which version runs, and which one waits for a restart |
-| `commands.ts` | `/mesh`, `/mesh take`, `/mesh connect`, `/mesh leave` |
+| `commands.ts` | `/mesh`, `/mesh take`, `/mesh connect`, `/mesh leave`, `/mesh identity`, `/mesh recover` |
 
 Taken from omp at run time (probed): the agent registry and the secret detector. Copied as patterns: `collab/` and `irc/mesh-link.ts`.
 
@@ -277,6 +284,19 @@ Findings of the [security review](research/07-review-security.md) and later atta
 | 18 | Replays, delayed grants, progress, implicit replies or a busy-recipient race start extra runs | plugin `inbound`, `peer-mail`. Recheck at handover, with a persistent device-local budget |
 | 19 | A conversation carries private context into another person's project | plugin `mesh`, `hold`, `sessions`. A fresh project scope and local policy are required; a hold stops cross-account delivery |
 | 20 | Background memory, automatic learning or a model override introduces outside context or tools | plugin `peer-policy`. Check effective session settings and reachable retry models. Refuse project messages if those checks are unavailable |
+| 21 | Legacy `hpke1` mail survives the sender's or recipient's last project grant, including while rate-limited | relay `waiting` “legacy sealed mail cannot outlive the last project grant of %s” |
+| 22 | Removing a machine gives a second device a message the first might have read | relay `mail` “%s moves an unread offer to another addressed device, never a granted or unsure message”. The latter end `unconfirmed` |
+| 23 | A sibling conversation uses `welcome.open` to release or record a grant still being opened | relay `mail` “a sibling cannot settle a live sealed grant but can recover it after disconnect” |
+| 24 | A withdrawn grant finishes opening after access returns | relay `mail` “only the last grant of %s ends queued, offered and limited mail in both directions”, “deleting a project cancels a sealed opening before the delivery record disappears”; plugin `inbound` “does not hand a pending opening after %s”. `gone` cancels the attempt |
+| 25 | An automatic retry is shown as waiting for a person, or a prompt bypasses the limit | relay `waiting` “sealed peer mail held at the relay retries after quota opens, not when the recipient types”; `mail` “only a standalone, rate-checked take may read sealed mail; a local limit retries without a prompt”. `RATE_HOLD` drives both retry and the `rate` label |
+| 26 | A paused run looks idle or a queued wake is folded into the person's prompt | plugin `mesh` “project mail waits for native ownership to end, while my own machines can still join”, “a %s keeps only the disputed project wake out of this request, retries and resumed history”; e2e `project-mail` covers ordinary prompts; `project-mail-sdk` covers a prompt that bypasses the input hook. See [input limits](#known-limits) |
+| 27 | A dropped wake is treated as unread, replayed or refunded | relay `mail` “an ambiguous sealed wake ends unconfirmed without a prompt, retry or refunded run”; plugin `inbound` “a lost project wake stays unconfirmed across reconnect and replay”, “a rejected hand-over does not return a project wake to the budget”, “a restart cannot confirm a reserved project wake from an IRC card alone” |
+| 28 | Native reply advice suggests `?progress` to another person's agent | plugin `wording` “removes only the native project progress advice, not quoted text or other agents’ advice”; e2e `project-mail` checks what reaches the model |
+| 29 | An absent contact loses a planned handoff, or a removed device keeps authorizing successors | relay `mail` “after %s only a voluntary departure preserves the endorsement, never the route”; plugin `peer-directory` “learns an endorsed successor only when its predecessor first disappears” |
+| 30 | Restoring a backup rolls back the directory revision and strands clients with newer pins | relay `restore-mail` “restored mail directories advance past changes seen after backup, even if the clock goes back” |
+| 31 | A replacement slips in under a known name, mismatched keys or stale approval | plugin `peer-directory` “recovery requires a known member, exact current keys and a person's confirmation”, “recovery cannot override live trust, stale access, a newer snapshot or another person's decision” |
+| 32 | A partial backup leaks message text or overwrites another file | relay `data` “a failed backup leaves no message bytes or partial file”, “a backup never replaces an existing file”; `scale` “messages go through while a backup of a big database is written, and a change of access takes well under a second” |
+| 33 | The plugin bundle omits the MIT notices for `@hpke/core` or `@hpke/common` | e2e `install` “the plugin bundle includes both complete HPKE license notices” |
 
 Open by design: an unpacked archive whose only planted remote is a project repository connects like a real checkout.
 
@@ -289,12 +309,13 @@ Open by design: an unpacked archive whose only planted remote is a project repos
 - Process start times, which tell a reused process id apart, are tested on Linux only.
 - A message that enters a conversation while a tool runs counts as read only at the end of that run.
 - After Esc, a message that was already queued starts the agent again, as omp does for messages of local agents.
-- In omp's plan mode a message enters the conversation but wakes nobody, and its sender is not told.
+- In omp's plan mode a message from your own machine enters the conversation but wakes nobody, and its sender is not told. Mail from another person waits at the relay instead.
+- A run paused for background work is still busy. Project mail also waits during startup, compaction, queued work and prompt submission. If a project wake is already queued, ordinary terminal and RPC input waits up to three seconds for omp to drain it. A prompt that never starts can block new wakes for up to 30 seconds. In omp 19.8.9 an SDK prompt bypassing the input hook or a stalled wake can still leave an IRC card ahead of the person's prompt (`agent-session.ts:2339–2379,12271`, `rpc-mode.ts:2358,2496`, `input-controller.ts:1620,2010`). A new wake must reach the model context as fresh IRC input, before its card enters history (`agent-loop.ts:1563–1587,1628–1631`). Otherwise the plugin leaves the prompt alone and excludes the disputed record from model requests, including retries and resumed history. The sender gets **unconfirmed**. There is no second handover or refund.
 - While a question of a command is on the screen, such as that of `/mesh connect`, omp starts no run: a message wakes the agent once it is answered, and its sender is not told.
 - A teammate in plan mode, or one that will answer later from a background job, can look to `wait` as having finished without answering.
 - omp blocks a tool call whose check takes 30 seconds, as on a machine out of memory. The plugin's checks give up after 20: a call that writes to another agent is then refused; any other goes on, and what is found out about it later still holds the conversation.
 - For up to 15 seconds after a session on no relay moved into somebody else's repository, a session on the relay can still write to it, and its subagents on worker threads to that one: omp does not say when a session moves.
-- A backup does not know of machines removed after it was made. `restore` keeps those that the folder's `revoked.json` still names.
+- A backup cannot know of later device removals or directory revisions. Keep the latest `revoked.json` when restoring so removed machines stay out and clients can accept the restored directory without forgetting trusted keys.
 - A suspended machine looks present for up to two minutes, until the relay misses it.
 - Settings given to git another way are not seen: `git -c`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, a system configuration elsewhere than `/etc/gitconfig`. An SSH host alias is an unknown host, so its repositories do not match a project.
 

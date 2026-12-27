@@ -67,14 +67,18 @@ The two settings, added to the `relay.json` of that profile, then make sure of i
 **Built in source, pending a plugin release.** [Upgrade the relay first](./operate.md#update-the-relay). Once the supporting plugin is released, update it on both sides and `/restart`. Older machines cannot receive these messages. Nothing falls back to plaintext.
 
 1. An admin gives both people access to the same project, directly or through a team. Existing grants count. Listing a project for everyone does not.
-2. Join normally with `/mesh connect <code>` on a new machine. An enrolled machine reconnects by itself. The plugin exchanges signed public keys automatically. `/mesh identity` is for diagnostics, not setup. Existing profile and daemon restrictions still apply.
+2. Join normally with `/mesh connect <code>` on a new machine. An enrolled machine reconnects by itself. The plugin exchanges signed public keys automatically. `/mesh identity` shows the public keys for diagnostics and recovery. Existing profile and daemon restrictions still apply.
 3. Start a fresh conversation with `/new` in a checkout whose **every remote** belongs to the shared project. Check `Project messages` in `/mesh`. `read agent://peers` lists verified addresses alongside your own agents.
 
 If several projects match, the first exchange with another person limits the conversation to that project. A hold, a read outside the project or an unrelated transcript can block further project messages. Start fresh to change contexts. Your own machines can still exchange messages.
 
 The plugin must be able to verify the session's settings. Use the defaults `memory.backend: off` and `autolearn.enabled: false`. Check the active model and any fallback models, including their thinking settings. Custom `compat.extraBody` fields that add tools or outside context prevent project messages. Generation settings such as temperature are fine. After correcting settings, start a new conversation. Local tool approvals do not change.
 
-The authenticated relay introduces each person's first vouched machine. Your machine [remembers that identity](./privacy.md#how-machines-prove-who-they-are) and requires signed endorsements for further devices. On upgrade, a previously pinned identity takes precedence over a new introduction. It is not an access list. Removing the last direct or team grant stops new and waiting messages. Removing a machine does not recall delivered text or redirect mail addressed to its exact conversation.
+A paused run, queued work, plan mode and a prompt being submitted all keep the agent from taking project messages. If a message is already queued to wake it, terminal and RPC input can wait up to three seconds to keep that wake separate from your prompt. If a host skips that wait or the wake stalls and your prompt gets there first, omp can still show a message card. The plugin keeps that message out of the model's context, even on resume. Your prompt goes through unchanged. The sender sees **unconfirmed** and the wake still counts against the limit.
+
+The authenticated relay introduces each person's first vouched machine. Your machine [remembers that identity](./privacy.md#how-machines-prove-who-they-are) across projects on this relay and requires signed endorsements for further devices. On upgrade, a previously pinned identity takes precedence over a new introduction. A verified project address stays writable even when the person is offline. A name without a verified address does not.
+
+If either person loses the last direct or team grant, new and waiting messages stop. Restoring access does not reset remembered identities or revive old messages. Removing a machine does not recall delivered text or redirect mail addressed to its exact conversation. If no trusted machine remains, use [identity recovery](./operate.md#recover-a-contact), not a new grant or a deleted trust file.
 
 ### What the plugin writes
 
@@ -94,15 +98,16 @@ A damaged file is reported, and that relay is then not there. Repair the JSON an
 
 ## Questions the plugin asks
 
-The rest is set by answering. Every question is about setup; no message ever asks you anything.
+The plugin asks about setup and when you explicitly [recover a contact](./operate.md#recover-a-contact). Receiving a message never asks you to approve it.
 
 | Question | Asked | A "No" means |
 |---|---|---|
 | `Join mesh.example.org as alice?` | When you paste a code | Nothing is joined |
 | `mesh.example.org now also covers github.com/acme` | When you open a repository of an owner the relay added later, or with your next prompt in a connected conversation | This machine stays silent in that owner's repositories |
 | `Connect this folder to the mesh?` | When a folder's remotes belong only partly to the relay | That folder does not connect |
+| `Trust a replacement for bob on mesh.example.org?` | When you run `/mesh recover` with matching replacement keys | The replacement is not trusted |
 
-To take back a "No", run `/mesh connect` in the folder, in a conversation that is not connected. In a connected one it makes a join code.
+To reconsider a folder or repository owner, run `/mesh connect` in the folder, in a conversation that is not connected. In a connected one it makes a join code.
 
 ## Environment variables on your machines
 
@@ -194,7 +199,7 @@ These are not settings.
 |---|---|
 | Body of one message | 32 KiB including encryption overhead, and 64 KiB for the whole frame |
 | A message nobody has taken expires after | 24 hours |
-| Project messages from another person can wake | An idle agent only, when the message is less than 10 minutes old |
+| Project messages from another person can wake | An idle agent only, when the message is less than 10 minutes old and at most 30 hops from a person's input |
 | Wakes from another person | 6 per sender in 10 minutes, 30 from all other people per hour. The receiving machine checks across conversations on this relay, in addition to the relay's limits |
 | Messages sent per minute | 120 by a conversation, 300 by a person |
 | Messages under way at once | 500 and 8 MiB for each person |

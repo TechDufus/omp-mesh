@@ -16,7 +16,7 @@ import { versionText } from "./version";
 import { UNVOUCHED } from "./wording";
 
 const HELP =
-	"/mesh shows who is here and what waits. /mesh take lets in what waits. /mesh connect <code> [as <name>] joins a relay; without a code it makes one for another machine of yours. /mesh leave removes this machine's access. /mesh identity shows its public keys for diagnostics.";
+	"/mesh shows who is here and what waits. /mesh take lets in what waits. /mesh connect <code> [as <name>] joins a relay; without a code it makes one for another machine of yours. /mesh leave removes this machine's access. /mesh identity shows its public keys. /mesh recover <member> <signing-key> <sealing-key> verifies a replacement after a member loses all known machines.";
 
 /** What a message that only the relay still has waits for, by the relay's word for it. */
 const WHY: Record<WaitWhy, string> = {
@@ -53,6 +53,7 @@ export function registerCommands(pi: ExtensionAPI, mesh: Mesh): void {
 					const encryptionKey = await new SealedMail(store.dir, store.settings.key).publicKey();
 					say(ctx, `${store.settings.member}'s public keys for ${store.label}:\n  Signing: ${store.deviceKey.publicKey}\n  Sealing: ${encryptionKey}`);
 				}
+				else if (verb === "recover") await recover(mesh, rest, ctx);
 				else if (verb === "connect" && rest) await connect(pi, mesh, rest, ctx);
 				else if (verb === "connect" && mesh.store) await makeCode(mesh, ctx);
 				else if (verb === "connect") await askAgain(pi, mesh, ctx);
@@ -77,6 +78,21 @@ function say(ctx: ExtensionCommandContext, text: string): void {
 /** Refuses what a person has to agree to where nobody can be asked: omp would take that for a No without a word. */
 function needPerson(ctx: ExtensionCommandContext, what: string): void {
 	if (!ctx.hasUI) throw new Error(`${what}. Run it in omp with a screen, or over RPC without --no-ui and answer what it asks`);
+}
+
+async function recover(mesh: Mesh, text: string, ctx: ExtensionCommandContext): Promise<void> {
+	needPerson(ctx, "recovering a member's identity needs a person to verify the replacement");
+	const [member, signing, sealing, extra] = text.split(/\s+/);
+	if (!isMemberName(member) || !signing || !sealing || extra) throw new Error("use /mesh recover <member> <signing-key> <sealing-key> with both public keys from the replacement's /mesh identity");
+	const store = mesh.store;
+	const directory = mesh.recoveryDirectory();
+	if (!store || !directory) throw new Error("open a connected conversation on a shared project with project messages available first");
+	const commit = directory.prepareRecovery(member, signing, sealing);
+	const question = `Verify both keys with ${member} outside this relay, using /mesh identity on the replacement.\nSigning: ${signing}\nSealing: ${sealing}\n\nThis machine will trust the replacement for ${member} across all projects on ${store.label}. Say No unless both keys match and the known machines were lost.`;
+	if (!(await ctx.ui.confirm(`Trust a replacement for ${member} on ${store.label}?`, question))) return;
+	if (mesh.store !== store || mesh.recoveryDirectory() !== directory) throw new Error("the connection changed; check the replacement again");
+	commit();
+	say(ctx, `Verified the replacement for ${member} on ${store.label}.`);
 }
 
 /** A conversation nobody has used yet has nothing to protect: what was decided about it can be decided again. */
@@ -314,7 +330,7 @@ function describe(mesh: Mesh, store: RelayStore): string {
 	if (linkState === "up" && mesh.vouched && roster?.joined.length) {
 		lines.push(projectMessages(mesh, roster.peerMail));
 		const blocked = mesh.unverifiedMembers();
-		if (blocked.length) lines.push(`Could not verify all machines for ${blocked.join(", ")}. Those machines cannot receive your messages. Check the enrollment with the member before trusting a replacement.`);
+		if (blocked.length) lines.push(`Could not verify all machines for ${blocked.join(", ")}. Those machines cannot receive your messages. Check the enrollment with the member. If all known machines were lost, see /mesh help for recovery.`);
 	}
 	const file = path.join(store.dir, "relay.json");
 	if (store.maxRunsPerHour !== undefined) lines.push(`Messages from your own agents may start or join at most ${store.maxRunsPerHour} run(s) an hour in a conversation here, as you set in ${file}; more wait until there is room.`);

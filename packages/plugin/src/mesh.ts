@@ -2,9 +2,10 @@
 import { existsSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import type { IrcMessage } from "@oh-my-pi/pi-coding-agent/irc/irc-types";
-import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
+import type { ContextEvent, ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
 import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
 import { detectPastedSecrets } from "@oh-my-pi/pi-coding-agent/secrets/detect";
+import { isLocalAgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session-handle";
 import type { SessionEntry } from "@oh-my-pi/pi-coding-agent/session/session-entries";
 import {
 	agentKey,
@@ -48,6 +49,7 @@ import { Link, type LinkState } from "./link";
 import { type LocalSession, LocalSessions } from "./local";
 import { Meter, type Target } from "./meter";
 import { BATCH_MS, Courier, numbersLine, numbersNotice, today } from "./numbers";
+import { projectMailContext, standaloneWake } from "./peer-context";
 import { PeerDirectory } from "./peer-directory";
 import { PeerWakeBudget } from "./peer-mail";
 import { type PeerPolicyBlock, peerPolicyBlock, watchPeerPolicy } from "./peer-policy";
@@ -135,7 +137,7 @@ const ADDRESS_IN_CALL = /\b(?:agent|history):\/\/([a-z0-9-]+@[a-z0-9-]+(?:\.[0-9
 const REMOTE_READ = /^\s*(?:agent|history):\/\/([^/?#:\s]+@[^/?#:\s]+)/;
 
 /** What the plugin writes into the conversation itself, so that a resumed or copied one still knows it. */
-type Note = { record: SessionRecord } | { asked: string; to: string; by: string } | { answered: string } | { claims: readonly Claim[]; by: string } | { changed: readonly Change[]; by: string };
+type Note = { record: SessionRecord } | { projectWake: string; projected?: true } | { asked: string; to: string; by: string } | { answered: string } | { claims: readonly Claim[]; by: string } | { changed: readonly Change[]; by: string };
 
 /** What a `write` that omp calls delivered did: the words for it, and what its card may say. */
 export interface Sent {
@@ -265,6 +267,13 @@ export class Mesh {
 	#typedAt: number | undefined;
 	/** omp still counts as streaming for a while after a run's last step; nothing can join it then. */
 	#runOver = false;
+	/** Before omp admits a submission, its input hooks can themselves wait on the relay. */
+	#inputs = 0;
+	#submittingUntil = 0;
+	/** At most one project wake may be in omp's idle delivery window. */
+	#projectWake: { id: string; from: string } | undefined;
+	/** Native IRC cards kept out of model history unless their own wake reached the context hook. */
+	readonly #withheld = new Set<string>();
 	/** Hops of the message that caused what the agent does now; undefined after a person typed. */
 	#cause: number | undefined;
 	/** The run that cause belongs to is over: the next message that wakes the agent starts a count of its own. */
@@ -477,6 +486,8 @@ export class Mesh {
 		this.#causeOver = false;
 		this.#typedAt = undefined;
 		this.#runOver = false;
+		this.#submittingUntil = 0;
+		this.#projectWake = undefined;
 		this.#joined = [];
 		this.#projects = [];
 		this.#address = undefined;
@@ -529,9 +540,14 @@ export class Mesh {
 		const { sessionManager } = ctx;
 		const entries = sessionManager.getEntries();
 		this.#typedAt = lastTyped(entries);
+		this.#withheld.clear();
 		const notes = entries.flatMap(entry => (entry.type === "custom" && entry.customType === ENTRY ? [entry.data as Note] : []));
 		const noted = notes.findLast((note): note is { record: SessionRecord } => "record" in note)?.record;
 		for (const note of notes) {
+			if ("projectWake" in note) {
+				if (note.projected) this.#withheld.delete(note.projectWake);
+				else this.#withheld.add(note.projectWake);
+			}
 			// A copy of the conversation did not ask what the original did: the relay would not know it.
 			if ("asked" in note && note.by === this.#sessionId) this.#asked.set(note.asked, note.to);
 			if ("answered" in note) this.#asked.delete(note.answered);
@@ -826,7 +842,7 @@ export class Mesh {
 				const left = this.#joined.filter(project => !frame.joined.includes(project));
 				if (left.length > 0) this.notice(`omp-mesh: you are no longer on ${left.join(", ")}. Its people and messages are not reached from here.`);
 				for (const project of left) {
-					for (const member of this.#directory?.members(project) ?? []) this.#directory?.remove(project, member);
+					for (const member of this.#directory?.listed(project) ?? []) this.#directory?.remove(project, member);
 					this.#peers.delete(project);
 				}
 				if (!frame.vouched) this.#directory?.clear();
@@ -865,7 +881,7 @@ export class Mesh {
 				break;
 			case "presence":
 				if (!this.#vouched || !this.#joined.includes(frame.project)) break;
-				for (const member of this.#directory?.members(frame.project) ?? []) {
+				for (const member of this.#directory?.listed(frame.project) ?? []) {
 					if (!frame.peers.some(peer => peer.member === member)) this.#directory?.remove(frame.project, member);
 				}
 				this.#peers.set(frame.project, frame.peers);
@@ -1211,8 +1227,9 @@ export class Mesh {
 
 	#publishStatus(): void {
 		this.#heed();
-		// At the end of a run omp still counts as streaming; teammates are not to wait for the next heartbeat to learn of it.
-		const state = !this.#runOver && mainSession()?.isStreaming ? "busy" : "idle";
+		// A pause ends a model loop, not the run (omp 19.8.9 agent-session.ts:7496-7523,7718-7737).
+		const session = mainSession();
+		const state = session?.runStartedAt !== undefined || (!this.#runOver && session?.isStreaming) ? "busy" : "idle";
 		const typed_ago_s = this.#typedAt === undefined ? undefined : Math.max(0, Math.floor((Date.now() - this.#typedAt) / 1000));
 		const branch = this.#checkout?.branch;
 		const repo = this.#checkout?.repos.find(one => Object.hasOwn(this.#store?.scope().repos ?? {}, one));
@@ -1294,6 +1311,10 @@ export class Mesh {
 
 	peerMailEnabled(): boolean {
 		return this.#activeMail().length > 0;
+	}
+
+	recoveryDirectory(): PeerDirectory | undefined {
+		return this.peerMailEnabled() ? this.#directory : undefined;
 	}
 
 	unverifiedMembers(): string[] {
@@ -1550,6 +1571,7 @@ export class Mesh {
 	}
 	runStarted(): void {
 		this.#doing.runStarted();
+		this.#submittingUntil = 0;
 		this.#runOver = false;
 		this.meter.runStarted();
 		this.#publishLocal();
@@ -1560,6 +1582,7 @@ export class Mesh {
 		this.#runOver = !willContinue;
 		this.meter.runEnded(willContinue);
 		if (!willContinue) {
+			this.#submittingUntil = 0;
 			this.#causeOver = true;
 			this.meter.tally.freeze();
 			this.#sendNumbers();
@@ -1884,6 +1907,54 @@ export class Mesh {
 		return ids;
 	}
 
+	/** Only a new standalone wake. In particular, plan mode records idle IRC for the next prompt instead
+	 * (omp 19.8.9 irc-bridge.ts:324-336). AgentSession's admission bracket starts before prompt setup,
+	 * even while startup extensions are loading (agent-session.ts:4910-4924). */
+	#peerIdle(): boolean {
+		if (this.#inputs || performance.now() < this.#submittingUntil) return false;
+		const session = mainSession();
+		return !!session && isLocalAgentSession(session) && session.sessionManager.getSessionId() === this.#sessionId &&
+			!session.isDisposed && !session.isSessionTransitioning && !session.hasPendingDeferredExtensions &&
+			!session.isRunActive && !session.isBusyForSnapshot && !session.isAborting && !session.getPlanModeState()?.enabled &&
+			!session.hasAdmittedSubmission && !session.queuedMessageCount && !session.ircWakesPending && !session.hasPendingWake;
+	}
+
+	/** Only the first request of the main run can admit a new project wake. A committed IRC record
+	 * alone proves nothing: native prompt setup can write it ahead of the person's message. */
+	context(event: ContextEvent, mainSessionId?: string) {
+		if (this.#projectWake && mainSessionId === this.#sessionId) {
+			const session = mainSession();
+			if (session && isLocalAgentSession(session) && session.sessionManager.getSessionId() === mainSessionId && session.isRunActive) {
+				const { id } = this.#projectWake;
+				this.#projectWake = undefined;
+				if (standaloneWake(event, session.messages, id) && this.#inbound?.project(id)) this.#withheld.delete(id);
+			}
+		}
+		return projectMailContext(event, this.#withheld);
+	}
+
+	/** RPC and interactive input run *before* session.prompt (omp 19.8.9 rpc-mode.ts:2358,2496;
+	 * input-controller.ts:1620,2010). An already accepted IRC wake owns the next turn. Let omp drain its
+	 * idle delivery window before admitting the prompt, or it will fold both into the same request
+	 * (agent-session.ts:2339-2347,2374-2379,9490-9509). Never wait on an already admitted submission:
+	 * the window itself waits for those. A stuck wake must not lock out the person. */
+	async input(prompt: boolean, check: () => Promise<void>): Promise<void> {
+		const turn = this.#turn;
+		const session = mainSession();
+		this.#inputs++;
+		try {
+			if (this.#projectWake && session && isLocalAgentSession(session) && !session.hasAdmittedSubmission && session.hasQueuedIrcFrom(this.#projectWake.from)) {
+				await within(session.waitForIdle(), 3_000);
+			}
+			await check();
+		} finally {
+			this.#inputs--;
+			// Cover the gap from this hook through any later input handlers to agent_start. A handler may
+			// consume a submission locally, in which case there will be no start to lift the reservation.
+			if (prompt && turn === this.#turn && !session?.isStreaming) this.#submittingUntil = performance.now() + 30_000;
+		}
+	}
+
 	#inboundHost(store: RelayStore, link: Link, turn: number): InboundHost {
 		const mesh = this;
 		const sessionManager = this.#ctx?.sessionManager;
@@ -1917,6 +1988,7 @@ export class Mesh {
 			projects: () => this.#projects,
 			able: () => turn === this.#turn && this.#ctx?.model !== undefined,
 			idle: () => this.#runOver || !mainSession()?.isStreaming,
+			peerIdle: () => this.#peerIdle(),
 			entering: (envelope, how) => {
 				if (envelope.sender.member !== member) this.#sharedWith(envelope.project);
 				else this.#narrow([envelope.project]);
@@ -1936,9 +2008,17 @@ export class Mesh {
 			hand: async (envelope, body) => {
 				const { address } = envelope.sender;
 				this.#standIns.add(address);
+				if (envelope.sender.member !== member) {
+					// Put the exclusion before the IRC record in the session itself, so a crash, copy,
+					// resume without a relay or expiry of the delivery journal cannot revive a fold.
+					this.#withheld.add(envelope.id);
+					this.#note({ projectWake: envelope.id });
+					this.#projectWake = { id: envelope.id, from: address };
+				}
 				await mainSession()?.deliverIrcMessage({
 					id: envelope.id,
 					from: address,
+					...(envelope.sender.member !== member ? { fromLabel: address } : {}),
 					to: "Main",
 					body,
 					ts: envelope.sent_at,
@@ -1947,6 +2027,7 @@ export class Mesh {
 				});
 			},
 			entered: envelope => {
+				if (envelope.sender.member !== member) this.#note({ projectWake: envelope.id, projected: true });
 				this.#retract(envelope.id);
 				// After the hand-over: a `wait` ends on the message, not on an agent that seems to have finished.
 				if (envelope.kind !== "message") return;

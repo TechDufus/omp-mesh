@@ -1,10 +1,11 @@
 /** What a conversation writes to teammates and is told about it, against a relay that does as the test says. */
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, jest, setSystemTime, test } from "bun:test";
 import { mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
-import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
+import type { ContextEvent, ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
 import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
-import type { AgentSessionHandle } from "@oh-my-pi/pi-coding-agent/session/agent-session-handle";
+import { type AgentSessionHandle, isLocalAgentSession } from "@oh-my-pi/pi-coding-agent/session/agent-session-handle";
+import { IrcBridge, type IrcBridgeHost } from "@oh-my-pi/pi-coding-agent/session/irc-bridge";
 import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { type ClientFrame, type Envelope, generateKey, HOUR, type KeyPair, type MailDevice, MINUTE, MOST_HOPS, newNonce, parseClientFrame, type RelayFrame, type SendEnvelope, signStatement, verifyStatement } from "@omp-mesh/protocol";
 import { readReason } from "../src/hold";
@@ -117,6 +118,10 @@ beforeEach(async () => {
 		modelRegistry: { find: () => undefined, hasProvider: () => false, onCatalogLanded: () => () => {} },
 		model,
 		isStreaming: false,
+		isRunActive: false,
+		hasAdmittedSubmission: false,
+		hasPendingWake: false,
+		getPlanModeState: () => undefined,
 		ircWakesPending: false,
 		hasQueuedIrcFrom: () => false,
 		deliverIrcMessage: async (message: { id: string; body: string }) => {
@@ -311,6 +316,157 @@ async function contact(member = "bob", name = "desk") {
 	return { signing, mail, binding, address, presence };
 }
 
+async function sealedReply(bob: { mail: SealedMail; address: string; signing: KeyPair; binding: MailDevice }, reply: string, to: string) {
+	const store = mesh.store!;
+	const mail = heard.find(frame => frame.t === "hello")?.mail;
+	if (!mail) throw new Error("no project key announced");
+	const id = Bun.randomUUIDv7();
+	const scope = { id, from: bob.address, to, project: "web" };
+	const alice = { ...mail, id: store.settings.device, name: "laptop", key: store.deviceKey.publicKey, certs: [] };
+	const body = await bob.mail.sealFor([alice], reply, scope);
+	const sent_at = Date.now();
+	const sig = signStatement(bob.signing, ["message", relay.publicKey, id, "message", bob.address, scope.to, scope.project, body, "", 1, sent_at]);
+	const sender = { member: "bob", address: bob.address, device: bob.binding.id, project: "web", on_project: true };
+	stored.set(id, { ...scope, kind: "message", sender, body, hops: 1, sig, sent_at, accepted_at: sent_at, expires_at: sent_at + MINUTE });
+	return { id, body, offer: (attempt: number) => say({ t: "offer", delivery: id, attempt, kind: "message", sender, to, hops: 1, age_s: 0 }) };
+}
+
+test("project mail waits for native ownership to end, while my own machines can still join", async () => {
+	const bob = await contact();
+	say({ t: "mail_directory", project: "web", revision: 1, member: "bob", devices: [bob.binding] });
+	say({ t: "presence", project: "web", peers: [bob.presence] });
+	await until(() => mesh.writeRefusal(bob.address) === undefined);
+	const { id, offer } = await sealedReply(bob, "Check the migration.", SELF);
+	let attempt = 0;
+	const deferred = async () => {
+		offer(++attempt);
+		await until(() => heard.some(frame => (frame.t === "take" || frame.t === "ack") && frame.delivery === id && frame.attempt === attempt));
+		expect(heard.findLast(frame => frame.t === "take" || frame.t === "ack")).toMatchObject({ t: "ack", delivery: id, attempt, state: "released" });
+	};
+	const session = AgentRegistry.global().get("Main")!.session!;
+	Object.assign(session, { isRunActive: true, runStartedAt: Date.now() });
+	mesh.runEnded(true);
+	await mesh.changed();
+	await deferred();
+	expect(heard.findLast(frame => frame.t === "status")).toMatchObject({ state: "busy" });
+	const own = await arrive();
+	expect(handed.map(message => message.id)).toEqual([own.id]);
+	Object.assign(session, { isRunActive: false, runStartedAt: undefined });
+	mesh.runEnded(false);
+
+	for (const flag of ["hasAdmittedSubmission", "hasPendingWake", "hasPendingDeferredExtensions", "isSessionTransitioning", "isBusyForSnapshot", "ircWakesPending"]) {
+		Object.assign(session, { [flag]: true });
+		await deferred();
+		Object.assign(session, { [flag]: false });
+	}
+	Object.assign(session, { queuedMessageCount: 1 });
+	await deferred();
+	Object.assign(session, { queuedMessageCount: 0 });
+	Object.assign(session, { getPlanModeState: () => ({ enabled: true }) });
+	await deferred();
+	Object.assign(session, { getPlanModeState: () => undefined });
+	await mesh.input(false, deferred);
+	offer(++attempt);
+	await until(() => handed.some(message => message.id === id));
+	expect(handed.map(message => message.id)).toEqual([own.id, id]);
+});
+
+test.each(["stalled fold", "steer"] as const)("a %s keeps only the disputed project wake out of this request, retries and resumed history", async race => {
+	const bob = await contact();
+	say({ t: "mail_directory", project: "web", revision: 1, member: "bob", devices: [bob.binding] });
+	say({ t: "presence", project: "web", peers: [bob.presence] });
+	await until(() => mesh.writeRefusal(bob.address) === undefined);
+
+	const history: ContextEvent["messages"] = [];
+	const record = (message: ContextEvent["messages"][number]) => {
+		if (message.role !== "custom") throw new Error("expected a native IRC record");
+		history.push(message);
+		entries.push({ type: "custom_message", customType: message.customType, details: message.details });
+	};
+	const session = AgentRegistry.global().get("Main")!.session!;
+	if (!isLocalAgentSession(session)) throw new Error("expected a local session");
+	const host: Omit<IrcBridgeHost, "agent"> & { agent: Pick<IrcBridgeHost["agent"], "emitExternalEvent"> } = {
+		sessionManager: session.sessionManager,
+		isDisposed: () => false,
+		isStreaming: () => session.isStreaming,
+		planModeEnabled: () => false,
+		emitSessionEvent: async () => {},
+		wakeForIrc: records => bridge.queueIdleWake(records),
+		agent: { emitExternalEvent: event => { if (event.type === "message_end") record(event.message); } },
+	};
+	const bridge = new IrcBridge(host as IrcBridgeHost);
+	const idle = Promise.withResolvers<void>();
+	Object.assign(session, {
+		messages: history,
+		deliverIrcMessage: bridge.deliver.bind(bridge),
+		hasQueuedIrcFrom: bridge.hasQueuedFrom.bind(bridge),
+		waitForIdle: () => idle.promise,
+	});
+	const wake = async (text: string) => {
+		const mail = await sealedReply(bob, text, SELF);
+		mail.offer(1);
+		await until(() => bridge.hasQueuedFrom(bob.address));
+		return mail.id;
+	};
+	const context = (messages: ContextEvent["messages"]) => mesh.context({ type: "context", messages }, sessionId)?.messages ?? messages;
+
+	// Native wake: context first, then the input events. Keep this project history, including on resume.
+	const prior = await wake("Earlier review");
+	const [first] = bridge.drainIdleWakes();
+	Object.assign(session, { isRunActive: true });
+	mesh.runStarted();
+	const [visible] = context([first]);
+	if (visible?.role !== "custom") throw new Error("expected a standalone IRC turn");
+	expect(visible.attribution).toBe("agent");
+	expect(visible.content).toContain("Earlier review");
+	expect(visible.content).not.toContain("?progress");
+	record(first);
+	await mesh.changed();
+	await until(() => heard.some(frame => frame.t === "ack" && frame.delivery === prior && frame.state === "recorded"));
+	Object.assign(session, { isRunActive: false });
+	mesh.runEnded(false);
+
+	const disputed = await wake("A second review");
+	await session.deliverIrcMessage({ id: Bun.randomUUIDv7(), from: PEER, to: "Main", body: "Own agent", ts: Date.now() });
+	const user = { role: "user" as const, content: "Keep my input", timestamp: Date.now() };
+	if (race === "stalled fold") {
+		jest.useFakeTimers();
+		try {
+			let admitted = false;
+			const input = mesh.input(true, async () => { admitted = true; });
+			expect(admitted).toBe(false);
+			jest.advanceTimersByTime(3_001);
+			await input;
+			expect(admitted).toBe(true);
+		} finally {
+			jest.useRealTimers();
+			idle.resolve();
+		}
+		// Unlike a wake, prompt setup first flushes the pending records to the live session.
+		bridge.flushPending();
+		await mesh.changed();
+	}
+	Object.assign(session, { isRunActive: true });
+	mesh.runStarted();
+	const uncommitted = bridge.drainIdleWakes();
+	const request = context([...history, ...uncommitted, user]);
+	for (const message of uncommitted) record(message);
+	await mesh.changed();
+	expect(history[1]).toMatchObject({ content: expect.stringContaining("A second review") });
+	expect(history[2]).toMatchObject({ content: expect.stringContaining("Own agent") });
+	expect(request).toEqual([visible, history[2], user]);
+	await until(() => heard.some(frame => frame.t === "ack" && frame.delivery === disputed));
+	expect(heard.filter(frame => frame.t === "ack" && frame.delivery === disputed)).toEqual([expect.objectContaining({ state: "held", reason: "waiting" })]);
+	expect(context([...history, user])).toEqual(request);
+	expect(context(history)).toEqual([visible, history[2]]);
+
+	mesh.close("bye");
+	entries.push(...notes.map(data => ({ type: "custom", customType: "omp-mesh", data })));
+	mesh = new Mesh(path.dirname(mesh.root));
+	await open(mesh, sessionId, () => cwd);
+	expect(context([...history, user])).toEqual(request);
+});
+
 test("shares sealed text with verified people alongside own agents; a directory withdrawal stops only that member", async () => {
 	const bob = await contact();
 	const carol = await contact("carol");
@@ -334,16 +490,9 @@ test("shares sealed text with verified people alongside own agents; a directory 
 	expect(await bob.mail.openFor(bob.binding.id, outgoing.body, outgoing)).toBe(question);
 	expect(await carol.mail.openFor(carol.binding.id, outgoing.body, outgoing)).toBeUndefined();
 
-	const id = Bun.randomUUIDv7();
 	const reply = "I reviewed the migration.";
-	const scope = { id, from: bob.address, to: "alice@web", project: "web" };
-	const alice = { ...hello.mail, id: store.settings.device, name: "laptop", key: store.deviceKey.publicKey, certs: [] };
-	const body = await bob.mail.sealFor([alice], reply, scope);
-	const sent_at = Date.now();
-	const sig = signStatement(bob.signing, ["message", relay.publicKey, id, "message", bob.address, scope.to, scope.project, body, "", 1, sent_at]);
-	const sender = { member: "bob", address: bob.address, device: bob.binding.id, project: "web", on_project: true };
-	stored.set(id, { ...scope, kind: "message", sender, body, hops: 1, sig, sent_at, accepted_at: sent_at, expires_at: sent_at + MINUTE });
-	say({ t: "offer", delivery: id, attempt: 1, kind: "message", sender, to: scope.to, hops: 1, age_s: 0 });
+	const { id, body, offer } = await sealedReply(bob, reply, "alice@web");
+	offer(1);
 	await until(() => handed.some(message => message.id === id));
 	expect(handed.find(message => message.id === id)?.body).toContain(reply);
 	expect(handed.find(message => message.id === id)?.body).not.toContain(body);

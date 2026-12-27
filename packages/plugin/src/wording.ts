@@ -135,7 +135,7 @@ export function receiptText(address: string, state: DeliveryState, reason?: Reas
 				? `Your message to ${written(address, nth)} was not delivered: ${REASONS[reason]}.`
 				: `Your message to ${written(address, nth)} was dropped by a person before anyone read it. Do not send it again unless your person asks for it; go on without an answer.`;
 		case "unconfirmed":
-			return `Your message to ${written(address, nth)} may or may not have been read: the connection to that machine did not come back.`;
+			return `Your message to ${written(address, nth)} may or may not have been read. The relay has stopped trying. Check with the recipient before sending it again.`;
 		case "unknown":
 			return `The relay has no record of your message to ${written(address, nth)}. Send it again if it still matters.`;
 		default:
@@ -149,7 +149,7 @@ export const neverAnsweredText = (address: string, nth?: number): string => `The
 export const notSentText = (address: string, why: string, nth?: number): string => `Your message to ${written(address, nth)} was not sent: ${why}.`;
 
 const REASONS: Record<Reason, string> = {
-	not_member: "that person is no longer on the project",
+	not_member: "the sender or recipient no longer has access to the project",
 	untrusted: "the other machine does not know this one yet",
 	own_devices_only: "the recipient accepts messages only from their own devices",
 	held_conversation: "that conversation does not answer by itself at the moment",
