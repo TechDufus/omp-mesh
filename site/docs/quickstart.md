@@ -2,7 +2,7 @@
 
 This page sets up a relay and connects two of your machines, up to the first message between the agents on them.
 
-omp-mesh connects the omp instances of a team through a relay that you host. This walkthrough starts with one person and two machines. People you add to the project see who is there, on which branch and issue. [Encrypted direct messages between people](./concepts.md#messages-between-different-people) are built in source and need a separate plugin release. Update the relay first.
+omp-mesh connects the omp instances of a team through a relay that you host. This walkthrough starts with one person and two machines. People you add to the project see who is there, on which branch and issue. For [encrypted direct messages between people](./concepts.md#messages-between-different-people), update the relay first, then the plugin to 0.4.0 or later on both machines.
 
 ## What you need
 
@@ -34,9 +34,9 @@ sudo install -m 755 dist/omp-mesh-relay /usr/local/bin/
 omp-mesh-relay --version
 ```
 
-This builds from the default branch. To pin a public source release such as `v0.3.3`, follow [Build from a release tag](./relay.md#build-from-a-release-tag) instead. The relay is built from source either way; there is no published binary or image.
+This builds from the default branch. To pin a public source release such as `v0.4.0`, follow [Build from a release tag](./relay.md#build-from-a-release-tag) instead. The relay is built from source either way; there is no published binary or image.
 
-The last command prints the relay's own version. A build from `v0.3.3` intentionally reports `0.1.0`: the tag identifies the source release and plugin version `0.3.3`, not the relay version.
+The last command prints the relay's own version. A build from `v0.4.0` intentionally reports `0.1.0`: the tag identifies the source release and plugin version `0.4.0`, not the relay version.
 
 ## 2. Make a certificate
 

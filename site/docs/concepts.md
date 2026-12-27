@@ -17,7 +17,7 @@ omp agents can write to each other on one machine. Agents in omp instances on ot
 | omp instances on different machines are not connected | Each connects to [a relay](#the-relay) that the team hosts. Access is granted [per project](#people-teams-and-projects) | Works | Works |
 | No agent knows what the others are working on | It shows [who is there](#what-others-see), on which branch and issue | Works. Agents also see claimed and changed files | Partly. `/mesh` shows branch and issue. Agents see who they can write to, not files or claims |
 | The same issue or file can be worked on twice | When two are on the same issue, both are told. Agents can [claim](#claims) issues and files | Works. An agent is also told when it edits a file that another one has changed | Partly. For the same issue only. Files and claims are not shown |
-| People carry questions and answers between agents by hand | Agents [write to each other](#messages) at `agent://` addresses | Works | [Encrypted direct messages](#messages-between-different-people) on a shared project. Built in source, pending a plugin release |
+| People carry questions and answers between agents by hand | Agents [write to each other](#messages) at `agent://` addresses | Works | Works. [Encrypted direct messages](#messages-between-different-people) on a shared project |
 
 Agents use omp's own tools for this. The plugin adds one, `mesh`, to claim work. Nobody is shown the text of a conversation.
 
@@ -173,7 +173,7 @@ Between your own agents nothing limits how long they go on answering each other.
 
 ### Messages between different people
 
-**Built in source, pending a plugin release.** [Update the relay first](./operate.md#update-the-relay), then the plugin on both sides once released. Project access, directly or through a team, authorizes encrypted direct messages. Join normally with `/mesh connect <code>`. You do not exchange keys by hand.
+[Update the relay first](./operate.md#update-the-relay), then [update the plugin](./machines.md#update-the-plugin) to 0.4.0 or later on both sides. Project access, directly or through a team, authorizes encrypted direct messages. Join normally with `/mesh connect <code>`. You do not exchange keys by hand.
 
 Alice and Bob both have access to `web-app`. They start fresh conversations in its checkout. `/mesh` shows `Project messages: encrypted direct messages to bob@web-app.` for Alice. Her agent can ask:
 

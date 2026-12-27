@@ -808,12 +808,13 @@
 	color: var(--ok);
 }
 
-.access p:not(.label) {
+.access p {
 	color: var(--ink-dim);
 	font-size: 15px;
 }
 
-.access p + p:not(.label) {
+.access h3 + p,
+.access p + p {
 	margin-top: 14px;
 }
 
@@ -838,31 +839,6 @@
 	border: 0;
 }
 
-/* What is not there yet has an edge that is not closed. */
-.landing .not-yet {
-	border: 1px dashed rgb(255 255 255 / 0.34);
-	background: rgb(7 7 8 / 0.88);
-}
-
-.not-yet .label {
-	display: flex;
-	align-items: center;
-	gap: 9px;
-	margin-bottom: 14px;
-	color: var(--warn);
-}
-
-.not-yet .label i {
-	width: 8px;
-	height: 8px;
-	border: 1px solid currentColor;
-}
-
-.not-yet p:not(.label) {
-	margin-top: 14px;
-}
-
-.not-yet a,
 .question-list details a {
 	color: var(--ink);
 	text-decoration: underline;
@@ -871,12 +847,11 @@
 	text-underline-offset: 4px;
 }
 
-.not-yet a:hover,
 .question-list details a:hover {
 	text-decoration-thickness: 2px;
 }
 
-.landing .not-yet .refused {
+.landing .access .project-write {
 	display: grid;
 	gap: 6px;
 	padding: 13px 16px;
@@ -888,7 +863,7 @@
 	overflow-wrap: anywhere;
 }
 
-.landing .refused code {
+.landing .project-write code {
 	color: var(--magenta);
 }
 

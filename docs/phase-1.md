@@ -1,6 +1,6 @@
 # Phase 1: how it works
 
-Phase 1 is built. Direct project mail between people is a later addition in source, pending the [team gate](roadmap.md#team-gate). Earlier observations: [what three testers found](research/11-dogfood.md), [two agents left alone](research/12-dogfood-two-agents.md). Goals and tests: [roadmap](roadmap.md). Background: [architecture](architecture.md), [isolation](isolation.md). Reviews: [security](research/07-review-security.md), [native fit](research/08-review-native-fit.md), [delivery](research/09-review-delivery.md), [cross-team](research/10-review-cross-team.md), [probes 18 to 25](../spikes/native-refs/README.md).
+Phase 1 is built. Direct project mail between people followed in 0.4.0. See the [team gate](roadmap.md#team-gate) for rollout. Earlier observations: [what three testers found](research/11-dogfood.md), [two agents left alone](research/12-dogfood-two-agents.md). Goals and tests: [roadmap](roadmap.md). Background: [architecture](architecture.md), [isolation](isolation.md). Reviews: [security](research/07-review-security.md), [native fit](research/08-review-native-fit.md), [delivery](research/09-review-delivery.md), [cross-team](research/10-review-cross-team.md), [probes 18 to 25](../spikes/native-refs/README.md).
 
 ## What you do
 
@@ -321,6 +321,6 @@ Open by design: an unpacked archive whose only planted remote is a project repos
 
 ## Not in phase 1
 
-D61 adds encrypted direct project messages after phase 1. They are built in source, not yet in the marketplace plugin. The [team gate](roadmap.md#team-gate) covers rollout. Cross-account `anyone@`, progress, automatic answers and threads are not part of this path.
+D61 adds encrypted direct project messages after phase 1. Cross-account `anyone@`, progress, automatic answers and threads are not part of this path.
 
 Built since: claims (D57 in [decisions](decisions.md)), and [the console](console.md) with its API and keys.

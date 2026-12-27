@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 
 /** How far something works today. */
 export interface State {
-	works: "Works" | "Partly" | "Not yet";
+	works: "Works" | "Partly";
 	how?: ReactNode;
 }
 
@@ -54,6 +54,6 @@ export const POINTS: readonly Point[] = [
 			</>
 		),
 		own: { works: "Works" },
-		people: { works: "Not yet", how: "Encrypted direct messages on shared projects are built in source, pending a plugin release." },
+		people: { works: "Works", how: "Encrypted direct messages on a shared project." },
 	},
 ];

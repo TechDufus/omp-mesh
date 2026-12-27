@@ -6,7 +6,7 @@ Open omp in a repository the relay lists, and work. The conversation connects by
 
 A used conversation keeps its relay choice. If it could not connect or was held back, `/new` starts clean. If it has no messages yet and is waiting for access, try `/mesh` after the grant: it can connect in place, after any required consent.
 
-> **Note:** [Encrypted direct messages between people](./concepts.md#messages-between-different-people) are built in source, pending a plugin release. With supporting versions, project access directly or through a team is enough. Use `/new` in the shared checkout and check **Project messages** in `/mesh`.
+> **Note:** [Encrypted direct messages between people](./concepts.md#messages-between-different-people) require an updated relay and plugin 0.4.0 or later on both sides. Direct or team access to the same project is enough. Use `/new` in the shared checkout and check **Project messages** in `/mesh`.
 
 ## What you see
 
