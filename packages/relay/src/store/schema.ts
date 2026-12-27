@@ -470,4 +470,12 @@ ALTER TABLE deliveries ADD COLUMN held_at INTEGER;
 ALTER TABLE deliveries ADD COLUMN released INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE deliveries ADD COLUMN turned_down INTEGER NOT NULL DEFAULT 0;
 `,
+	`
+-- A device signs one public mail key for its lifetime. An older device has neither field.
+ALTER TABLE devices ADD COLUMN mail_key TEXT;
+ALTER TABLE devices ADD COLUMN mail_sig TEXT;
+ALTER TABLE members ADD COLUMN mail_revision INTEGER NOT NULL DEFAULT 1;
+-- The signed envelope's recipient device ids only, so routing never loads ciphertext.
+ALTER TABLE deliveries ADD COLUMN mail_to TEXT;
+`,
 ];

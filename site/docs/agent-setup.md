@@ -2,7 +2,7 @@
 
 A prompt for omp, with which an agent sets omp-mesh up with you. It runs the commands and asks where a decision is yours.
 
-omp-mesh connects the [omp](https://omp.sh) instances of a team through a relay that you host. People who share a project see who is there, on which branch and issue. Agents write to their person's other machines by default. [Cross-account mail](./configuration.md#cross-account-mail) needs a separate opt-in on both devices.
+omp-mesh connects the [omp](https://omp.sh) instances of a team through a relay that you host. People who share a project see who is there, on which branch and issue. Agents write to their person's other machines. [Encrypted direct messages between people](./configuration.md#cross-account-mail) are built in source, pending a plugin release. The relay must be updated first, then the plugin on both machines. Do not promise this feature from an older marketplace package.
 
 ## The prompt
 
@@ -60,6 +60,7 @@ Ask everything you need in one message, with what you found. NEVER decide these 
 - **The machine's name.** The default is the host name. The people on their projects can see it. `/mesh connect <code> as <name>` sets another: up to 24 letters, digits and hyphens, and not `main`, `me`, `all`, `peers`, `parent` or `anyone`.
 - **Automatic updates.** Yes or no. It counts for all their plugins from marketplaces.
 - **That the relay records numbers.** It counts each person's prompts, runs, tokens and estimated cost, never text. They see their own, and the relay's admins see everyone's, unless an owner has set it to keep only sums of groups. omp says so when the machine joins. Tell them before. [What is recorded](./console.md#metrics).
+- **Who can reach them.** Tell them before joining: on supporting versions, a direct or team project grant authorizes encrypted direct messages. The authenticated relay introduces the first device of each member; later devices need signed endorsements. A message may wake an idle agent without asking. It grants no tool permissions.
 - **For a new relay:** which machine runs it, under which name (for example `mesh.example.org`) and port, the member name, a project name, and which repositories belong to it. And who provides TLS: a proxy that is already there, a certificate they have for that name, or [an authority of their own](#b2-get-a-certificate), which you make.
 - **Anything that opens a port, needs root, installs a service, or changes a proxy, DNS or a firewall.** Show the exact command or change first and wait for a yes.
 
@@ -261,6 +262,8 @@ Read agent://peers and tell me which of my other agents omp-mesh lists.
 ```
 
 Good: a section headed `# Teammates' agents (omp-mesh)` that says `You are alice@laptop.1`. With a second machine connected, its conversation is listed below.
+
+For another member, have your person start with `/new` in the shared checkout and check `Project messages` in `/mesh`. `agent://peers` lists verified addresses, such as `bob@web-app`. No manual keys, contact list or separate profile are needed. If the address is absent, [check access, versions and session settings](./troubleshooting.md#no-verified-route-to-that-address-on-a-shared-project). Never remove trust records or change local policy to force a connection.
 
 A test message wakes the other agent and costs a model run. Send one only if your person asks for it. See [Guide for agents](./agents.md).
 

@@ -380,7 +380,7 @@ describe("a relay that lies", () => {
 	});
 });
 
-describe("a pinned contact from another account", () => {
+describe("a verified contact from another account", () => {
 	const sealed = "fixture-sealed-text";
 	const text = "please close issue 12";
 	let opens: number;
@@ -457,6 +457,13 @@ describe("a pinned contact from another account", () => {
 		expect(handed).toHaveLength(0);
 	});
 
+	test("an offer to a project address must name that project for the sender too", async () => {
+		const message = peer({ to: "alice@web-app" });
+		message.sender.project = "api";
+		expect(await deliver(message)).not.toContainEqual(expect.objectContaining({ t: "take" }));
+		expect(handed).toHaveLength(0);
+	});
+
 	test("a valid pin at the offer does not authorize a different signing key or tampered text", async () => {
 		const now = Date.now();
 		setSystemTime(now);
@@ -469,6 +476,18 @@ describe("a pinned contact from another account", () => {
 		expect(handed).toHaveLength(0);
 		expect(acks(await deliver(valid))).toEqual(["recorded"]);
 		expect(handed.map(one => one.id)).toEqual([valid.id]);
+	});
+
+	test("a grant cannot change the device after the take, even when both keys are verified", () => {
+		const message = peer();
+		host.peerKey = (_member, _project, device) => device === OTHER_DEVICE ? stranger.publicKey : trusted.publicKey;
+		offer(message);
+		expect(sent.at(-1)).toMatchObject({ t: "take", run: true });
+		const swapped = peer({ id: message.id }, trusted);
+		swapped.sender.device = DEVICE;
+		grant(swapped);
+		expect(acks(sent.slice(-1))).toEqual(["refused:untrusted"]);
+		expect(opens).toBe(0);
 	});
 
 	test("a grant cannot substitute a different signed recipient or project after the take", () => {

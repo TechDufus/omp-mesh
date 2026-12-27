@@ -115,6 +115,8 @@ Press `g` and then the letter to jump to a page.
 
 ### My mesh
 
+Access directly or through a team enables [encrypted direct messages](./concepts.md#messages-between-different-people) on supporting versions. Listing a project for everyone does not. A person keeps access until the last grant is gone; at that point even waiting messages stop. Text already delivered cannot be recalled.
+
 - **Projects:** the list polls for changes. A grant or removal may take a few seconds to appear, or you can reload the page. The relay checks access on each request, independently of the list; it can refuse an already-open project link before the row disappears.
 - **My machines:** remove one of yours, and with it those that joined with a code from it, unless you tick **Keep machines that joined with a code from this one**. **Connect a machine** makes a code for your very first machine, and is there only until you have one. For more, run `/mesh connect` on one you have. If you had machines before and removed them all, whoever runs the relay makes you a code with `omp-mesh-relay invite`; the page names the command.
 - **My messages under way:** release one that waits for your agents, or drop one nobody has taken. The sender is told that a person dropped it.
@@ -172,7 +174,7 @@ Numbers are counted only for connected conversations in repositories of the rela
 
 - Models are named as in omp's own catalog; any other counts as `other`, since a custom name could say too much.
 - Cost is at list price. It is not your invoice.
-- Counts of messages between different people stay empty while those are switched off.
+- Counts of messages sent to and received from other people exclude messages between your own machines.
 - Look at 7, 30 or 90 days, and export CSV.
 
 **Per person or groups only.** An owner chooses under Settings. Per person, you see your own numbers and admins see everyone's. With groups only, nothing is kept per person, and what there is gets folded into sums of groups. This cannot be undone. A group of fewer than five then shows nothing. It is no wall against an admin who looks for one person: a day on which only one of a group worked is that person's day.

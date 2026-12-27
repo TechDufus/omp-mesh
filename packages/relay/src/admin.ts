@@ -127,7 +127,7 @@ export function statusOf(db: Database, now: number, online: ReadonlyMap<string, 
 			.all()
 			.map(({ accepted_at, ...row }) => {
 				const held = row.state === "held" ? deliveryById(db, row.id) : undefined;
-				const waiting = held && { rule: whyWaits(held), for_s: Math.floor((now - (held.held_at ?? accepted_at)) / 1000), for: waitsFor(db, held, now) };
+				const waiting = held && { rule: whyWaits(held), for_s: Math.floor((now - (held.held_at ?? accepted_at)) / 1000), for: waitsFor(db, held, now, held.mail_to !== null) };
 				return { ...row, age_s: Math.floor((now - accepted_at) / 1000), waiting };
 			}),
 	};

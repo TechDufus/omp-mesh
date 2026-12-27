@@ -158,7 +158,7 @@ Nothing was stored. See [Connection](#connection), and send again when `/mesh` s
 
 ### A message of mine waits
 
-The sender is told that it waits, except in the last two cases. In the other conversation, `/mesh` lists it.
+Between your own machines, the sender is told that it waits, except in the last two cases. In the other conversation, `/mesh` lists it.
 
 | Why | What to do |
 |---|---|
@@ -169,9 +169,16 @@ The sender is told that it waits, except in the last two cases. In the other con
 
 In the console, whoever it is for can release it, except from a limit, and either side can drop it.
 
-### messages between different people are switched off
+A message from another person never joins a busy run. It needs an idle conversation and room under the [wake limits](./configuration.md#fixed-limits). Once ten minutes old it cannot wake an agent, even if the relay still stores it. `/mesh take` cannot override these checks.
 
-`not sent:` If the address is a contact, check that both devices [pinned each other's keys](./configuration.md#cross-account-mail) for this project and that both accounts still have access. Use a new conversation when opting in. `anyone@…` does not reach another account.
+### no verified route to that address on a shared project
+
+`not sent:` Presence is not enough. Check `Project messages` in `/mesh` on both sides.
+
+1. [Update the relay first](./operate.md#update-the-relay). Both machines need a plugin release with project messages. `/restart` loads an installed update. If the plugin says messages are switched off, it is not that version.
+2. Check that each person still has a direct or team grant for the project. Reconnect both machines and check that each is vouched for. If the only trusted machine was lost, a replacement without an endorsement is not trusted automatically. Do not delete trust records to get past this check.
+3. Check [local settings](./configuration.md#cross-account-mail), including memory, automatic learning and model overrides. Start with `/new` where every git remote belongs to the shared project. A held conversation or one already used with a different project cannot switch.
+4. Ask the agent to `read agent://peers`. Use a listed address. `bob@web-app` can wait for one eligible machine; `bob@desk.1` never goes to another conversation. `anyone@` and progress notes do not reach another account.
 
 ### is not an address of a teammate
 
@@ -183,7 +190,7 @@ The message was not sent. Leave the secret out. This check catches what looks li
 
 ### the message is longer than 32 KiB
 
-Also `too large once encoded`: newlines and quotes count more than once. Send the important part, or a commit or path to look at.
+Encryption counts toward the limit, including a copy of the wrapped key for each verified recipient device. For `too large once encoded`, newlines and quotes count more than once. Send the important part, or a commit or path to look at.
 
 ### too many messages in a short time
 

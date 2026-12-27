@@ -1,12 +1,22 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Aes128Gcm, CipherSuite, DhkemP256HkdfSha256, HkdfSha256 } from "@hpke/core";
-import { isSealingKey, SealedMail } from "../src/sealed-mail";
+import { generateKey, isSealingKey, type MailDevice, peerRecipients, signStatement } from "@omp-mesh/protocol";
+import { SealedMail } from "../src/sealed-mail";
 
 const relay = "relay-public-key";
 const scope = { id: "00000000-0000-7000-8000-000000000001", from: "alice@laptop.1", to: "bob@web-app", project: "web-app" };
+
+async function device(name: string, mail: SealedMail): Promise<MailDevice> {
+	const signer = generateKey();
+	const key = signer.publicKey;
+	const id = crypto.randomUUID();
+	const encryption_key = await mail.publicKey();
+	const sig = signStatement(signer, ["mail-device", relay, "bob", id, name, key, encryption_key]);
+	return { id, name, key, encryption_key, sig, certs: [] };
+}
 
 // For these encodings the last digit has unused low bits. A permissive decoder accepts this alias.
 function alias(canonical: string): string {
@@ -31,6 +41,84 @@ describe("sealed peer mail", () => {
 		mail = new SealedMail(dir, relay);
 	});
 	afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+	function otherMail() {
+		const other = join(dir, "other");
+		mkdirSync(other, { mode: 0o700 });
+		return new SealedMail(other, relay);
+	}
+
+	test("a person gets one authenticated payload readable on either listed device after restart", async () => {
+		// Pre-existing deployments already have a PKCS#8 key; upgrading must advertise and use that key.
+		const kem = new DhkemP256HkdfSha256();
+		const existing = await kem.generateKeyPair();
+		writeFileSync(file, new Uint8Array(await crypto.subtle.exportKey("pkcs8", existing.privateKey)), { mode: 0o600 });
+		const other = otherMail();
+		const desk = await device("desk", mail);
+		expect(desk.encryption_key).toBe(Buffer.from(await kem.serializePublicKey(existing.publicKey)).toString("base64url"));
+		const laptop = await device("laptop", other);
+		const sender = new SealedMail(join(dir, "sender"), relay);
+		const text = "\uFEFFreview changes";
+		const wire = await sender.sealFor([desk, laptop], text, scope);
+		expect(peerRecipients(wire)).toEqual([desk.id, laptop.id]);
+		expect(await new SealedMail(dir, relay).openFor(desk.id, wire, scope)).toBe(text);
+		expect(await other.openFor(laptop.id, wire, scope)).toBe(text);
+		expect(await other.openFor(desk.id, wire, scope)).toBeUndefined();
+		expect(await mail.openFor(crypto.randomUUID(), wire, scope)).toBeUndefined();
+		// The wire format is independently readable with the existing HPKE key material and standard AES-GCM.
+		const [, header, body] = wire.split(".");
+		const pairs = JSON.parse(Buffer.from(header, "base64url").toString());
+		const secret = await mail.open(pairs[0][1], scope);
+		const key = await crypto.subtle.importKey("raw", Buffer.from(secret!, "base64url"), "AES-GCM", false, ["decrypt"]);
+		const payload = Buffer.from(body, "base64url");
+		const aad = Buffer.from(JSON.stringify(["omp-mesh:peer-mail:hpke2", relay, scope.id, scope.from, scope.to, scope.project, header]));
+		const clear = await crypto.subtle.decrypt({ name: "AES-GCM", iv: payload.subarray(0, 12), additionalData: aad }, key, payload.subarray(12));
+		expect(Buffer.from(clear).toString()).toBe(text);
+	});
+
+	test("a conversation seals only to the named device, without a fallback for a missing or ambiguous target", async () => {
+		const other = otherMail();
+		const desk = await device("desk", mail);
+		const laptop = await device("laptop", other);
+		const exact = { ...scope, to: "bob@laptop.4" };
+		const wire = await mail.sealFor([desk, laptop], "review changes", exact);
+		expect(peerRecipients(wire)).toEqual([laptop.id]);
+		expect(await other.openFor(laptop.id, wire, exact)).toBe("review changes");
+		expect(await mail.openFor(desk.id, wire, exact)).toBeUndefined();
+		expect(await other.openFor(laptop.id, wire, { ...exact, to: "bob@laptop.5" })).toBeUndefined();
+		await expect(mail.sealFor([desk], "text", exact)).rejects.toThrow();
+		await expect(mail.sealFor([laptop, await device("laptop", mail)], "text", exact)).rejects.toThrow();
+		await expect(mail.sealFor([desk, desk], "text", scope)).rejects.toThrow();
+		await expect(mail.sealFor([], "text", scope)).rejects.toThrow();
+		for (const to of ["anyone@web-app", "bob@api", "carol@web-app", "carol@desk.1"]) {
+			await expect(mail.sealFor([desk], "text", { ...scope, to })).rejects.toThrow();
+		}
+	});
+
+	test("no downgrade or tampering with the recipient list, payload, relay or signed scope", async () => {
+		const desk = await device("desk", mail);
+		const laptop = await device("laptop", otherMail());
+		const wire = await mail.sealFor([desk, laptop], "private", scope);
+		expect(await mail.openFor(desk.id, wire, scope)).toBe("private");
+		const [tag, header, body] = wire.split(".");
+		const [first, second] = JSON.parse(Buffer.from(header, "base64url").toString());
+		for (const pairs of [[first], [second, first], [first, [crypto.randomUUID(), second[1]]]]) {
+			const changed = `${tag}.${Buffer.from(JSON.stringify(pairs)).toString("base64url")}.${body}`;
+			// Still a well-formed envelope with our own wrap untouched.
+			expect(peerRecipients(changed)).toContain(desk.id);
+			expect(await mail.openFor(desk.id, changed, scope)).toBeUndefined();
+		}
+		const legacy = await mail.seal(desk.encryption_key, "private", scope);
+		for (const bad of ["private", legacy, `${tag}.${header}.${tamper(body)}`]) {
+			expect(await mail.openFor(desk.id, bad, scope)).toBeUndefined();
+		}
+		expect(await new SealedMail(dir, "other-relay").openFor(desk.id, wire, scope)).toBeUndefined();
+		for (const changed of [
+			{ id: crypto.randomUUID() },
+			{ from: "alice@desk.9" },
+			{ to: "bob@api", project: "api" },
+		]) expect(await mail.openFor(desk.id, wire, { ...scope, ...changed })).toBeUndefined();
+	});
 
 	test("the pinned recipient can open a send with standard HPKE and no sender key state", async () => {
 		const kem = new DhkemP256HkdfSha256();

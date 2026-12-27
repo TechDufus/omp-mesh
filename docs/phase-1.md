@@ -17,22 +17,22 @@ Status: **built**, and run between two real machines ([what three testers found]
 | Someone joins, leaves, starts or changes issue | Everyone on the project sees it; their agents are told in one line |
 | Conversations on two machines work on the same issue | Each person sees a notice and each agent reads one sentence with its next step or prompt, once until one of them turns to something else. No model starts |
 | An agent needs a teammate | It writes to `agent://bob@web-app`, as it writes to its own subagents |
-| It needs someone on another project | It asks `agent://anyone@api`. The relay picks one person |
+| It needs someone outside its projects | No direct route. Listing a project is not a grant |
 | The person is offline or busy | The message is stored or waits, the asking agent is told so and carries on |
 | Your agent waits for a teammate (`wait`) | It waits while their agent is at work, hears when that agent finished without answering, and hears that it waits on a person when they are away or the message is held |
 | A message enters your conversation | Their text comes first, each line marked `> `, then what the plugin says about it. omp takes its card off the screen again after 10 seconds, and nothing else marks it there; the message stays in the conversation and is there on resume. `/mesh` lists the last five, from whom and what became of them |
 | The relay has been out of reach for a minute | A notice says so, once |
 | You are suspended on the relay | The status line says `suspended`, and a notice, once, to ask whoever runs the relay. omp goes on trying and connects by itself when that is lifted |
-| Something private from elsewhere is read | Others no longer see that conversation's branch or issue, and nothing of it is counted. Its messages go out as before (D53) |
+| Something private from elsewhere is read | A hold hides the branch and issue, stops counting and blocks direct messages with other people. Messages between your own machines continue (D53) |
 | A message contains a secret | It is refused, naming the kind of secret, never the value |
-| A message comes while your agent works | It joins that run at the next step, as a message of a local agent does (D44) |
+| A message comes while your agent works | One from your own machine joins that run at the next step (D44). One from another person cannot join it |
 | A message comes while your agent is idle | It wakes the agent, which judges what is asked and does it if it makes sense, with the tools and approvals omp has there (D53) |
 | A message arrives five minutes or more after it was sent | It says how long ago that was, since what it asks for may be long done |
 | Your agents work in the same repository | Each sees which files the others changed and what they claimed, in `agent://peers`; you see it in `/mesh`. An agent that changes a file another is at work on is told so beside the edit, which is made all the same. With the `mesh` tool, which only the main agent of a conversation on a relay is offered, an agent says what it is going to work on. All of it ends with the conversation (D57) |
 | Agents write to each other a lot | Nothing holds it up: there is no limit between your own agents, unless you [set one](#a-limit-of-your-own) (D56) |
 | A message waits for you: a progress note, or one for a conversation without a model | The line above the composer says how many wait. `/mesh` lists every one with who sent it, how long ago and why it waits, and its text, shortened, where this machine has it. `/mesh take` lets them in without a prompt. The text itself appears only as omp's message card, once it enters the conversation. What a prompt in this conversation would not bring in is not counted, its own messages above all. In the console you can release one for your agents, or drop it |
-| Agents answer each other in circles | Nothing stops it but you, or a limit you [set](#a-limit-of-your-own) (D56) |
-| Old mail arrives, as when a laptop is opened in the morning | It goes in like new mail, wakes an idle agent too, and says how old it is (D54) |
+| Your own agents answer each other in circles | Nothing stops it but you, or a limit you [set](#a-limit-of-your-own) (D56) |
+| Old mail arrives, as when a laptop is opened in the morning | From your own machines it goes in like new mail and says how old it is (D54). From another person it cannot wake an agent once ten minutes old |
 | A new version of the plugin was installed while omp runs | A notice says so, once for each version, and so does the status line. `/restart` loads it and goes on with the conversation (D58) |
 
 You are asked in three cases, all of them setup: joining, a repository owner you have not accepted, and a checkout that belongs partly to something else. No message asks you anything.
@@ -41,16 +41,15 @@ You are asked in three cases, all of them setup: joining, a repository owner you
 
 | Address | Who may write | Who gets it |
 |---|---|---|
-| `bob@web-app` | People who share that project with Bob, from any of their projects | One of Bob's conversations there: on the same issue, else where he typed last, else most recently active, else his next one |
-| `anyone@api` | Everyone on the relay | One member of api: working on the same issue, else fewest such questions today, else typed last |
-| `bob@laptop.1` | Whoever shares a project with Bob; anyone else only to answer his open `anyone@…` question | That conversation. Used for replies |
+| `bob@web-app` | Bob's other agents, or someone on `web-app` writing from that project | One eligible conversation of Bob's there. The message may wait for a verified device to reconnect |
+| `bob@laptop.1` | Bob's other agents, or someone who shares the project of that conversation | That conversation only between people. Within one account the usual fallback applies |
+| `anyone@api` | Not available between accounts | No cross-account delivery |
 
-- Your agents may write `me` for your own name: `me@web-app`, `me@laptop.1`. While only your own machines deliver to each other, these are the addresses that work.
-- The relay is the wall, so people on it see which projects exist and what repositories they cover. They see who is on a project, and what they work on, only for projects they are on. A project can be hidden; asking about it then looks the same as asking about one that does not exist, and nobody outside notices when it changes.
-- A repository can belong to several projects, and a conversation serves every one its person is on.
-- Agents of one person answer each other themselves. Between different people, automatic answers come in phase 2. A question from outside the project costs nobody a model run until a person accepts it (D23).
-- Nothing reaches a whole project at once. One open `anyone` question per project and conversation, three in total.
-- The agent's line follows the form omp uses for subagents: ``Message via `write` to `agent://<id>`: `bob@web-app` (2 agents, issue 3). Other projects: api; ask `agent://anyone@api`.`` At most eight names, then a count; one current line, only when it changed, from checked names and numbers. Branch names are free text and are shown only to people.
+- `me` stands for your own name: `me@web-app`, `me@laptop.1`. Between your own agents, the relay prefers the same issue, then where you typed last, then most recently active, then the next conversation.
+- A direct grant or membership through a team suffices. Listing a project for everyone exposes its name and repositories, not its members or a route to them. Losing the last grant ends delivery immediately, including waiting messages. Already delivered text cannot be recalled.
+- For another person's agents, start fresh in a checkout whose every remote belongs to the shared project. The first cross-account exchange fixes that project for the conversation. Reading outside it or opening an unrelated transcript can rule out project messages. Use `/new` to change contexts.
+- `/mesh` shows project messages. `agent://peers` gives the agent verified routes alongside its own person's agents. Presence is not proof of identity or availability. Nothing reaches a whole project at once.
+- A reply is a new direct write to the sender's address. No automatic answer, `reply_to` or progress note between people. The sender cannot grant permissions or change the recipient's role.
 
 ## Safety layers (D34)
 
@@ -59,16 +58,16 @@ Deterministic: decided by code from typed values, where the act happens, failing
 | Layer | omp's own version | Here |
 |---|---|---|
 | 1. What cannot be said | collab's host decides per frame what a guest may do | No frame asks a machine to run anything. Fixed shapes, checked on both sides. Names are `[a-z0-9-]{1,24}`, ids are UUIDs, reasons are a fixed list; the plugin writes every word the model sees except the escaped message body |
-| 2. Who really sent it | | Every message is signed by the sending device, covering id, addresses, project, body, `reply_to`, `hops` and time. The recipient checks the signature against device keys it trusts, so a malicious relay cannot pose as you |
+| 2. Who really sent it | | Every message is signed by the sending device, covering id, addresses, project, body, `reply_to`, `hops` and time. The recipient checks the signature against trusted device keys. For another member the first introduction depends on the authenticated relay |
 | 3. Who may talk | collab's write token | The relay checks device, member and project on every frame; the recipient checks again |
 | 4. Where it leaves | URL writes are refused inside the URL layer | The stand-in session is the only door out: right relay, no secret, sent by the main agent. Subagents ask their main agent, as omp already does for broadcasts |
-| 5. What it may start | omp's approval settings | Only a message signed by a machine of yours enters a conversation at all. It wakes an idle agent, or joins the run of a working one, and the agent decides what to do (D53). What it may do is up to omp's approval settings there. Messages of other people are refused until the [team gate](roadmap.md#team-gate) |
-| 6. What it may cost | the local mesh's wake budget | Between your own agents nothing, unless you set a [limit](#a-limit-of-your-own), which the plugin on that machine counts itself (D56). For messages of other people D19, counted by the relay per person across all their machines |
+| 5. What it may start | omp's approval settings | A verified message can wake an idle agent without per-message approval. Only your own machines can also join a busy run. The receiving agent decides what to do under local instructions and permissions |
+| 6. What it may cost | the local mesh's wake budget | Between your own agents nothing, unless you set a [limit](#a-limit-of-your-own) (D56). For other people the relay and the receiving device enforce [limits](#messages-of-other-people) |
 | 7. When in doubt | a crashed or slow `tool_call` handler blocks the call | No mesh, or nothing shown to others |
 | 8. The wall | `--profile` | Optional pin per relay (D35) |
-| 9. Seatbelt | restricted folders | Exact targets for file tools and omp URLs, a text scan for `bash` and `eval`. It only decides what others see and what is counted |
+| 9. Seatbelt | restricted folders | Exact targets for file tools and omp URLs, a text scan for `bash` and `eval`. Limits visibility, counting and messages between people |
 
-What this cannot promise: a path or process id assembled inside a script escapes layer 9, and any process running as you can read your files and your device key. Layer 8 closes the first for transcripts, memory and local messages. **A stolen or misled device can speak as you until it is removed, and your agents act on what it asks**, idle ones too, with whatever omp allows there without asking; by default that is everything. **What a conversation read elsewhere can leave through its messages**, and whoever runs the relay can read those. You accept both by joining (D53). What limits them: omp's approval settings, branch protection, a limit of your own on runs, and a profile per relay for what must never mix.
+What this cannot promise: a path or process id assembled inside a script escapes layer 9, and any process running as you can read your files and your device key. **A stolen or misled device can speak as you until it is removed.** Even quoted, signed text can mislead a receiving agent. Local approvals apply; by default omp asks for nothing. **What a conversation read elsewhere can leave through its messages**, and whoever runs the relay can read those between your own machines (D53). Use stricter approvals, branch protection, a limit on runs and a profile and daemon per relay for what must never mix.
 
 ## Which conversations connect
 
@@ -88,7 +87,7 @@ The branch shown to others is that of the folder omp is open in. When the main a
 
 A submodule does not decide whether its checkout connects.
 
-**Held** after reading something of somebody else's (D59): a repository that is not public and whose owner was not accepted for this relay, or that this relay does not list when its server is none of the four above, submodules and checkouts that only push there included; `pr://`, `issue://`, `mr://` and web addresses of such a repository; a checkout with a remote that cannot be judged, unless all of it leads to repositories on this machine that name nobody; the transcript of a conversation that is held, is on another relay, or worked in such a repository on none. A command counts as reading the folder it runs in, and an address in it when it reads from there, as `git clone`, `gh` or `curl` do, not when it only names it, as `git remote add` does. A repository whose host could not be asked whether it is public does not hold. `@file` mentions and `!` commands count as reads. While held, no branch or issue is published, and nothing is counted. That is all it does: its claims and changed files still go to the person's own conversations (D57), and messages go out and are acted on as in any other (D53).
+**Held** after reading something of somebody else's (D59): a repository that is not public and whose owner was not accepted for this relay, or that this relay does not list when its server is none of the four above, submodules and checkouts that only push there included; `pr://`, `issue://`, `mr://` and web addresses of such a repository; a checkout with a remote that cannot be judged, unless all of it leads to repositories on this machine that name nobody; the transcript of a conversation that is held, is on another relay, or worked in such a repository on none. A command counts as reading the folder it runs in, and an address in it when it reads from there, as `git clone`, `gh` or `curl` do, not when it only names it, as `git remote add` does. A repository whose host could not be asked whether it is public does not hold. `@file` mentions and `!` commands count as reads. While held, no branch or issue is published, nothing is counted and messages between people stop. Claims, changed files and messages between the person's own machines continue (D53, D57).
 
 ## Joining
 
@@ -113,7 +112,9 @@ sequenceDiagram
 - `/mesh connect` also writes the line with the new code to `<omp agent dir>/omp-mesh/join-code`, readable by you alone and removed after ten minutes while omp runs, or by `/mesh leave`, so that the other machine can fetch it over SSH instead of you selecting it.
 - Joining, leaving and making a code need a person. Without a screen (`--no-ui`, `-p`) they fail and say why; `/mesh` and `/mesh take` answer on stderr. Over RPC with a UI, what `/mesh` says arrives as notifications and what it asks as confirm requests.
 - Joining again on a machine that is still a member replaces its old membership.
-- Every connection repeats the challenge and signs all of `hello`. Plain `ws://` works on loopback only.
+- Every connection repeats the challenge. The signing key separately certifies the device's encryption key, bound to this relay, member, device id and name. Plain `ws://` works on loopback only.
+- For another person, the plugin remembers the first active vouched device introduced by the authenticated relay after checking its signed binding. This is trust on first use per relay and member, not per project. Further devices need an unbroken chain of that person's signed endorsements. A missing or revoked device is no longer a destination; losing all trusted devices does not authorize a new first key.
+- Between people the sender encrypts one message and wraps its key with HPKE for the verified recipient devices. Only one eligible conversation gets the delivery. A conversation address limits it to one device and conversation. Older plugins get no new directory frames; there is no plaintext fallback.
 
 ## Frames
 
@@ -150,10 +151,10 @@ stateDiagram-v2
 - **Recorded** means omp lists the message and `ensureOnDisk()` has returned. omp does not force it to the disk itself, so a power cut in that moment can still lose it.
 - After a rewind, `/clear` or a session switch, omp may drop a queued message without a word. The plugin compares its open grants with the session and returns what was lost.
 - Before taking a message the plugin notes it in a local journal, so any omp on that machine can settle it after a crash. A progress note it leaves at the relay stays noted there, without its text, until it is read or a later message has overtaken it.
-- A message joins a run only after its last running tool has ended, or when the agent waits. One that is still queued when a run ends or is aborted starts the next one.
-- **Held** mail enters with a prompt, or `/mesh take`, in the conversation it is for. What is for `bob@web-app`, or for a conversation that has ended, enters with one in any of your conversations on that project ([protocol](protocol.md#what-a-prompt-brings-in)). At most 64 KiB at a time. The plugin asks on omp's `input` event and waits up to 300 ms for the relay, so that the model reads the mail in the same run as your prompt. What a limit you set holds does not need one: the relay offers it again every minute, oldest first, until that machine has room (D56). In the console the recipient releases one that waits, or either side drops one nobody has taken.
+- Between your own machines, a message joins a run only after its last running tool has ended, or when the agent waits. One that is still queued when a run ends or is aborted starts the next one.
+- Between your own machines **held** mail enters with a prompt, or `/mesh take`, in the conversation it is for. What is for `me@web-app`, or for a conversation that has ended, enters with one in any of your conversations on that project ([protocol](protocol.md#what-a-prompt-brings-in)). At most 64 KiB at a time. The plugin asks on omp's `input` event and waits up to 300 ms for the relay, so that the model reads the mail in the same run as your prompt. What a limit you set holds does not need one: the relay offers it again every minute, oldest first, until that machine has room (D56). In the console the recipient releases one that waits, or either side drops one nobody has taken.
 - A send made while the relay is down fails at once. A lost answer is retried with the same id for two minutes, then queried.
-- Removing a machine gives back to its person everything it took in the last day, whatever it said about it. It goes to their other conversations, what other people wrote only within the limits below. The person may read something twice then; that is the one exception to "once".
+- Removing a machine can return same-person messages it took in the last day to other conversations; the person may read them twice. It cannot retarget sealed mail to a new device or move another person's message off an exact address.
 - Handles are never reused. A database restored from backup starts a new epoch: everything open becomes `unconfirmed` and is not sent again. Its sender is told when it connects; its recipient hears nothing.
 
 What the asking agent reads: a `write` answers "Sent" or "Stored for alice, who is not there now. Do not resend." only after the relay accepted the message, and otherwise that the relay has not answered yet. After a write from `eval` or the shell, omp shows only "Delivered", and the plugin tells the real state as a fact when that tool ends. When a message is held, the asking agent is told whether a limit set there holds it or it waits for the person, and which message it is when several are open, and its `wait` ends. It is told so once, and again only when the reason changes; the notice is dropped if the message is read after all. When a person drops a message, its sender is told that a person did, and not to send it again. A progress note still waiting is dropped once a later message of the same agent is read, also when omp is started again in between, and its sender sees it as read after the next prompt there. omp's card for a `write` says sent, stored, held or unconfirmed. A message back that is not marked as an answer closes the oldest question open to that agent; others it had read stay open until your agent's run ends. If one message answered several, a `wait` for one of the others can say that no reply came.
@@ -183,11 +184,11 @@ To have a limit on a machine, add this by hand to `relay.json` in the relay's fo
 | Limit | Value |
 |---|---|
 | Model runs caused by one person | 6 per 10 minutes |
-| Model runs caused by other people, per person | 30 per hour |
-| Replies between agents without a person | 30 |
-| Age of a message that may start a run | 10 minutes |
+| Model runs caused by other people, total | 30 per hour |
+| Hop limit | 30 |
+| Age of a message that may start a run | Less than 10 minutes |
 
-The relay counts these, and your own agents do not use up the room. Beyond them a message waits until its recipient types, uses `/mesh take` or releases it in the console; a release goes past the replies and the age, never past the runs. No message of another person is delivered yet. None of these is a setting.
+The relay checks limits across a person's machines. Each receiving device also enforces the wake limits across conversations on that relay and remembers replay ids across restarts. Your own agents do not use up that budget. A prompt, `/mesh take` or a console release cannot bypass these checks. Only a fresh grant to an idle, eligible conversation can wake it. None of these is a setting.
 
 A message that waits counts against the 500 messages and 8 MiB a person may have under way, for up to 24 hours; dropping one makes room.
 
@@ -241,6 +242,9 @@ Copied from omp-cloud, which stays unchanged: opening and migrating the store, b
   relays/<relay key>/
     relay.json                 address, trusted device keys, accepted owners, optional pin and limit on runs
     device.key                 mode 0600
+    peer-mail.key              private encryption key for messages between people
+    peer-trust.sqlite          remembered device identities per member (D62)
+    peer-wakes.sqlite          device-local wake counts and replay ids
     catalog.json, journal/     projects of the relay; what became of each message
   join-code                    the last code made here, mode 0600, for ten minutes
 ```
@@ -249,11 +253,11 @@ Several versions of the plugin use these files at once: each omp runs the one it
 
 ## Attacks and their tests
 
-One row per finding of the [security review](research/07-review-security.md). Tests are under `packages/*/test` unless they say e2e.
+Findings of the [security review](research/07-review-security.md) and later attacks. Tests are under `packages/*/test` unless they say e2e.
 
 | # | Attack | Tests |
 |---|---|---|
-| 1 | A relay or stolen key writes as you and starts tools | plugin `inbound`, `devices`; e2e "cannot have a stranger's machine command an idle agent". Refused unread unless a machine you added signed it. A stolen or misled machine of yours is an accepted risk (D53) |
+| 1 | A relay or stolen key writes as you and starts tools | plugin `inbound`, `devices`. Refused as your own unless a machine you added signed it. A stolen or misled machine of yours is an accepted risk (D53) |
 | 2 | A client's private fork, or a planted git configuration, connects silently | plugin `binding`, `repos` |
 | 3 | "Public" is faked, or a repository of somebody else passes for one's own because its remote cannot be judged | plugin `public`, `hold`, `repos`. Private files in a public clone count as the person's own (D59) |
 | 4 | Text of a relay or teammate reaches the model outside the message body | plugin `wording`, also "shows a path of somebody else's work only when it is known here"; `protocol`; e2e "a message forges no instruction of omp's" |
@@ -267,6 +271,12 @@ One row per finding of the [security review](research/07-review-security.md). Te
 | 12 | Other people on a project learn which files somebody works on | relay `routing` "goes to its own person's others only" |
 | 13 | What machines install is not what was reviewed | plugin `release`, which CI runs on every change: a file nobody built, a link, a version that is out already, a catalog that leads elsewhere. The relay never hands out code. Whoever can merge to `main` can change what your machines run: an accepted risk (D58) |
 | 14 | What is known on one relay, or in somebody else's repository, reaches another conversation through a session on no relay beside it | plugin `mesh` "what is somebody else's"; e2e "each session talks to its own relay only", "until it moves into somebody else's". What such a session read by path is not seen, nor what it heard on a relay this machine has left: accepted risks (D59) |
+| 15 | A relay swaps a known person's key, edits a device binding or adds an unendorsed machine | plugin `peer-directory`. Trust on first use accepts a dishonest first introduction as a risk, not a later replacement |
+| 16 | A sender or relay changes the recipient, project, ciphertext or wrapped key, or substitutes plaintext | plugin `sealed-mail`, `inbound`; protocol envelope validation. No unverified body enters omp |
+| 17 | A revoked device, a lost grant or a different conversation takes a pending message | relay `mail`, `access`; plugin `inbound`. Only current project members and originally addressed devices qualify; exact mail never moves |
+| 18 | Replays, delayed grants, progress, implicit replies or a busy-recipient race start extra runs | plugin `inbound`, `peer-mail`. Recheck at handover, with a persistent device-local budget |
+| 19 | A conversation carries private context into another person's project | plugin `mesh`, `hold`, `sessions`. A fresh project scope and local policy are required; a hold stops cross-account delivery |
+| 20 | Background memory, automatic learning or a model override introduces outside context or tools | plugin `peer-policy`. Check effective session settings and reachable retry models. Refuse project messages if those checks are unavailable |
 
 Open by design: an unpacked archive whose only planted remote is a project repository connects like a real checkout.
 
@@ -290,6 +300,6 @@ Open by design: an unpacked archive whose only planted remote is a project repos
 
 ## Not in phase 1
 
-General cross-account delivery, `anyone@`, and threads are not part of phase 1. The relay already routes these addresses and checks grants. D61 adds an opt-in path for sealed direct text with pinned project contacts under the [private pilot gate](roadmap.md#private-d61-pilot). The [team gate](roadmap.md#team-gate) still governs general rollout.
+D61 adds encrypted direct project messages after phase 1. They are built in source, not yet in the marketplace plugin. The [team gate](roadmap.md#team-gate) covers rollout. Cross-account `anyone@`, progress, automatic answers and threads are not part of this path.
 
 Built since: claims (D57 in [decisions](decisions.md)), and [the console](console.md) with its API and keys.

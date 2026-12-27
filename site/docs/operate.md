@@ -72,6 +72,8 @@ docker start omp-mesh
 
 ## Update the relay
 
+**For encrypted messages between people, update the relay first.** Review direct and team grants: each already authorizes project messages. The feature is built in source, but the marketplace needs a separate plugin release. Once available, update both endpoints, `/restart` and use `/new` in the shared checkout. Already enrolled machines reconnect automatically. No operator switch or manual key exchange is needed.
+
 1. Back up.
 2. Keep the program you have, so that you can go back.
 3. Build the new version: in your clone, `git pull`, then as in [Run a relay](./relay.md#build-it).
@@ -129,7 +131,9 @@ omp-mesh-relay revoke alice laptop
 revoked alice's laptop
 ```
 
-The relay closes its connection at once, and the messages it took in the last day come back to your other conversations. Machines that joined with a code from it are removed too; `--keep-added` keeps them. `status` shows what is left. On the removed machine, if it runs, `/mesh` reads `removed`. This does not sign a browser out: if the machine was signed in to the console, end that sign-in under **My mesh**, and remove a passkey it held.
+The relay closes its connection at once. Messages from your own machines that it took in the last day can come back to your other conversations. Encrypted messages from another person cannot move to a device they were not sealed for, or away from a specific conversation. Removal cannot erase what the machine already read.
+
+Machines that joined with a code from it are removed too; `--keep-added` keeps them. `status` shows what is left. On the removed machine, if it runs, `/mesh` reads `removed`. This does not sign a browser out: if the machine was signed in to the console, end that sign-in under **My mesh**, and remove a passkey it held.
 
 If you lost all your machines, remove each, then join a new one with `invite` as your first. If the lost machine held your certificate authority's key, make a new authority and certificate, and give the new authority to each machine.
 

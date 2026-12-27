@@ -8,8 +8,9 @@ export const DAY = 24 * HOUR;
 export const MAX_FRAME_BYTES = 64 * 1024;
 /** Largest message body, in UTF-8 bytes. */
 export const MAX_BODY_BYTES = 32 * 1024;
-/** A peer-mail body is an opaque, end-to-end encrypted payload inside a signed envelope. */
+/** HPKE wraps the content key inside the signed peer-mail body. */
 export const PEER_MAIL_PREFIX = "hpke1.";
+export const PEER_MAIL_V2_PREFIX = "hpke2.";
 /** Most held text that enters a conversation with one prompt. */
 export const MAX_HELD_BYTES = 64 * 1024;
 /** Most entries of what one conversation works on, and most paths in one of them. */

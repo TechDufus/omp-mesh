@@ -350,7 +350,7 @@ describe("/mesh on a conversation of a relay", () => {
 			expect(mesh.store?.maxRunsPerHour).toBe(limit);
 			const said = await command("", ctx);
 			if (limit) expect(said).toContain(`at most ${limit} run(s) an hour in a conversation here, as you set in ${path.join(mesh.store?.dir ?? "", "relay.json")}`);
-			else expect(said).toContain(`There is no limit on runs here: maxRunsPerHour is ${JSON.stringify(set)} in `);
+			else expect(said).toContain(`no limit on runs from your own agents here: maxRunsPerHour is ${JSON.stringify(set)} in `);
 		}
 	});
 
@@ -393,6 +393,8 @@ describe("joining through /mesh connect", () => {
 		expect(await command(`connect ${fromRelay()}`, elsewhere())).toBe("Not joined.");
 		expect(asked).toEqual([`Join ${host()} as mallory?`]);
 		expect(details).toContain("This machine will then count as mallory's, so say No if the code came from somebody else, or if mallory is not you.");
+		expect(details).toContain("automatically lets members exchange encrypted direct messages");
+		expect(details).toContain("wake an idle agent but grants no tool permissions");
 		expect(details).not.toContain("It is joined there as");
 	});
 

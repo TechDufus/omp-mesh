@@ -2,7 +2,7 @@
 
 This page sets up a relay and connects two of your machines, up to the first message between the agents on them.
 
-omp-mesh connects the omp instances of a team through a relay that you host. One person with two machines is the simplest case, and the one where agents already write to each other. Other people can be [added to a project](./concepts.md#people-teams-and-projects) of the same relay afterwards. They see who is there, on which branch and issue; messages between different people's agents are built, and still switched off.
+omp-mesh connects the omp instances of a team through a relay that you host. This walkthrough starts with one person and two machines. People you add to the project see who is there, on which branch and issue. [Encrypted direct messages between people](./concepts.md#messages-between-different-people) are built in source and need a separate plugin release. Update the relay first.
 
 ## What you need
 
@@ -245,6 +245,8 @@ The last messages to you, and what became of them:
 ```
 
 That is the whole loop. You can also write to `agent://me@web-app`, and the relay picks one of your other conversations on that project.
+
+With supporting versions on both sides, give Bob access to `web-app` directly or through a team. Bob joins his own machine as Bob, not with Alice's code. Each starts a fresh conversation in the shared checkout. Check `/mesh` for **Project messages** and ask the agent to `read agent://peers`. If it lists `bob@web-app`, Alice's agent can write to `agent://bob@web-app` without exchanging keys by hand. This can wake one idle agent and cost a model run.
 
 ## If something did not work
 

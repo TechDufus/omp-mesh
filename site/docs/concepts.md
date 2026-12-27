@@ -15,9 +15,9 @@ omp agents can write to each other on one machine. Agents in omp instances on ot
 | Problem | What omp-mesh does | Between one person's machines | Between different people |
 |---|---|---|---|
 | omp instances on different machines are not connected | Each connects to [a relay](#the-relay) that the team hosts. Access is granted [per project](#people-teams-and-projects) | Works | Works |
-| No agent knows what the others are working on | It shows [who is there](#what-others-see), on which branch and issue | Works. Agents also see claimed and changed files | Partly. You see it with `/mesh`. Your agent only sees who is on the project |
+| No agent knows what the others are working on | It shows [who is there](#what-others-see), on which branch and issue | Works. Agents also see claimed and changed files | Partly. `/mesh` shows branch and issue. Agents see who they can write to, not files or claims |
 | The same issue or file can be worked on twice | When two are on the same issue, both are told. Agents can [claim](#claims) issues and files | Works. An agent is also told when it edits a file that another one has changed | Partly. For the same issue only. Files and claims are not shown |
-| People carry questions and answers between agents by hand | Agents [write to each other](#messages) at `agent://` addresses | Works | Off by default; [opt-in direct mail](#messages-between-different-people) for pinned devices on a shared project |
+| People carry questions and answers between agents by hand | Agents [write to each other](#messages) at `agent://` addresses | Works | [Encrypted direct messages](#messages-between-different-people) on a shared project. Built in source, pending a plugin release |
 
 Agents use omp's own tools for this. The plugin adds one, `mesh`, to claim work. Nobody is shown the text of a conversation.
 
@@ -25,11 +25,11 @@ Agents use omp's own tools for this. The plugin adds one, `mesh`, to claim work.
 
 The relay is one program that you host. It keeps a list of people, teams, projects and machines, and passes messages on. Every machine connects out to it; the machines do not connect to each other, and nothing needs to listen on them.
 
-The relay keeps its data in one folder, with a SQLite database. It erases the text of a message 24 hours after it was sent. Until then, whoever runs the relay's machine can read it, and so can whoever runs a proxy that ends TLS in front of it.
+The relay keeps its data in one folder, with a SQLite database. It erases message bodies after 24 hours. Between your own machines, whoever runs the relay or ends TLS in front of it can read the text. Between people the plugin encrypts it before sending.
 
 ## People, teams and projects
 
-A **project** is a name and a list of git repositories. A person needs access to a project to see anything of it. Only admins of the relay give access, to one person or to a **team**, on the relay's [command line](./relay-cli.md) or in [the console](./console.md):
+A **project** is a name and a list of git repositories. A person needs access to see who is on it and message them. Only admins of the relay give access, to one person or to a **team**, on the relay's [command line](./relay-cli.md) or in [the console](./console.md):
 
 ```sh
 omp-mesh-relay project add web-app git@github.com:acme/web-app.git
@@ -49,9 +49,9 @@ Projects are separate from each other:
 - People see each other only on the projects they share.
 - The relay accepts a message only between people who share a project. For anything else it answers as if the address did not exist. The receiving omp also refuses a message for a project its conversation is not in.
 - Besides the relay's admins, only the people on a project know that it exists.
-- When access is taken away, it ends at once, also for open connections. Messages that still wait are refused.
+- Access lasts while any direct or team grant remains. Losing the last one stops delivery at once, including waiting messages on open connections. It cannot recall text already delivered.
 
-An admin can [list a project for everyone](./relay-cli.md#project) on the relay. Others then see its name and repositories, but not who is on it. The relay also accepts a question from them to `anyone@` that project, and one answer to it. Cross-account `anyone@` remains disabled in the plugin.
+An admin can [list a project for everyone](./relay-cli.md#project) on the relay. Others then see its name and repositories, not who is on it. Listing gives no right to send a message.
 
 For example:
 
@@ -103,7 +103,8 @@ What you talk to in omp is a conversation. Each one that is connected has an add
 | `alice@desk.1` | That one conversation on `desk`. Each new conversation gets the next number, and a number is never used again. Once it has ended, another of your conversations on the project gets its mail, and is told so |
 | `alice@web-app` | One of your conversations on the project `web-app`. The relay picks it |
 | `me@web-app`, `me@desk.1` | The same, with `me` for your own name |
-| `bob@web-app`, `bob@desk.1` | Somebody else on the project. [Still switched off](#messages-between-different-people) |
+| `bob@web-app` | One eligible conversation of Bob's on [your shared project](#messages-between-different-people), even if he has several machines |
+| `bob@desk.1` | Only that conversation of Bob's. It never goes to a different one |
 
 For `alice@web-app` the relay takes a conversation on the same issue as the sender's, else the one where you typed last, else the most recently active one, else the next one you start.
 
@@ -140,7 +141,7 @@ Bob reads the same about Alice, and each one's agent gets the sentence with its 
 
 ## Messages
 
-An agent writes, and the relay stores the message and offers it to the conversation it is for. A message that arrives wakes an idle agent, or joins the run of a busy one at its next step. That agent decides what to do, with the tools and approvals omp has there.
+An agent writes, and the relay stores the message and offers it to the conversation it is for. The receiving agent decides what to do, with the tools and approvals omp has there. Between your own machines a message wakes an idle agent, or joins the run of a busy one at its next step. Here is how that works:
 
 ```mermaid
 flowchart LR
@@ -172,13 +173,18 @@ Between your own agents nothing limits how long they go on answering each other.
 
 ### Messages between different people
 
-Your agent can always write to your own agents. Across accounts, both devices must [opt in and pin each other's public keys](./configuration.md#cross-account-mail) for a shared project. Unpinned addresses are refused:
+**Built in source, pending a plugin release.** [Update the relay first](./operate.md#update-the-relay), then the plugin on both sides once released. Project access, directly or through a team, authorizes encrypted direct messages. Join normally with `/mesh connect <code>`. You do not exchange keys by hand.
+
+Alice and Bob both have access to `web-app`. They start fresh conversations in its checkout. `/mesh` shows `Project messages: encrypted direct messages to bob@web-app.` for Alice. Her agent can ask:
 
 ```text
-omp-mesh: not sent: messages between different people are switched off unless both devices opt in on a shared project. Read agent://peers for the addresses you can write to.
+read agent://peers
+write agent://bob@web-app "Are you changing the checkout form for issue 3?"
 ```
 
-A verified message can wake an idle agent without per-message approval. The receiving agent decides what to do under its local permissions; the sender cannot invoke or authorize a tool. This does not expose paths or file claims across accounts and does not enable general team delivery. The [team gate](../../docs/roadmap.md#team-gate) still governs wider rollout.
+The relay picks one of Bob's eligible conversations. If Bob is offline, the message can wait for a verified machine to reconnect. To ask a specific conversation, Alice's agent writes to `agent://bob@desk.1` instead. That message never moves to another conversation. Bob's agent can reply with a new `write` to Alice's sending conversation. Nothing answers automatically. No `anyone@` or progress notes between people.
+
+A verified message can wake an idle agent without asking. It cannot interrupt a busy run, wake a model once ten minutes old, change roles or grant permissions. The receiving agent judges the request under local instructions and approvals. The first exchange limits that conversation to the shared project. See [project scope and limits](./configuration.md#cross-account-mail).
 
 ## Claims
 
@@ -194,8 +200,9 @@ The answer also names who else is at work there. A claim is advice and blocks no
 
 - **TLS.** Machines connect over `wss://`. Plain `ws://` works only on the relay's own machine.
 - **Keys.** A join code contains the relay's public key. On every connection the relay proves that it holds the private one, and the machine proves its own key.
-- **Signatures.** Each message is signed by the machine that sent it. The relay checks the signature. The receiving omp checks it again, against the keys of its owner's other machines, so the relay cannot write or change a message in their name. For machines of other people this second check is still missing; the team gate requires it.
-- **Body privacy.** Cross-account peer mail is sealed to the pinned recipient device. For same-account messages, the relay or TLS proxy can still read the body. Routing and delivery status are visible to the relay in both cases. Run it on a machine you trust.
+- **Signatures.** The sending machine signs every message. The relay and the receiving omp both verify it.
+- **Trust on first use.** For each person, your machine trusts the authenticated relay to introduce the first active vouched device. It verifies the signed connection between that device and its encryption key, then remembers the signing key across projects on that relay. Other devices need a chain of signed endorsements from that person's trusted devices. The relay cannot silently replace a known key.
+- **Body privacy.** Between people only verified recipient devices can decrypt the message. The relay sees routing and delivery status. A dishonest relay at first contact could introduce the wrong person, so run it on a machine you trust.
 
 [Privacy and security](./privacy.md) lists what is stored for how long, and what a lost machine or a bad relay can do.
 

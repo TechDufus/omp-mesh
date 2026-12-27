@@ -2,46 +2,8 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CLOCK_SKEW_MS, generateKey, HOUR, RUNS_PER_SENDER, RUNS_PER_SENDER_WINDOW_MS, RUNS_TOTAL, RUNS_TOTAL_WINDOW_MS } from "@omp-mesh/protocol";
-import { peerContacts, PeerWakeBudget } from "../src/peer-mail";
-
-async function encryptionKey(): Promise<string> {
-	const { publicKey } = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
-	return Buffer.from(await crypto.subtle.exportKey("raw", publicKey)).toString("base64url");
-}
-
-const bob = { project: "web-app", member: "bob", key: generateKey().publicKey, encryptionKey: await encryptionKey() };
-const carol = { project: "web-app", member: "carol", key: generateKey().publicKey, encryptionKey: await encryptionKey() };
-
-describe("peer contacts", () => {
-	test("a member's pins are scoped separately to each project", () => {
-		const upstream = { ...bob, project: "api", key: generateKey().publicKey };
-		expect(peerContacts([bob, upstream, carol], "alice")).toEqual([bob, upstream, carol]);
-	});
-
-	test("duplicate identities never choose their key by order or override other pins", () => {
-		const conflict = { ...bob, key: generateKey().publicKey };
-		expect(peerContacts([bob, carol, conflict, bob], "alice")).toEqual([carol]);
-	});
-
-	test("absent or malformed settings give no authority", () => {
-		const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-		const nonCanonical = bob.key.slice(0, -1) + alphabet[alphabet.indexOf(bob.key.slice(-1)) + 1];
-		for (const entry of [
-			null,
-			{ ...bob, project: "web.app" },
-			{ ...bob, member: "anyone" },
-			{ ...bob, member: "alice" },
-			{ ...bob, key: `${bob.key}=` },
-			{ ...bob, key: bob.key.slice(1) },
-			{ ...bob, key: nonCanonical },
-			{ ...bob, encryptionKey: undefined },
-			{ ...bob, encryptionKey: bob.key },
-		]) expect(peerContacts([carol, entry], "alice")).toEqual([]);
-		expect(peerContacts(undefined, "alice")).toEqual([]);
-		expect(peerContacts(bob, "alice")).toEqual([]);
-	});
-});
+import { CLOCK_SKEW_MS, HOUR, RUNS_PER_SENDER, RUNS_PER_SENDER_WINDOW_MS, RUNS_TOTAL, RUNS_TOTAL_WINDOW_MS } from "@omp-mesh/protocol";
+import { PeerWakeBudget } from "../src/peer-mail";
 
 describe("peer wake budget", () => {
 	let dir: string;

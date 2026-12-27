@@ -198,7 +198,7 @@ export function DocsIndex({ pages }: { pages: readonly Page[] }) {
 							</table>
 						</div>
 						<p>
-							How it works says what has to hold before <a href={`${prefix}${pageUrl("site/docs/concepts.md")}#messages-between-different-people`}>messages between different people</a> are switched on.
+							See how <a href={`${prefix}${pageUrl("site/docs/concepts.md")}#messages-between-different-people`}>messages between different people</a> use project access and which updates they need.
 						</p>
 					</div>
 					<ul className="doc-ways">

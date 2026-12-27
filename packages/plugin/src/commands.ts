@@ -16,7 +16,7 @@ import { versionText } from "./version";
 import { UNVOUCHED } from "./wording";
 
 const HELP =
-	"/mesh shows who is here and what waits. /mesh take lets in what waits. /mesh connect <code> [as <name>] joins a relay; without a code it makes one for another machine of yours. /mesh leave removes this machine's access. /mesh identity shows its public keys.";
+	"/mesh shows who is here and what waits. /mesh take lets in what waits. /mesh connect <code> [as <name>] joins a relay; without a code it makes one for another machine of yours. /mesh leave removes this machine's access. /mesh identity shows its public keys for diagnostics.";
 
 /** What a message that only the relay still has waits for, by the relay's word for it. */
 const WHY: Record<WaitWhy, string> = {
@@ -127,7 +127,7 @@ async function connect(pi: ExtensionAPI, mesh: Mesh, text: string, ctx: Extensio
 		const before = known && member !== undefined && known.settings.member !== member ? `\nIt is joined there as ${known.settings.member} now; going on replaces that.` : "";
 		return ctx.ui.confirm(
 			member === undefined ? `Join ${host}?` : `Join ${host} as ${member}?`,
-			`${whose}${before}\n\nIt covers repositories of:\n${list}\n\nomp connects by itself in listed repositories of owners you accept, and only for projects you have access to. Joining this machine does not give you project access; whoever runs the relay controls that. People on your project see that you are there, your branch and issue. Cross-account messages are off unless both devices opt in separately.${owners.length ? " On GitHub, GitLab, Bitbucket and Codeberg, reading another repository of an accepted owner does not by itself hide your branch or issue." : ""}`,
+			`${whose}${before}\n\nIt covers repositories of:\n${list}\n\nomp connects by itself in listed repositories of owners you accept, and only for projects you have access to. Joining this machine does not give you project access; whoever runs the relay controls that. People on your project see that you are there, your branch and issue.${owners.length ? " On GitHub, GitLab, Bitbucket and Codeberg, reading another repository of an accepted owner does not by itself hide your branch or issue." : ""}\n\nProject access automatically lets members exchange encrypted direct messages in fresh conversations. The first exchange with another member limits that conversation to the shared project. A message can wake an idle agent but grants no tool permissions. This machine trusts the relay for each member's first device and checks that a trusted device of theirs vouches for each additional one.`,
 		);
 	});
 	if (!joined) return ctx.ui.notify("Not joined.");
@@ -277,10 +277,30 @@ function workLine(mesh: Mesh, item: WorkItem): string {
 	return `${claimed ? "claimed" : "changed"} ${what.join(": ")}${repo ? ` in ${repo}` : ""}, ${claimed ? "" : "last "}${since_s < 3600 ? `${Math.floor(since_s / 60)} min` : `${Math.floor(since_s / 3600)} h`} ago`;
 }
 
+function projectMessages(mesh: Mesh, addresses?: readonly string[]): string {
+	if (mesh.peerMailEnabled()) {
+		return addresses?.length
+			? `Project messages: encrypted direct messages to ${addresses.join(", ")}.`
+			: "Project messages: no verified address for another member yet. Check that both members have access to the same project and have connected a vouched machine with an updated plugin and relay.";
+	}
+	const reason = mesh.peerPolicyBlock();
+	const next = "Start a fresh conversation with /new in the shared project's checkout.";
+	switch (reason) {
+		case "memory":
+			return `Project messages need memory.backend set to off and autolearn.enabled set to false. ${next}`;
+		case "provider":
+			return `Project messages need models without request overrides that can add tools or outside context. Check the active model and its fallbacks. ${next}`;
+		case "unavailable":
+			return `Project messages are unavailable because omp-mesh could not verify this session's settings. ${next}`;
+		default:
+			return `Project messages are unavailable in this conversation. ${next}`;
+	}
+}
+
 function describe(mesh: Mesh, store: RelayStore): string {
 	const { record, linkState = "connecting" } = mesh;
 	const { member, deviceName } = store.settings;
-	const roster = mesh.roster();
+	const roster = mesh.roster("person");
 	const identity = mesh.address ?? `${member} (${deviceName})`;
 	const headline = linkState === "up" && mesh.vouched && roster?.joined.length === 0
 		? `relay connected as ${identity}; no project access for this conversation`
@@ -291,10 +311,14 @@ function describe(mesh: Mesh, store: RelayStore): string {
 	if (problem) lines.push(`${problem.charAt(0).toUpperCase()}${problem.slice(1)}${problem.endsWith(".") ? "" : "."}`);
 	if (!mesh.vouched) lines.push(`Not vouched for: ${UNVOUCHED}.`);
 	if (record.held) lines.push(`This conversation ${holdText(record.held)}: others see no branch or issue of it, and nothing of it is counted.`);
-	if (record.peerProject) lines.push(roster?.peerMail?.length ? `Peer mail is enabled in ${record.peerProject}.` : `Peer mail is unavailable in ${record.peerProject} right now; check the connection, grants and pinned contacts.`);
+	if (linkState === "up" && mesh.vouched && roster?.joined.length) {
+		lines.push(projectMessages(mesh, roster.peerMail));
+		const blocked = mesh.unverifiedMembers();
+		if (blocked.length) lines.push(`Could not verify all machines for ${blocked.join(", ")}. Those machines cannot receive your messages. Check the enrollment with the member before trusting a replacement.`);
+	}
 	const file = path.join(store.dir, "relay.json");
-	if (store.maxRunsPerHour !== undefined) lines.push(`Messages may start or join at most ${store.maxRunsPerHour} run(s) an hour in a conversation here, as you set in ${file}; more wait until there is room.`);
-	if (store.ignoredLimit !== undefined) lines.push(`There is no limit on runs here: maxRunsPerHour is ${store.ignoredLimit} in ${file}, and only a whole number from 1, without quotes, sets one.`);
+	if (store.maxRunsPerHour !== undefined) lines.push(`Messages from your own agents may start or join at most ${store.maxRunsPerHour} run(s) an hour in a conversation here, as you set in ${file}; more wait until there is room.`);
+	if (store.ignoredLimit !== undefined) lines.push(`There is no limit on runs from your own agents here: maxRunsPerHour is ${store.ignoredLimit} in ${file}, and only a whole number from 1, without quotes, sets one.`);
 	lines.push(...waitingLines(mesh));
 	const own = mesh.work();
 	if (own.length > 0) lines.push("Your other agents see of this conversation:", ...own.map(item => `  ${workLine(mesh, item)}`));
@@ -305,9 +329,10 @@ function describe(mesh: Mesh, store: RelayStore): string {
 		lines.push("", peers.length ? project : `${project}: nobody else here yet`);
 		for (const peer of peers) {
 			lines.push(`  ${peer.member}${peer.conversations.length ? "" : "  not there"}`);
-			for (const { address, state, branch, issue, work = [] } of peer.conversations) {
-				lines.push(`    ${address}  ${state}${branch ? `  ${branch}` : ""}${issue ? `  #${issue.number}` : ""}`);
-				lines.push(...work.map(item => `      ${workLine(mesh, item)}`));
+			for (const { address, state, branch, issue, mail, work = [] } of peer.conversations) {
+				const readOnly = peer.member !== member && !mail ? "  (presence only)" : "";
+				lines.push(`    ${address}  ${state}${branch ? `  ${branch}` : ""}${issue ? `  #${issue.number}` : ""}${readOnly}`);
+				if (peer.member === member) lines.push(...work.map(item => `      ${workLine(mesh, item)}`));
 			}
 		}
 	}
@@ -316,7 +341,7 @@ function describe(mesh: Mesh, store: RelayStore): string {
 		lines.push("", "The last messages to you, and what became of them:");
 		for (const { from, by, minutesAgo, outcome } of landed)
 			lines.push(`  from ${from}: ${OUTCOMES[outcome]} ${by}${by === mesh.address ? " (here)" : ""}, ${minutesAgo < 60 ? `${minutesAgo} min` : `${Math.floor(minutesAgo / 60)} h`} ago`);
-		lines.push("A machine you do not know? Have whoever runs the relay remove it: what it read comes back to you.");
+		lines.push("A machine you do not know? Have whoever runs the relay remove it.");
 	}
 	return lines.join("\n");
 }

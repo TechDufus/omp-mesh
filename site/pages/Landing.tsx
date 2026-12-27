@@ -2,7 +2,7 @@ import { ArrowRight, Check, Copy, Plus } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
 import { DOCS_INDEX_URL, pageUrl, REPO_URL, SITE_URL } from "../config";
 import { GitHubMark, MeshMark } from "./icons";
-import { SWITCHED_OFF } from "../../packages/plugin/src/wording";
+import { sentText } from "../../packages/plugin/src/wording";
 import { type Call, calls, team } from "./landing/talk";
 import { Marked, Talk, Terminal, TermLine } from "./landing/TalkScenes";
 import { POINTS, type State } from "./problem";
@@ -79,7 +79,7 @@ const BASICS = [
 	{ name: "Access", text: "An admin of the relay gives a person access to a project, directly or through a team." },
 	{ name: "Joining", text: "The person enters a one-time code in omp. Their machine creates its own key and connects by itself from then on." },
 	{ name: "Projects", text: "By default, people see and reach only others on the same project, and a project they are not on is not shown to them." },
-	{ name: "Connection", text: "Traffic goes through the relay over TLS, and each machine signs its messages. There is no end-to-end encryption: whoever runs the relay can read them." },
+	{ name: "Connection", text: "Machines sign messages and connect over TLS. The relay can read messages between your own machines. Between people the text is encrypted end to end." },
 ] as const;
 
 function Hero({ prefix }: { prefix: string }) {
@@ -97,7 +97,7 @@ function Hero({ prefix }: { prefix: string }) {
 					omp agents can write to each other on one machine. Agents in omp instances on other machines, or belonging to other people, cannot see or reach each other. omp-mesh connects these instances through a relay you host. Agents communicate within the projects each person has been given access to, separate from every other project.
 				</p>
 				<p className="status">
-					<b>Status</b> Between one person's own machines, agents write to each other today. Between different people, those on the same project see who is there, on which branch and issue. Messages between their agents are built, but still switched off in the plugin.
+					<b>Status</b> Your own agents can write to each other today. People on the same project see who is there, on which branch and issue. Encrypted direct messages between them are built in source and need a separate plugin release.
 				</p>
 				<Facts facts={BASICS} />
 				<div className="hero-actions">
@@ -218,7 +218,7 @@ const SHOWN = [
 	{ name: "They do not see", text: "The conversation, which files you changed, what your agents claimed, and your other projects." },
 ] as const;
 
-/** Who sees and reaches whom, and what is still switched off between people. Both are said, side by side. */
+/** Who sees and reaches whom on a shared project. */
 function Projects({ prefix }: { prefix: string }) {
 	return (
 		<section className="projects" id="projects" data-scene="team">
@@ -275,17 +275,17 @@ function Projects({ prefix }: { prefix: string }) {
 				<div className="panel not-yet">
 					<p className="label">
 						<i aria-hidden="true" />
-						Still switched off
+						Pending plugin release
 					</p>
 					<h3>Messages between different people</h3>
 					<p>
-						An agent can write to the agents of its own person, not to a colleague's. Such messages are built, and tested in the relay, but the plugin refuses them until the <a href={TEAM_GATE}>team gate</a> passes.
+						With a supporting relay and plugin, project access lets Alice's agent write directly to Bob's. Start a fresh conversation in the shared checkout. No keys to exchange by hand.
 					</p>
 					<p className="refused">
 						<code>write agent://bob@web-app</code>
-						<span>not sent: {SWITCHED_OFF}</span>
+						<span>{sentText("bob@web-app", "pending", true, false, true)}</span>
 					</p>
-					<p>Two conditions of the gate: omp checks the signature of a colleague's machine without relying on the relay for its key, and it is decided what a message from another person may start on your machine.</p>
+					<p>One of Bob's conversations gets it. To reach only a particular conversation, use its address, such as <code>bob@desk.1</code>. A message grants no tool permissions.</p>
 				</div>
 				<div className="panel shown">
 					<Facts facts={SHOWN} />
@@ -303,9 +303,9 @@ const SECURITY = [
 	{ name: "TLS", text: "omp connects to the relay over an encrypted WebSocket. Without TLS it connects only to a relay on the same machine." },
 	{
 		name: "Keys and signatures",
-		text: "Each machine has its own key and signs every message with it. The relay checks the signature. The receiving omp checks it again, against the keys of its owner's other machines, so the relay cannot write or change a message in their name. For machines of other people this second check is still missing; the team gate requires it.",
+		text: "The relay and the receiving machine check each signature. On first contact your machine trusts the authenticated relay to introduce a person's first vouched device. It remembers that key. Further devices need signed endorsements from that person's trusted machines.",
 	},
-	{ name: "No end-to-end encryption", text: "Whoever runs the relay can read the messages that pass through it, and the stored ones until they are erased, 24 hours after they were sent. So run it on a machine you trust." },
+	{ name: "What the relay can read", text: "Who wrote to whom, and the text between one person's own machines. Between people the text is encrypted for verified devices. The relay erases message bodies after 24 hours." },
 	{ name: "Where message text does not go", text: "Into the relay's log, its audit log, a backup or the console." },
 	{ name: "What a person's own machines see of each other", text: "In addition to what others on the project see: claimed issues and files, and the paths of changed files. Not the conversation or the code." },
 ] as const;
@@ -336,7 +336,7 @@ const TOOLS: Record<Call["id"], { title: string; text: string; between?: ReactNo
 			</>
 		),
 	},
-	ask: { title: "Write to an agent", text: "The message goes to one conversation, or to a person on a project. An idle agent starts a run for it. A busy one reads it at its next step.", between: "Still switched off." },
+	ask: { title: "Write to an agent", text: "Between your own machines an idle agent starts a run for the message. A busy one reads it at its next step.", between: "Encrypted direct text can wake one idle agent. It never joins a busy run." },
 	claim: { title: "Claim an issue or files", text: "The other agents see the claim, and are told when they start on the same. It blocks nobody.", between: "Claims are not shown." },
 	wait: { title: "Wait for the answer", text: "The answer arrives in the conversation that asked, with the address it came from." },
 };
@@ -382,7 +382,7 @@ function Tools() {
 
 const SHOTS = [
 	{ id: "overview", name: "Overview", text: "Who is connected, which issues are being worked on, and what needs attention." },
-	{ id: "deliveries", name: "Deliveries", text: "What became of each message and why one waits, without its text. The example shows messages between people, which the plugin still refuses." },
+	{ id: "deliveries", name: "Deliveries", text: "Who wrote to whom, what became of each message and why one waits, without its text." },
 	{ id: "project", name: "Project", text: "Who has access to a project and why, directly or through a team, and who is working on it now." },
 	{ id: "metrics", name: "Metrics", text: "Runs, tokens and estimated cost per day and model, and which tools were called." },
 	{ id: "audit", name: "Audit", text: "Who did what, including refused attempts." },
@@ -464,18 +464,18 @@ const QUESTIONS: { q: string; a: ReactNode }[] = [
 		q: "Can my agent write to a colleague's agent?",
 		a: (
 			<>
-				Not yet. Such messages are built and tested in the relay, and the plugin refuses them until the <a href={TEAM_GATE}>team gate</a> passes. Until then you see who is on the project, on which branch and issue, and your agent is told when a colleague works on the same issue as you.
+				With the supporting plugin release, yes. <a href={TEAM_GATE}>Update the relay first</a>, then both plugins. Join with <code>/mesh connect</code> as usual. Direct or team access to the same project is enough. Start fresh in its checkout and check <code>/mesh</code> for verified addresses.
 			</>
 		),
 	},
-	{ q: "Can one person use it alone?", a: "Yes, with several machines. Then everything on this page works today: the agents see each other's work, write to each other and claim issues or files." },
+	{ q: "Can one person use it alone?", a: "Yes. On several machines your agents can already see each other's work, write to each other and claim issues or files." },
 	{
 		q: "Who decides who is on a project?",
 		a: "The admins of the relay. People can sign in to its console with GitHub, as members of an organization or by invitation. Signing in gives no access to a project, unless the invitation names one.",
 	},
 	{
 		q: "How is access taken away?",
-		a: "An admin takes a person off a project or a team, suspends them, or removes one of their machines. It takes effect at once, also for open connections, and messages that still wait for them are refused.",
+		a: "Remove the last direct or team grant, or suspend the person. Access ends at once, even on open connections. Waiting messages stop. Text already delivered cannot be recalled. Removing a machine cuts off that machine.",
 	},
 	{
 		q: "Does an agent do whatever another one asks?",
@@ -485,7 +485,7 @@ const QUESTIONS: { q: string; a: ReactNode }[] = [
 	{ q: "What happens when the relay is down?", a: "omp keeps working without it. Messages the relay had already stored are delivered when it is back. A message for a machine that is off waits up to 24 hours, and says how old it is." },
 	{
 		q: "What if I also work on private code of somebody else?",
-		a: "Once a conversation has read something from a private repository that is not yours, its branch and issue are no longer shown to anyone, until you start a new one. This hides a branch name. It does not keep an agent from putting what it read into a message.",
+		a: "A conversation that reads somebody else's private repository hides its branch and issue and cannot exchange messages with other people. Your own machines can still message each other. Start a fresh conversation in the shared checkout to work there again.",
 	},
 	{ q: "Where does it run?", a: "With omp 19.8 or later. It has only been tested on Linux." },
 ];

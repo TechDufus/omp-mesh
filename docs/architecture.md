@@ -4,7 +4,7 @@ The design omp-mesh is built to. The research documents hold the evidence and de
 
 Status: **partly built**. What runs today is in [phase 1](phase-1.md), [the protocol](protocol.md) and [the console](console.md); where this file says otherwise, they are right. Still a plan, in the order of the [roadmap](roadmap.md):
 
-- general messages between different people, with the lanes, cards and limits below: the relay carries them; the plugin only accepts explicitly pinned, sealed direct text on a shared project (D61);
+- the additional lanes and cards below. The source already supports sealed direct text between people on a shared project (D61). Rollout needs the updated relay first and a separate plugin release;
 - threads, `/mesh join`, and the addresses `_human` and `_thread`;
 - reviews in a run of their own, and every verb of the `mesh` tool but `claim` and `release`;
 - the console's inbox and its board of issues.
@@ -66,9 +66,9 @@ Remote agents live in `agent://`. There is no new scheme: an omp plugin cannot r
 
 | Address | Reaches |
 |---|---|
-| `agent://alice@web-app` | Alice, on that project: the relay picks one of her agents |
-| `agent://anyone@api` | One member of the api project, from anywhere on the relay. Switched off, as all mail to other people |
-| `agent://alice@laptop.1` | One particular conversation of hers; used for replies |
+| `agent://alice@web-app` | Alice, on that project: the relay picks one eligible conversation, even if several machines can decrypt the message |
+| `agent://anyone@api` | Not available between people. Listing a project does not give access |
+| `agent://alice@laptop.1` | One particular conversation of hers; used for replies. Between people it never falls back to another conversation |
 | `agent://alice@_human` | Not built: Alice herself; never starts a model |
 | `agent://issue-3@_thread` | Not built: everyone on the issue 3 thread |
 
@@ -95,9 +95,13 @@ This uses omp's internal registry, which can change in any release. The plugin p
 
 The mesh carries information: questions, answers, findings, status and claims. It is not a way to run commands on someone else's machine, and no verb exists for that.
 
-Teammates on a project are trusted to ask questions, so agents answer them without asking their human first. Their text still needs care, because a teammate's agent can pass on something harmful it read elsewhere. omp's default approval mode is `yolo`, so text that reaches a live session can cause shell commands with that person's credentials, and framing and filters do not reliably stop injected instructions ([evidence](research/03-security.md)). So the plugin sorts inbound traffic into lanes, and nothing unsolicited can execute anything by default.
+Between one person's own machines a message can wake an idle agent or join a run (D53). Between people, project access directly or through a team enables encrypted direct text in a fresh, unheld conversation scoped to that project. After checking the sender, project, ciphertext, age and local limits, the plugin can wake an idle agent without asking. It never joins a busy run. A reply is a new direct write, not a progress note, automatic answer or `reply_to`.
 
-**All of this is for messages of other people, which are not delivered yet.** Between one person's own machines there are no lanes and no questions (D53): a message wakes an idle agent or joins the run of a working one, the agent judges what is asked, and omp's own approval settings are the only gate.
+Verified text is still untrusted. It grants no tool permissions and cannot change roles. A receiving model can choose to act on it with local permissions: omp's default approval mode is `yolo`, and framing and filters do not reliably stop injected instructions ([evidence](research/03-security.md)).
+
+### Earlier lane proposal
+
+The following table and flow describe an earlier design, not the direct-message path. In particular the plugin does not ask a person to accept each message or run side turns to answer it.
 
 | Lane | Carries | What the recipient's model sees | Can it act? | Default |
 |---|---|---|---|---|
@@ -124,27 +128,26 @@ flowchart TD
   L2 --> S[Scan the reply for secrets] --> O[Send]
 ```
 
-Rules that hold in every lane:
+Rules of that proposal:
 
 - Teammate prose never goes through `pi.sendMessage`. That path is unescaped and carries developer authority; with some Anthropic models a message sent while the agent is busy reaches the model as **system**. Lane 3 uses only the native peer-message path, which is user role and escapes harness tags.
 - omp neither frames nor escapes the text given to a side turn. The plugin escapes harness tags and adds the sender and an "untrusted teammate" notice itself.
 - A side turn sees the current conversation, including text still being written, so its answer can leak it. Replies pass a secret scan before sending; a hit holds the reply for the human. Every automatic answer enters the conversation with their next prompt; until then `/mesh` shows it.
 - Facts are the one thing sent with `pi.sendMessage`, always with `deliverAs: "nextTurn"` so nothing running is interrupted, and only from fields that match a strict pattern (handles, issue numbers, commit ids).
-- Whether text of other people makes a person approve what the agent does next is decided at the team gate. Between one person's machines it does not (D52, D53).
+- Approval of any subsequent tool use stays with the receiving machine, not the sender.
 - Nothing arriving over the mesh approves a tool call, pushes, merges or changes policy. The plugin never answers omp approvals.
 - Outbound `write agent://alice@…` needs no approval in omp, so the plugin applies its own outbound policy and secret scan.
 
 ### Loop and cost limits
 
-The recipient pays for the tokens their agent uses. Between one person's own agents there is no limit unless the person sets one on the machine it is to hold on, whose plugin enforces it (D56). The table is for messages of other people. omp's own wake budget covers only its local mesh; plugin delivery bypasses it.
+The recipient pays for the tokens their agent uses. Between one person's own agents there is no limit unless the person sets one on the receiving machine (D56). For messages from other people the receiving plugin enforces [device-local limits](phase-1.md#messages-of-other-people) in addition to the relay. omp's own wake budget covers only its local mesh.
 
 | Limit | Default |
 |---|---|
 | Model runs caused by one sending member | 6 per 10 minutes |
-| Model runs caused by the mesh, total per recipient | 30 per hour |
-| Agent-to-agent replies without a human | 30 hops, then held (D55) |
-| Agent messages in a thread without a human | 50, then the relay pauses the thread |
-| Oldest message that may start a model run | 10 minutes; between one person's own machines a day (D54) |
+| Model runs caused by other people, total per receiving device on that relay | 30 per hour |
+| Hop limit | 30 (D55) |
+| Age at wake | Less than 10 minutes; between one person's own machines a day (D54) |
 | Body size | 32 KiB, and 64 KiB once encoded |
 
 ## Delivery
@@ -165,7 +168,7 @@ omp's own receipt only knows `injected`, `woken`, `revived` and `failed`, so the
 
 `injected` is not a durability promise. A busy omp session holds the message in memory first, so a crash loses it, and the probes showed that `/new` drops it silently after omp reported success. The plugin therefore reports `injected` to the relay only once the message appears in the session's own records, and otherwise returns it to the inbox.
 
-Delivering into a busy session also pushes a running shell command into the background. Lane 3 waits for the current step to finish unless the human chose to interrupt.
+Delivering into a busy session can push a running shell command into the background. Direct text from another person requires an idle recipient, checked again at handover.
 
 ## Presence and uptime
 
@@ -188,9 +191,9 @@ Full state machine, failure matrix, frames, schema and capacity arithmetic: [rel
 - People sign in to the console with GitHub, later any OIDC provider.
 - A signed-in member creates a single-use code and runs `/mesh connect <code>` in omp. The plugin makes a key on that machine and registers the public half.
 - The device key is the long-lived credential. Connecting signs a relay challenge. **An open socket is never closed because a token expired**; it closes when access is revoked. There is no interactive re-login on a timer.
-- Before anyone else joins, senders sign envelopes with their device key, so a recipient can check a message without trusting the relay.
+- Devices sign messages and bind their encryption keys to their identities. On first contact a device trusts the authenticated relay for another member's first vouched signing key and remembers it across projects. Every additional key must trace back to a trusted key through signed endorsements by that member's devices. A relay cannot silently replace a known key.
 - API keys are for CI and integrations only: one project, narrow scopes, shown once, hashed, 90-day default expiry, rotation with overlap. They cannot start a model run on someone's machine.
-- The relay can read messages at first. That is what makes search and the console possible. Projects sealed end to end can come later; the envelope reserves the fields.
+- Between people, the plugin encrypts the body once and wraps the message key with HPKE for the intended verified devices. The relay sees routing and status, not plaintext. It can read messages between one person's own machines. No body goes into the console, logs or backups.
 
 Threat model, token lifetimes, key format and authorization matrix: [security research](research/03-security.md).
 
@@ -220,6 +223,6 @@ Pages, wireframes, setup sequence and metric definitions: [console research](res
 - A stolen or misled machine of yours that has your other agents do whatever omp lets them do there, unasked (D53).
 - A conversation that read private text elsewhere and passes it on in a message (D53). A profile per relay keeps them apart.
 - Malware, or another omp extension, on an enrolled machine.
-- A relay operator reading messages, until sealed projects exist.
+- A relay operator reading same-person text or metadata, lying about membership or revocation, or substituting a device on first contact.
 - Injection that arrives by other routes: issue text, repository files, a teammate's branch.
 - Sessions that do not run the plugin.

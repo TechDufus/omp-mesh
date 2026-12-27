@@ -3,7 +3,6 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync
 import { join } from "node:path";
 import { type Catalog, exportKey, importKey, type KeyPair, type MeshDevice, ownerOf, parseCatalog, sameText, signStatement, type UsageMode, verifyStatement, vouchMac } from "@omp-mesh/protocol";
 import type { RelayScope } from "./binding";
-import type { PeerContact } from "./peer-mail";
 
 export interface RelaySettings {
 	key: string;
@@ -24,8 +23,6 @@ export interface RelaySettings {
 	/** Set by hand to keep this relay to one omp profile and daemon directory. */
 	profile?: string;
 	daemonDir?: string;
-	/** Public device keys verified out of band for this profile's one shared project. Off unless explicitly set. */
-	peerMail?: readonly PeerContact[];
 	/** Set by hand: how many runs in an hour messages may start or join in each conversation on this machine. Absent: no limit (D56). */
 	maxRunsPerHour?: number;
 	/** Absent until the person was told that this relay records numbers. */

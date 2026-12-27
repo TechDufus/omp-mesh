@@ -1,4 +1,5 @@
 import { MAX_BODY_BYTES, MAX_FRAME_BYTES, MAX_WAITING_ITEMS, MAX_WORK, MAX_WORK_PATHS, MOST_HOPS } from "./limits";
+import { isSealingKey } from "./mail";
 import { isBranch, isMemberName, isName, isRepoPath, isUuid, parseAddress } from "./names";
 import { parseRepo } from "./remotes";
 import { AGENT_KINDS, TOOL_KINDS } from "./usage";
@@ -62,6 +63,11 @@ function object<S extends Shape>(shape: S): ObjectCheck<S> {
 
 const bool: Check<boolean> = value => {
 	if (typeof value !== "boolean") throw new BadFrame("boolean");
+	return value;
+};
+
+const unavailable: Check<true> = value => {
+	if (value !== true) throw new BadFrame("unavailable");
 	return value;
 };
 
@@ -164,6 +170,8 @@ const peerConversation = object({
 	/** What it works on, and for how long it has been idle: only in what the same person's conversations are sent. */
 	work: optional(list(workItem, MAX_WORK)),
 	idle_s: optional(int(0, 1_000_000_000)),
+	/** Eligible for sealed mail on this project. Not proof of identity. */
+	mail: optional(bool),
 });
 const peer = object({
 	member,
@@ -172,12 +180,17 @@ const peer = object({
 });
 const cert = object({ by: key, sig: signature });
 const vouch = object({ code: uuid, mac: key });
-const device = object({
+const deviceFields = {
 	id: uuid,
 	name,
 	key,
 	/** Statements by other devices of the same person that this key is theirs (`["device", …]`). */
 	certs: list(cert, 64),
+};
+const mail = object({ encryption_key: text("encryption_key", isSealingKey), sig: signature });
+const mailDevice = object({ ...deviceFields, ...mail.shape });
+const device = object({
+	...deviceFields,
 	/** Set until the device that made the code has checked it. */
 	vouch: optional(vouch),
 });
@@ -234,7 +247,7 @@ const clientFrames = {
 	catalog_get: object({ device: uuid, sig: signature }),
 	/** A device removes itself. Needs no conversation: a short connection, like `catalog_get`. */
 	leave: object({ device: uuid, sig: signature }),
-	hello: object({ device: uuid, instance: uuid, agent_key: key, projects: list(name, 64), opened: bool, sig: signature }),
+	hello: object({ device: uuid, instance: uuid, agent_key: key, projects: list(name, 64), opened: bool, sig: signature, mail: optional(mail), mail_projects: optional(list(name, 64)) }),
 	/** `auto`: written without the person having typed since the message it answers arrived. */
 	send: object({ envelope: signed, auto: optional(bool) }),
 	query: object({ ids: list(uuid, 100) }),
@@ -275,7 +288,7 @@ const clientFrames = {
 		agents: list(agentCount, 16),
 		models: list(modelUsage, 96),
 	}),
-	projects: object({ names: list(name, 64) }),
+	projects: object({ names: list(name, 64), mail_projects: optional(list(name, 64)) }),
 	invite: object({}),
 	certify: object({ about: key, sig: signature }),
 	retire: object({}),
@@ -298,6 +311,7 @@ const relayFrames = {
 	/** The batch is counted, now or before, or is too old to be: forget it. */
 	usage_ok: object({ instance: uuid, seq: int(1, 1_000_000_000) }),
 	devices: object({ devices: list(device, 64) }),
+	mail_directory: object({ project: name, member, revision: int(1, Number.MAX_SAFE_INTEGER), devices: list(mailDevice, 64), unavailable: optional(unavailable) }),
 	presence: object({ project: name, peers: list(peer, 256) }),
 	accepted: object({ id: uuid, state: deliveryState }),
 	error: object({ id: optional(uuid), code: errorCode, retry_after_ms: optional(int(0, 1_000_000_000)), proto: optional(int(1, 1000)) }),
@@ -338,6 +352,7 @@ export type WaitingItem = NonNullable<RelayFrameOf<"waiting">["items"]>[number];
 export type WaitWhy = WaitingItem["why"];
 export type WorkItem = NonNullable<ClientFrameOf<"status">["work"]>[number];
 export type MeshDevice = RelayFrameOf<"devices">["devices"][number];
+export type MailDevice = RelayFrameOf<"mail_directory">["devices"][number];
 export type Issue = NonNullable<ClientFrameOf<"status">["issue"]>;
 export type Catalog = Result<typeof catalog>;
 export type UsageBatch = ClientFrameOf<"usage">;
@@ -348,7 +363,7 @@ export type UsageMode = NonNullable<RelayFrameOf<"welcome">["usage"]>;
 export const WIRE = {
 	clientFrames,
 	relayFrames,
-	shapes: { signed, envelope, sender, open: openDelivery, device, cert, vouch, peer, conversation: peerConversation, issue, work: workItem, item: landedItem, "waiting item": waitingItem, catalog, project: catalogProject, tool: toolCount, agent: agentCount, model: modelUsage },
+	shapes: { signed, envelope, sender, open: openDelivery, device, mail, "mail device": mailDevice, cert, vouch, peer, conversation: peerConversation, issue, work: workItem, item: landedItem, "waiting item": waitingItem, catalog, project: catalogProject, tool: toolCount, agent: agentCount, model: modelUsage },
 	values: { kind, "agent state": agentState, "conversation state": peerState, "delivery state": deliveryState, "ack state": ackState, reason, why: waitWhy, outcome, "usage mode": usageMode, "tool kind": toolKind, "agent kind": agentKind, system },
 	errorCodes: errorCode.values,
 };
@@ -401,8 +416,20 @@ export function fitsFrame(envelope: Omit<SendEnvelope, "sig">): boolean {
 }
 
 // `parse` returns the shape its table entry built for `t`, which is what the union says.
-export const parseClientFrame = (data: string): ClientFrame => parse(clientFrames, data) as ClientFrame;
-export const parseRelayFrame = (data: string): RelayFrame => parse(relayFrames, data) as RelayFrame;
+export function parseClientFrame(data: string): ClientFrame {
+	const frame = parse(clientFrames, data) as ClientFrame;
+	if (frame.t === "hello" || frame.t === "projects") {
+		const projects = frame.t === "hello" ? frame.projects : frame.names;
+		if (frame.mail_projects?.some(project => !projects.includes(project))) throw new BadFrame("mail_projects");
+	}
+	return frame;
+}
+
+export function parseRelayFrame(data: string): RelayFrame {
+	const frame = parse(relayFrames, data) as RelayFrame;
+	if (frame.t === "mail_directory" && frame.unavailable && frame.devices.length) throw new BadFrame("unavailable");
+	return frame;
+}
 
 export function parseCatalog(payload: string): Catalog {
 	try {

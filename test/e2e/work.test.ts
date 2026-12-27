@@ -16,6 +16,8 @@ afterAll(() => world?.close());
 
 const file = (omp: Omp, path: string, content = "x\n") => omp.tool("write", { path, content });
 const peers = async (omp: Omp) => (await omp.tool("read", { path: "agent://peers" })).text;
+// The conversation's own work is at the top level; another agent's work is nested under its address.
+const ownWork = async (omp: Omp) => (await peers(omp)).match(/^- (?:changed|claimed) .+$/gm)?.join("\n");
 const shows = (omp: Omp, what: string, there = true) => until(`${what} ${there ? "shown" : "gone"}`, async () => ((await command(omp, "/mesh")).includes(what) === there ? true : undefined), 30_000);
 const code = (machine: string, project: string) => join(world.root, machine, "code", project);
 /** The names of the tools the model was offered with this request. */
@@ -134,13 +136,13 @@ test("the files a conversation changed come back with it, also after omp was kil
 
 	const laptop = await world.omp("laptop", code("laptop", "switches"), { args: ["--continue"] });
 	expect(await connected(laptop)).toBe(lap);
-	const own = async () => (await peers(laptop)).split("What the others see of your work:")[1];
 	for (const copy of ["branch", "fork"]) {
-		for (const name of ["docs/one.md", "docs/two.md"]) expect(await own()).toContain(name);
+		const own = await ownWork(laptop);
+		for (const name of ["docs/one.md", "docs/two.md"]) expect(own).toContain(name);
 		const messages = (await laptop.rpc("get_branch_messages")).messages as { entryId: string }[];
 		await laptop.rpc(copy, { entryId: messages.at(-1)?.entryId });
 		await connected(laptop);
-		expect(await own()).toBeUndefined();
+		expect(await ownWork(laptop)).toBeUndefined();
 		await laptop.rpc("switch_session", { sessionPath: sessionFile });
 		expect(await connected(laptop)).toBe(lap);
 	}
@@ -195,7 +197,7 @@ test("a claim is seen until omp closes, outlives a restart of the relay, is back
 	}, 40_000);
 	expect(heard(laptop)).toMatch(/claimed `docs\/mine.md` [^\n]*Before you go on, ask them/);
 	await desktop.tool("mesh", { op: "release", paths: ["docs/mine.md"] });
-	expect(await peers(laptop)).toContain("What the others see of your work:\n- claimed issue 12, `src`");
+	expect(await ownWork(laptop)).toContain("claimed issue 12, `src`");
 	await until("both see each other again", async () => ((await command(laptop, "/mesh")).includes(desk) ? true : undefined));
 	const released = await laptop.tool("mesh", { op: "release" });
 	expect(released.text).toContain("Released: issue 12, `src` in github.com/acme/claims.");

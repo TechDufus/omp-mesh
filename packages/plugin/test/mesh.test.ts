@@ -5,8 +5,9 @@ import path from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent/extensibility/extensions/types";
 import { AgentRegistry } from "@oh-my-pi/pi-coding-agent/registry/agent-registry";
 import type { AgentSessionHandle } from "@oh-my-pi/pi-coding-agent/session/agent-session-handle";
-import { getActiveProfile, setProfile } from "@oh-my-pi/pi-utils";
-import { type ClientFrame, type Envelope, generateKey, HOUR, type KeyPair, MINUTE, MOST_HOPS, newNonce, parseClientFrame, type RelayFrame, type SendEnvelope, signStatement, verifyStatement } from "@omp-mesh/protocol";
+import { Settings } from "@oh-my-pi/pi-coding-agent/config/settings";
+import { type ClientFrame, type Envelope, generateKey, HOUR, type KeyPair, type MailDevice, MINUTE, MOST_HOPS, newNonce, parseClientFrame, type RelayFrame, type SendEnvelope, signStatement, verifyStatement } from "@omp-mesh/protocol";
+import { readReason } from "../src/hold";
 import { RelayStore } from "../src/config";
 import { processStart } from "../src/local";
 import { Mesh } from "../src/mesh";
@@ -43,13 +44,16 @@ let stalled: number | undefined;
 let mesh: Mesh;
 let cwd: string;
 let sessionId: string;
+let mainSessionId: string;
+const model = { provider: "local", id: "chat" };
 let count = 0;
 
 /** Opens a conversation, or the same one again, as omp does when it starts and on a `/resume`; a copy names its `parentSession`. */
 async function open(one: Mesh, id: string, where: () => string, parentSession?: string): Promise<void> {
 	const sessionManager = { getSessionId: () => id, getEntries: () => entries, getHeader: () => ({ parentSession }), getCwd: where, getSessionFile: () => undefined, ensureOnDisk: async () => {} };
 	const ui = { confirm: async () => true, notify: () => {}, setStatus: () => {}, setWidget: () => {}, select: async () => undefined };
-	one.bind(ompApi({ appendEntry: (_type: string, note: object) => notes.push(note) }), { sessionManager, hasUI: true, ui, model: {} } as unknown as ExtensionContext);
+	mainSessionId = id;
+	one.bind(ompApi({ appendEntry: (_type: string, note: object) => notes.push(note) }), { sessionManager, hasUI: true, ui, model } as unknown as ExtensionContext);
 	await one.ready;
 }
 
@@ -107,6 +111,11 @@ beforeEach(async () => {
 	store.setCatalog(payload, signStatement(relay, ["catalog", relay.publicKey, payload]));
 
 	const session = {
+		sessionManager: { getSessionId: () => mainSessionId },
+		settings: Settings.isolated(),
+		subscribe: () => () => {},
+		modelRegistry: { find: () => undefined, hasProvider: () => false, onCatalogLanded: () => () => {} },
+		model,
 		isStreaming: false,
 		ircWakesPending: false,
 		hasQueuedIrcFrom: () => false,
@@ -286,56 +295,112 @@ test("a relay pinned to a daemon directory is connected to there, however its pa
 	}
 });
 
-test("exchanges sealed text with a pinned contact without exposing it to the relay", async () => {
-	const address = "bob@desk.1";
+/** A first-contact binding from the authenticated directory. No local configuration or extra join. */
+async function contact(member = "bob", name = "desk") {
 	const signing = generateKey();
-	const dir = path.join(mesh.root, "peer-bob");
+	const dir = path.join(mesh.root, `peer-${member}-${name}`);
 	mkdirSync(dir, { mode: 0o700 });
-	const bob = new SealedMail(dir, relay.publicKey);
-	const store = RelayStore.all(mesh.root, () => {})[0];
-	const alice = new SealedMail(store.dir, relay.publicKey);
-	const oldProfile = getActiveProfile();
-	const oldDaemon = process.env.OMP_DAEMON_DIR;
-	const daemonDir = path.join(mesh.root, "peer-daemon");
-	try {
-		setProfile("peer-project");
-		process.env.OMP_DAEMON_DIR = daemonDir;
-		store.update({ profile: "peer-project", daemonDir, peerMail: [{ member: "bob", project: "web", key: signing.publicKey, encryptionKey: await bob.publicKey() }] });
-		await open(mesh, Bun.randomUUIDv7(), () => cwd);
-		await until(() => mesh.address === SELF);
-		expect(mesh.writeRefusal(PEER)).toContain("only to pinned contacts");
-		say({ t: "presence", project: "web", peers: [{ member: "bob", conversations: [{ address, state: "idle" }] }] });
-		await until(() => AgentRegistry.global().get("bob@web") !== undefined);
-		const target = AgentRegistry.global().get("bob@web")?.session;
-		if (!target) throw new Error("the pinned contact does not have a write address");
-		const question = "The migration still needs a review.";
-		await target.deliverIrcMessage({ id: Bun.randomUUIDv7(), from: "Main", to: "bob@web", body: question, ts: Date.now() });
-		const outgoing = sends().at(-1);
-		if (!outgoing) throw new Error("the relay saw no envelope");
-		expect(outgoing.body).not.toContain(question);
-		expect(await bob.open(outgoing.body, outgoing)).toBe(question);
-		expect(outgoing.project).toBe("web");
+	const mail = new SealedMail(dir, relay.publicKey);
+	const id = Bun.randomUUIDv7();
+	const key = signing.publicKey;
+	const encryption_key = await mail.publicKey();
+	const sig = signStatement(signing, ["mail-device", relay.publicKey, member, id, name, key, encryption_key]);
+	const binding: MailDevice = { id, name, key, encryption_key, sig, certs: [] };
+	const address = `${member}@${name}.1`;
+	const presence = { member, conversations: [{ address, state: "idle" as const, mail: true }] };
+	return { signing, mail, binding, address, presence };
+}
 
-		const id = Bun.randomUUIDv7();
-		const reply = "I reviewed the migration.";
-		const scope = { id, from: address, to: "alice@web", project: "web" };
-		const body = await bob.seal(await alice.publicKey(), reply, scope);
-		const sent_at = Date.now();
-		const sig = signStatement(signing, ["message", relay.publicKey, id, "message", address, scope.to, scope.project, body, "", 1, sent_at]);
-		const sender = { member: "bob", address, device: Bun.randomUUIDv7(), project: "web", on_project: true };
-		stored.set(id, { ...scope, kind: "message", sender, body, hops: 1, sig, sent_at, accepted_at: sent_at, expires_at: sent_at + MINUTE });
-		say({ t: "offer", delivery: id, attempt: 1, kind: "message", sender, to: scope.to, hops: 1, age_s: 0 });
-		await until(() => handed.some(message => message.id === id));
-		expect(handed.find(message => message.id === id)?.body).toContain(reply);
-		expect(handed.find(message => message.id === id)?.body).not.toContain(body);
+test("shares sealed text with verified people alongside own agents; a directory withdrawal stops only that member", async () => {
+	const bob = await contact();
+	const carol = await contact("carol");
+	const store = mesh.store!;
+	const hello = heard.find(frame => frame.t === "hello");
+	if (!hello?.mail) throw new Error(`no project key announced: ${mesh.peerPolicyBlock()}`);
+	expect(verifyStatement(store.deviceKey.publicKey, ["mail-device", relay.publicKey, "alice", store.settings.device, "laptop", store.deviceKey.publicKey, hello.mail.encryption_key], hello.mail.sig)).toBe(true);
+	for (const person of [bob, carol]) say({ t: "mail_directory", project: "web", revision: 1, member: person.presence.member, devices: [person.binding] });
+	say({ t: "presence", project: "web", peers: [
+		{ member: "alice", conversations: [{ address: PEER, state: "idle" }] }, bob.presence, carol.presence,
+	] });
+	await until(() => AgentRegistry.global().get("carol@web") !== undefined);
+	for (const to of [PEER, "bob@web", bob.address, carol.address]) expect(mesh.writeRefusal(to)).toBeUndefined();
+	expect(mesh.writeRefusal("bob@another.1")).toContain("not sent");
+	const target = AgentRegistry.global().get("bob@web")?.session;
+	if (!target) throw new Error("the verified contact does not have a write address");
+	const question = "The migration still needs a review.";
+	await target.deliverIrcMessage({ id: Bun.randomUUIDv7(), from: "Main", to: "bob@web", body: question, ts: Date.now() });
+	const outgoing = sends().at(-1)!;
+	expect(outgoing.body).not.toContain(question);
+	expect(await bob.mail.openFor(bob.binding.id, outgoing.body, outgoing)).toBe(question);
+	expect(await carol.mail.openFor(carol.binding.id, outgoing.body, outgoing)).toBeUndefined();
 
-		mesh.hold({ kind: "repository", what: "github.com/alice/not-shared" });
-		expect(mesh.writeRefusal("bob@web")).toContain("not sent");
-	} finally {
-		setProfile(oldProfile);
-		if (oldDaemon === undefined) delete process.env.OMP_DAEMON_DIR;
-		else process.env.OMP_DAEMON_DIR = oldDaemon;
-	}
+	const id = Bun.randomUUIDv7();
+	const reply = "I reviewed the migration.";
+	const scope = { id, from: bob.address, to: "alice@web", project: "web" };
+	const alice = { ...hello.mail, id: store.settings.device, name: "laptop", key: store.deviceKey.publicKey, certs: [] };
+	const body = await bob.mail.sealFor([alice], reply, scope);
+	const sent_at = Date.now();
+	const sig = signStatement(bob.signing, ["message", relay.publicKey, id, "message", bob.address, scope.to, scope.project, body, "", 1, sent_at]);
+	const sender = { member: "bob", address: bob.address, device: bob.binding.id, project: "web", on_project: true };
+	stored.set(id, { ...scope, kind: "message", sender, body, hops: 1, sig, sent_at, accepted_at: sent_at, expires_at: sent_at + MINUTE });
+	say({ t: "offer", delivery: id, attempt: 1, kind: "message", sender, to: scope.to, hops: 1, age_s: 0 });
+	await until(() => handed.some(message => message.id === id));
+	expect(handed.find(message => message.id === id)?.body).toContain(reply);
+	expect(handed.find(message => message.id === id)?.body).not.toContain(body);
+
+	say({ t: "mail_directory", project: "web", revision: 2, member: "bob", devices: [] });
+	await until(() => AgentRegistry.global().get(bob.address) === undefined);
+	expect(mesh.writeRefusal("bob@web")).toContain("not sent");
+	expect(mesh.roster("person")?.joined[0].peers.find(peer => peer.member === "bob")?.conversations).toMatchObject([{ address: bob.address, mail: undefined }]);
+	expect(mesh.roster()?.joined[0].peers.find(peer => peer.member === "bob")?.conversations).toEqual([]);
+	expect(mesh.writeRefusal("carol@web")).toBeUndefined();
+	await expect(target.deliverIrcMessage({ id: Bun.randomUUIDv7(), from: "Main", to: "bob@web", body: "not for a revoked device", ts: Date.now() })).rejects.toThrow("not sent");
+	expect(sends()).toEqual([outgoing]);
+	mesh.hold({ kind: "repository", what: "github.com/alice/not-shared" });
+	expect(mesh.writeRefusal("carol@web")).toContain("not sent");
+	expect(mesh.writeRefusal(PEER)).toBeUndefined();
+});
+
+test("the first exchange chooses one of two matching projects for this conversation and its copies", async () => {
+	const projects = ["web", "docs"].map(name => ({ name, remotes: ["github.com/acme/web"] }));
+	const payload = JSON.stringify({ version: 1, projects });
+	mesh.store!.setCatalog(payload, signStatement(relay, ["catalog", relay.publicKey, payload]));
+	sessionId = Bun.randomUUIDv7();
+	await open(mesh, sessionId, () => cwd);
+	await until(() => mesh.address === SELF);
+	const bob = await contact();
+	const carol = await contact("carol");
+	const both = () => {
+		say({ t: "welcome", address: SELF, member: "alice", joined: ["web", "docs"], visiting: [], open: [], epoch: Bun.randomUUIDv7(), vouched: true });
+		for (const [project, person] of [["web", bob], ["docs", carol]] as const) {
+			say({ t: "mail_directory", project, revision: 1, member: person.presence.member, devices: [person.binding] });
+			say({ t: "presence", project, peers: [person.presence] });
+		}
+	};
+	both();
+	await until(() => mesh.roster()?.peerMail?.length === 2);
+	const target = AgentRegistry.global().get(bob.address)?.session;
+	if (!target) throw new Error("missing verified sender");
+	await target.deliverIrcMessage({ id: Bun.randomUUIDv7(), from: "Main", to: bob.address, body: "web release notes", ts: Date.now() });
+	expect(mesh.writeRefusal("carol@docs")).toContain("not sent");
+	expect(mesh.writeRefusal(bob.address)).toBeUndefined();
+	await open(mesh, Bun.randomUUIDv7(), () => cwd, sessionId);
+	await until(() => mesh.address === SELF);
+	both();
+	await heardOut();
+	expect(mesh.writeRefusal(carol.address)).toContain("not sent");
+	expect(mesh.writeRefusal("bob@web")).toBeUndefined();
+});
+
+test("reading another project of an accepted owner closes only shared mail, also on resume", async () => {
+	const other = world.repo(`private-${count}`, { origin: "https://github.com/acme/legal" });
+	expect(mesh.peerMailEnabled()).toBe(true);
+	expect(await readReason("read", { path: path.join(other, "README.md") }, mesh.holdScope(cwd)!)).toBeUndefined();
+	expect(mesh.peerMailEnabled()).toBe(false);
+	await open(mesh, sessionId, () => cwd);
+	await until(() => mesh.address === SELF);
+	expect(mesh.peerMailEnabled()).toBe(false);
+	expect(mesh.writeRefusal(PEER)).toBeUndefined();
 });
 
 test("a message the relay calls released does not start the count of replies again", async () => {
@@ -574,7 +639,7 @@ describe("what is somebody else's", () => {
 		mesh.close("bye");
 		mesh.heartbeat();
 		await Bun.sleep(100);
-		expect(mesh.sessions.get(sessionId)).toEqual({ relay: relay.publicKey });
+		expect(mesh.sessions.get(sessionId)?.relay).toBe(relay.publicKey);
 	});
 
 	test("another conversation holds for what it has: its mark, its relay or its folder", async () => {

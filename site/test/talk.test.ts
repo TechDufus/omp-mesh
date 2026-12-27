@@ -67,13 +67,15 @@ describe("what the page says in the plugin's name", () => {
 			linkState: "up",
 			address: "alice@laptop.1",
 			vouched: true,
+			peerMailEnabled: () => true,
+			unverifiedMembers: () => [],
 			waiting: 0,
 			pending: () => [],
 			waitingAtRelay: () => [],
 			work: () => [],
 			numbers: () => undefined,
 			landed: () => [],
-			roster: () => ({ self: "alice@laptop.1", member: "alice", joined: [mates] }),
+			roster: () => ({ self: "alice@laptop.1", member: "alice", joined: [mates], peerMail: ["bob@web-app"] }),
 		} as unknown as Mesh;
 		registerCommands(pi, mesh);
 		let said = "";

@@ -137,6 +137,8 @@ projects:
 
 A name is never given to anybody else, also after a removal. The only owner cannot be removed. Without `--project`, `member add` creates a new member with no project access and leaves an existing member unchanged.
 
+Direct and team grants both authorize [project messages](./concepts.md#messages-between-different-people). Removing a direct grant does not end access if a team still gives it. Losing the last grant stops delivery, including waiting messages. `project show` and a change of role do not grant access.
+
 ```sh
 omp-mesh-relay member add bob
 omp-mesh-relay member add bob --project web-app

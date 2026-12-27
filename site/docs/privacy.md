@@ -2,7 +2,7 @@
 
 What leaves your machines, who sees it, how long it stays, and what can go wrong.
 
-Two things to know first. Messages are **not encrypted** from machine to machine: whoever runs the relay can read what was sent in the last 24 hours, and everything that passes from then on. And a message from your own machine can make an agent act, with whatever omp allows there without asking.
+The relay can read messages between **your own machines**. [Messages between different people](./concepts.md#messages-between-different-people) are encrypted end to end on supporting versions. You still trust the relay to introduce each person the first time and enforce project access. A message can wake an idle agent without asking. It gives no tool permissions, but the receiving agent can act with the permissions it already has.
 
 ## What your other machines see of a conversation
 
@@ -19,7 +19,7 @@ Paths and claims are sent only for repositories of your projects. An agent decid
 
 ## What other people on a project see
 
-Messages between people are switched off. Presence is not.
+Only the recipient gets the text you send. Other project members see presence, not the exchange.
 
 | They see | They do not see |
 |---|---|
@@ -37,7 +37,7 @@ A machine is called after its host name unless you [name it](./commands.md#mesh-
 | The conversation itself | Only what an agent writes into a message goes out |
 | Your files | Only paths of changed and claimed files go out |
 | Model credentials | The plugin does not use them |
-| This machine's private key | In `device.key`, readable by you only |
+| This machine's private keys | `device.key` for signing and `peer-mail.key` for project messages |
 | Git remotes that match no project | Matching happens on your machine |
 
 To decide whether a remote is public, the plugin asks `github.com`, `gitlab.com`, `bitbucket.org` or `codeberg.org` for that repository over HTTPS, without credentials. No other host is contacted for this.
@@ -46,7 +46,7 @@ To decide whether a remote is public, the plugin asks `github.com`, `gitlab.com`
 
 | Data | Kept |
 |---|---|
-| Message text | 24 hours after sending, read or not. Then erased, from the file's free space too |
+| Message body: encrypted between people, readable between your own machines | 24 hours after sending, read or not. Then erased, from the file's free space too |
 | Message record: from, to, project, issue, time, state, size | 30 days |
 | State, time since you typed, branch, issue, claimed and changed paths | While the conversation is connected. Not written to the database, except the issue in a message record |
 | People, teams, projects, repositories | Until removed. A person's name is never given out again |
@@ -62,7 +62,7 @@ The relay also prints a log line when a machine joins, connects, leaves or is re
 
 A [backup](./operate.md) holds no message text and no sign-ins. It does hold the relay's private key, so store it like one.
 
-> **Note:** Until messages are encrypted, run the relay on a machine you trust. Whoever has its disk can read the last 24 hours of messages. Whoever controls it, or ends TLS in front of it, can read every message that passes.
+> **Note:** Run the relay on a machine you trust. Whoever has its disk can read the last 24 hours of same-person messages. Whoever ends TLS in front of it can read those messages in transit. Neither needs the text to see who wrote to whom.
 
 ## When a conversation stops showing its branch and issue
 
@@ -91,11 +91,14 @@ omp-mesh: this conversation read something of github.com/other/client, which is 
 | Branch and issue | Shown to nobody, your own machines included |
 | Numbers | Nothing of this conversation is counted |
 | Claims and changed files in your projects' repositories | Still go to your own machines |
-| Messages | Sent, received and acted on as before |
+| Messages between your own machines | Sent, received and acted on as before |
+| Messages between people | No longer sent or received in this conversation |
 
 It lasts for the life of the conversation. Resume, fork, branch and handoff keep it. Only `/new` starts without it.
 
-This hides a branch name. **It is not a wall.** What the conversation read can leave through its messages, and some reads escape the check: a path built inside a script, an address kept in a variable or used in a loop, a command piped into a shell, or one given in quotes to a program that is not known to run it. After `bash -c`, `ssh`, `eval` and the like it is seen.
+[Project messages](./configuration.md#cross-account-mail) have a stricter check. Reading a repository outside the project or an unrelated transcript can prevent messaging another person even when the branch stays visible.
+
+**This is not a wall.** Text can still leave through messages to your own machines. Some reads escape the check: a path built inside a script, an address kept in a variable or used in a loop, a command piped into a shell, or one given in quotes to a program that is not known to run it. After `bash -c`, `ssh`, `eval` and the like it is seen.
 
 ## How machines prove who they are
 
@@ -106,6 +109,10 @@ This hides a branch name. **It is not a wall.** What the conversation read can l
 - Your first machine joins with a code from the relay. Every later one is trusted only when a machine you already have vouches for it: the code from `/mesh connect` carries a secret the relay never sees. Until then the new machine gets no messages and sends none.
 - A code works once, for ten minutes. If another machine tries it again in that time, it is turned away, and the one that joined with it is removed.
 - Connections use `wss://`. Plain `ws://` works only on the relay's own machine.
+
+**For other people, trust is established on first use.** Your machine trusts the authenticated relay to identify each person's first active vouched device. It checks that the device signed its encryption key and identity, then remembers the signing key for that person across projects on the relay. A dishonest first introduction can impersonate them. After that, another machine needs a chain of signed endorsements from their trusted devices. The plugin does not accept a replacement just because the previous machine is gone.
+
+For a person's project address, the sender encrypts the body once and seals the key for their verified machines. Only one eligible conversation gets the delivery. An exact address limits it to that machine and conversation. Neither route falls back to plaintext.
 
 ## What a lost machine can do
 
@@ -124,7 +131,9 @@ Remove it at once:
 omp-mesh-relay revoke alice laptop
 ```
 
-Or use **Machines** or **My mesh** in the console. This closes its connection, takes back what it wrote and nobody has read yet, gives the messages it took in the last day to your other machines again, and also removes machines that joined with a code from it (`--keep-added` spares them). If it was signed in to the console, end that sign-in and remove its passkey under **My mesh** too.
+Or use **Machines** or **My mesh** in the console. Removal closes its connection, withdraws its unread messages and also removes machines that joined with a code from it (`--keep-added` spares them). If it was signed in to the console, end that sign-in and remove its passkey under **My mesh** too.
+
+Messages from your own machines that it took in the last day can return to your other conversations. A message from another person cannot go to a device it was not encrypted for or be redirected from an exact address. Revocation cannot erase text or keys already on a machine.
 
 `/mesh leave`, typed on a machine you still have, only takes that one machine off.
 
@@ -136,22 +145,22 @@ That is a relay whose machine somebody else controls, or whose owner means harm.
 
 | Can | Cannot |
 |---|---|
-| Read the messages of the last 24 hours, and every one that passes from then on | Pose as one of your machines, or change a message |
+| Read messages between your own machines, including the last 24 hours on disk | Pose as one of your machines, or change a signed message |
 | See who works on what: branches, issues, paths, who wrote to whom | Add a machine that your machines trust |
 | Delay or drop messages | Pass an old message off as new: its time is signed, and each machine catches repeats for 30 days |
-| Hold one back for up to a day and deliver it then, marked with its age | Start a run by itself with a message signed more than a day ago |
+| Hold back a message from one of your own machines for up to a day | Wake your agent with another person's message once it is ten minutes old |
 | List more repositories of an owner you accepted, which then connect without a question | Ask a machine to run something: no such request exists |
-| Make up a first machine for somebody who has none | Update the plugin |
+| Lie about who owns a key at first contact or who is on a project | Silently replace another person's remembered key, decrypt text sealed only to legitimate devices or update the plugin |
 | Let a machine back in that you removed, for whoever has its key | |
 
 The plugin updates from its repository. Whoever can change that repository can change what your machines run.
 
 ## What an agent may do with a message
 
-- Only messages of your own machines enter a conversation. Those of other people are refused.
+- Your own machines can wake an idle agent or join a running one. Between people a verified, fresh project message can wake only an idle agent. It cannot change roles, grant permission or invoke a tool.
 - The text arrives quoted, followed by where it is from, and that the agent should judge the request itself: it can be wrong, or pass on what it read elsewhere.
 - The agent may then use the tools it has, with [omp's approval settings](./configuration.md#approvals) on that machine. **By default that is everything, without asking.**
-- Nothing limits how often this happens unless you set [maxRunsPerHour](./configuration.md#maxrunsperhour).
+- Between your own machines, set [maxRunsPerHour](./configuration.md#maxrunsperhour) to limit this. Messages from other people have [fixed limits](./configuration.md#fixed-limits) that the device checks even if the relay does not.
 
 What limits the damage: stricter approvals, `tools.restrictedFolders`, branch protection on your repositories, and a limit on runs.
 

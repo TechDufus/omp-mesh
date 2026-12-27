@@ -6,7 +6,7 @@ Every form of `/mesh`: what it does, what it prints, and an example.
 |---|---|
 | `/mesh` | Shows the connection, who is here, what they work on and what waits |
 | `/mesh take` | Lets in the messages that wait, without a prompt |
-| `/mesh identity` | Shows the device’s public signing and sealing keys for pinning a [cross-account contact](./configuration.md#cross-account-mail) |
+| `/mesh identity` | Shows this device's public signing and sealing keys for diagnostics. [Project messages](./configuration.md#cross-account-mail) need no key exchange by hand |
 | `/mesh connect <code> [as <name>]` | Joins this machine to a relay |
 | `/mesh connect` | Makes a code for another machine of yours. In a conversation on no relay, asks again about this folder |
 | `/mesh leave` | Removes this machine's access |
@@ -39,8 +39,16 @@ web-app
 
 The last messages to you, and what became of them:
   from alice@desk.1: read by alice@laptop.1 (here), 20 min ago
-A machine you do not know? Have whoever runs the relay remove it: what it read comes back to you.
+A machine you do not know? Have whoever runs the relay remove it.
 ```
+
+On a relay and plugin with [project messages](./configuration.md#cross-account-mail), look for a line like this:
+
+```text
+Project messages: encrypted direct messages to bob@web-app.
+```
+
+It lists verified project addresses, not every person who is present. A conversation marked `(presence only)` can show its branch and issue but cannot receive a direct message from here. If no address is available, check the grant and both machines, or follow the [troubleshooting steps](./troubleshooting.md#no-verified-route-to-that-address-on-a-shared-project).
 
 The parts, in order. Most appear only when there is something to say.
 
@@ -77,13 +85,13 @@ See [when a conversation stops showing its branch and issue](./privacy.md#when-a
 Shown only when `relay.json` has [maxRunsPerHour](./configuration.md#relayjson).
 
 ```text
-Messages may start or join at most 60 run(s) an hour in a conversation here, as you set in …/relay.json; more wait until there is room.
+Messages from your own agents may start or join at most 60 run(s) an hour in a conversation here, as you set in …/relay.json; more wait until there is room.
 ```
 
 A value that sets no limit, such as `"60"` with quotes, is named:
 
 ```text
-There is no limit on runs here: maxRunsPerHour is "60" in …/relay.json, and only a whole number from 1, without quotes, sets one.
+There is no limit on runs from your own agents here: maxRunsPerHour is "60" in …/relay.json, and only a whole number from 1, without quotes, sets one.
 ```
 
 ### What waits
@@ -168,7 +176,7 @@ This machine will then count as alice's, so say No if the code came from somebod
 It covers repositories of:
   github.com/acme
 
-omp connects by itself in listed repositories of owners you accept, and only for projects you have access to. Joining this machine does not give you project access; whoever runs the relay controls that. People on your project see that you are there, your branch and issue. Cross-account messages are off unless both devices opt in separately. On GitHub, GitLab, Bitbucket and Codeberg, reading another repository of an accepted owner does not by itself hide your branch or issue.
+omp connects by itself in listed repositories of owners you accept, and only for projects you have access to. Joining this machine does not give you project access; whoever runs the relay controls that. People on your project see that you are there, your branch and issue. Project access automatically lets members exchange encrypted direct messages in fresh conversations. The first exchange with another member limits that conversation to the shared project. A message can wake an idle agent but grants no tool permissions. On GitHub, GitLab, Bitbucket and Codeberg, reading another repository of an accepted owner does not by itself hide your branch or issue.
 ```
 
 Say yes, and it answers:

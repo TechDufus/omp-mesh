@@ -15,7 +15,7 @@ Enough to write a client. The checks in [`packages/protocol/src`](../packages/pr
 
 ## Signing
 
-Ed25519. Keys, nonces and secrets are 32 bytes, signatures 64, all base64url without padding. A signature covers the UTF-8 bytes of a JSON array that starts with `"omp-mesh/1"` and the label:
+Ed25519. Signing public keys, challenge nonces and secrets are 32 bytes, signatures 64, all base64url without padding. A signature covers the UTF-8 bytes of a JSON array that starts with `"omp-mesh/1"` and the label:
 
 | Label | Then, in this order | Signed with |
 |---|---|---|
@@ -25,6 +25,7 @@ Ed25519. Keys, nonces and secrets are 32 bytes, signatures 64, all base64url wit
 | `hello` | relay key, client nonce, relay nonce, device id, instance, agent key, projects, opened | the device's key |
 | `catalog` | relay key, payload | the relay's key |
 | `device` | relay key, member, device key | the key of the device that vouches |
+| `mail-device` | relay key, member, device id, device name, signing public key, encryption public key | the device's own signing key |
 | `message` | relay key, id, kind, from, to, project, body, `reply_to` or `""`, hops, `sent_at` | the sending device's key |
 
 The array is written as `JSON.stringify` writes it: no spaces; `owners` and `projects` are arrays inside it, in the order of the frame; `hops` and `sent_at` are numbers and `opened` is `true` or `false`; in a string only `"`, `\` and the characters below U+0020 are escaped (`\b`, `\t`, `\n`, `\f`, `\r`, any other as `\u00xx`), everything else stands as it is.
@@ -53,7 +54,7 @@ sequenceDiagram
     R-->>C: left, close 1000
   else a conversation
     C->>R: hello
-    R-->>C: welcome, devices, catalog, presence, landed, waiting
+    R-->>C: welcome, devices, catalog, mail_directory (if supported), presence, landed, waiting
   end
 ```
 
@@ -78,7 +79,7 @@ A field with `?` may be left out or be `null`.
 | `enroll` | `code`, `secret`, `key`, `name`, `vouch?`, `sig` | `enrolled`, `catalog` |
 | `catalog_get` | `device`, `sig` | `catalog` |
 | `leave` | `device`, `sig` | `left` |
-| `hello` | `device`, `instance`, `agent_key`, `projects`, `opened`, `sig` | `welcome` and what follows it |
+| `hello` | `device`, `instance`, `agent_key`, `projects`, `opened`, `sig`, `mail?`, `mail_projects?` | `welcome` and what follows it |
 | `send` | `envelope`, `auto?` | `accepted` or `error`, both with the envelope's `id`. `auto`: written without the person having typed since the message it answers arrived |
 | `query` | `ids` | a `receipt` for each, up to 100; `unknown` for what you did not send |
 | `take` | `delivery`, `attempt`, `run` | `grant`, or `gone`. `run`: you would start a model run for it; over the limits it is held instead |
@@ -86,10 +87,10 @@ A field with `?` may be left out or be `null`.
 | `ack` | `delivery`, `attempt`, `state`, `reason?` | none; one that no longer applies is ignored |
 | `status` | `state`, `branch?`, `issue?`, `typed_ago_s?`, `private?`, `work?` | `pong`. `private`: the conversation is held because it read something private; nothing of it is counted. `work`: what it works on, whole in every `status`; without it nothing |
 | `usage` | `instance`, `seq`, `age_s`, `projects`, `omp?`, `plugin?`, `system?`, `prompts`, `runs`, `run_s`, `started`, `joined`, `secrets`, `gated`, `tools`, `agents`, `models` | `usage_ok`; see [numbers](#numbers) |
-| `projects` | `names` | `welcome` and `presence`, for the projects this conversation now serves |
+| `projects` | `names`, `mail_projects?` | `welcome`, eligible mail directories and `presence`, for the projects this conversation now serves |
 | `invite` | none | `code`, a join code of your own |
 | `certify` | `about`, `sig` | none. `about` is the public key of another device of yours, `sig` your `device` statement about it |
-| `retire` | none | close 1000; the conversation has ended for good, so its mail may go to any other of yours on the project |
+| `retire` | none | close 1000; the conversation has ended for good, so mail from your own machines may go to another conversation of yours on the project |
 | `bye` | none | close 1000; the connection is given up without a grace period, so its mail may [go on](#what-a-prompt-brings-in) at once |
 
 ### Relay to client
@@ -103,6 +104,7 @@ A field with `?` may be left out or be `null`.
 | `welcome` | `address`, `member`, `joined`, `visiting`, `open`, `epoch`, `vouched`, `usage?` | on connecting, when your projects change, when this device is vouched for and when `usage` changes. A new `epoch`: the relay was restored from a backup |
 | `usage_ok` | `instance`, `seq` | the batch is counted, or was before; forget it |
 | `devices` | `devices` | on connecting and when your devices change |
+| `mail_directory` | `project`, `member`, `revision`, `devices`, `unavailable?` | before the corresponding presence and offers; replaces one member's directory on this project |
 | `presence` | `project`, `peers` | who is on a project and there now, at most once a second |
 | `accepted` | `id`, `state` | the message is stored |
 | `error` | `id?`, `code`, `retry_after_ms?`, `proto?` | see [errors](#errors) |
@@ -122,13 +124,15 @@ A field with `?` may be left out or be `null`.
 |---|---|---|
 | `signed` | `id`, `kind`, `from`, `to`, `project`, `body`, `reply_to?`, `hops`, `sent_at`, `sig` | `send.envelope` |
 | `envelope` | `id`, `kind`, `from`, `to`, `project`, `body`, `reply_to?`, `hops`, `sent_at`, `sig`, `sender`, `accepted_at`, `expires_at` | `grant.envelope` |
-| `sender` | `member`, `address`, `device`, `project`, `on_project` | stamped by the relay; `device` is the id to look up in `devices` |
+| `sender` | `member`, `address`, `device`, `project`, `on_project` | stamped by the relay; look up `device` in `devices` for your own machines and `mail_directory` for a project peer |
 | `open` | `delivery`, `attempt` | `welcome.open` |
 | `device` | `id`, `name`, `key`, `certs`, `vouch?` | `devices.devices` |
+| `mail` | `encryption_key`, `sig` | `hello.mail`: the public encryption key and the `mail-device` signature |
+| `mail device` | `id`, `name`, `key`, `certs`, `encryption_key`, `sig` | `mail_directory.devices`: `key` is the signing public key; `sig` signs the same statement as in `hello.mail` |
 | `cert` | `by`, `sig` | `certs`: the key that signed a `device` statement, and the signature |
 | `vouch` | `code`, `mac` | `vouch`: the join code and the vouching MAC, until that code's maker has checked it |
 | `peer` | `member`, `conversations` | `presence.peers` |
-| `conversation` | `address`, `state`, `branch?`, `issue?`, `typed_ago_s?`, `work?`, `idle_s?` | `conversations`. The last two only for conversations of the same person as the one they are sent to |
+| `conversation` | `address`, `state`, `branch?`, `issue?`, `typed_ago_s?`, `work?`, `idle_s?`, `mail?` | `conversations`. Only your own include `work` and `idle_s`. `mail: true` means eligible for sealed mail on this project, not proof of identity |
 | `work` | `repo`, `claimed`, `since_s`, `issue?`, `paths` | `work`, at most 20, for repositories of the project. `claimed`: its agent said that it will work on this; otherwise the files it has changed, in one entry for all changed about as long ago. `since_s`: since the claim, or since the latest change to one of the files. `paths`: at most 50, from the top of the repository, a folder with all under it, `.` for all of it |
 | `issue` | `repo`, `number` | `issue` |
 | `item` | `delivery`, `from`, `by`, `sent_ago_s`, `outcome` | `landed.items` |
@@ -138,8 +142,6 @@ A field with `?` may be left out or be `null`.
 | `tool` | `kind`, `n` | `usage.tools`: calls of one kind of tool |
 | `agent` | `kind`, `n` | `usage.agents`: subagents of one kind |
 | `model` | `model`, `caused`, `calls`, `input`, `output`, `cache_read`, `cache_write`, `cost_microusd`, `unpriced` | `usage.models` |
-
-Opt-in direct cross-account mail (D61) carries a sealed body, `hpke1.<ephemeral-public-key>.<ciphertext-and-tag>`, with canonical unpadded base64url fields. Endpoints use RFC 9180 P-256/HKDF-SHA256/AES-128-GCM and the UTF-8 JSON associated data `["omp-mesh:peer-mail:hpke1", relay_key, id, from, to, project]`. The existing signature covers the ciphertext and all ordinary signed fields. The relay never has the body key. Sealed cross-account mail held for a run limit retries through offers, not `take_held`. Same-account text and the frame shapes are unchanged.
 
 - Names are 1 to 24 of `a-z`, `0-9` and `-`, not starting or ending with `-`. Member and device names are not `anyone`, `all`, `peers`, `parent`, `main` or `me`.
 - Addresses are `member@project`, `anyone@project`, or `member@device.number` for one conversation.
@@ -174,13 +176,30 @@ The relay wants them when `welcome.usage` is set: `people` keeps them per person
 
 ## Messages
 
+### Sealed project mail
+
+Two people can exchange messages on a project when both have a current grant, directly or through a team. Send only `kind: "message"` without `reply_to`, not `progress`, `anyone@` questions or automatic answers. `alice@web-app` makes **one delivery**, to one eligible conversation on a device the sender included. `alice@desk.1` goes only to that conversation on that device, even on retry. Never fall back to another conversation for that address, or to plaintext or a legacy body for either address.
+
+Send `hello.mail` on each connection. Its `sig` signs the `mail-device` statement separately; the `hello` signature is unchanged. `mail_projects` lists the projects eligible for mail in this conversation: at most 64, possibly none, all in `hello.projects` or, on an update, `projects.names`. This list cannot grant membership. Only vouched clients that sent `hello.mail` receive `mail_directory`.
+
+Each directory lists all active, vouched devices with registered bindings, including offline devices, oldest first. At most 64 devices and 64 certificates each, within one frame. Never send a partial list. `revision` is a positive safe integer that increases for that member when the directory changes. Remember the latest revision across projects and connections; never reinstate a device from an older snapshot. `unavailable: true` with an empty list means the directory cannot be supplied, not that all devices were revoked. Stop using the directory on loss of access or disconnection.
+
+Check the `mail-device` signature against `key` and the full identity, including the relay key. On first contact trust the authenticated relay for the first vouched device of that member. Remember its key per relay and member across projects and reconnects. Never silently replace it. For every other device verify a chain of `device` endorsements from a trusted signing key of that member. Never route to or accept from removed devices. Check the signed address against the device name and the sender stamp against the verified device id; presence alone is not enough.
+
+The signed `body` is `hpke2.<recipients>.<payload>`, at most 32 KiB including all overhead. Use canonical unpadded base64url throughout, uncompressed 65-byte P-256 public keys, and UTF-8 for text and compact `JSON.stringify` arrays.
+
+1. Generate a fresh random 32-byte content key. For each verified recipient device, seal the **43 characters** of its base64url encoding with RFC 9180 HPKE base mode, P-256/HKDF-SHA256/AES-128-GCM. Use `omp-mesh:peer-mail:hpke1` as `info` and `["omp-mesh:peer-mail:hpke1",relay_key,id,from,to,project]` as associated data. Write `hpke1.<enc>.<ciphertext-and-tag>` with the encapsulated public key and 59 bytes of ciphertext including the tag.
+2. `recipients` is the base64url encoding of a JSON array of 1 to 64 `[device_id,wrapped_key]` pairs. Device ids are distinct UUIDs; each wrapped key is the string from step 1.
+3. Encrypt nonempty message text with AES-256-GCM under the content key. Associated data is `["omp-mesh:peer-mail:hpke2",relay_key,id,from,to,project,recipients]` with the **encoded string** from step 2. `payload` encodes the fresh 12-byte nonce followed by ciphertext and the 16-byte tag.
+4. Sign the complete body as part of `message`. The relay can read the recipient ids, not the content key. Verify the signature and routing before opening the wrap for your own device and authenticating the payload.
+
 ### Sending
 
 - `from` is your address from `welcome`.
 - `project` is the project the message is written for. In a message to `member@project` or `anyone@project` it is the project of the address. In one to `member@device.number` it is a project that conversation serves, as `presence` lists it, or that of the message you answer; its recipient refuses a project it does not serve. A project the relay does not have gets `not_found`.
-- A conversation address takes a message from whoever shares a project with that person. Without one, only the answer to an `anyone@` question that conversation asked you, with its id in `reply_to`, while it is unanswered and you are still on the project it asked.
+- For another person's conversation, both people must share **this** project. The [sealed project mail](#sealed-project-mail) rules take precedence over legacy question and reply handling.
 - `hops` counts how far agents have gone without a person. It is `0` in a message that no message led to, as after a person typed, and otherwise one more than the highest `hops` among the messages that led to what writes it.
-- `reply_to` is the id of the message you answer. Set it only when what you write can mean nothing else: a wrong one is worse than none. omp's plugin sets it on a write when it has read exactly one message from that address since it last wrote there, in the run that is writing, and that message had not waited. `reply_to` closes an `anyone@` question and lets you write to a stranger who asked. A recipient takes one that names an open question of its own as the answer to it; any other is a message like every other. A `progress` note may carry it and closes nothing.
+- Between your own machines `reply_to` is the id of the message you answer. Set it only when what you write can mean nothing else: a wrong one is worse than none. A `progress` note may carry it and closes nothing.
 - Without an answer to `send`, send the same envelope again: an id is stored once.
 - A message must fit one frame both ways. The relay measures the largest `grant` that could carry it, and answers `frame_too_large` when that is over 64 KiB: `delivery` is the id, `attempt` 1000000, `envelope` is yours with a `sender` whose names are 24 characters, `member@device.number` with number 999999999 and an all-zero device id, `accepted_at` and `expires_at` 9007199254740991, `age_s` 1000000000 and `may_run` `false`. JSON writes a line break or a quote in two bytes and most other control characters in six. A `send` that is itself over 64 KiB closes the connection with 1009 instead.
 
@@ -213,7 +232,9 @@ In the console, the person a message waits for can release it, and either side c
 
 ### What a prompt brings in
 
-`held` means that nothing happens by itself. Between one person's own machines, what a client held with `limit`, for one its person set there, is offered again a minute later, oldest first, for as long as that client turns it down. Everything else waits for `take_held`, or expires 24 hours after it was sent.
+Sealed project mail held for a run limit retries through offers, not `take_held`. The conversation fallback rules below apply only to your own machines.
+
+Between one person's own machines, what a client held with `limit`, for one its person set there, is offered again a minute later, oldest first, for as long as that client turns it down. Everything else waits for `take_held`, or expires 24 hours after it was sent.
 
 `take_held` gives the conversation that sends it, oldest first and without an `offer`, what is held or not yet offered and is:
 

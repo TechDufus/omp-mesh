@@ -48,7 +48,7 @@ export function ProjectPage({ id, me }: { id: string; me: Me }) {
 									? "Archived: nobody has access to it. Nothing about it was deleted."
 									: detail.hidden
 										? "Only the people on it can see that it exists."
-										: "Everyone on this relay can see its name and repositories and ask it questions. Only its people see who is working on it."
+										: "Everyone on this relay can see its name and repositories. Only project members see who is working on it and can message each other."
 							}
 							actions={admin && <ProjectActions project={detail} />}
 						>
@@ -116,8 +116,8 @@ function ChangeVisibility({ project, onClose }: ProjectDialog) {
 			renew={renew}
 			effects={async () =>
 				hidden
-					? [`People who are not on ${opened.name} no longer see it, and cannot ask it questions.`, "Nobody on it loses anything."]
-					: [`Everyone on this relay will see the name ${opened.name} and its repositories.`, `Anyone can ask it a question, as anyone@${opened.name}.`, "Who is working on it stays visible only to its people."]
+					? [`People who are not on ${opened.name} no longer see it.`, "Nobody on it loses anything."]
+					: [`Everyone on this relay will see the name ${opened.name} and its repositories.`, "Only project members can see who is working on it and exchange direct messages."]
 			}
 			onConfirm={async () => {
 				await api("projects.update", { project: opened.id, version: opened.version, hidden });
@@ -302,7 +302,7 @@ function AddPerson({ project, people, onClose }: { project: Project; people: rea
 				onChange={setChosen}
 				autoFocus
 				options={[{ value: "", label: "Choose a person" }, ...people.map(each => ({ value: each.id, label: choice(each.name, each.github?.login) }))]}
-				hint="They can write to the others on it, and see who is working on what."
+				hint="They can see who is working on the project. Their agents can exchange encrypted direct messages with other members on supporting versions."
 			/>
 		</FormDialog>
 	);

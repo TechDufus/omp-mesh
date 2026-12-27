@@ -2,7 +2,7 @@
 
 Every setting of the plugin, the omp settings that matter here, and what configures the relay.
 
-The plugin needs no settings for your own machines. Cross-account mail is off unless you opt in on both endpoints.
+Project access enables encrypted direct messages between people on supporting versions. No contact list or separate profile is required. See [cross-account mail](#cross-account-mail) before upgrading.
 
 ## The plugin's files
 
@@ -12,12 +12,13 @@ Everything is in `omp-mesh/` in the omp agent folder. That folder is `~/.omp/age
 |---|---|
 | `relays/<relay key>/relay.json` | What this machine knows about one relay it joined |
 | `relays/<relay key>/device.key` | This machine's private key, readable by you only |
-| `relays/<relay key>/peer-mail.key` | This device's private cross-account sealing key, created by `/mesh identity` |
+| `relays/<relay key>/peer-mail.key` | This device's private encryption key for project messages, created automatically |
+| `relays/<relay key>/peer-trust.sqlite` | Remembered device identities for each person on this relay |
 | `relays/<relay key>/peer-wakes.sqlite` | Device-local wake counts and replay IDs, never message text |
 | `relays/<relay key>/catalog.json` | The relay's signed list of projects and repositories |
 | `relays/<relay key>/journal/` | What became of each message this machine took. No text |
 | `relays/<relay key>/numbers/` | Counts not yet confirmed by the relay |
-| `sessions.json.d/` | Which relay each conversation has |
+| `sessions.json.d/` | Each conversation's relay and project restrictions |
 | `public.json` | Which repositories are public, remembered for a while |
 | `join-code` | The last code made here, for ten minutes |
 | `joining-<code>.key` | A key kept only while a join has had no answer |
@@ -29,10 +30,9 @@ One per relay. The plugin writes it. Add settings to the existing object and res
 
 | Setting | Type | Default | Effect |
 |---|---|---|---|
-| `maxRunsPerHour` | whole number from 1 | not set: no limit | How many runs messages may start or join in an hour, in each conversation on this machine |
+| `maxRunsPerHour` | whole number from 1 | not set: no limit | How many runs messages from your own agents may start or join in an hour, in each conversation on this machine |
 | `profile` | string | not set | omp connects to this relay only when it runs under this profile |
 | `daemonDir` | absolute path | not set | omp connects to this relay only when its `OMP_DAEMON_DIR` is this folder. `~` is not expanded |
-| `peerMail` | array of contacts | not set | Exchanges sealed direct messages with pinned devices on one shared project, in a dedicated profile and daemon |
 
 ```json
 "maxRunsPerHour": 60,
@@ -41,6 +41,8 @@ One per relay. The plugin writes it. Add settings to the existing object and res
 ```
 
 ### maxRunsPerHour
+
+This setting applies to your own agents. Other people's messages have [fixed limits](#fixed-limits).
 
 - A message that starts a run and one that joins a running one count the same. Your own prompts do not count, and neither do progress notes.
 - A message over the limit waits at the relay. It is tried again every minute, oldest first, and the sender is told. A prompt or `/mesh take` lets it in at once.
@@ -62,13 +64,17 @@ The two settings, added to the `relay.json` of that profile, then make sure of i
 
 ### Cross-account mail
 
-Use a dedicated fresh profile and daemon for this project, with both `profile` and `daemonDir` pinned above. Do not reuse a profile that has other relays or private conversations. To keep contexts apart, these conversations do not exchange mail with your other devices or with local conversations outside the project. Both accounts need explicit access to the same project. This is an opt-in path for a private rollout, not general team delivery.
+**Built in source, pending a plugin release.** [Upgrade the relay first](./operate.md#update-the-relay). Once the supporting plugin is released, update it on both sides and `/restart`. Older machines cannot receive these messages. Nothing falls back to plaintext.
 
-1. In omp on each device, run `/mesh identity`. It displays that device’s public signing and sealing keys. Verify and exchange both keys directly through a trusted channel, not through the relay.
-2. In that profile’s `relay.json`, add a `peerMail` array of contacts. For example, Alice adds `{"project":"web-app","member":"bob","key":"<Bob's signing key>","encryptionKey":"<Bob's sealing key>"}` as one array entry, and Bob pins Alice’s keys. All contacts in a profile must belong to the same project. Never copy a device’s private key.
-3. Restart omp and open a **new** conversation in the shared checkout. Look for the contact in `agent://peers`, then use `write` to send text to their listed address.
+1. An admin gives both people access to the same project, directly or through a team. Existing grants count. Listing a project for everyone does not.
+2. Join normally with `/mesh connect <code>` on a new machine. An enrolled machine reconnects by itself. The plugin exchanges signed public keys automatically. `/mesh identity` is for diagnostics, not setup. Existing profile and daemon restrictions still apply.
+3. Start a fresh conversation with `/new` in a checkout whose **every remote** belongs to the shared project. Check `Project messages` in `/mesh`. `read agent://peers` lists verified addresses alongside your own agents.
 
-A verified message may wake an idle agent directly. It does not choose or authorize tool calls; the recipient decides under their local instructions and approvals. No per-message confirmation is needed. Busy, stale, and rate-limited messages do not take over a turn. The relay can see routing and status but cannot read the message body. Remove the pin and restart to stop peer mail on that device; changing devices requires verifying and pinning its new keys.
+If several projects match, the first exchange with another person limits the conversation to that project. A hold, a read outside the project or an unrelated transcript can block further project messages. Start fresh to change contexts. Your own machines can still exchange messages.
+
+The plugin must be able to verify the session's settings. Use the defaults `memory.backend: off` and `autolearn.enabled: false`. Check the active model and any fallback models, including their thinking settings. Custom `compat.extraBody` fields that add tools or outside context prevent project messages. Generation settings such as temperature are fine. After correcting settings, start a new conversation. Local tool approvals do not change.
+
+The authenticated relay introduces each person's first vouched machine. Your machine [remembers that identity](./privacy.md#how-machines-prove-who-they-are) and requires signed endorsements for further devices. On upgrade, a previously pinned identity takes precedence over a new introduction. It is not an access list. Removing the last direct or team grant stops new and waiting messages. Removing a machine does not recall delivered text or redirect mail addressed to its exact conversation.
 
 ### What the plugin writes
 
@@ -111,7 +117,7 @@ The plugin reads git's configuration, with git's own environment variables, to t
 
 ### Approvals
 
-A message from your other machine can wake an idle agent, which then works with the approvals omp has there. **omp's default, `yolo`, asks for nothing.**
+A verified message can wake an idle agent without asking. It grants no tool permissions. The agent decides what to do with the approvals omp has there. **omp's default, `yolo`, asks for nothing.**
 
 | `tools.approvalMode` | An agent woken by a message stops to ask |
 |---|---|
@@ -186,8 +192,10 @@ These are not settings.
 
 | Limit | Value |
 |---|---|
-| Text of one message | 32 KiB, and 64 KiB once encoded for sending |
+| Body of one message | 32 KiB including encryption overhead, and 64 KiB for the whole frame |
 | A message nobody has taken expires after | 24 hours |
+| Project messages from another person can wake | An idle agent only, when the message is less than 10 minutes old |
+| Wakes from another person | 6 per sender in 10 minutes, 30 from all other people per hour. The receiving machine checks across conversations on this relay, in addition to the relay's limits |
 | Messages sent per minute | 120 by a conversation, 300 by a person |
 | Messages under way at once | 500 and 8 MiB for each person |
 | Text one prompt brings in | 64 KiB |

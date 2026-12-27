@@ -1,37 +1,12 @@
 import { Database } from "bun:sqlite";
 import { chmodSync } from "node:fs";
 import { join } from "node:path";
-import { CLOCK_SKEW_MS, isMemberName, isName, isUuid, RUNS_PER_SENDER, RUNS_PER_SENDER_WINDOW_MS, RUNS_TOTAL, RUNS_TOTAL_WINDOW_MS } from "@omp-mesh/protocol";
-import { isSealingKey } from "./sealed-mail";
-
-export interface PeerContact {
-	readonly project: string;
-	readonly member: string;
-	readonly key: string;
-	readonly encryptionKey: string;
-}
-
-/** The operator's pins, not the relay's directory. Duplicate identities must not pick a key by array order. */
-export function peerContacts(raw: unknown, ownMember: string): readonly PeerContact[] {
-	if (!Array.isArray(raw) || !isMemberName(ownMember)) return [];
-	const pins = new Map<string, PeerContact | null>();
-	for (const entry of raw) {
-		if (!entry || typeof entry !== "object") return [];
-		const { project, member, key, encryptionKey } = entry as Record<string, unknown>;
-		if (typeof project !== "string" || !isName(project) || typeof member !== "string" || !isMemberName(member) || member === ownMember) return [];
-		if (typeof key !== "string" || key.length !== 43 || !isSealingKey(encryptionKey)) return [];
-		const bytes = Buffer.from(key, "base64url");
-		if (bytes.length !== 32 || bytes.toString("base64url") !== key) return [];
-		const address = `${member}@${project}`;
-		pins.set(address, pins.has(address) ? null : { project, member, key, encryptionKey });
-	}
-	return [...pins.values()].filter(pin => pin !== null);
-}
+import { CLOCK_SKEW_MS, isMemberName, isUuid, RUNS_PER_SENDER, RUNS_PER_SENDER_WINDOW_MS, RUNS_TOTAL, RUNS_TOTAL_WINDOW_MS } from "@omp-mesh/protocol";
 
 // Keep a spent signature ID across even the full future-to-past wire clock tolerance, not just the wake rate windows.
 const REPLAY_MS = 2 * CLOCK_SKEW_MS;
 
-/** One device-local budget shared by every opted-in process using this relay folder. */
+/** One device-local budget shared by every process using this relay folder. */
 export class PeerWakeBudget {
 	#db?: Database;
 	#reserve?: (member: string, delivery: string, now: number) => boolean;

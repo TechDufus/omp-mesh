@@ -131,13 +131,14 @@ describe("a run that is going on", () => {
 		expect(heard(desktop, typed)).toContain("SIDE-ANSWER");
 	});
 
-	test("a write to another person fails saying that this is switched off, in omp's own words nowhere", async () => {
+	test("a member without a verified device and an unnamed recipient are refused with a way to find a writable address", async () => {
 		const { relay, desktop } = await pair(world, "people");
 		await relay.admin("member", "add", "bob", "--project", "people");
 		for (const to of ["bob@people", "anyone@people", "bob@laptop.1"]) {
 			const out = await write(desktop, to, "hello");
 			expect(out.isError).toBe(true);
-			expect(out.text).toContain("messages between different people are switched off");
+			expect(out.text).toContain(to === "anyone@people" ? "does not name a recipient" : "no verified route");
+			expect(out.text).toContain("agent://peers");
 			expect(out.text).not.toContain("Unknown agent");
 		}
 		// A conversation with no relay says that, not that nobody of this name runs.

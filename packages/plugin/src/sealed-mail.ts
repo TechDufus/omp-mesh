@@ -1,9 +1,9 @@
-import { createPrivateKey, createPublicKey } from "node:crypto";
+import { createPrivateKey, createPublicKey, randomBytes } from "node:crypto";
 import { constants } from "node:fs";
 import { link, open as openFile, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { Aes128Gcm, CipherSuite, DhkemP256HkdfSha256, HkdfSha256 } from "@hpke/core";
-import { type Envelope, PEER_MAIL_PREFIX } from "@omp-mesh/protocol";
+import { decodeMailPoint, type Envelope, isName, isUuid, type MailDevice, parseAddress, parsePeerMail, PEER_MAIL_PREFIX, PEER_MAIL_V2_PREFIX, verifyStatement } from "@omp-mesh/protocol";
 
 type Scope = Pick<Envelope, "id" | "from" | "to" | "project">;
 
@@ -16,20 +16,23 @@ const kem = new DhkemP256HkdfSha256();
 const suite = new CipherSuite({ kem, kdf: new HkdfSha256(), aead: new Aes128Gcm() });
 const algorithm = { name: "ECDH", namedCurve: "P-256" };
 
+function route(scope: Scope) {
+	const from = parseAddress(scope.from);
+	const to = parseAddress(scope.to);
+	if (!isUuid(scope.id) || !isName(scope.project) || from?.kind !== "conversation" || !to || to.kind === "anyone" || to.member === from.member) return;
+	if (to.kind === "person" && to.project !== scope.project) return;
+	return to;
+}
+
 function decode(raw: string): Buffer<ArrayBuffer> | undefined {
 	const bytes = Buffer.from(raw, "base64url");
 	return bytes.toString("base64url") === raw ? bytes : undefined;
 }
 
-function point(raw: string): Buffer<ArrayBuffer> | undefined {
-	if (raw.length !== 87) return;
-	const bytes = decode(raw);
-	return bytes?.length === 65 && bytes[0] === 4 ? bytes : undefined;
-}
-
-/** Canonical uncompressed P-256 point encoding. HPKE checks the point itself at import. */
-export function isSealingKey(raw: unknown): raw is string {
-	return typeof raw === "string" && point(raw) !== undefined;
+/** The signing key must bind this exact recipient on this relay, not just a matching device name. */
+export function signedBinding(relay: string, member: string, { id, name, key, encryption_key, sig }: MailDevice): boolean {
+	return Buffer.from(key, "base64url").toString("base64url") === key &&
+		verifyStatement(key, ["mail-device", relay, member, id, name, key, encryption_key], sig);
 }
 
 async function readKey(file: string): Promise<Buffer<ArrayBuffer> | undefined> {
@@ -85,7 +88,7 @@ export class SealedMail {
 		this.#relayKey = relayKey;
 	}
 
-	/** Only an explicit request for the public key may initialize peer mail. */
+	/** Only publishing our binding may initialize peer mail; receiving a message never creates a key. */
 	async publicKey(): Promise<string> {
 		let pkcs8 = await readKey(this.#file);
 		if (!pkcs8) {
@@ -103,8 +106,57 @@ export class SealedMail {
 		return encoder.encode(JSON.stringify([domain, this.#relayKey, id, from, to, project]));
 	}
 
+	#payload(iv: Uint8Array<ArrayBuffer>, { id, from, to, project }: Scope, recipients: string) {
+		const additionalData = encoder.encode(JSON.stringify(["omp-mesh:peer-mail:hpke2", this.#relayKey, id, from, to, project, recipients]));
+		return { name: "AES-GCM", iv, additionalData };
+	}
+
+	/** One payload for a person's verified devices. A conversation gets exactly its own device's wrap. */
+	async sealFor(recipients: readonly MailDevice[], text: string, scope: Scope): Promise<string> {
+		const to = route(scope);
+		if (!to || !text || !text.isWellFormed()) throw new Error("Invalid peer message");
+		if (to.kind === "conversation") {
+			recipients = recipients.filter(device => device.name === to.device);
+			if (recipients.length !== 1) throw new Error("No unique device for that conversation");
+		}
+		if (!recipients.length || recipients.length > 64) throw new Error("Invalid peer device count");
+		const ids = new Set<string>();
+		for (const device of recipients) {
+			if (!isUuid(device.id) || ids.has(device.id) || !signedBinding(this.#relayKey, to.member, device)) throw new Error("Invalid peer device");
+			ids.add(device.id);
+		}
+		const raw = randomBytes(32);
+		const secret = raw.toString("base64url");
+		const pairs = await Promise.all(recipients.map(async device => [device.id, await this.seal(device.encryption_key, secret, scope)]));
+		const header = Buffer.from(JSON.stringify(pairs)).toString("base64url");
+		const key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt"]);
+		const iv = randomBytes(12);
+		const ct = await crypto.subtle.encrypt(this.#payload(iv, scope, header), key, encoder.encode(text));
+		return `${PEER_MAIL_V2_PREFIX}${header}.${Buffer.concat([iv, new Uint8Array(ct)]).toString("base64url")}`;
+	}
+
+	async openFor(deviceId: string, wire: string, scope: Scope): Promise<string | undefined> {
+		const to = route(scope);
+		if (!to) return;
+		const body = parsePeerMail(wire);
+		if (!body || (to.kind === "conversation" && body.pairs.length !== 1)) return;
+		const wrapped = body.pairs.find(([id]) => id === deviceId);
+		if (!wrapped) return;
+		const secret = await this.open(wrapped[1], scope);
+		const raw = secret && decode(secret);
+		if (!raw || raw.length !== 32) return;
+		try {
+			const key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]);
+			const { payload, recipients } = body;
+			const clear = await crypto.subtle.decrypt(this.#payload(payload.subarray(0, 12), scope, recipients), key, payload.subarray(12));
+			return decoder.decode(clear);
+		} catch {
+			return undefined;
+		}
+	}
+
 	async seal(recipientKey: string, text: string, scope: Scope): Promise<string> {
-		const raw = point(recipientKey);
+		const raw = decodeMailPoint(recipientKey);
 		if (!raw) throw new Error("Invalid peer sealing key");
 		if (!text.isWellFormed()) throw new Error("Peer mail must be valid Unicode");
 		const recipientPublicKey = await kem.deserializePublicKey(raw);
@@ -115,7 +167,7 @@ export class SealedMail {
 	async open(wire: string, scope: Scope): Promise<string | undefined> {
 		const [tag, raw, ciphertext, extra] = wire.split(".", 4);
 		if (tag !== version || !raw || !ciphertext || extra !== undefined) return;
-		const enc = point(raw);
+		const enc = decodeMailPoint(raw);
 		if (!enc) return;
 		const ct = decode(ciphertext);
 		if (!ct || ct.length < 16) return;

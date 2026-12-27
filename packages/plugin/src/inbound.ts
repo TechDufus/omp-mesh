@@ -102,8 +102,8 @@ export interface InboundHost {
 	projects(): readonly string[];
 	trusts(key: string): boolean;
 	deviceKey(device: string): string | undefined;
-	/** The explicit contact pin for this relay and joined project, if this conversation may use it now. */
-	peerKey?: (member: string, project: string) => string | undefined;
+	/** Signing key of this exact verified device, while both endpoints still share the signed project. */
+	peerKey?: (member: string, project: string, device: string, address: string) => string | undefined;
 	/** Opens a cross-account body only after its signature and scope have been verified. */
 	openPeerBody?: (envelope: Envelope) => Promise<string | undefined>;
 	/** Reserves room in the recipient's cross-account run budget after authentication, before handing text to omp. */
@@ -370,8 +370,8 @@ export class Inbound {
 		if (target.kind === "conversation" && to !== this.#host.address) return;
 		// The offer has no signed project. For a conversation address, its sender's project is only a routing hint.
 		const project = target.kind === "person" ? target.project : sender.project;
-		if ((signedProject !== undefined && project !== signedProject) || !this.#host.projects().includes(project)) return;
-		return this.#host.peerKey?.(sender.member, project);
+		if (sender.project !== project || (signedProject !== undefined && project !== signedProject) || !this.#host.projects().includes(project)) return;
+		return this.#host.peerKey?.(sender.member, project, sender.device, sender.address);
 	}
 
 	async #grantPeer({ delivery, attempt, envelope, age_s, may_run }: Grant, taking: Take): Promise<void> {
@@ -379,8 +379,8 @@ export class Inbound {
 		const { id, kind, from, to, project, sender, reply_to, sent_at, hops } = envelope;
 		const key = this.#peerKey(envelope, project);
 		if (id !== delivery || kind !== "message" || reply_to !== undefined || from !== sender.address || sender.address !== offer.sender.address ||
-			sender.member !== offer.sender.member || sender.project !== offer.sender.project || to !== offer.to || key === undefined || !this.#signed(envelope, key)) {
-			return this.#refuse(envelope, attempt, delivery, "it is not a direct message signed by a pinned contact on this project");
+			sender.member !== offer.sender.member || sender.device !== offer.sender.device || sender.project !== offer.sender.project || to !== offer.to || key === undefined || !this.#signed(envelope, key)) {
+			return this.#refuse(envelope, attempt, delivery, "it is not a direct message signed by a verified contact on this project");
 		}
 		const grantedAt = Date.now();
 		if (Math.abs(grantedAt - sent_at) >= MAX_RUN_AGE_MS || hops > MAX_HOPS) return this.#ack(delivery, attempt, "refused", "limit");
@@ -400,7 +400,7 @@ export class Inbound {
 		if (this.#opening.get(delivery) !== taking) return;
 		this.#opening.delete(delivery);
 		if (this.#peerKey(envelope, project) !== key || this.#host.openPeerBody !== open) {
-			return this.#refuse(envelope, attempt, delivery, "the pinned contact is no longer available on this project");
+			return this.#refuse(envelope, attempt, delivery, "the verified contact is no longer available on this project");
 		}
 		if (body === undefined) return this.#refuse(envelope, attempt, delivery, "its encrypted text could not be opened");
 		const now = Date.now();
