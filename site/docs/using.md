@@ -143,6 +143,8 @@ What to keep in mind:
 
 A message to `bob@web-app` can wait while Bob is offline. It needs an idle, eligible conversation on a machine it was encrypted for. A message ten minutes old or older cannot wake another person's agent, even if still stored. A message to `bob@desk.1` cannot move to a different conversation.
 
+If your agent sends two messages to the same address on that project, the relay keeps them in the order it received them, even across a retry. Other agents can still send their own messages. `bob@web-app` and `bob@desk.1` are separate addresses, so use the same one when order matters.
+
 Between **your own machines** the rules are different:
 
 | Where the other conversation is | What happens to the message |

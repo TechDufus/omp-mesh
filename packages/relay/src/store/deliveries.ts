@@ -191,6 +191,24 @@ export function candidates(db: Database, members: readonly string[], now: number
 		.all(now, ...members);
 }
 
+/**
+ * Only the first open sealed message to each address can be offered. This includes a grant the
+ * recipient is still opening, a retry and a grant left unsure by a disconnect. Look up one sender's
+ * bounded open queue, not its history. Rowid breaks ties even when two sends share the same clock tick.
+ */
+export function mailHeads(db: Database, memberId: string, now: number): Set<string> {
+	const heads = db.query<{ envelope_id: string }, [string, number]>(
+		`SELECT envelope_id FROM deliveries WHERE rowid IN (
+			SELECT min(rowid) FROM deliveries
+			WHERE from_member = ? AND state IN (${OPEN_STATES}) AND mail_to IS NOT NULL AND expires_at > ?
+			GROUP BY from_agent, project_id, to_member, want_agent
+		)`,
+	);
+	const ids = new Set<string>();
+	for (const row of heads.iterate(memberId, now)) ids.add(row.envelope_id);
+	return ids;
+}
+
 /** How many offers each conversation has not answered yet. */
 export function openOffers(db: Database): Map<string, number> {
 	const counts = db.query<{ agent_id: string; n: number }, []>("SELECT agent_id, count(*) AS n FROM deliveries WHERE state = 'offered' GROUP BY agent_id").all();

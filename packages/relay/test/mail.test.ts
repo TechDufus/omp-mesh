@@ -116,6 +116,58 @@ test("offline keys and the addressed device survive restart; its current sender 
 	expect(other.frames.some(f => f.t === "offer")).toBe(false);
 });
 
+test("offline mail is offered in acceptance order, even across a retry and a fresh send", async () => {
+	const alice = await open(await mesh.device("alice"));
+	const laptop = await mesh.device("bob");
+	const mail = binding(laptop);
+	const offline = await open(laptop, mail);
+	await offline.close();
+	const draft = { ...toBob, body: body(laptop) };
+	const first = await alice.say(draft);
+	const second = await alice.say(draft);
+	expect([first.state, second.state]).toEqual(["pending", "pending"]);
+
+	const bob = await mesh.reopen(offline, { mail, mail_projects: [project] });
+	const grant = await bob.accept(first.id);
+	expect(await bob.drain("offer")).toEqual([]);
+	const third = await alice.say(draft);
+	expect(third.state).toBe("pending");
+	await bob.ack(first.id, grant.attempt, "released");
+	expect(await bob.drain("offer")).toEqual([]);
+	mesh.advance(OFFER_MS);
+	const retry = await bob.accept(first.id);
+	expect(retry.attempt).toBeGreaterThan(grant.attempt);
+	await bob.ack(first.id, retry.attempt, "recorded");
+	const next = await bob.accept(second.id);
+	expect(await bob.drain("offer")).toEqual([]);
+	await bob.ack(second.id, next.attempt, "recorded");
+	expect((await bob.accept(third.id)).envelope.id).toBe(third.id);
+});
+
+test("an unsettled exact message orders only that sender, project and address", async () => {
+	await mesh.admin({ cmd: "member-add", name: "alice", projects: ["api"] });
+	const alice = await open(await mesh.device("alice"), undefined, [project, "api"]);
+	const other = await open(await mesh.device("alice", "desk"));
+	const laptop = await mesh.device("bob");
+	const mail = binding(laptop);
+	const bob = await open(laptop, mail, [project, "api"]);
+	const draft = { project, to: bob.address, body: body(laptop) };
+	const first = await alice.say(draft);
+	expect(first.state).toBe("offered");
+	const second = await alice.say(draft);
+	expect(second.state).toBe("pending");
+	const grant = await bob.accept(first.id);
+	await bob.close();
+	const back = await mesh.reopen(bob, { mail, mail_projects: [project, "api"] });
+	expect(await alice.stateOf(first.id)).toBe("unsure");
+	expect(await back.drain("offer")).toEqual([]);
+	expect((await other.say(draft)).state).toBe("offered");
+	expect((await alice.say({ ...draft, project: "api" })).state).toBe("offered");
+	expect((await alice.say({ ...draft, to: toBob.to })).state).toBe("offered");
+	await back.ack(first.id, grant.attempt, "recorded");
+	expect((await back.accept(second.id)).envelope.id).toBe(second.id);
+});
+
 test("a peer cannot downgrade, use protocol replies, smuggle another recipient or borrow access to another project", async () => {
 	const alice = await open(await mesh.device("alice"));
 	const bob = await open(await mesh.device("bob"), undefined, [project, "api"]);
@@ -208,7 +260,11 @@ test.each(["alice", "bob"])("only the last grant of %s ends queued, offered and 
 	expect(queued.state).toBe("pending");
 	const held = await alice.say(direct);
 	await bob.ack(held.id, (await bob.next("offer")).attempt, "held", "limit");
-	const granted = await alice.say(direct);
+	const behind = await alice.say(direct);
+	expect(behind.state).toBe("pending");
+	// A second sender can have a grant in flight while the first is rate-limited.
+	const other = await open(await mesh.device("alice", "desk"));
+	const granted = await other.say(direct);
 	const unacknowledged = await bob.accept(granted.id);
 	const offered = await bob.say({ project, to: alice.address, body: body(alice.device) });
 	const offer = await alice.next("offer");
@@ -229,7 +285,8 @@ test.each(["alice", "bob"])("only the last grant of %s ends queued, offered and 
 	expect((await alice.say(direct)).error).toBe("not_found");
 	await mesh.admin({ cmd: "member-add", name, projects: [project] });
 	await bob.ack(granted.id, unacknowledged.attempt, "released");
-	expect(await alice.stateOf(granted.id)).toBe("unconfirmed");
+	expect(await other.stateOf(granted.id)).toBe("unconfirmed");
+	expect(await alice.stateOf(behind.id)).toBe("refused");
 	desk.write({ t: "projects", names: [project], mail_projects: [project] });
 	await desk.sync();
 	mesh.advance(MINUTE);

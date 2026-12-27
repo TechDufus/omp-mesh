@@ -37,6 +37,7 @@ import {
 	dropAll,
 	Effects,
 	eraseText,
+	mailHeads,
 	offer,
 	openOffers,
 	receiptOf,
@@ -871,10 +872,17 @@ export class Hub {
 		const db = this.store.db;
 		const now = this.store.now();
 		const offers = openOffers(db);
+		const heads = new Map<string, Set<string>>();
 		const reached = new Map<string, Conversation[]>();
 		const projects = new Map(db.query<{ id: string; name: string }, []>("SELECT id, name FROM projects").all().map(p => [p.id, p.name]));
 		const chosen: { row: DeliveryRow; holder: Conversation }[] = [];
 		for (const c of rows) {
+			// A fresh send passes only its own row here. It must not overtake mail already at the relay.
+			if (c.mail_to !== null) {
+				let first = heads.get(c.from_member);
+				if (!first) heads.set(c.from_member, (first = mailHeads(db, c.from_member, now)));
+				if (!first.has(c.envelope_id)) continue;
+			}
 			const key = `${c.to_member}|${c.project_id}|${c.want_agent}|${c.from_agent}|${c.anyone}`;
 			let reach = reached.get(key);
 			if (!reach) reached.set(key, (reach = this.#reach(c, projects.get(c.project_id) ?? "", now)));
