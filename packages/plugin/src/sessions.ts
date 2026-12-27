@@ -1,5 +1,6 @@
-import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { isName, isUuid } from "@omp-mesh/protocol";
 
 /** What a conversation read of somebody else's: a repository, a conversation of another relay, or what cannot be told. */
 export interface HoldReason {
@@ -10,6 +11,12 @@ export interface HoldReason {
 export interface SessionRecord {
 	relay: string | null;
 	held?: HoldReason;
+	/** Projects common to the repositories this conversation has read since it started. Never grows. */
+	peerProjects?: string[];
+	/** Once another person's text is exchanged, it must not travel into a different project. */
+	peerProject?: string;
+	/** The original enrollment. Rejoining under a different identity cannot reuse an old conversation's context. */
+	peerDevice?: string;
 	/**
 	 * Of a conversation on no relay: every repository it worked in, and the folder of one that cannot be told. Missing when
 	 * that is not known, as for one from before 0.3.0.
@@ -49,6 +56,18 @@ function parseRecord(value: unknown): SessionRecord | undefined {
 	const { relay } = value;
 	if (relay !== null && typeof relay !== "string") return undefined;
 	const record: SessionRecord = { relay };
+	if ("peerProjects" in value) {
+		if (!Array.isArray(value.peerProjects) || !value.peerProjects.every(project => typeof project === "string" && isName(project))) return undefined;
+		record.peerProjects = value.peerProjects;
+	}
+	if ("peerProject" in value) {
+		if (typeof value.peerProject !== "string" || !isName(value.peerProject)) return undefined;
+		record.peerProject = value.peerProject;
+	}
+	if ("peerDevice" in value) {
+		if (typeof value.peerDevice !== "string" || !isUuid(value.peerDevice)) return undefined;
+		record.peerDevice = value.peerDevice;
+	}
 	if ("held" in value) {
 		record.held = parseHold(value.held);
 		if (!record.held) return undefined;
@@ -90,15 +109,23 @@ export class Sessions {
 			return error instanceof Error && "code" in error && error.code === "ENOENT" ? undefined : damaged(file);
 		}
 		try {
-			return parseRecord(JSON.parse(text)) ?? damaged(file);
+			const record = parseRecord(JSON.parse(text)) ?? damaged(file);
+			if (record.peerDevice && existsSync(`${file}.private`)) record.peerProjects = [];
+			return record;
 		} catch {
 			return damaged(file);
 		}
 	}
 
+	/** A local writer must not overwrite another process's record, nor can its restriction be undone by a concurrent save. */
+	restrict(id: string): void {
+		writePrivate(`${this.#fileOf(id)}.private`, "");
+	}
+
 	/** Drops a record, so that a conversation nobody has used yet can be decided again. */
 	forget(id: string): void {
 		rmSync(this.#fileOf(id), { force: true });
+		rmSync(`${this.#fileOf(id)}.private`, { force: true });
 	}
 
 	set(id: string, record: SessionRecord): void {

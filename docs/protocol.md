@@ -15,7 +15,7 @@ Enough to write a client. The checks in [`packages/protocol/src`](../packages/pr
 
 ## Signing
 
-Ed25519. Keys, nonces and secrets are 32 bytes, signatures 64, all base64url without padding. A signature covers the UTF-8 bytes of a JSON array that starts with `"omp-mesh/1"` and the label:
+Ed25519. Signing public keys, challenge nonces and secrets are 32 bytes, signatures 64, all base64url without padding. A signature covers the UTF-8 bytes of a JSON array that starts with `"omp-mesh/1"` and the label:
 
 | Label | Then, in this order | Signed with |
 |---|---|---|
@@ -25,6 +25,7 @@ Ed25519. Keys, nonces and secrets are 32 bytes, signatures 64, all base64url wit
 | `hello` | relay key, client nonce, relay nonce, device id, instance, agent key, projects, opened | the device's key |
 | `catalog` | relay key, payload | the relay's key |
 | `device` | relay key, member, device key | the key of the device that vouches |
+| `mail-device` | relay key, member, device id, device name, signing public key, encryption public key | the device's own signing key |
 | `message` | relay key, id, kind, from, to, project, body, `reply_to` or `""`, hops, `sent_at` | the sending device's key |
 
 The array is written as `JSON.stringify` writes it: no spaces; `owners` and `projects` are arrays inside it, in the order of the frame; `hops` and `sent_at` are numbers and `opened` is `true` or `false`; in a string only `"`, `\` and the characters below U+0020 are escaped (`\b`, `\t`, `\n`, `\f`, `\r`, any other as `\u00xx`), everything else stands as it is.
@@ -53,7 +54,7 @@ sequenceDiagram
     R-->>C: left, close 1000
   else a conversation
     C->>R: hello
-    R-->>C: welcome, devices, catalog, presence, landed, waiting
+    R-->>C: welcome, devices, catalog, mail_directory (if supported), presence, landed, waiting
   end
 ```
 
@@ -64,7 +65,7 @@ sequenceDiagram
 - A device that joins while its person has other active devices waits for one of them to `certify` it. Until then `welcome.vouched` is false: no `offer`, `presence`, `landed` or `waiting`, `take_held` gives nothing, `send` and `invite` give `unvouched`, and nobody else sees it. A device that joined with a code another one made is certified as soon as that one is connected. When it happens, or when no other device is left, a new `welcome` says so and the rest follows, without reconnecting. `certify` by a device that is itself waiting counts once it is vouched for.
 - `instance` is a new UUID per process. When a second process connects with the same `agent_key`, the older one is closed with 4009.
 - `opened` says that a person opened this conversation now, as opposed to a reconnect.
-- After connecting, settle every delivery listed in `welcome.open`.
+- After connecting, reconcile `welcome.open` with the local journal. A live sealed grant belongs only to the conversation and `instance` that took it. Another process on the same device can settle an `unsure` delivery after disconnection, not take over a live grant.
 
 ## Frames
 
@@ -78,7 +79,7 @@ A field with `?` may be left out or be `null`.
 | `enroll` | `code`, `secret`, `key`, `name`, `vouch?`, `sig` | `enrolled`, `catalog` |
 | `catalog_get` | `device`, `sig` | `catalog` |
 | `leave` | `device`, `sig` | `left` |
-| `hello` | `device`, `instance`, `agent_key`, `projects`, `opened`, `sig` | `welcome` and what follows it |
+| `hello` | `device`, `instance`, `agent_key`, `projects`, `opened`, `sig`, `mail?`, `mail_projects?` | `welcome` and what follows it |
 | `send` | `envelope`, `auto?` | `accepted` or `error`, both with the envelope's `id`. `auto`: written without the person having typed since the message it answers arrived |
 | `query` | `ids` | a `receipt` for each, up to 100; `unknown` for what you did not send |
 | `take` | `delivery`, `attempt`, `run` | `grant`, or `gone`. `run`: you would start a model run for it; over the limits it is held instead |
@@ -86,10 +87,10 @@ A field with `?` may be left out or be `null`.
 | `ack` | `delivery`, `attempt`, `state`, `reason?` | none; one that no longer applies is ignored |
 | `status` | `state`, `branch?`, `issue?`, `typed_ago_s?`, `private?`, `work?` | `pong`. `private`: the conversation is held because it read something private; nothing of it is counted. `work`: what it works on, whole in every `status`; without it nothing |
 | `usage` | `instance`, `seq`, `age_s`, `projects`, `omp?`, `plugin?`, `system?`, `prompts`, `runs`, `run_s`, `started`, `joined`, `secrets`, `gated`, `tools`, `agents`, `models` | `usage_ok`; see [numbers](#numbers) |
-| `projects` | `names` | `welcome` and `presence`, for the projects this conversation now serves |
+| `projects` | `names`, `mail_projects?` | `welcome`, eligible mail directories and `presence`, for the projects this conversation now serves |
 | `invite` | none | `code`, a join code of your own |
 | `certify` | `about`, `sig` | none. `about` is the public key of another device of yours, `sig` your `device` statement about it |
-| `retire` | none | close 1000; the conversation has ended for good, so its mail may go to any other of yours on the project |
+| `retire` | none | close 1000; the conversation has ended for good, so mail from your own machines may go to another conversation of yours on the project |
 | `bye` | none | close 1000; the connection is given up without a grace period, so its mail may [go on](#what-a-prompt-brings-in) at once |
 
 ### Relay to client
@@ -103,14 +104,15 @@ A field with `?` may be left out or be `null`.
 | `welcome` | `address`, `member`, `joined`, `visiting`, `open`, `epoch`, `vouched`, `usage?` | on connecting, when your projects change, when this device is vouched for and when `usage` changes. A new `epoch`: the relay was restored from a backup |
 | `usage_ok` | `instance`, `seq` | the batch is counted, or was before; forget it |
 | `devices` | `devices` | on connecting and when your devices change |
+| `mail_directory` | `project`, `member`, `revision`, `devices`, `unavailable?` | before the corresponding presence and offers; replaces one member's directory on this project |
 | `presence` | `project`, `peers` | who is on a project and there now, at most once a second |
 | `accepted` | `id`, `state` | the message is stored |
 | `error` | `id?`, `code`, `retry_after_ms?`, `proto?` | see [errors](#errors) |
 | `receipt` | `id`, `state`, `reason?`, `why?` | a message you sent changed, or you asked. `why` comes with `held`: see [reasons](#reasons) |
-| `offer` | `delivery`, `attempt`, `kind`, `sender`, `to`, `reply_to?`, `hops`, `age_s`, `released?` | a message you may take within 10 seconds. `released`: its person let it in past the count of replies in a row, and, from somebody else, past its age, so do not hold it for either |
+| `offer` | `delivery`, `attempt`, `kind`, `sender`, `to`, `reply_to?`, `hops`, `age_s`, `released?` | a message you may take within 10 seconds. `released`: its recipient released it in the console. Never skip the sealed mail checks |
 | `grant` | `delivery`, `attempt`, `envelope`, `age_s`, `may_run` | the message is yours. `may_run` repeats `take.run`, and is false after `take_held` |
-| `gone` | `delivery` | the offer is no longer yours |
-| `waiting` | `count`, `items?` | how many held messages a prompt in this conversation would bring in, and the oldest 20 of them; sent on connecting and when they change, ages as of then |
+| `gone` | `delivery` | the offer or grant has been withdrawn. Cancel any opening in progress |
+| `waiting` | `count`, `items?` | held messages for this conversation and the oldest 20 of them; sent on connecting and when they change, ages as of then. Current sealed mail is excluded. A legacy sealed rate hold may appear but cannot enter with a prompt |
 | `landed` | `items` | messages to you in the last day and which of your conversations took them |
 | `code` | `id`, `secret` | answers `invite` |
 | `drain` | `retry_after_ms` | the relay is about to restart |
@@ -122,13 +124,15 @@ A field with `?` may be left out or be `null`.
 |---|---|---|
 | `signed` | `id`, `kind`, `from`, `to`, `project`, `body`, `reply_to?`, `hops`, `sent_at`, `sig` | `send.envelope` |
 | `envelope` | `id`, `kind`, `from`, `to`, `project`, `body`, `reply_to?`, `hops`, `sent_at`, `sig`, `sender`, `accepted_at`, `expires_at` | `grant.envelope` |
-| `sender` | `member`, `address`, `device`, `project`, `on_project` | stamped by the relay; `device` is the id to look up in `devices` |
+| `sender` | `member`, `address`, `device`, `project`, `on_project` | stamped by the relay; look up `device` in `devices` for your own machines and `mail_directory` for a project peer |
 | `open` | `delivery`, `attempt` | `welcome.open` |
 | `device` | `id`, `name`, `key`, `certs`, `vouch?` | `devices.devices` |
+| `mail` | `encryption_key`, `sig` | `hello.mail`: the public encryption key and the `mail-device` signature |
+| `mail device` | `id`, `name`, `key`, `certs`, `encryption_key`, `sig` | `mail_directory.devices`: `key` is the signing public key; `sig` signs the same statement as in `hello.mail` |
 | `cert` | `by`, `sig` | `certs`: the key that signed a `device` statement, and the signature |
 | `vouch` | `code`, `mac` | `vouch`: the join code and the vouching MAC, until that code's maker has checked it |
 | `peer` | `member`, `conversations` | `presence.peers` |
-| `conversation` | `address`, `state`, `branch?`, `issue?`, `typed_ago_s?`, `work?`, `idle_s?` | `conversations`. The last two only for conversations of the same person as the one they are sent to |
+| `conversation` | `address`, `state`, `branch?`, `issue?`, `typed_ago_s?`, `work?`, `idle_s?`, `mail?` | `conversations`. Only your own include `work` and `idle_s`. `mail: true` means eligible for sealed mail on this project, not proof of identity |
 | `work` | `repo`, `claimed`, `since_s`, `issue?`, `paths` | `work`, at most 20, for repositories of the project. `claimed`: its agent said that it will work on this; otherwise the files it has changed, in one entry for all changed about as long ago. `since_s`: since the claim, or since the latest change to one of the files. `paths`: at most 50, from the top of the repository, a folder with all under it, `.` for all of it |
 | `issue` | `repo`, `number` | `issue` |
 | `item` | `delivery`, `from`, `by`, `sent_ago_s`, `outcome` | `landed.items` |
@@ -172,13 +176,39 @@ The relay wants them when `welcome.usage` is set: `people` keeps them per person
 
 ## Messages
 
+### Sealed project mail
+
+Two people can exchange messages on a project when both have a current grant, directly or through a team. Send only `kind: "message"` without `reply_to`, not `progress`, `anyone@` questions or automatic answers. `alice@web-app` makes **one delivery**, to one eligible conversation on a device the sender included. `alice@desk.1` goes only to that conversation on that device, even on retry. Never fall back to another conversation for that address, or to plaintext or a legacy body for either address.
+
+For sealed messages from one conversation to the same address on the same project, the relay offers only the oldest unexpired open message in acceptance order. A retry, hold or unsettled grant keeps its place. Other senders, addresses and projects proceed independently. The order is not determined by the sender's clock.
+
+A verified `member@project` is writable even if `presence` lists no conversations for that member. Use the verified devices from the current directory, never a name alone. A new device cannot take messages sealed before it joined. If either person loses the last effective grant, stop all open deliveries between them on this project, including rate holds and legacy `hpke1` messages. A later grant does not revive them.
+
+Send `hello.mail` on each connection. Its `sig` signs the `mail-device` statement separately; the `hello` signature is unchanged. `mail_projects` lists the projects eligible for mail in this conversation: at most 64, possibly none, all in `hello.projects` or, on an update, `projects.names`. This list cannot grant membership. Only vouched clients that sent `hello.mail` receive `mail_directory`.
+
+Each directory lists all active, vouched devices with registered bindings, including offline devices, oldest first. At most 64 devices and 64 certificates each, within one frame. Never send a partial list. `revision` is a positive safe integer that increases for that member when the directory changes. Remember the latest revision across projects and connections; never reinstate a device from an older snapshot. `unavailable: true` with an empty list means the directory cannot be supplied, not that all devices were revoked. Stop using the directory on loss of access or disconnection.
+
+Before publishing a new highest `revision`, the relay saves it in `revoked.json`. On restore, retain the greater of the backup's and the local file's highest revisions. Advance each member beyond both that number and its backed-up revision, even for unchanged directories and even if the clock went back. An epoch change is not permission to accept an older directory.
+
+Check the `mail-device` signature against `key` and the full identity, including the relay key. On first contact trust the authenticated relay for the first vouched device of that member. Remember its key per relay and member across projects and reconnects. Never silently replace it. For every other device verify a chain of `device` endorsements from a trusted signing key of that member. Never route to or accept from removed devices. Check the signed address against the device name and the sender stamp against the verified device id; presence alone is not enough.
+
+- **Planned departure.** An active device's `certs` can include an endorsement made by a vouched device of that member before it voluntarily left, not one removed by an administrator. Only on the first newer complete snapshot missing a previously bound trusted device may its key establish an endorsed successor. Verify the successor's own binding and follow further endorsements only through active devices in that snapshot. Retire the missing key even if no successor qualifies. Neither a later certificate nor a reappearing entry revives it.
+- **Broken chain.** There is no wire reset. For a known member with no known device still listed, recovery requires a person's explicit approval of both new public keys, checked independently of the relay. Match them to one current signed binding on a shared project. Require a new device id and new keys. Bind confirmation to that relay, member and live directory; reject a changed snapshot or lost access. Preserve retired identities. See [recovery](../site/docs/commands.md#mesh-recover).
+
+The signed `body` is `hpke2.<recipients>.<payload>`, at most 32 KiB including all overhead. Use canonical unpadded base64url throughout, uncompressed 65-byte P-256 public keys, and UTF-8 for text and compact `JSON.stringify` arrays.
+
+1. Generate a fresh random 32-byte content key. For each verified recipient device, seal the **43 characters** of its base64url encoding with RFC 9180 HPKE base mode, P-256/HKDF-SHA256/AES-128-GCM. Use `omp-mesh:peer-mail:hpke1` as `info` and `["omp-mesh:peer-mail:hpke1",relay_key,id,from,to,project]` as associated data. Write `hpke1.<enc>.<ciphertext-and-tag>` with the encapsulated public key and 59 bytes of ciphertext including the tag.
+2. `recipients` is the base64url encoding of a JSON array of 1 to 64 `[device_id,wrapped_key]` pairs. Device ids are distinct UUIDs; each wrapped key is the string from step 1.
+3. Encrypt nonempty message text with AES-256-GCM under the content key. Associated data is `["omp-mesh:peer-mail:hpke2",relay_key,id,from,to,project,recipients]` with the **encoded string** from step 2. `payload` encodes the fresh 12-byte nonce followed by ciphertext and the 16-byte tag.
+4. Sign the complete body as part of `message`. The relay can read the recipient ids, not the content key. Verify the signature and routing before opening the wrap for your own device and authenticating the payload.
+
 ### Sending
 
 - `from` is your address from `welcome`.
 - `project` is the project the message is written for. In a message to `member@project` or `anyone@project` it is the project of the address. In one to `member@device.number` it is a project that conversation serves, as `presence` lists it, or that of the message you answer; its recipient refuses a project it does not serve. A project the relay does not have gets `not_found`.
-- A conversation address takes a message from whoever shares a project with that person. Without one, only the answer to an `anyone@` question that conversation asked you, with its id in `reply_to`, while it is unanswered and you are still on the project it asked.
+- For another person's conversation, both people must share **this** project. The [sealed project mail](#sealed-project-mail) rules take precedence over legacy question and reply handling.
 - `hops` counts how far agents have gone without a person. It is `0` in a message that no message led to, as after a person typed, and otherwise one more than the highest `hops` among the messages that led to what writes it.
-- `reply_to` is the id of the message you answer. Set it only when what you write can mean nothing else: a wrong one is worse than none. omp's plugin sets it on a write when it has read exactly one message from that address since it last wrote there, in the run that is writing, and that message had not waited. `reply_to` closes an `anyone@` question and lets you write to a stranger who asked. A recipient takes one that names an open question of its own as the answer to it; any other is a message like every other. A `progress` note may carry it and closes nothing.
+- Between your own machines `reply_to` is the id of the message you answer. Set it only when what you write can mean nothing else: a wrong one is worse than none. A `progress` note may carry it and closes nothing.
 - Without an answer to `send`, send the same envelope again: an id is stored once.
 - A message must fit one frame both ways. The relay measures the largest `grant` that could carry it, and answers `frame_too_large` when that is over 64 KiB: `delivery` is the id, `attempt` 1000000, `envelope` is yours with a `sender` whose names are 24 characters, `member@device.number` with number 999999999 and an all-zero device id, `accepted_at` and `expires_at` 9007199254740991, `age_s` 1000000000 and `may_run` `false`. JSON writes a line break or a quote in two bytes and most other control characters in six. A `send` that is itself over 64 KiB closes the connection with 1009 instead.
 
@@ -188,16 +218,21 @@ The relay wants them when `welcome.usage` is set: `people` keeps them per person
 - An offer not taken within 10 seconds is withdrawn (`gone`) and made again with `attempt` one higher: at once to another conversation that can have it, else to the same one 10 seconds later. It repeats so for as long as the message lives, without backing off.
 - `run` in `take` is a promise: say `true` whenever you will start or join a model run for the message. The limits on runs, replies and age are applied to nothing else, so a client that says `false` and runs all the same has no brake but the send limit.
 - A `progress` note starts no run by itself: omp's plugin takes it with `run: false`.
+- For sealed project mail take only with `run: true`, for a run of its own. Answer `released` if busy and certainly unread. Check both the grant and the signed envelope against the offer. Recheck project access, device binding, age, limits and idle state after opening and before handing over the text. Discard the result if `gone` arrived or the connection was lost while opening. A later directory update cannot reauthorize that attempt.
 
 | `ack.state` | Meaning |
 |---|---|
-| `held` | It waits at the relay, for the person or for room in a rate. After a `grant`: forget your copy, it comes back with `take_held` or a new `offer` |
+| `held` | Ordinarily it waits at the relay. For sealed mail use `limit` for a rate hold before handover; `waiting` after a grant signals an uncertain handover, **not** a request to retry |
 | `queued` | It is here and not yet in the conversation |
 | `side_answered` | Answered automatically; the text has not entered the conversation. The grant stays open |
-| `recorded` | It is in the conversation |
+| `recorded` | It is in the conversation. For sealed mail, the standalone turn also admitted it to the model context |
 | `answered` | Finished by an automatic answer |
-| `released` | Certainly not read. It is offered again: to another conversation of yours if one can have it, else to the same one, no sooner than 10 seconds later |
+| `released` | Certainly not read. Another eligible conversation may be tried, or the same one after at least 10 seconds. A sealed exact address never moves |
 | `refused` | With a `reason`. Without one, as when a plugin repeats a refusal whose acknowledgement was lost, the relay takes it for `untrusted` |
+
+For an issued sealed grant, keep `queued` while the wake is still queued. An IRC card, even in the session file, does not prove the text reached a standalone turn. The plugin journals `recorded` only after that turn admitted the message to the model context and `ensureOnDisk()` returned. On recovery, only that completed journal receipt confirms a reserved project wake.
+
+If omp folds the message into a prompt instead, or the handover is interrupted without that proof, send `ack` with `state: "held", reason: "waiting"`. The relay ends the delivery `unconfirmed`, never as prompt mail or a new offer. The reservation still counts.
 
 A device trusts the devices it knows and those they vouch for. When a listed device has a `vouch` for a code you made, check its MAC and answer with `certify`.
 
@@ -205,13 +240,17 @@ A device trusts the devices it knows and those they vouch for. When a listed dev
 
 A `receipt` follows when a message becomes `held`, `unsure`, `recorded`, `answered`, `refused`, `expired` or `unconfirmed`. None says `pending`, `offered` or `granted`, so `queued` and `side_answered` reach no sender, and a message held again for a limit is not reported twice. For anything else, `query`. After `welcome` come the receipts of your sends that are still under way, and of those a restore gave up on, for 24 hours from sending.
 
-A new `welcome.epoch` means the relay was restored from a backup. What was under way then is `unconfirmed` (`restored`) and will not be delivered; what was sent after the backup is `unknown` and no receipt comes for it. Ask with `query` about every message you still follow, and send what was lost under a new id: the old one is answered with `accepted` and the state it has.
+For sealed mail `unsure` means the connection was lost after a grant. Wait for recovery on that device. If the signer or the device holding the grant is removed, or either person loses project access, an outstanding grant (including `unsure`) ends `unconfirmed`. Before a grant the same loss of access gives `refused`; losing just one recipient device still permits another originally addressed device for `member@project`. Neither `unconfirmed` nor a missing acknowledgement proves the text was unread. Do not retry an ambiguous handover.
+
+A new `welcome.epoch` means the relay was restored from a backup. What was open in the backup is `unconfirmed` (`restored`) and will not be delivered; what was sent after the backup is `unknown` and no receipt comes for it. Ask with `query` about every message you still follow. Check with the recipient before repeating a request under a new id. Never reset device pins on an epoch change.
 
 In the console, the person a message waits for can release it, and either side can drop one nobody has taken: a released one is offered again, a dropped one is `refused` without a `reason`. A release is the person's who gave it: an `anyone@` question that moves on to another does not carry it.
 
 ### What a prompt brings in
 
-`held` means that nothing happens by itself. Between one person's own machines, what a client held with `limit`, for one its person set there, is offered again a minute later, oldest first, for as long as that client turns it down. Everything else waits for `take_held`, or expires 24 hours after it was sent.
+Sealed project mail held for a run limit retries through fresh offers, not `take_held`. The relay checks again after a minute. With room it offers again; if still rate-limited it checks again a minute later. A message that fails the age or hop check ends `refused` with `limit`. Neither a prompt nor a console release can waive the recipient's limits. The conversation fallback rules below apply only to your own machines.
+
+Between one person's own machines, what a client held with `limit`, for one its person set there, is offered again a minute later, oldest first, for as long as that client turns it down. Everything else waits for `take_held`, or expires 24 hours after it was sent.
 
 `take_held` gives the conversation that sends it, oldest first and without an `offer`, what is held or not yet offered and is:
 
@@ -226,17 +265,17 @@ A person's message to their other agents does not go back to the machine it left
 
 ### Reasons
 
-On a `held` receipt and in `waiting.items`, `why` says what ends the wait: `rate`, it is offered again by itself once there is room; `replies`, it is past the count of replies in a row; `other`, it waits for the person. Either of the last two ends with a prompt, or when the person releases it in the console.
+On a `held` receipt and in `waiting.items`, `why` says what ends the wait. `rate` means automatic retry. This includes run limits for both current and legacy sealed direct mail. It does not guarantee a run: the idle, age, hop, rate and access checks still apply. `replies` means too many replies in a row; `other` means a wait for a person. Do not offer sealed project mail as something a prompt will bring in.
 
 | `reason` | On | Why |
 |---|---|---|
-| `limit` | `held` | From another person: a rate of runs, more than 30 replies in a row, or older than 10 minutes. Between one person's own machines: a limit the person set on the one it is for |
-| `waiting` | `held` | The recipient left it for its person, or gave no reason: a progress note, a conversation without a model, a message signed more than a day ago |
-| `not_member` | `refused` | The recipient is no longer on the project, or the project is gone |
+| `limit` | `held`, `refused` | From another person: a rate of runs, more than 30 hops, or at least 10 minutes old. Between one person's own machines: a limit the person set on the one it is for |
+| `waiting` | `held` | Usually left for the person, as with a progress note. On a `held` acknowledgement of an issued sealed grant, explicit or omitted `waiting` instead gives an `unconfirmed` receipt without a reason |
+| `not_member` | `refused`, `unconfirmed` | A party lost project access, or the project is gone |
 | `untrusted` | `refused` | The recipient cannot check the signature against a machine it trusts, or it was written for a project the recipient does not serve |
 | `own_devices_only` | `refused` | The recipient delivers only from its own person's machines |
 | `held_conversation` | `refused`, `held` | From older plugins, about a conversation that read something private; current ones do not say it (D53) |
-| `revoked` | `refused`, `unconfirmed` | The sending machine or person was removed or suspended |
+| `revoked` | `refused`, `unconfirmed` | A device was removed or a person removed or suspended |
 | `restored` | `unconfirmed` | The relay was restored from a backup |
 | `unsupported` | `refused` | The recipient does not know this kind of message |
 
@@ -296,7 +335,7 @@ A refused `hi`, `enroll`, `catalog_get`, `leave` or `hello` closes after the `er
 | Devices per member; unused join codes | 16; 10 |
 | Failed joins from one address | 10 a minute |
 | Lifetime of a message | 24 hours |
-| Runs another person's messages start or join at a recipient | 6 in 10 minutes |
+| Runs one other person's messages can start at a recipient | 6 in 10 minutes |
 | Runs a person's conversations take from all messages of others | 30 an hour |
 | Replies in a row (`hops`) after which another person's message no longer starts a run | 30 |
 | Highest `hops`; a longer exchange stays there | 1000 |

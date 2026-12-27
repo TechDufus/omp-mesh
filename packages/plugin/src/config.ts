@@ -59,6 +59,7 @@ export class RelayStore {
 		mkdirSync(dir, { recursive: true, mode: 0o700 });
 		// Written whole: what an earlier membership left there belongs to a key that is gone, and so do its numbers.
 		rmSync(join(dir, "numbers"), { recursive: true, force: true });
+		rmSync(join(dir, "peer-mail.key"), { force: true });
 		writePrivate(join(dir, "device.key"), exportKey(key));
 		writePrivate(join(dir, "relay.json"), JSON.stringify(settings, null, "\t"));
 		return new RelayStore(dir, settings, key, { version: 0, projects: [] });

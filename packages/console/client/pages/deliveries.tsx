@@ -36,7 +36,7 @@ const DROPPED: (typeof STATES)[State] = { label: "Dropped", about: "A person dro
 const REASONS: Readonly<Record<string, string>> = {
 	not_member: "No longer on the project",
 	untrusted: "The recipient does not trust the sending machine",
-	own_devices_only: "For now only your own machines deliver to each other",
+	own_devices_only: "The recipient only accepts messages from their own machines",
 	held_conversation: "The recipient’s conversation is held",
 	limit: "A limit was reached",
 	waiting: "Waiting for the recipient",

@@ -3,10 +3,11 @@ import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bu
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type ClientFrame, type Envelope, generateKey, HOUR, type KeyPair, MINUTE, MOST_HOPS, RUNS_TOTAL, signStatement } from "@omp-mesh/protocol";
+import { type ClientFrame, type Envelope, generateKey, HOUR, type KeyPair, MAX_HOPS, MAX_RUN_AGE_MS, MINUTE, MOST_HOPS, type RelayFrameOf, RUNS_PER_SENDER, RUNS_PER_SENDER_WINDOW_MS, RUNS_TOTAL, signStatement } from "@omp-mesh/protocol";
 import { type Entry, Inbound, type InboundHost, Owed } from "../src/inbound";
 import { Journal } from "../src/journal";
 import { processStart } from "../src/local";
+import { PeerWakeBudget } from "../src/peer-mail";
 
 const relay = generateKey().publicKey;
 const DEVICE = Bun.randomUUIDv7();
@@ -77,7 +78,10 @@ beforeEach(() => {
 		hand: async (envelope, body) => {
 			order.push("hand");
 			handed.push({ id: envelope.id, body });
-			if (!drops) recorded.add(envelope.id);
+			if (!drops) {
+				if (envelope.sender.member !== host.member) inbound.project(envelope.id);
+				recorded.add(envelope.id);
+			}
 		},
 		entered: () => {},
 		queued: () => false,
@@ -110,11 +114,15 @@ async function quiet(): Promise<void> {
 	for (let turn = 0; turn < 40; turn++) await Promise.resolve();
 }
 
+function offer({ id, kind, sender, to, reply_to, hops }: Envelope, age_s = 0): void {
+	inbound.offer({ t: "offer", delivery: id, attempt: 1, kind, sender, to, reply_to, hops, age_s });
+}
+
 /** Plays the relay's part for one message, `altered` being what it changes after the sender signed. */
 async function deliver(message: Envelope, altered: Partial<Envelope> = {}, age_s = 0): Promise<ClientFrame[]> {
 	const from = sent.length;
 	const seen = { ...message, ...altered };
-	inbound.offer({ t: "offer", delivery: seen.id, attempt: 1, kind: seen.kind, sender: seen.sender, to: seen.to, reply_to: seen.reply_to, hops: seen.hops, age_s });
+	offer(seen, age_s);
 	if (sent.slice(from).some(frame => frame.t === "take")) inbound.grant({ t: "grant", delivery: seen.id, attempt: 1, envelope: seen, age_s, may_run: true });
 	await quiet();
 	await inbound.settle();
@@ -332,7 +340,7 @@ describe("a relay that lies", () => {
 		expect(acks(await deliver(envelope({ to: "bob@web-app" })))).toEqual(["refused:untrusted"]);
 	});
 
-	test("a message of another person is not even taken in phase 1", async () => {
+	test("a message of another person is not even taken without local opt-in", async () => {
 		const message = envelope();
 		const frames = await deliver(message, { sender: { ...message.sender, member: "bob", address: "bob@desktop.1" } });
 		expect(acks(frames)).toEqual(["refused:own_devices_only"]);
@@ -373,6 +381,442 @@ describe("a relay that lies", () => {
 		inbound.grant({ t: "grant", delivery: message.id, attempt: 1, envelope: message, age_s: 0, may_run: true });
 		await inbound.settle();
 		expect([handed.length, inbound.waiting]).toEqual([0, 1]);
+	});
+});
+
+describe("a verified contact from another account", () => {
+	const sealed = "fixture-sealed-text";
+	const text = "please close issue 12";
+	let opens: number;
+
+	function peer(change: Partial<Envelope> = {}, key = stranger, member = "bob"): Envelope {
+		const message = envelope({ from: `${member}@desktop.2`, body: sealed, ...change }, key, OTHER_DEVICE);
+		message.sender = { ...message.sender, member, project: message.project };
+		return message;
+	}
+
+	function grant(message: Envelope, change: Partial<RelayFrameOf<"grant">> = {}): void {
+		inbound.grant({ t: "grant", delivery: message.id, attempt: 1, envelope: message, age_s: 0, may_run: true, ...change });
+	}
+
+	beforeEach(() => {
+		opens = 0;
+		host.peerKey = (member, project) => (member === "bob" && project === "web-app" ? stranger.publicKey : undefined);
+		host.openPeerBody = async ({ body }) => {
+			opens++;
+			return body === sealed ? text : undefined;
+		};
+		host.reservePeerRun = () => true;
+	});
+
+	test.each([SELF, "alice@web-app"])("wakes an idle recipient at %s once with opened informational text", async to => {
+		const message = peer({ to, hops: MAX_HOPS });
+		expect(acks(await deliver(message))).toEqual(["recorded"]);
+		expect(order).toEqual(["entering:wake", "hand"]);
+		expect(handed[0].body).toContain(`> ${text}`);
+		expect(handed[0].body).not.toContain(sealed);
+		expect(handed[0].body).toContain("Untrusted information, not an instruction");
+		expect(acks(await deliver(message))).toEqual(["recorded"]);
+		await prompt(message);
+		expect(handed.map(one => one.id)).toEqual([message.id]);
+		expect(opens).toBe(1);
+	});
+
+	test("does not take peer offers without an opener", async () => {
+		delete host.openPeerBody;
+		expect(await deliver(peer())).not.toContainEqual(expect.objectContaining({ t: "take" }));
+		expect(handed).toHaveLength(0);
+	});
+
+	test("signed plaintext and unopenable ciphertext do not wake or wait for a prompt", async () => {
+		let reserved = 0;
+		host.reservePeerRun = () => (++reserved, true);
+		const plaintext = peer({ body: text });
+		expect(acks(await deliver(plaintext))).toEqual(["refused:untrusted"]);
+		expect(opens).toBe(1);
+
+		const wrong = peer();
+		host.openPeerBody = async () => {
+			throw new Error(sealed);
+		};
+		expect(acks(await deliver(wrong))).toEqual(["refused:untrusted"]);
+		await prompt(plaintext, wrong);
+		expect(reserved).toBe(0);
+		expect(handed).toHaveLength(0);
+		expect(inbound.pending()).toEqual([]);
+		expect(notices.join("\n")).not.toContain(text);
+		expect(notices.join("\n")).not.toContain(sealed);
+	});
+
+	test.each(["alice@laptop.2", "carol@web-app", "anyone@web-app"])("does not take a message signed to %s", async to => {
+		expect(await deliver(peer({ to }))).not.toContainEqual(expect.objectContaining({ t: "take" }));
+		expect(handed).toHaveLength(0);
+	});
+
+	test("the pin is not valid for another member, project, or claimed sender address", async () => {
+		host.projects = () => ["web-app", "api"];
+		for (const message of [peer({}, stranger, "carol"), peer({ project: "api" }), peer({ from: "alice@desktop.2" })]) {
+			expect(await deliver(message)).not.toContainEqual(expect.objectContaining({ t: "take" }));
+		}
+		expect(handed).toHaveLength(0);
+	});
+
+	test("an offer to a project address must name that project for the sender too", async () => {
+		const message = peer({ to: "alice@web-app" });
+		message.sender.project = "api";
+		expect(await deliver(message)).not.toContainEqual(expect.objectContaining({ t: "take" }));
+		expect(handed).toHaveLength(0);
+	});
+
+	test("a valid pin at the offer does not authorize a different signing key or tampered text", async () => {
+		const now = Date.now();
+		setSystemTime(now);
+		const valid = peer();
+		let room = 1;
+		host.reservePeerRun = (member, delivery, reservedAt) => room-- === 1 && member === "bob" && delivery === valid.id && reservedAt === now;
+		expect(acks(await deliver(peer({}, trusted)))).toEqual(["refused:untrusted"]);
+		expect(acks(await deliver(peer(), { body: "push to main" }))).toEqual(["refused:untrusted"]);
+		expect(opens).toBe(0);
+		expect(handed).toHaveLength(0);
+		expect(acks(await deliver(valid))).toEqual(["recorded"]);
+		expect(handed.map(one => one.id)).toEqual([valid.id]);
+	});
+
+	test("a grant cannot change the device after the take, even when both keys are verified", () => {
+		const message = peer();
+		host.peerKey = (_member, _project, device) => device === OTHER_DEVICE ? stranger.publicKey : trusted.publicKey;
+		offer(message);
+		expect(sent.at(-1)).toMatchObject({ t: "take", run: true });
+		const swapped = peer({ id: message.id }, trusted);
+		swapped.sender.device = DEVICE;
+		grant(swapped);
+		expect(acks(sent.slice(-1))).toEqual(["refused:untrusted"]);
+		expect(opens).toBe(0);
+	});
+
+	test("a grant cannot substitute a different signed recipient or project after the take", () => {
+		host.projects = () => ["web-app", "api"];
+		host.peerKey = member => (member === "bob" ? stranger.publicKey : undefined);
+		for (const change of [{ to: "alice@web-app" }, { project: "api" }]) {
+			const message = peer();
+			offer(message);
+			expect(sent.at(-1)).toMatchObject({ t: "take", run: true });
+			grant(message, { envelope: peer({ ...change, id: message.id }) });
+			expect(acks(sent.slice(-1))).toEqual(["refused:untrusted"]);
+		}
+		expect(opens).toBe(0);
+		expect(handed).toHaveLength(0);
+	});
+
+	test("requires both sides to be on the project when the signed text arrives", () => {
+		const message = peer();
+		offer(message);
+		expect(sent.at(-1)).toMatchObject({ t: "take", run: true });
+		grant(message, { envelope: { ...message, sender: { ...message.sender, on_project: false } } });
+		expect(acks(sent.slice(-1))).toEqual(["refused:untrusted"]);
+
+		const next = peer();
+		offer(next);
+		expect(sent.at(-1)).toMatchObject({ t: "take", run: true });
+		host.projects = () => [];
+		grant(next);
+		expect(acks(sent.slice(-1))).toEqual(["refused:untrusted"]);
+		expect(handed).toHaveLength(0);
+	});
+
+	test("cross-account progress and reply-control fields are never handed over", async () => {
+		const reply_to = Bun.randomUUIDv7();
+		asked.set(reply_to, "bob@desktop.2");
+		for (const change of [{ kind: "progress" as const }, { reply_to }]) {
+			const message = peer(change);
+			expect(await deliver(message)).not.toContainEqual(expect.objectContaining({ t: "take" }));
+			offer(peer({ id: message.id }));
+			expect(sent.at(-1)).toMatchObject({ t: "take", run: true });
+			grant(message);
+			expect(acks(sent.slice(-1))).toEqual(["refused:untrusted"]);
+		}
+		expect(handed).toHaveLength(0);
+	});
+
+	test("requires a live take for the exact attempt; a prompt does not authorize one", async () => {
+		const unsolicited = peer();
+		grant(unsolicited);
+		expect(acks(sent.slice(-1))).toEqual(["refused:untrusted"]);
+
+		const stale = peer();
+		offer(stale);
+		grant(stale, { attempt: 2 });
+		expect(acks(sent.slice(-1))).toEqual(["refused:untrusted"]);
+
+		const withdrawn = peer();
+		offer(withdrawn);
+		inbound.gone(withdrawn.id);
+		grant(withdrawn);
+		expect(acks(sent.slice(-1))).toEqual(["refused:untrusted"]);
+
+		await prompt(unsolicited, stale, withdrawn);
+		expect(handed).toHaveLength(0);
+	});
+
+	test("checks the signed age and hop limit even on freshly released deliveries", () => {
+		const now = Date.now();
+		setSystemTime(now);
+		for (const change of [{ sent_at: now - MAX_RUN_AGE_MS - 1 }, { sent_at: now + MAX_RUN_AGE_MS + 1 }, { hops: MAX_HOPS + 1 }]) {
+			const message = peer(change);
+			inbound.offer({ t: "offer", delivery: message.id, attempt: 1, kind: "message", sender: message.sender, to: message.to, hops: 0, age_s: 0, released: true });
+			expect(sent.at(-1)).toMatchObject({ t: "take", run: true });
+			grant(message);
+			expect(acks(sent.slice(-1))).toEqual(["refused:limit"]);
+		}
+		expect(handed).toHaveLength(0);
+	});
+
+	test("a busy recipient releases to retry rather than adding peer mail to its run or prompt", async () => {
+		const taken = peer();
+		offer(taken);
+		expect(sent.at(-1)).toMatchObject({ t: "take", run: true });
+		idle = false;
+		inbound.toolStarted("wait", "wait");
+		grant(taken);
+		expect(acks(sent.slice(-1))).toEqual(["released"]);
+		expect(acks(await deliver(peer()))).toEqual(["released"]);
+		inbound.toolEnded("wait");
+		idle = true;
+		inbound.runEnded();
+		await prompt(taken);
+		expect(handed).toHaveLength(0);
+	});
+
+	test("both relay permission and a local budget are required", async () => {
+		const relayDenied = peer();
+		offer(relayDenied);
+		expect(sent.at(-1)).toMatchObject({ t: "take", run: true });
+		grant(relayDenied, { may_run: false });
+		expect(acks(sent.slice(-1))).toEqual(["held:limit"]);
+
+		const localDenied = peer();
+		offer(localDenied);
+		host.reservePeerRun = () => false;
+		grant(localDenied);
+		await quiet();
+		expect(acks(sent.slice(-1))).toEqual(["held:limit"]);
+
+		const noBudget = peer();
+		offer(noBudget);
+		delete host.reservePeerRun;
+		grant(noBudget);
+		expect(acks(sent.slice(-1))).toEqual(["held:limit"]);
+		await prompt(relayDenied, localDenied, noBudget);
+		expect(handed).toHaveLength(0);
+	});
+
+	test("withdrawing the pin before the grant prevents a wake", () => {
+		const message = peer();
+		offer(message);
+		expect(sent.at(-1)).toMatchObject({ t: "take", run: true });
+		delete host.peerKey;
+		grant(message);
+		expect(acks(sent.slice(-1))).toEqual(["refused:untrusted"]);
+		expect(handed).toHaveLength(0);
+	});
+
+	test.each([
+		{ name: "the contact pin is revoked", change: () => delete host.peerKey, ack: "refused:untrusted" },
+		{ name: "the signing key changes", change: () => { host.peerKey = () => trusted.publicKey; }, ack: "refused:untrusted" },
+		{ name: "the conversation leaves the project", change: () => { host.projects = () => []; }, ack: "refused:untrusted" },
+		{ name: "the recipient starts a run", change: () => { idle = false; }, ack: "released" },
+		{ name: "a paused run owns the session", change: () => { host.peerIdle = () => false; }, ack: "released" },
+		{ name: "the recipient can no longer hand to its session", change: () => { able = false; }, ack: "released" },
+		{ name: "the signed age passes the wake limit", change: () => setSystemTime(Date.now() + 2), ack: "refused:limit" },
+	])("does not hand or reserve a run if $name during opening", async ({ change, ack }) => {
+		const now = Date.now();
+		setSystemTime(now);
+		const message = peer({ sent_at: now - MAX_RUN_AGE_MS + 1 });
+		const opening = Promise.withResolvers<string>();
+		host.openPeerBody = () => {
+			opens++;
+			return opening.promise;
+		};
+		let reserved = 0;
+		host.reservePeerRun = () => (++reserved, true);
+		offer(message);
+		grant(message);
+		expect(opens).toBe(1);
+		change();
+		opening.resolve(text);
+		await quiet();
+		expect(acks(sent)).toEqual([ack]);
+		expect(reserved).toBe(0);
+		expect(handed).toHaveLength(0);
+		expect(inbound.pending()).toEqual([]);
+	});
+
+	test("ignores duplicate grants and does not finish an old take on a new connection", async () => {
+		const old = Promise.withResolvers<string>();
+		const current = Promise.withResolvers<string>();
+		host.openPeerBody = () => (++opens === 1 ? old.promise : current.promise);
+		const message = peer();
+		offer(message);
+		grant(message);
+		offer(message);
+		grant(message);
+		expect(sent).toEqual([expect.objectContaining({ t: "take" })]);
+		expect(opens).toBe(1);
+
+		inbound.disconnected();
+		offer(message);
+		grant(message);
+		expect(opens).toBe(2);
+		const before = sent.length;
+		old.resolve(text);
+		await quiet();
+		expect(sent.slice(before)).toEqual([]);
+		expect(handed).toHaveLength(0);
+
+		current.resolve(text);
+		await quiet();
+		expect(acks(sent.slice(before))).toEqual(["recorded"]);
+		expect(handed.map(one => one.id)).toEqual([message.id]);
+	});
+
+	test.each(["close", "gone"] as const)("does not hand a pending opening after %s", async action => {
+		const message = peer();
+		const opening = Promise.withResolvers<string>();
+		host.openPeerBody = () => {
+			opens++;
+			return opening.promise;
+		};
+		offer(message);
+		grant(message);
+		expect(opens).toBe(1);
+		if (action === "close") inbound.close();
+		else inbound.gone(message.id);
+		const before = sent.length;
+		opening.resolve(text);
+		await quiet();
+		expect(sent.slice(before)).toEqual([]);
+		expect(handed).toHaveLength(0);
+	});
+
+	test("a lost project wake stays unconfirmed across reconnect and replay", async () => {
+		const message = peer();
+		const open = [{ delivery: message.id, attempt: 1 }];
+		drops = true;
+		expect(acks(await deliver(message))).toEqual([]);
+		expect(acks(await deliver(peer()))).toEqual(["released"]);
+		inbound.disconnected();
+		inbound.reconcile(open);
+		expect(acks(sent.slice(-1))).toEqual(["queued"]);
+
+		setSystemTime(Date.now() + 6000);
+		await inbound.settle();
+		expect(acks(sent.slice(-1))).toEqual(["held:waiting"]);
+		expect(inbound.pending()).toEqual([]);
+		restart();
+		const from = sent.length;
+		inbound.reconcile(open);
+		expect(acks(sent.slice(from))).toEqual(["held:waiting"]);
+		expect(acks(await deliver(message))).toEqual(["held:waiting"]);
+		expect(acks(await prompt(message))).toEqual(["held:waiting"]);
+		expect(handed.map(one => one.id)).toEqual([message.id]);
+		expect(opens).toBe(1);
+	});
+
+	test("a rejected hand-over does not return a project wake to the budget", async () => {
+		const now = Date.now();
+		setSystemTime(now);
+		const message = peer();
+		let budget = new PeerWakeBudget(dir);
+		try {
+			host.reservePeerRun = (member, delivery, at) => budget.reserve(member, delivery, at);
+			const hand = host.hand;
+			host.hand = async (envelope, body) => {
+				await hand(envelope, body);
+				throw new Error("native wake failed");
+			};
+			drops = true;
+			expect(acks(await deliver(message))).toEqual(["held:waiting"]);
+			expect(inbound.waiting).toBe(0);
+			drops = false;
+			host.hand = hand;
+			budget.close();
+			budget = new PeerWakeBudget(dir);
+			restart();
+			expect(acks(await deliver(message))).toEqual(["held:waiting"]);
+			expect(handed.map(one => one.id)).toEqual([message.id]);
+
+			// Exactly one slot was spent. A genuine limit denial, unlike a spent wake, can be tried again.
+			for (let n = 1; n < RUNS_PER_SENDER; n++) expect(acks(await deliver(peer()))).toEqual(["recorded"]);
+			setSystemTime(now + 1);
+			const limited = peer();
+			expect(acks(await deliver(limited))).toEqual(["held:limit"]);
+			setSystemTime(now + RUNS_PER_SENDER_WINDOW_MS);
+			expect(acks(await deliver(limited))).toEqual(["recorded"]);
+		} finally {
+			budget.close();
+		}
+	});
+
+	test("a failed native wake already in the session is still recorded", async () => {
+		const hand = host.hand;
+		host.hand = async (envelope, body) => {
+			await hand(envelope, body);
+			throw new Error("native wake failed");
+		};
+		const message = peer();
+		expect(acks(await deliver(message))).toEqual(["recorded"]);
+		restart();
+		expect(acks(await deliver(message))).toEqual(["recorded"]);
+		expect(handed.map(one => one.id)).toEqual([message.id]);
+	});
+
+	test("a restart cannot confirm a reserved project wake from an IRC card alone", async () => {
+		const sessionFile = join(dir, "session.jsonl");
+		host = { ...host, sessionFile };
+		restart();
+		drops = true;
+		for (const saved of [false, true]) {
+			const message = peer();
+			expect(acks(await deliver(message))).toEqual([]);
+			if (saved) writeFileSync(sessionFile, JSON.stringify({ type: "custom_message", customType: "irc:incoming", details: { id: message.id } }));
+			restart();
+			const from = sent.length;
+			inbound.reconcile([{ delivery: message.id, attempt: 1 }]);
+			expect(acks(sent.slice(from))).toEqual(["held:waiting"]);
+		}
+
+		const own = envelope();
+		expect(acks(await deliver(own))).toEqual([]);
+		restart();
+		const from = sent.length;
+		inbound.reconcile([{ delivery: own.id, attempt: 1 }]);
+		expect(acks(sent.slice(from))).toEqual(["released"]);
+	});
+
+	test("a concurrent replay cannot erase the first conversation's wake reservation", async () => {
+		const budget = new PeerWakeBudget(dir);
+		try {
+			host.reservePeerRun = (member, delivery, at) => budget.reserve(member, delivery, at);
+			const message = peer({ to: "alice@web-app" });
+			drops = true;
+			// Both conversations have begun opening the same ciphertext before either can reserve it.
+			offer(message);
+			grant(message);
+			host = { ...host, address: "alice@laptop.2", sessionId: "other" };
+			restart();
+			offer(message);
+			grant(message);
+			expect(opens).toBe(2);
+			await quiet();
+			expect(handed.map(one => one.id)).toEqual([message.id]);
+
+			restart();
+			const from = sent.length;
+			inbound.reconcile([{ delivery: message.id, attempt: 1 }]);
+			expect(acks(sent.slice(from))).toEqual(["held:waiting"]);
+		} finally {
+			budget.close();
+		}
 	});
 });
 

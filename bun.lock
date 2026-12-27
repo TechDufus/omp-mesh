@@ -34,6 +34,7 @@
       "name": "@omp-mesh/plugin",
       "version": "0.3.3",
       "dependencies": {
+        "@hpke/core": "1.10.1",
         "@omp-mesh/protocol": "workspace:*",
       },
       "devDependencies": {
@@ -80,6 +81,10 @@
     "@fontsource-variable/geist": ["@fontsource-variable/geist@5.3.1", "", {}, "sha512-s87HOQJ5W0CjbcUleorSPFCZHs/P8i/a3Pl/OWU6U0LAKJAY01HuwVe2JRshu0agZCQnuf8SYDZDp0RuBWN38w=="],
 
     "@fontsource-variable/jetbrains-mono": ["@fontsource-variable/jetbrains-mono@5.3.1", "", {}, "sha512-vMT6GZLekHGSS+WxmiIcIiA7rStudDPKVMNezDVonS/8cVB12vyF0bhGAHWWBJuTq4c8VYf36/N+eMLhlPsQBg=="],
+
+    "@hpke/common": ["@hpke/common@1.13.0", "", {}, "sha512-PqaJR89RWJQmt/WOGuBLrcrtXtEMbWu91XIbxDjKDTDgKvqvhlxOzQ9BAf9a0Q+yqqbTtQ0pK6KUyVi2WMehbA=="],
+
+    "@hpke/core": ["@hpke/core@1.10.1", "", { "dependencies": { "@hpke/common": "^1.13.0" } }, "sha512-VZOk0rHC4vPsbW/fIRz7Q2IviSl0+9dRhP9yi/PmkKVKjj4vZDs1ufkN47twBFLZmiw37YFtTqBrxKAI7dlOrg=="],
 
     "@oh-my-pi/omp-stats": ["@oh-my-pi/omp-stats@19.8.9", "", { "dependencies": { "@oh-my-pi/pi-ai": "19.8.9", "@oh-my-pi/pi-catalog": "19.8.9", "@oh-my-pi/pi-utils": "19.8.9", "lucide-react": "^1.79.0", "react": "19.3.1", "react-dom": "19.3.1" }, "bin": { "omp-stats": "src/index.ts" } }, "sha512-gzhRFKsorWj7toXGBbOnA+IuOPRz4C3c85+esaHorI3u6aBOugECBzSIXF1ZF1bOYGZQINk6VOCZaHPWodrShg=="],
 

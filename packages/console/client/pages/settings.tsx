@@ -122,7 +122,7 @@ function OpenNewProjects({ settings, onClose }: { settings: Settings; onClose: (
 			ready={opened.new_projects_hidden}
 			of={opened.version}
 			renew={renew}
-			effects={async () => ["Everyone on this relay will see the name and repositories of a project created from now on, and can ask it questions.", "No project that exists changes."]}
+			effects={async () => ["Everyone on this relay will see the name and repositories of each new project. This does not grant access or let them message its members.", "No project that exists changes."]}
 			onConfirm={async () => {
 				await api("settings.update", { new_projects_hidden: false, version: opened.version });
 				return "Saved.";

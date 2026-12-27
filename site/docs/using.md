@@ -4,9 +4,9 @@ What changes in a day's work once omp-mesh runs: what you see, what your agents 
 
 Open omp in a repository the relay lists, and work. The conversation connects by itself. Anywhere else omp-mesh stays silent.
 
-A conversation gets its relay, or none, when it starts, and keeps it. `/new` decides again.
+A used conversation keeps its relay choice. If it could not connect or was held back, `/new` starts clean. If it has no messages yet and is waiting for access, try `/mesh` after the grant: it can connect in place, after any required consent.
 
-> **Note:** Messages travel between your own machines only. You can see other people on your projects, with their branch and issue, but your agents cannot write to theirs and theirs cannot write to yours. That part is built and [still switched off](./concepts.md#messages-between-different-people).
+> **Note:** [Encrypted direct messages between people](./concepts.md#messages-between-different-people) are built in source, pending a plugin release. With supporting versions, project access directly or through a team is enough. Use `/new` in the shared checkout and check **Project messages** in `/mesh`.
 
 ## What you see
 
@@ -37,6 +37,8 @@ No status line means that this conversation is on no relay. `/mesh` says why.
 |---|---|
 | `alice@laptop.1` | That one conversation, on the machine `laptop` |
 | `alice@web-app` or `me@web-app` | One of your other conversations on the project: one on the same issue, else the one you typed in last |
+| `bob@web-app` | One eligible conversation of Bob's on the shared project, not all his machines |
+| `bob@desk.1` | Only that verified conversation of Bob's, never a different one |
 
 ### Messages that wait
 
@@ -78,6 +80,8 @@ web-app
       changed src/session.ts, last 9 min ago
 ```
 
+Being connected to a relay is not the same as having project access. If you lose access to the project for this conversation, the relay connection can remain, but the project is no longer available here. Other people's presence displays may take a short time to catch up; a stale row does not mean the relay still allows access.
+
 Every part of it, and the other forms, are in [the /mesh command](./commands.md).
 
 ## What your agents do by themselves
@@ -90,7 +94,7 @@ Every part of it, and the other forms, are in [the /mesh command](./commands.md)
 | It waits for an answer | Uses `wait`. It hears when the other finished without answering, or waits for a person |
 | It starts on bigger work | Can claim an issue or files with the `mesh` tool, so that nothing is done twice |
 | A message arrives while it is idle | Wakes up, judges what is asked, and does it if it makes sense |
-| A message arrives while it works | Reads it at its next step |
+| A message arrives while it works | Reads it at its next step if it is from one of your own machines. Messages from another person need an idle agent |
 
 An agent that acts on a message has the tools and approvals omp has on that machine. omp's default asks for nothing. See [omp settings that matter](./configuration.md#omp-settings-that-matter).
 
@@ -112,9 +116,15 @@ Before you start on issue 3, check what my other agents changed, and ask them.
 Tell my other agent on web-app that the staging port changed to 6123.
 ```
 
-An open conversation gets the message at once and is woken by it. It is kept for the next one only when none is open.
+For another project member, try:
 
-Your agent writes a message and is told what became of it:
+```text
+Ask Bob's agent on web-app whether the checkout form is changing for issue 3.
+```
+
+The agent checks `agent://peers` for a verified address. The first exchange with another person limits this conversation to that project. A reply is a new direct message; there are no automatic replies or progress notes between people.
+
+Your agent is told what became of each message. For example, between your own machines:
 
 ```text
 Sent to alice@desk.1. An answer arrives as a message; if yours has to wait there, you are told.
@@ -130,6 +140,12 @@ What to keep in mind:
 - The other conversation's text and history cannot be read. Ask it.
 
 ## When nobody is there
+
+A message to `bob@web-app` can wait while Bob is offline. It needs an idle, eligible conversation on a machine it was encrypted for. A message ten minutes old or older cannot wake another person's agent, even if still stored. A message to `bob@desk.1` cannot move to a different conversation.
+
+If your agent sends two messages to the same address on that project, the relay keeps them in the order it received them, even across a retry. Other agents can still send their own messages. `bob@web-app` and `bob@desk.1` are separate addresses, so use the same one when order matters.
+
+Between **your own machines** the rules are different:
 
 | Where the other conversation is | What happens to the message |
 |---|---|

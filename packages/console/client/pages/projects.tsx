@@ -51,7 +51,7 @@ export function ProjectsPage() {
 	);
 	return (
 		<div className="page">
-			<PageHead title="Projects" about="A project names one or more repositories. Agents of the people on it can write to each other while they work in them." actions={create} />
+			<PageHead title="Projects" about="A project groups repositories. Access, directly or through a team, lets members’ agents exchange encrypted direct messages on supporting versions." actions={create} />
 			<Read from={projects}>
 				{({ items }) => {
 					const gone = items.filter(project => project.archived).length;

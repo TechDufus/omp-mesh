@@ -12,6 +12,8 @@ export interface Ownership {
 	repos: Record<string, string[]>;
 	owners: string[];
 	publicRepos: PublicRepos;
+	/** A repository can be the person's own (D59) without being shared with any project contact. */
+	observeRepo?: (repo: string) => void;
 }
 
 export interface HoldScope extends Ownership {
@@ -85,6 +87,7 @@ export function holdText({ kind, what }: HoldReason): string {
 export async function repoReason(repos: readonly string[], scope: Ownership, certain = false): Promise<HoldReason | undefined> {
 	let doubt: HoldReason | undefined;
 	for (const repo of repos) {
+		scope.observeRepo?.(repo);
 		const foreign = await isForeign(repo, scope);
 		if (foreign) return { kind: parseRepo(repo) === undefined ? "unknown" : "repository", what: repo };
 		if (foreign === undefined) doubt ??= { kind: "unknown", what: repo };

@@ -51,7 +51,7 @@ export async function askOwners(store: RelayStore, owners: string[], confirm: Co
 	if (owners.length === 0) return;
 	const yes = await confirm(
 		`${store.label} now also covers ${owners.join(", ")}`,
-		"Connect when you work in the repositories it lists there? Any other repository of that owner then counts as yours too: reading it does not hide your branch and issue. If not, this machine stays silent in them.",
+		"Connect when you work in the repositories it lists there? This lets this machine connect; it does not give you access to projects. Whoever runs the relay controls which projects you can see. On GitHub, GitLab, Bitbucket and Codeberg, reading another repository of an accepted owner does not by itself hide your branch or issue. If not, this machine stays silent in the newly listed repositories.",
 	);
 	if (yes === undefined) return;
 	store.update(now => (yes ? { owners: [...new Set([...now.owners, ...owners])] } : { declined: [...new Set([...(now.declined ?? []), ...owners])] }));
@@ -98,7 +98,7 @@ export function whyNot(stores: RelayStore[], checkout: Checkout | undefined, env
 	const here = stores.filter(store => existsHere(store.settings, env));
 	if (here.length === 0) return "Every relay this machine joined is pinned to another omp profile or daemon directory.";
 	const listing = here.filter(store => checkout.repos.some(repo => store.lists(repo)));
-	if (listing.length === 0) return `No relay of this machine lists this folder's repositories (${checkout.repos.join(", ")}). Whoever runs the relay can add them to a project.`;
+	if (listing.length === 0) return `This conversation could not connect for this checkout (${checkout.repos.join(", ")}). Ask whoever runs the relay to check that the repository is on a project and that you have access to it.`;
 	const refused = listing.flatMap(store => {
 		const { checkouts, declined = [] } = store.settings;
 		const owners = [...new Set(checkout.repos.filter(repo => store.lists(repo)).map(ownerOf))].filter(owner => declined.includes(owner));

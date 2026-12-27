@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import {
 	BadFrame,
 	type ClientFrame,
+	type ClientFrameOf,
 	CLOSE,
 	type EnrollCode,
 	exportKey,
@@ -256,7 +257,7 @@ export async function leaveRelay(store: RelayStore, url = store.settings.url): P
 
 export interface LinkEvents {
 	/** What this conversation is, asked anew for each connection. */
-	hello(): { agentKey: string; projects: string[]; opened: boolean };
+	hello(): { agentKey: string; projects: string[]; opened: boolean; mail?: ClientFrameOf<"hello">["mail"]; mail_projects?: string[] };
 	frame(frame: RelayFrame): void;
 	state(state: LinkState): void;
 	/** The relay has been out of reach for {@link LOST_MS}; `text` says so to the person. Once for each time it is lost. */
@@ -344,7 +345,7 @@ export class Link {
 		try {
 			const { socket, clientNonce, challenge } = await dial(url, key);
 			if (this.#stopped) return socket.close();
-			const { agentKey, projects, opened } = this.#events.hello();
+			const { agentKey, projects, opened, mail, mail_projects } = this.#events.hello();
 			const sig = signStatement(this.#store.deviceKey, ["hello", key, clientNonce, challenge.nonce, device, this.#instance, agentKey, projects, opened]);
 			this.#socket = socket;
 			this.#heard = Date.now();
@@ -353,7 +354,7 @@ export class Link {
 			socket.onclose = event => {
 				if (this.#socket === socket) this.#closed(event.code);
 			};
-			socket.send(JSON.stringify({ t: "hello", device, instance: this.#instance, agent_key: agentKey, projects, opened, sig } satisfies ClientFrame));
+			socket.send(JSON.stringify({ t: "hello", device, instance: this.#instance, agent_key: agentKey, projects, opened, sig, mail, mail_projects } satisfies ClientFrame));
 			this.#dialing = false;
 		} catch (error) {
 			this.#dialing = false;

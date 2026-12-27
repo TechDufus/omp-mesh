@@ -46,6 +46,7 @@ export type Statement =
 	| ["catalog", relayKey: string, payload: string]
 	/** "This key is another device of the same person." */
 	| ["device", relayKey: string, member: string, deviceKey: string]
+	| ["mail-device", relayKey: string, member: string, deviceId: string, deviceName: string, signingKey: string, encryptionKey: string]
 	| ["message", relayKey: string, id: string, kind: string, from: string, to: string, project: string, body: string, replyTo: string, hops: number, sentAt: number];
 
 function bytes(statement: Statement): Buffer {

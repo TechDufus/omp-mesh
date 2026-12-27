@@ -2,7 +2,7 @@
 
 Every setting of the plugin, the omp settings that matter here, and what configures the relay.
 
-The plugin needs no settings. Joining a relay is enough.
+Project access enables encrypted direct messages between people on supporting versions. No contact list or separate profile is required. See [cross-account mail](#cross-account-mail) before upgrading.
 
 ## The plugin's files
 
@@ -12,10 +12,13 @@ Everything is in `omp-mesh/` in the omp agent folder. That folder is `~/.omp/age
 |---|---|
 | `relays/<relay key>/relay.json` | What this machine knows about one relay it joined |
 | `relays/<relay key>/device.key` | This machine's private key, readable by you only |
+| `relays/<relay key>/peer-mail.key` | This device's private encryption key for project messages, created automatically |
+| `relays/<relay key>/peer-trust.sqlite` | Remembered device identities for each person on this relay |
+| `relays/<relay key>/peer-wakes.sqlite` | Device-local wake counts and replay IDs, never message text |
 | `relays/<relay key>/catalog.json` | The relay's signed list of projects and repositories |
 | `relays/<relay key>/journal/` | What became of each message this machine took. No text |
 | `relays/<relay key>/numbers/` | Counts not yet confirmed by the relay |
-| `sessions.json.d/` | Which relay each conversation has |
+| `sessions.json.d/` | Each conversation's relay and project restrictions |
 | `public.json` | Which repositories are public, remembered for a while |
 | `join-code` | The last code made here, for ten minutes |
 | `joining-<code>.key` | A key kept only while a join has had no answer |
@@ -23,11 +26,11 @@ Everything is in `omp-mesh/` in the omp agent folder. That folder is `~/.omp/age
 
 ## relay.json
 
-One per relay. The plugin writes it. Three settings are yours to add by hand, to the object that is there. Restart omp afterwards.
+One per relay. The plugin writes it. Add settings to the existing object and restart omp afterwards.
 
 | Setting | Type | Default | Effect |
 |---|---|---|---|
-| `maxRunsPerHour` | whole number from 1 | not set: no limit | How many runs messages may start or join in an hour, in each conversation on this machine |
+| `maxRunsPerHour` | whole number from 1 | not set: no limit | How many runs messages from your own agents may start or join in an hour, in each conversation on this machine |
 | `profile` | string | not set | omp connects to this relay only when it runs under this profile |
 | `daemonDir` | absolute path | not set | omp connects to this relay only when its `OMP_DAEMON_DIR` is this folder. `~` is not expanded |
 
@@ -38,6 +41,8 @@ One per relay. The plugin writes it. Three settings are yours to add by hand, to
 ```
 
 ### maxRunsPerHour
+
+This setting applies to your own agents. Other people's messages have [fixed limits](#fixed-limits).
 
 - A message that starts a run and one that joins a running one count the same. Your own prompts do not count, and neither do progress notes.
 - A message over the limit waits at the relay. It is tried again every minute, oldest first, and the sender is told. A prompt or `/mesh take` lets it in at once.
@@ -57,6 +62,24 @@ Install the plugin and join the relay in that omp. A profile has its own agent f
 
 The two settings, added to the `relay.json` of that profile, then make sure of it: omp does not connect to the relay when it is started without the variable, and `/mesh` says why. Do not add `profile` to a relay you joined in another profile, or it can be used from nowhere.
 
+### Cross-account mail
+
+**Built in source, pending a plugin release.** [Upgrade the relay first](./operate.md#update-the-relay). Once the supporting plugin is released, update it on both sides and `/restart`. Older machines cannot receive these messages. Nothing falls back to plaintext.
+
+1. An admin gives both people access to the same project, directly or through a team. Existing grants count. Listing a project for everyone does not.
+2. Join normally with `/mesh connect <code>` on a new machine. An enrolled machine reconnects by itself. The plugin exchanges signed public keys automatically. `/mesh identity` shows the public keys for diagnostics and recovery. Existing profile and daemon restrictions still apply.
+3. Start a fresh conversation with `/new` in a checkout whose **every remote** belongs to the shared project. Check `Project messages` in `/mesh`. `read agent://peers` lists verified addresses alongside your own agents.
+
+If several projects match, the first exchange with another person limits the conversation to that project. A hold, a read outside the project or an unrelated transcript can block further project messages. Start fresh to change contexts. Your own machines can still exchange messages.
+
+The plugin must be able to verify the session's settings. Use the defaults `memory.backend: off` and `autolearn.enabled: false`. Check the active model and any fallback models, including their thinking settings. Custom `compat.extraBody` fields that add tools or outside context prevent project messages. Generation settings such as temperature are fine. After correcting settings, start a new conversation. Local tool approvals do not change.
+
+A paused run, queued work, plan mode and a prompt being submitted all keep the agent from taking project messages. If a message is already queued to wake it, terminal and RPC input can wait up to three seconds to keep that wake separate from your prompt. If a host skips that wait or the wake stalls and your prompt gets there first, omp can still show a message card. The plugin keeps that message out of the model's context, even on resume. Your prompt goes through unchanged. The sender sees **unconfirmed** and the wake still counts against the limit.
+
+The authenticated relay introduces each person's first vouched machine. Your machine [remembers that identity](./privacy.md#how-machines-prove-who-they-are) across projects on this relay and requires signed endorsements for further devices. On upgrade, a previously pinned identity takes precedence over a new introduction. A verified project address stays writable even when the person is offline. A name without a verified address does not.
+
+If either person loses the last direct or team grant, new and waiting messages stop. Restoring access does not reset remembered identities or revive old messages. Removing a machine does not recall delivered text or redirect mail addressed to its exact conversation. If no trusted machine remains, use [identity recovery](./operate.md#recover-a-contact), not a new grant or a deleted trust file.
+
 ### What the plugin writes
 
 Do not edit these.
@@ -75,15 +98,16 @@ A damaged file is reported, and that relay is then not there. Repair the JSON an
 
 ## Questions the plugin asks
 
-The rest is set by answering. Every question is about setup; no message ever asks you anything.
+The plugin asks about setup and when you explicitly [recover a contact](./operate.md#recover-a-contact). Receiving a message never asks you to approve it.
 
 | Question | Asked | A "No" means |
 |---|---|---|
 | `Join mesh.example.org as alice?` | When you paste a code | Nothing is joined |
 | `mesh.example.org now also covers github.com/acme` | When you open a repository of an owner the relay added later, or with your next prompt in a connected conversation | This machine stays silent in that owner's repositories |
 | `Connect this folder to the mesh?` | When a folder's remotes belong only partly to the relay | That folder does not connect |
+| `Trust a replacement for bob on mesh.example.org?` | When you run `/mesh recover` with matching replacement keys | The replacement is not trusted |
 
-To take back a "No", run `/mesh connect` in the folder, in a conversation that is not connected. In a connected one it makes a join code.
+To reconsider a folder or repository owner, run `/mesh connect` in the folder, in a conversation that is not connected. In a connected one it makes a join code.
 
 ## Environment variables on your machines
 
@@ -98,7 +122,7 @@ The plugin reads git's configuration, with git's own environment variables, to t
 
 ### Approvals
 
-A message from your other machine can wake an idle agent, which then works with the approvals omp has there. **omp's default, `yolo`, asks for nothing.**
+A verified message can wake an idle agent without asking. It grants no tool permissions. The agent decides what to do with the approvals omp has there. **omp's default, `yolo`, asks for nothing.**
 
 | `tools.approvalMode` | An agent woken by a message stops to ask |
 |---|---|
@@ -173,8 +197,10 @@ These are not settings.
 
 | Limit | Value |
 |---|---|
-| Text of one message | 32 KiB, and 64 KiB once encoded for sending |
+| Body of one message | 32 KiB including encryption overhead, and 64 KiB for the whole frame |
 | A message nobody has taken expires after | 24 hours |
+| Project messages from another person can wake | An idle agent only, when the message is less than 10 minutes old and at most 30 hops from a person's input |
+| Wakes from another person | 6 per sender in 10 minutes, 30 from all other people per hour. The receiving machine checks across conversations on this relay, in addition to the relay's limits |
 | Messages sent per minute | 120 by a conversation, 300 by a person |
 | Messages under way at once | 500 and 8 MiB for each person |
 | Text one prompt brings in | 64 KiB |

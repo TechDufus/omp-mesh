@@ -11,9 +11,10 @@
  * Nothing waits for how many came before it, unless the person set a limit on this machine: then it goes in by itself once
  * there is room (D56). However long one waited, it says how old it is (D54).
  *
- * Only messages of the person's own machines get here at all. What the agent then may do is up to omp's own approvals.
+ * A pinned contact on a joined project can only wake an idle conversation with a direct message. Its text is information,
+ * and what the agent then may do is up to omp's own approvals.
  */
-import { type ClientFrame, type ClientFrameOf, type Envelope, HOUR, MAX_HELD_BYTES, MESSAGE_TTL_MS, parseAddress, type Reason, type RelayFrameOf, verifyStatement, type WaitingItem } from "@omp-mesh/protocol";
+import { type ClientFrame, type ClientFrameOf, type Envelope, HOUR, MAX_HELD_BYTES, MAX_HOPS, MAX_RUN_AGE_MS, MESSAGE_TTL_MS, parseAddress, type Reason, type RelayFrameOf, verifyStatement, type WaitingItem } from "@omp-mesh/protocol";
 import type { Journal, JournalEntry, Origin } from "./journal";
 import { framed, LATE_MS } from "./wording";
 
@@ -101,6 +102,12 @@ export interface InboundHost {
 	projects(): readonly string[];
 	trusts(key: string): boolean;
 	deviceKey(device: string): string | undefined;
+	/** Signing key of this exact verified device, while both endpoints still share the signed project. */
+	peerKey?: (member: string, project: string, device: string, address: string) => string | undefined;
+	/** Opens a cross-account body only after its signature and scope have been verified. */
+	openPeerBody?: (envelope: Envelope) => Promise<string | undefined>;
+	/** Reserves room in the recipient's cross-account run budget after authentication, before handing text to omp. */
+	reservePeerRun?: (member: string, delivery: string, now: number) => boolean;
 	send(frame: ClientFrame): boolean;
 	/** Publishes this conversation's status, which the relay answers with a heartbeat. */
 	publishStatus(): void;
@@ -109,6 +116,8 @@ export interface InboundHost {
 	/** Whether this conversation is still the one on screen and has a model to work with. */
 	able(): boolean;
 	idle(): boolean;
+	/** A paused run can still own the conversation even when it is not streaming. */
+	peerIdle?(): boolean;
 	/** The message is about to be given to omp: whatever must be true before the model can read it is made so here. */
 	entering(envelope: Envelope, how: Entry): void;
 	/** Gives the text to omp as a message from a teammate. */
@@ -148,6 +157,8 @@ interface Item {
 	/** It did not go in when it came. */
 	waited: boolean;
 	handedAt?: number;
+	/** A project IRC record is not a receipt until its standalone turn's context admitted it. */
+	peerWake?: "pending" | "projected";
 	/** Set from the hand-over until the model has it: it asks something back. */
 	owes?: { late: boolean };
 }
@@ -160,11 +171,15 @@ interface Traits {
 	offMs: number;
 }
 
+type Take = { lane: Lane | Wait; at: number; offer: Offer };
+
 export class Inbound {
 	readonly #host: InboundHost;
 	readonly #journal: Journal;
 	/** `lane`: what it was taken to do, or why it is only fetched, to show the person and give back. */
-	readonly #taking = new Map<string, { lane: Lane | Wait; at: number; offer: Offer }>();
+	readonly #taking = new Map<string, Take>();
+	/** The exact takes whose signed ciphertext is being opened on this connection. */
+	readonly #opening = new Map<string, Take>();
 	/** Granted, to join the run going on at its next step. */
 	readonly #ready = new Map<string, Item>();
 	/** Granted, to enter with the person's next prompt. */
@@ -253,17 +268,25 @@ export class Inbound {
 
 	offer(offer: Offer): void {
 		const { delivery, attempt, sender } = offer;
-		if (sender.member !== this.#host.member) return this.#ack(delivery, attempt, "refused", "own_devices_only");
-		const done = this.#journal.get(delivery)?.done;
+		if (this.#opening.has(delivery)) return;
+		const peer = sender.member !== this.#host.member;
+		if (peer && (offer.kind !== "message" || offer.reply_to !== undefined || !this.#host.openPeerBody || !this.#host.reservePeerRun || !this.#peerKey(offer))) {
+			return this.#ack(delivery, attempt, "refused", "own_devices_only");
+		}
+		const entry = this.#journal.get(delivery);
+		if (entry?.peerWake) return this.#report(delivery, attempt, entry);
+		const done = entry?.done;
 		if (done === "refused") return this.#ack(delivery, attempt, done);
 		if (this.#tracked(delivery)) return this.#ack(delivery, attempt, "queued");
+		if (peer && !done && !this.#peerIdle()) return this.#ack(delivery, attempt, "released");
 		// That something was read the relay believes only once it has granted it; until then it would offer it again and again.
-		const lane = done ? "waiting" : this.#lane({ kind: offer.kind, reply_to: offer.reply_to, offMs: 0 });
+		const lane = done ? "waiting" : peer ? "wake" : this.#lane({ kind: offer.kind, reply_to: offer.reply_to, offMs: 0 });
 		const over = this.#over.get(delivery);
 		if (lane === "limit" && over) return this.#park({ ...over.item, attempt }, "limit");
 		this.#taking.set(delivery, { lane, at: Date.now(), offer });
-		// One that may not act is fetched all the same, without a run: the person is shown what waits for them.
-		this.#host.send({ t: "take", delivery, attempt, run: isLane(lane) && offer.kind === "message" });
+		// Own-device text may also be fetched without a run, to show the person what waits for them.
+		const sent = this.#host.send({ t: "take", delivery, attempt, run: isLane(lane) && offer.kind === "message" });
+		if (peer && !sent) this.#taking.delete(delivery);
 	}
 
 	#tracked(id: string): boolean {
@@ -292,14 +315,24 @@ export class Inbound {
 		return this.#runs.length >= limit;
 	}
 
-	grant({ delivery, attempt, envelope, age_s, may_run }: Grant): void {
+	grant(grant: Grant): void {
+		const { delivery, attempt, envelope, age_s, may_run } = grant;
+		if (this.#opening.has(delivery)) return;
 		const taking = this.#taking.get(delivery);
 		this.#taking.delete(delivery);
 		const parked = this.#parked.get(delivery);
 		this.#parked.delete(delivery);
 		const entry = this.#journal.get(delivery);
+		if (entry?.peerWake) return this.#report(delivery, attempt, entry);
 		if (entry?.done) return this.#ack(delivery, attempt, entry.done);
 		if (this.#tracked(delivery)) return this.#ack(delivery, attempt, "queued");
+		if (envelope.sender.member !== this.#host.member || (taking && taking.offer.sender.member !== this.#host.member)) {
+			if (this.#left) return;
+			if (!taking || taking.lane !== "wake" || taking.offer.attempt !== attempt) return this.#ack(delivery, attempt, "refused", "untrusted");
+			if (Date.now() - taking.at > GRANT_MS) return this.#ack(delivery, attempt, "released");
+			void this.#grantPeer(grant, taking);
+			return;
+		}
 		if (envelope.id !== delivery || !this.#genuine(envelope)) return this.#refuse(envelope, attempt, delivery, "it is not signed by a machine you added");
 		if (!this.#here(envelope)) return this.#refuse(envelope, attempt, delivery, "it was written for another project");
 		if (taking && Date.now() - taking.at > GRANT_MS) return this.#ack(delivery, attempt, "released");
@@ -332,6 +365,72 @@ export class Inbound {
 		} else this.#hand(item, lane).catch(() => this.#putBack(item));
 	}
 
+	/** A wake is reserved for an idle recipient, including while another hand-over is still in flight. */
+	#peerIdle(): boolean {
+		return !this.#left && this.#fetching === 0 && this.#handed.size === 0 && this.#host.able() && (this.#host.peerIdle?.() ?? this.#host.idle());
+	}
+
+	#peerKey({ sender, to }: Pick<Offer, "sender" | "to">, signedProject?: string): string | undefined {
+		const from = parseAddress(sender.address);
+		const target = parseAddress(to);
+		if (!sender.on_project || from?.kind !== "conversation" || from.member !== sender.member || !target || target.kind === "anyone" || target.member !== this.#host.member) return;
+		if (target.kind === "conversation" && to !== this.#host.address) return;
+		// The offer has no signed project. For a conversation address, its sender's project is only a routing hint.
+		const project = target.kind === "person" ? target.project : sender.project;
+		if (sender.project !== project || (signedProject !== undefined && project !== signedProject) || !this.#host.projects().includes(project)) return;
+		return this.#host.peerKey?.(sender.member, project, sender.device, sender.address);
+	}
+
+	async #grantPeer({ delivery, attempt, envelope, age_s, may_run }: Grant, taking: Take): Promise<void> {
+		const { offer } = taking;
+		const { id, kind, from, to, project, sender, reply_to, sent_at, hops } = envelope;
+		const key = this.#peerKey(envelope, project);
+		if (id !== delivery || kind !== "message" || reply_to !== undefined || from !== sender.address || sender.address !== offer.sender.address ||
+			sender.member !== offer.sender.member || sender.device !== offer.sender.device || sender.project !== offer.sender.project || to !== offer.to || key === undefined || !this.#signed(envelope, key)) {
+			return this.#refuse(envelope, attempt, delivery, "it is not a direct message signed by a verified contact on this project");
+		}
+		const grantedAt = Date.now();
+		if (Math.abs(grantedAt - sent_at) >= MAX_RUN_AGE_MS || hops > MAX_HOPS) return this.#ack(delivery, attempt, "refused", "limit");
+		if (!this.#peerIdle()) return this.#ack(delivery, attempt, "released");
+		if (!may_run || !this.#host.reservePeerRun) return this.#ack(delivery, attempt, "held", "limit");
+		const open = this.#host.openPeerBody;
+		if (!open) return this.#refuse(envelope, attempt, delivery, "encrypted contact messages are not available here");
+
+		const address = this.#host.address;
+		this.#opening.set(delivery, taking);
+		let body: string | undefined;
+		try {
+			body = await open.call(this.#host, envelope);
+		} catch {
+			// An opening failure is an untrusted body, not an error to display.
+		}
+		if (this.#opening.get(delivery) !== taking) return;
+		this.#opening.delete(delivery);
+		if (this.#peerKey(envelope, project) !== key || this.#host.openPeerBody !== open) {
+			return this.#refuse(envelope, attempt, delivery, "the verified contact is no longer available on this project");
+		}
+		if (body === undefined) return this.#refuse(envelope, attempt, delivery, "its encrypted text could not be opened");
+		const now = Date.now();
+		if (now - taking.at > GRANT_MS) return this.#ack(delivery, attempt, "released");
+		if (Math.abs(now - sent_at) >= MAX_RUN_AGE_MS) return this.#ack(delivery, attempt, "refused", "limit");
+		if (this.#host.address !== address || !this.#peerIdle()) return this.#ack(delivery, attempt, "released");
+		// Journal first: a crash after the durable reservation must never release this delivery as unread.
+		if (!this.#journal.claimWake(delivery, this.#entry(attempt, true))) {
+			const prior = this.#journal.get(delivery);
+			if (prior) return this.#report(delivery, attempt, prior);
+			return this.#ack(delivery, attempt, "held", "limit");
+		}
+		if (!this.#host.reservePeerRun?.(sender.member, delivery, now)) {
+			this.#journal.delete(delivery);
+			return this.#ack(delivery, attempt, "held", "limit");
+		}
+		// No await or queue between these checks and hand-over. A prompt never substitutes for a new offer and grant.
+		const item = { envelope, attempt, since: Math.min(grantedAt - age_s * 1000, sent_at), waited: offer.released === true || this.#wasHeld.has(delivery) };
+		this.#hand(item, "wake", body).catch(() => {
+			if (this.#handed.has(id)) this.#putBack(item);
+		});
+	}
+
 	#mayRun(envelope: Envelope, granted: boolean): boolean {
 		return granted || (envelope.kind === "progress" && !this.#host.idle());
 	}
@@ -339,10 +438,11 @@ export class Inbound {
 	/** Taken by another conversation, or taken back: nothing of it waits here. */
 	gone(delivery: string): void {
 		this.#taking.delete(delivery);
+		this.#opening.delete(delivery);
 	}
 
 	#genuine(envelope: Envelope): boolean {
-		const { sender, id, kind, from, to, project, body, reply_to, hops, sent_at, sig } = envelope;
+		const { sender, from, to } = envelope;
 		const key = this.#host.deviceKey(sender.device);
 		const target = parseAddress(to);
 		return (
@@ -353,8 +453,12 @@ export class Inbound {
 			(target?.kind === "anyone" || (target !== undefined && target.member === this.#host.member)) &&
 			key !== undefined &&
 			this.#host.trusts(key) &&
-			verifyStatement(key, ["message", this.#host.relayKey, id, kind, from, to, project, body, reply_to ?? "", hops, sent_at], sig)
+			this.#signed(envelope, key)
 		);
+	}
+
+	#signed({ id, kind, from, to, project, body, reply_to, hops, sent_at, sig }: Envelope, key: string): boolean {
+		return verifyStatement(key, ["message", this.#host.relayKey, id, kind, from, to, project, body, reply_to ?? "", hops, sent_at], sig);
 	}
 
 	/**
@@ -424,33 +528,47 @@ export class Inbound {
 		this.#host.waits();
 	}
 
-	/** Something of omp's or of the disk failed: the message stays, for the person's next prompt. */
+	/** Only one's own devices may try again with a prompt. A project wake stays spent even if omp lost it. */
 	#putBack(item: Item): void {
 		if (this.#left) return;
-		const { id } = item.envelope;
+		const { id, sender } = item.envelope;
 		this.#ready.delete(id);
 		this.#handed.delete(id);
+		if (sender.member !== this.#host.member) return this.#ack(id, item.attempt, "unconfirmed");
 		this.#waiting.set(id, item);
 		this.#host.waits();
 	}
 
-	async #hand(item: Item, how: Entry): Promise<void> {
+	async #hand(item: Item, how: Entry, body = item.envelope.body): Promise<void> {
 		const { envelope, attempt } = item;
-		const { id, kind, sender, to, reply_to, body } = envelope;
+		const { id, kind, sender, to, reply_to } = envelope;
 		this.#ready.delete(id);
 		this.#waiting.delete(id);
-		this.#journal.set(id, this.#entry(attempt, true));
+		if (sender.member === this.#host.member) this.#journal.set(id, this.#entry(attempt, true));
 		const asked = reply_to === undefined ? undefined : this.#host.asked(reply_to);
 		const ageMs = Date.now() - item.since;
 		// An answer to a question of this conversation asks nothing back.
 		const owes = kind === "message" && asked === undefined ? { late: how === "prompt" || item.waited || ageMs >= LATE_MS } : undefined;
-		this.#handed.set(id, { ...item, owes, handedAt: Date.now() });
+		this.#handed.set(id, { ...item, owes, handedAt: Date.now(), peerWake: sender.member === this.#host.member ? undefined : "pending" });
 		const sentTo = parseAddress(to)?.kind === "conversation" && to !== this.#host.address ? to : undefined;
 		const text = framed(body, { from: sender.address, project: envelope.project, member: this.#host.member, asked, note: kind === "progress", sentTo, ageMs });
 		this.#host.entering(envelope, how);
-		await this.#host.hand(envelope, text);
-		this.#host.entered(envelope);
+		try {
+			await this.#host.hand(envelope, text);
+		} catch (error) {
+			// A failed native wake can already have entered the session. Persist that evidence if it did.
+			if (sender.member === this.#host.member || !this.#host.recorded().has(id)) throw error;
+		}
+		if (sender.member === this.#host.member) this.#host.entered(envelope);
 		await this.settle();
+	}
+
+	/** Called synchronously by the model context hook. A lost or abandoned hand-over cannot be revived. */
+	project(id: string): boolean {
+		const item = this.#handed.get(id);
+		if (item?.peerWake !== "pending") return false;
+		item.peerWake = "projected";
+		return true;
 	}
 
 	/** Gives the run going on what waits to join it. */
@@ -566,9 +684,20 @@ export class Inbound {
 	async settle(): Promise<void> {
 		if (this.#handed.size + this.#waiting.size === 0) return;
 		const recorded = this.#host.recorded();
-		const seen = [...this.#handed.values(), ...this.#due()].filter(({ envelope }) => recorded.has(envelope.id));
+		const seen: Item[] = [];
 		// Before anything is awaited: what the agent writes meanwhile has to know what its model has.
-		for (const item of seen) {
+		for (const item of [...this.#handed.values(), ...this.#due()]) {
+			if (!recorded.has(item.envelope.id)) continue;
+			// A standalone wake is projected before message_end. A prompt fold is persisted first.
+			if (item.peerWake === "pending") {
+				this.#putBack(item);
+				continue;
+			}
+			if (item.peerWake === "projected") {
+				this.#host.entered(item.envelope);
+				item.peerWake = undefined;
+			}
+			seen.push(item);
 			if (item.owes) this.#host.read(item.envelope, item.owes.late);
 			item.owes = undefined;
 		}
@@ -592,6 +721,7 @@ export class Inbound {
 	/** The connection is gone: what was asked for over it will not come. */
 	disconnected(): void {
 		this.#taking.clear();
+		this.#opening.clear();
 		this.#fetching = 0;
 		for (const { resolve } of this.#awaited.splice(0)) resolve(false);
 		this.#statuses = 0;
@@ -601,11 +731,16 @@ export class Inbound {
 	/** After a new connection: what became of everything this machine had taken. */
 	reconcile(open: { delivery: string; attempt: number }[]): void {
 		for (const { delivery, attempt } of open) {
-			if (this.#taking.has(delivery)) continue;
-			const verdict = this.#journal.verdict(delivery);
-			if (verdict === "busy") continue;
-			this.#ack(delivery, attempt, this.#tracked(delivery) ? "queued" : verdict);
+			if (this.#taking.has(delivery) || this.#opening.has(delivery)) continue;
+			this.#report(delivery, attempt);
 		}
+	}
+
+	/** A replay and a reconnect get the same answer, even when the original acknowledgement was lost. */
+	#report(delivery: string, attempt: number, entry?: JournalEntry): void {
+		if (this.#tracked(delivery)) return this.#ack(delivery, attempt, "queued");
+		const verdict = this.#journal.verdict(delivery, entry);
+		if (verdict !== "busy") this.#ack(delivery, attempt, verdict);
 	}
 
 	/**
@@ -614,6 +749,8 @@ export class Inbound {
 	 */
 	close(): void {
 		this.#left = true;
+		for (const { offer } of this.#opening.values()) this.#ack(offer.delivery, offer.attempt, "released");
+		this.#opening.clear();
 		for (const { envelope, attempt } of [...this.#waiting.values(), ...this.#ready.values()]) this.#ack(envelope.id, attempt, "released");
 		this.#waiting.clear();
 		this.#ready.clear();
@@ -621,7 +758,12 @@ export class Inbound {
 		this.#parked.clear();
 	}
 
-	#ack(delivery: string, attempt: number, state: AckState, reason?: Reason): void {
+	#ack(delivery: string, attempt: number, state: AckState | "unconfirmed", reason?: Reason): void {
+		// An issued sealed grant cannot come in with a prompt. The relay ends it unconfirmed on this signal.
+		if (state === "unconfirmed") {
+			state = "held";
+			reason = "waiting";
+		}
 		this.#host.send({ t: "ack", delivery, attempt, state, reason });
 	}
 

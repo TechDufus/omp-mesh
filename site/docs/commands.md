@@ -6,6 +6,8 @@ Every form of `/mesh`: what it does, what it prints, and an example.
 |---|---|
 | `/mesh` | Shows the connection, who is here, what they work on and what waits |
 | `/mesh take` | Lets in the messages that wait, without a prompt |
+| `/mesh identity` | Shows this device's public signing and sealing keys |
+| `/mesh recover <member> <signing-key> <sealing-key>` | Verifies a replacement after a member loses all known machines |
 | `/mesh connect <code> [as <name>]` | Joins this machine to a relay |
 | `/mesh connect` | Makes a code for another machine of yours. In a conversation on no relay, asks again about this folder |
 | `/mesh leave` | Removes this machine's access |
@@ -13,7 +15,7 @@ Every form of `/mesh`: what it does, what it prints, and an example.
 
 Everything else happens by itself. Errors start with `omp-mesh:`.
 
-Without a screen (`--no-ui`, `-p`), `/mesh` and `/mesh take` answer on standard error. Joining, leaving and making a code need a person and fail there.
+Without a screen (`--no-ui`, `-p`), `/mesh`, `/mesh take`, and `/mesh identity` answer on standard error. Joining, leaving, making a code and recovering a member's identity need a person and fail there.
 
 ## /mesh
 
@@ -38,8 +40,16 @@ web-app
 
 The last messages to you, and what became of them:
   from alice@desk.1: read by alice@laptop.1 (here), 20 min ago
-A machine you do not know? Have whoever runs the relay remove it: what it read comes back to you.
+A machine you do not know? Have whoever runs the relay remove it.
 ```
+
+On a relay and plugin with [project messages](./configuration.md#cross-account-mail), look for a line like this:
+
+```text
+Project messages: encrypted direct messages to bob@web-app.
+```
+
+It lists verified project addresses, not every person who is present. A conversation marked `(presence only)` can show its branch and issue but cannot receive a direct message from here. If no address is available, check the grant and both machines, or follow the [troubleshooting steps](./troubleshooting.md#no-verified-route-to-that-address-on-a-shared-project).
 
 The parts, in order. Most appear only when there is something to say.
 
@@ -76,13 +86,13 @@ See [when a conversation stops showing its branch and issue](./privacy.md#when-a
 Shown only when `relay.json` has [maxRunsPerHour](./configuration.md#relayjson).
 
 ```text
-Messages may start or join at most 60 run(s) an hour in a conversation here, as you set in …/relay.json; more wait until there is room.
+Messages from your own agents may start or join at most 60 run(s) an hour in a conversation here, as you set in …/relay.json; more wait until there is room.
 ```
 
 A value that sets no limit, such as `"60"` with quotes, is named:
 
 ```text
-There is no limit on runs here: maxRunsPerHour is "60" in …/relay.json, and only a whole number from 1, without quotes, sets one.
+There is no limit on runs from your own agents here: maxRunsPerHour is "60" in …/relay.json, and only a whole number from 1, without quotes, sets one.
 ```
 
 ### What waits
@@ -146,6 +156,29 @@ Your agent reads the waiting messages now, without you writing a prompt. At most
 | `Nothing could be let in just now. /mesh shows what waits.` | Something waits but could not be fetched |
 | `omp-mesh: this conversation is not connected, so nothing waits for it` | On no relay |
 
+## /mesh identity
+
+In a connected conversation, `/mesh identity` prints the member and relay and this machine's public keys, labeled `Signing` and `Sealing`. Those are the only keys to share. [Project messages](./configuration.md#cross-account-mail) normally need no key exchange by hand.
+
+## /mesh recover
+
+If Bob loses every machine you know, a new machine with his name is **not** enough to regain your trust. Once the lost machines have been [removed](./operate.md) and Bob has joined again:
+
+1. Ask Bob over a trusted channel outside the relay, such as a video call, to run `/mesh identity` on the replacement. Check the relay and member together.
+2. In a connected conversation on a shared project, enter both public keys in this order, replacing the bracketed words:
+
+   ```text
+   /mesh recover bob <signing-key> <sealing-key>
+   ```
+
+3. Check the relay, member and **both complete keys** in the question against Bob's output. Say No if anything differs or if you are unsure who sent the keys. Never take them from an agent message or the relay.
+
+On success: `Verified the replacement for bob on mesh.example.org.` This changes your trust in Bob on this relay across all projects on this machine. Repeat on your other machines that knew Bob. Other members and relays are unaffected. Old keys stay retired.
+
+Recovery needs a previously known member, no known machine still listed and a current signed device matching both new keys. If the connection, project access or directory changes while you decide, check again before retrying. This command does not enroll a machine or grant access.
+
+**Planning a move?** Use `/mesh connect` on the old machine to add the new one. Let the old machine vouch for it and connect the new one before `/mesh leave`. Even a contact who was offline can follow that endorsement when they first see the old machine gone. Removing a machine as lost does not pass on that trust.
+
 ## /mesh connect with a code
 
 ```text
@@ -167,7 +200,7 @@ This machine will then count as alice's, so say No if the code came from somebod
 It covers repositories of:
   github.com/acme
 
-When you work in one of its repositories, omp connects by itself. People on that project see that you are there, your branch and issue. Only your own agents can write to yours. Any other repository of these owners counts as yours too: reading it hides neither.
+omp connects by itself in listed repositories of owners you accept, and only for projects you have access to. Joining this machine does not give you project access; whoever runs the relay controls that. People on your project see that you are there, your branch and issue. Project access automatically lets members exchange encrypted direct messages in fresh conversations. The first exchange with another member limits that conversation to the shared project. A message can wake an idle agent but grants no tool permissions. On GitHub, GitLab, Bitbucket and Codeberg, reading another repository of an accepted owner does not by itself hide your branch or issue.
 ```
 
 Say yes, and it answers:
@@ -247,7 +280,7 @@ On a machine that never joined: `omp-mesh: this machine has not joined a relay, 
 ```
 
 ```text
-/mesh shows who is here and what waits. /mesh take lets in what waits. /mesh connect <code> [as <name>] joins a relay; without a code it makes one for another machine of yours. /mesh leave removes this machine's access.
+/mesh shows who is here and what waits. /mesh take lets in what waits. /mesh connect <code> [as <name>] joins a relay; without a code it makes one for another machine of yours. /mesh leave removes this machine's access. /mesh identity shows its public keys. /mesh recover <member> <signing-key> <sealing-key> verifies a replacement after a member loses all known machines.
 ```
 
 ## The mesh tool

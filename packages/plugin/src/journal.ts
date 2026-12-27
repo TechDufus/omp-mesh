@@ -2,7 +2,7 @@
  * What happened to each message this machine took, one small file per message. After a crash any omp here can tell from it
  * whether the text was read; for 30 days it also tells a message that a relay sends a second time.
  */
-import { mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Envelope, isUuid, RETENTION_MS } from "@omp-mesh/protocol";
 import { writePrivate } from "./config";
@@ -20,6 +20,8 @@ export interface JournalEntry {
 	started: string;
 	/** Set before omp gets the text, so its absence proves that nobody read it. */
 	handed: boolean;
+	/** A project wake may have been spent. An IRC card alone proves neither a standalone turn nor an unread message. */
+	peerWake?: true;
 	/** A progress note given back to the relay: whichever omp here reads its answer can tell that it is past. */
 	left?: Origin;
 	/** Settled for good. */
@@ -43,8 +45,24 @@ export class Journal {
 		}
 	}
 
+	#record(entry: Omit<JournalEntry, "pid" | "started">): string {
+		return JSON.stringify({ ...entry, pid: process.pid, started: processStart(process.pid) ?? "" });
+	}
+
 	set(id: string, entry: Omit<JournalEntry, "pid" | "started">): void {
-		writePrivate(join(this.#dir, id), JSON.stringify({ ...entry, pid: process.pid, started: processStart(process.pid) ?? "" }));
+		writePrivate(join(this.#dir, id), this.#record(entry));
+	}
+
+	/** Claim before spending. Two conversations opening a replay must not overwrite or undo each other's claim. */
+	claimWake(id: string, entry: Omit<JournalEntry, "pid" | "started">): boolean {
+		const text = this.#record({ ...entry, peerWake: true });
+		try {
+			writeFileSync(join(this.#dir, id), text, { flag: "wx", mode: 0o600, flush: true });
+			return true;
+		} catch {
+			// Already claimed, or nowhere to remember the wake. Neither permits handing it to omp.
+			return false;
+		}
 	}
 
 	delete(id: string): void {
@@ -56,11 +74,11 @@ export class Journal {
 	 * whether the session it was given to holds it. This omp itself knows what it still has; what it does not know of
 	 * belonged to a conversation it has left.
 	 */
-	verdict(id: string): "busy" | "recorded" | "answered" | "refused" | "released" {
-		const entry = this.get(id);
+	verdict(id: string, entry = this.get(id)): "busy" | "recorded" | "answered" | "refused" | "released" | "unconfirmed" {
 		if (entry?.done) return entry.done;
 		if (!entry || entry.left) return "released";
 		if (entry.pid !== process.pid && processStart(entry.pid) === entry.started) return "busy";
+		if (entry.peerWake) return "unconfirmed";
 		if (entry.handed && entry.sessionFile && fileHolds(entry.sessionFile, id)) return "recorded";
 		return "released";
 	}

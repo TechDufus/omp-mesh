@@ -1,15 +1,15 @@
 # Roadmap
 
-Each phase ends with something that can be shown to work or fail. A phase does not start until the one before it passes.
+Each phase ends with something that can be shown to work or fail. Direct messages on shared projects are built in source. The [team gate](#team-gate) covers rollout, not a switch or another enrollment step.
 
 ```mermaid
 flowchart LR
   P0[0 Probes] --> P1[1 Two devices, one person]
   P0 --> E[Pilot evidence]
-  P1 --> P2[2 Threads and lanes]
+  P1 --> P2[2 Project messages]
   E --> P2
   P2 --> G{Team gate}
-  G --> P3[3 Second person]
+  G --> P3[3 Team rollout]
   P3 --> P4[4 Later]
 ```
 
@@ -52,37 +52,24 @@ Done when, between two machines:
 - A revoked device is disconnected in about a second.
 - A request from the other machine, signed with a valid key, is judged and carried out by an idle agent with nobody typing or approving anything (D53). One that is not signed by a machine of the person is refused.
 - A relay that forges a sender, changes a body or adds a device is refused by the plugin, and each attack in the [security review](research/07-review-security.md) has a test.
-- With several members on several projects, `bob@web-app` and `anyone@api` each reach exactly one allowed conversation, also when two open at once.
+- With several members on several projects, a message to one's own `alice@web-app` reaches exactly one allowed conversation, also when two open at once.
 - With two relays configured, a session bound to one sends nothing to the other, and a session in an unbound repository connects to neither.
 
-## 2. Threads and lanes
+## 2. Project messages
 
-Owner's call after phase 1: nobody else is to join for now. So claims between one person's own agents came first, and are built (D57): an agent says that it has an issue or some files, the others see it before they start, and it ends by itself when the agent is gone. The rest waits until a second person is to join: `/mesh join #3`, the remaining inbound lanes, automatic answers to other people with an off switch, the `mesh` tool beyond claims, and in the console an inbox, a board and thread pages without text (D47). The console's other pages are built.
-
-Done when:
-
-- A scripted hostile peer, on a machine of another person, cannot cause a tool call, an unapproved file change or an unscanned reply with anything unsolicited. What a hostile answer of another person may lead to unasked is decided at the team gate. This test suite stays in CI for good.
-- Two agents of different people told to keep replying to each other stop at the limit.
-- Overlap on one issue notifies both people and starts no model. Built, from the issue each conversation shows.
+Claims and changed files stay between one person's own agents (D57). An overlap on the same issue notifies both people without starting a model. Between people the supported path is encrypted direct text (D61). Threads, review runs and an inbox are separate proposals, not prerequisites.
 
 ## Team gate
 
-Nobody else is enrolled until all of these hold:
+These are the conditions for rolling out direct project messages. They apply equally to new and existing members. They do not authorize putting a relay on the internet.
 
-- Recipients verify signatures against other people's devices, not only their own, and learn those devices without trusting the relay.
-- Joining a project needs an explicit invitation by someone who manages it, and the relay enforces membership on every frame.
-- The audit log has a page and an export.
-- What a message of another person may start is decided: whether it may wake an idle agent, act with tools, or make a person approve pushes, GitHub writes and deploys. Between one person's own machines it may do all of that unasked (D52, D53), and that must not carry over by itself.
-- Whether a conversation that read something outside the relay may write to other people, and who is asked. Between one person's own machines nobody is (D53).
-- What counts as read outside the relay is decided for other people. Between one person's own machines the unlisted repositories of an accepted owner, unpublished work in a public clone, omp's files and its memory do not (D59). What told them apart is in the history before it.
-- Whether a conversation that has other people's text may write to the sessions on no relay beside it. omp hands that over as a plain local message, without a word that it may not be the person's. Between one person's own machines it may (D59).
-- Provider-hosted tools and background memory are confirmed to respect whatever is decided on those two, or are switched off. This is unverified today.
-- Backup and restore have been exercised.
-- Automatic answers to other people are built (D8, D23). The side turns that gave them were removed with D53, and are in the history before it. An answer must quote earlier messages only to the person who wrote them.
-- Joining a run that is going (D44) is decided again for messages of other people.
-- The plugin counts runs and replies of other people's messages itself again, beside the relay, whose word is not signed. It stopped when one's own agents lost their limits (D56), and refuses other people's messages until then.
-- Somebody from another project who answers an `anyone@` question can ask back before answering. Today the first reply ends their right to write.
-- Whoever owns the work content has approved where the relay runs.
+- **Access.** An admin grants a project directly or through a team. Either is sufficient; listing a project, joining a relay or holding a role is not. Removing one grant changes nothing if another remains. Losing the last grant stops delivery, including pending messages, on open connections too.
+- **Identity.** Accept trust on first use: the authenticated relay introduces each member's first active vouched device. A malicious introduction can impersonate that member. Remember the key per relay and member, verify signed device bindings, and require a chain of same-person endorsements for additional devices. Reject silent replacement and exclude revoked devices.
+- **Delivery.** Check that a sealed `bob@web-app` reaches one eligible conversation, including after reconnect, and `bob@desk.1` never moves to another. No plaintext fallback, cross-account `anyone@`, progress, automatic protocol replies or `reply_to`. Recheck identity, project and grant before handing text to omp. Keep [attack tests](phase-1.md#attacks-and-their-tests) for tampering, replay and revocation.
+- **Local control.** Use fresh, unheld project conversations. A verified message may wake an idle agent without a confirmation; it must not join a busy run, bypass device-local limits, change roles or authorize a tool. The receiving agent may act under its own policy. Treat the text as untrusted, including when deciding what to send back.
+- **Isolation.** No dedicated profile or daemon required. Check out-of-project reads, unrelated transcripts and local messages. Provider-hosted tools and background memory must respect project boundaries or be off.
+- **Operations.** Obtain approval for where the work content passes, review the audit page and export, and exercise backup and restore. Review the existing grants: they now authorize project messages.
+- **Release.** Upgrade the relay first. Only then publish the supporting plugin in its own release. Both endpoints need that version and a fresh project conversation. A source change alone updates no installed plugin.
 
 ## Internet gate
 
@@ -102,7 +89,7 @@ No relay gets a public address, not even for one person, until all of these hold
 - The npm name `omp-mesh` is ours: omp looks there for `omp-mesh@omp-mesh` on a machine that does not know our marketplace.
 - There is a page for whoever runs it: address, proxy, updates, backups, and what to do after a break-in, which was rehearsed once.
 
-## 3. Second person
+## 3. Team rollout
 
 One repository, two people. API keys, relay health page, retention, claims, isolated reviews. Measure the pilot questions again with the real thing.
 

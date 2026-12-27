@@ -454,7 +454,7 @@ function AddToProject({ person, projects, onClose }: { person: PersonDetail; pro
 				onChange={setChosen}
 				autoFocus
 				options={[{ value: "", label: "Choose a project" }, ...projects.map(each => ({ value: each.id, label: each.name }))]}
-				hint="People on a project can write to each other and see who is working in it."
+				hint="Project members see who is working on it. Their agents can exchange encrypted direct messages on supporting versions."
 			/>
 		</FormDialog>
 	);

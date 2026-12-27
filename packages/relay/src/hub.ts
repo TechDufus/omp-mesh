@@ -20,6 +20,7 @@ import type { ServerWebSocket } from "bun";
 import { type Change, compare, snapshot } from "./access";
 import type { BackupJob, BackupResult } from "./backup-worker";
 import { QuietLog } from "./limiter";
+import { changedMail, type MailSession, receivesMail, syncMail } from "./mail";
 import { ReportThread } from "./report-thread";
 import { KEY_FILE, parseRevoked, type Revoked, REVOKED_FILE, revokedText, writeRevoked } from "./store/backup";
 import { zoneName } from "./store/days";
@@ -36,6 +37,7 @@ import {
 	dropAll,
 	Effects,
 	eraseText,
+	mailHeads,
 	offer,
 	openOffers,
 	receiptOf,
@@ -110,6 +112,9 @@ export interface Conversation {
 	address: string;
 	instance: string;
 	declared: string[];
+	mail?: MailSession;
+	/** Neither this connection nor this device has ever advertised sealed mail. */
+	legacy: boolean;
 	state: "idle" | "busy";
 	branch?: string;
 	issue?: Issue;
@@ -181,6 +186,8 @@ export class Hub {
 	#invitations = new Set<string>();
 	#unlinked = new Set<string>();
 	#passkeys = new Set<string>();
+	/** Highest mail directory revision given out, kept beside the database across restores. */
+	#mailRevision?: number;
 	#refusals = { since: Number.NEGATIVE_INFINITY, n: 0 };
 	/** Projects whose list is to be sent again: to everybody, or only to the people whose own work changed. */
 	#dirty = new Map<string, "all" | Set<string>>();
@@ -214,14 +221,17 @@ export class Hub {
 			this.#invitations = new Set(revoked.invitations);
 			this.#unlinked = new Set(revoked.unlinked);
 			this.#passkeys = new Set(revoked.passkeys);
+			this.#mailRevision = revoked.mailRevision;
 		}
 		const restored = db.query<{ restored: number }, []>("SELECT restored FROM meta").get()?.restored === 1;
 		if (restored) {
 			this.commit((fx, now) => {
 				abandonOpen(db, fx);
 				db.query("UPDATE meta SET epoch = ?, restored = 0").run(crypto.randomUUID());
-				// The next catalog each member is sent is versioned anew, past what was given out since the backup.
-				db.run("UPDATE members SET catalog_hash = NULL");
+				// Reissue catalogs and advance even unchanged mail directories. Several revisions can share
+				// one millisecond, and the clock may have gone back since the last publication.
+				const revision = Math.max(now, (this.#mailRevision ?? 0) + 1);
+				db.query("UPDATE members SET catalog_hash = NULL, mail_revision = max(mail_revision + 1, ?)").run(revision);
 				db.run(`UPDATE devices SET next_handle = next_handle + ${RESTORE_HANDLE_SKIP}`);
 				db.run("UPDATE enroll_codes SET expires_at = 0");
 				db.run("DELETE FROM sessions");
@@ -329,13 +339,14 @@ export class Hub {
 		db.run("UPDATE github_check SET restored = 1");
 	}
 
-	#taken(): Revoked {
-		return { keys: [...this.#revoked], people: this.#people, invitations: [...this.#invitations], unlinked: [...this.#unlinked], passkeys: [...this.#passkeys] };
+	#taken(mailRevision = this.#mailRevision): Revoked {
+		return { keys: [...this.#revoked], people: this.#people, invitations: [...this.#invitations], unlinked: [...this.#unlinked], passkeys: [...this.#passkeys], mailRevision };
 	}
 
-	/** Beside the database, so that restoring an older copy of it cannot undo what was taken. */
-	#writeTaken(): void {
-		writeRevoked(this.#revokedPath, this.#taken());
+	/** Beside the database, so that restoring an older copy of it cannot undo what was taken or published. */
+	#writeTaken(mailRevision = this.#mailRevision): void {
+		writeRevoked(this.#revokedPath, this.#taken(mailRevision));
+		this.#mailRevision = mailRevision;
 	}
 
 	/** An invitation was used or withdrawn. */
@@ -455,7 +466,7 @@ export class Hub {
 				this.send(conn, { t: "error", code: "suspended" });
 				this.close(conn, CLOSE.suspended);
 			}
-			this.leave(conversation, "bye");
+			this.leave(conversation, "bye", true);
 		}
 	}
 
@@ -515,7 +526,7 @@ export class Hub {
 			if (!conversation.conn) continue;
 			const mine = held.get(conversation.memberId) ?? [];
 			const projects = mine.length > 0 ? this.declaredIds(conversation) : new Set<string>();
-			const here = mine.filter(row => comesWithPrompt(row, conversation, projects, ended));
+			const here = mine.filter(row => (conversation.legacy || row.from_member === conversation.memberId) && comesWithPrompt(row, conversation, projects, ended));
 			const oldest = here.slice(0, MAX_WAITING_ITEMS).map(row => ({ row, why: whyWaits(row) }));
 			const told = `${here.length} ${oldest.map(({ row, why }) => `${row.envelope_id} ${why}`).join()}`;
 			if (told === conversation.waiting) continue;
@@ -527,6 +538,8 @@ export class Hub {
 
 	send(conn: Conn, frame: RelayFrame): void {
 		if (conn.closed) return;
+		// Record a new high before any reader can remember it, not once per recipient or project.
+		if (frame.t === "mail_directory" && frame.revision > (this.#mailRevision ?? 0)) this.#writeTaken(frame.revision);
 		// Zero means Bun dropped it: the reader is too slow to keep.
 		if (conn.ws.send(JSON.stringify(frame)) === 0) this.close(conn, CLOSE.slow);
 	}
@@ -552,7 +565,7 @@ export class Hub {
 	}
 
 	/** A connection ends: `lost` keeps its place for the grace period, `bye` and `retire` do not. */
-	leave(conversation: Conversation, how: "lost" | "bye" | "retire"): void {
+	leave(conversation: Conversation, how: "lost" | "bye" | "retire", refreshing = false): void {
 		const db = this.store.db;
 		const joined = this.joined(conversation);
 		this.commit((fx, now) => {
@@ -568,6 +581,8 @@ export class Hub {
 		conversation.conn = undefined;
 		if (how !== "lost") this.live.delete(conversation.agentId);
 		this.log(`${conversation.address} ${how === "lost" ? "lost its connection" : how === "bye" ? "disconnected" : "ended its conversation"}`);
+		// During access changes, refresh directories before sending any new presence or offers.
+		if (refreshing) return;
 		// A lost connection is shown as `away` until its grace period is over.
 		this.markPresence(joined);
 		this.route();
@@ -619,10 +634,11 @@ export class Hub {
 			conversation.vouched = true;
 			admitted.push(conversation);
 		}
+		for (const conversation of admitted) if (conversation.conn) this.send(conversation.conn, this.welcomeFrame(conversation));
+		syncMail(this);
 		if (admitted.length === 0) return;
 		for (const conversation of admitted) {
 			if (!conversation.conn) continue;
-			this.send(conversation.conn, this.welcomeFrame(conversation));
 			this.sendPresenceTo(conversation);
 			this.send(conversation.conn, { t: "landed", items: landed(db, memberId, this.store.now()) });
 		}
@@ -647,7 +663,7 @@ export class Hub {
 		});
 		// A change everyone sees reaches every conversation: what they have in common is made once.
 		const catalogs = new Map<string, RelayFrameOf<"catalog">>();
-		const presence = this.#presenceFrames();
+		const updated: Conversation[] = [];
 		for (const conversation of this.live.values()) {
 			const { conn, memberId } = conversation;
 			const payload = payloads.get(memberId);
@@ -661,10 +677,14 @@ export class Hub {
 			if (!catalog) catalogs.set(payload, (catalog = this.catalogFrame(payload)));
 			this.send(conn, catalog);
 			// Who is there changes only with somebody's access; what else changed of a project is marked below.
-			if (!theirs || !conversation.vouched) continue;
-			for (const project of joined) {
-				const frame = presence(project, memberId);
-				if (frame) this.send(conn, frame);
+			if (theirs && conversation.vouched) updated.push(conversation);
+		}
+		if (projects.length) syncMail(this);
+		const presence = this.#presenceFrames();
+		for (const conversation of updated) {
+			for (const project of conversation.joined) {
+				const frame = presence(project, conversation.memberId);
+				if (frame && conversation.conn) this.send(conversation.conn, frame);
 			}
 		}
 		this.markPresence(projects);
@@ -727,6 +747,7 @@ export class Hub {
 					conversations.push({
 						address: c.address,
 						state: c.conn ? c.state : "away",
+						mail: (c.conn && !c.private && c.mail?.projects.includes(name)) || undefined,
 						branch: c.branch,
 						issue: c.issue && remotes.includes(c.issue.repo) ? c.issue : undefined,
 						typed_ago_s: c.typedAt === undefined ? undefined : Math.max(0, Math.floor((this.store.now() - c.typedAt) / 1000)),
@@ -825,7 +846,7 @@ export class Hub {
 	/** Those of them this message could be offered to now. */
 	#pool(row: Candidate, reach: readonly Conversation[], offers: ReadonlyMap<string, number>, now: number): Conversation[] {
 		// The conversation a message names is never a way back to where it came from.
-		let pool = reach.filter(c => (offers.get(c.agentId) ?? 0) < MAX_OPEN_OFFERS && (c.agentId === row.want_agent || !returnsHome(row, c)));
+		let pool = reach.filter(c => (offers.get(c.agentId) ?? 0) < MAX_OPEN_OFFERS && (c.agentId === row.want_agent || !returnsHome(row, c)) && receivesMail(row, c));
 		if (row.passed_agent) {
 			const rest = pool.filter(c => c.agentId !== row.passed_agent);
 			if (rest.length > 0 || (row.deadline ?? 0) > now) pool = rest;
@@ -859,10 +880,17 @@ export class Hub {
 		const db = this.store.db;
 		const now = this.store.now();
 		const offers = openOffers(db);
+		const heads = new Map<string, Set<string>>();
 		const reached = new Map<string, Conversation[]>();
 		const projects = new Map(db.query<{ id: string; name: string }, []>("SELECT id, name FROM projects").all().map(p => [p.id, p.name]));
 		const chosen: { row: DeliveryRow; holder: Conversation }[] = [];
 		for (const c of rows) {
+			// A fresh send passes only its own row here. It must not overtake mail already at the relay.
+			if (c.mail_to !== null) {
+				let first = heads.get(c.from_member);
+				if (!first) heads.set(c.from_member, (first = mailHeads(db, c.from_member, now)));
+				if (!first.has(c.envelope_id)) continue;
+			}
 			const key = `${c.to_member}|${c.project_id}|${c.want_agent}|${c.from_agent}|${c.anyone}`;
 			let reach = reached.get(key);
 			if (!reach) reached.set(key, (reach = this.#reach(c, projects.get(c.project_id) ?? "", now)));
@@ -935,6 +963,7 @@ export class Hub {
 			}
 			// One that is now the only one has nobody left to wait for.
 			settleVouched(db, device.member_id);
+			changedMail(db, device.member_id, now);
 		});
 		const because = why === "code_reused" ? "its join code was used a second time" : why === "left" ? "it left" : actor === "cli" ? "by command" : `by ${labelOf(db, actor)}`;
 		this.log(`removed ${memberName(db, device.member_id)}'s ${removed.map(d => d.name).join(", ")}: ${because}`);
@@ -948,9 +977,9 @@ export class Hub {
 			this.close(conn, CLOSE.revoked);
 		}
 		this.flush(fx);
-		this.markPresence(joined);
 		this.pushDevices(device.member_id);
 		this.admit(device.member_id);
+		this.markPresence(joined);
 		this.route();
 		// A database that does not behave as this relay made it must not be reported as having done it.
 		const still = removed.filter(each => deviceById(db, each.id)?.revoked_at === null);

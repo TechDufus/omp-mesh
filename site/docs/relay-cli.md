@@ -127,7 +127,7 @@ projects:
 
 | Command | What it does |
 |---|---|
-| `member add <name> --project <p>…` | Creates a member, or puts one on more projects. `--project` is required, and repeats |
+| `member add <name> [--project <p>…]` | Creates a member or grants direct project access. Give `--project` once per project |
 | `member remove <name> [--project <p>…]` | Takes a member off projects. Without `--project`, removes them and their machines |
 | `member restore <name>` | Brings a removed member back, with no project and no machine |
 | `member role <name> <role>` | `owner`, `admin` or `member` |
@@ -135,9 +135,12 @@ projects:
 | `member resume <name>` | Lifts a suspension |
 | `member list` | Members, projects, machines and who is online |
 
-A name is never given to anybody else, also after a removal. The only owner cannot be removed.
+A name is never given to anybody else, also after a removal. The only owner cannot be removed. Without `--project`, `member add` creates a new member with no project access and leaves an existing member unchanged.
+
+Direct and team grants both authorize [project messages](./concepts.md#messages-between-different-people). Removing a direct grant does not end access if a team still gives it. Losing the last grant stops delivery, including waiting messages. `project show` and a change of role do not grant access.
 
 ```sh
+omp-mesh-relay member add bob
 omp-mesh-relay member add bob --project web-app
 omp-mesh-relay member role bob admin
 omp-mesh-relay member suspend bob
@@ -148,6 +151,7 @@ omp-mesh-relay member restore bob
 ```
 
 ```text
+added bob with no project access
 bob is on web-app
 bob is an admin
 bob is suspended
@@ -170,7 +174,7 @@ A role other than `member` shows in brackets after the name, and a machine can b
 
 ## team
 
-A team's members are on the team's projects.
+A team's members are on the team's projects. A team name is 1–24 characters: lowercase letters (`a-z`), digits (`0-9`) and hyphens. The first and last characters must be letters or digits. Names that look like audit labels such as `relay` or `cli` are reserved.
 
 | Command | What it does |
 |---|---|
@@ -178,19 +182,23 @@ A team's members are on the team's projects.
 | `team remove <name> [--member <m>…] [--project <p>…]` | Takes them off. With neither option, deletes the team |
 | `team list` | The teams, their members and projects |
 
+To give Bob access only through a team, start with a new member and leave out `--project` when adding him. Then give the team the project.
+
 ```sh
-omp-mesh-relay team add core --member bob --project web-app
+omp-mesh-relay member add bob
+omp-mesh-relay team add code-review --member bob --project web-app
 omp-mesh-relay team list
-omp-mesh-relay team remove core --member bob
-omp-mesh-relay team remove core
+omp-mesh-relay team remove code-review --member bob
+omp-mesh-relay team remove code-review
 ```
 
 ```text
-team core: bob; projects: web-app
+added bob with no project access
+team code-review: bob; projects: web-app
 teams:
-  core  members: bob  projects: web-app
-took bob off team core
-removed team core
+  code-review  members: bob  projects: web-app
+took bob off team code-review
+removed team code-review
 ```
 
 ## status

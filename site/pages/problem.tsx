@@ -35,7 +35,7 @@ export const POINTS: readonly Point[] = [
 			works: "Partly",
 			how: (
 				<>
-					You see it with <code>/mesh</code>. Your agent only sees who is on the project.
+					<code>/mesh</code> shows branch and issue. Agents see who they can write to, not files or claims.
 				</>
 			),
 		},
@@ -54,6 +54,6 @@ export const POINTS: readonly Point[] = [
 			</>
 		),
 		own: { works: "Works" },
-		people: { works: "Not yet", how: "Built, but still switched off in the plugin." },
+		people: { works: "Not yet", how: "Encrypted direct messages on shared projects are built in source, pending a plugin release." },
 	},
 ];

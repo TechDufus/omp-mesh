@@ -400,7 +400,7 @@ describe("command line", () => {
 		expect((await run("help", "project", "remove")).out).toBe((await run("project", "remove", "--help")).out);
 		for (const [args, said] of [
 			[["serve", "--host", "127.0.0.1", "--port", "abc"], "--port must be a number"],
-			[["member", "add", "alice"], "needs --project"],
+			[["member", "add"], "needs <name>"],
 			[["revoke", "alice"], "needs <member> <device>"],
 			[["status", "--port", "1"], "does not take --port"],
 			[["frobnicate"], "there is no command `frobnicate`"],
@@ -411,4 +411,16 @@ describe("command line", () => {
 			expect(result.err).toContain(said);
 		}
 	}, 30_000);
+
+	test("can create a member without grants and add direct project access separately", async () => {
+		const relay = (...args: string[]) => run("--dir", mesh.dir, ...args);
+		const created = await relay("member", "add", "dave");
+		expect(created).toMatchObject({ code: 0, out: expect.stringContaining("no project access") });
+		expect((await relay("member", "list")).out).toMatch(/^  dave  projects: none  devices: none$/m);
+
+		expect((await relay("member", "add", "dave", "--project", "web-app", "--project", "api")).code).toBe(0);
+		const unchanged = await relay("member", "add", "dave");
+		expect(unchanged).toMatchObject({ code: 0, out: expect.stringContaining("already a member") });
+		expect((await relay("member", "list")).out).toMatch(/^  dave  projects: api, web-app  devices: none$/m);
+	});
 });

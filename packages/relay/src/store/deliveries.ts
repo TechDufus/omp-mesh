@@ -13,6 +13,7 @@ import {
 	MAX_RUN_AGE_MS,
 	MINUTE,
 	OFFER_MS,
+	PEER_MAIL_PREFIX,
 	type Reason,
 	type RelayFrameOf,
 	RETENTION_MS,
@@ -24,9 +25,16 @@ import {
 	SETTLE_MS,
 	type WaitWhy,
 } from "@omp-mesh/protocol";
+import type { Conversation } from "../hub";
+import { receivesMail } from "../mail";
 import { memberName } from "./directory";
 
 export interface DeliveryRow {
+	mail_to: string | null;
+	/** Sealed between two people, including the older format without a recipient list. */
+	sealed: number;
+	/** A limit hold that the relay retries by itself. */
+	rate: number;
 	envelope_id: string;
 	to_member: string | null;
 	anyone: number;
@@ -70,6 +78,9 @@ export interface DeliveryRow {
 
 /** What routing needs to know whether anyone can be offered a delivery. */
 export interface Candidate {
+	/** JSON list of the device ids in a signed direct mail header, null for other traffic. */
+	mail_to: string | null;
+	project: string | null;
 	envelope_id: string;
 	from_member: string;
 	from_agent: string;
@@ -79,7 +90,7 @@ export interface Candidate {
 	want_agent: string | null;
 	deadline: number | null;
 	passed_agent: string | null;
-	/** Null for one between two people, whose envelope routing does not read. */
+	/** Null for legacy traffic between two people, whose envelope routing does not read. */
 	from_device: string | null;
 	own_at: number | null;
 }
@@ -96,7 +107,7 @@ export interface Holder {
 export class Effects {
 	/** Envelopes whose sender is told of their new state. */
 	readonly receipts = new Set<string>();
-	/** Offers that are no longer the conversation's to take. */
+	/** Offers to forget and sealed grants to stop opening. */
 	readonly gone: { agentId: string; delivery: string }[] = [];
 	/** People one of whose conversations took a message. */
 	readonly landed = new Set<string>();
@@ -152,11 +163,16 @@ const OWN_AT = `CASE WHEN d.anyone = 0 AND d.to_member = d.from_member
 	AND EXISTS(SELECT 1 FROM devices o WHERE o.member_id = d.from_member AND o.id <> e.from_device AND o.revoked_at IS NULL)
 	AND NOT EXISTS(SELECT 1 FROM agents a WHERE a.id = d.want_agent AND a.device_id = e.from_device) THEN e.accepted_at END AS own_at`;
 
+/** Only cross-account direct mail uses the older prefix as a seal. Match admission's case-sensitive startsWith. */
+const SEALED = `(d.mail_to IS NOT NULL OR (d.anyone = 0 AND d.to_member <> d.from_member AND e.body GLOB '${PEER_MAIL_PREFIX}*'))`;
+/** The same test schedules retries and names the rule in receipts, waiting lists, logs and the console. */
+export const RATE_HOLD = `CASE WHEN d.reason = 'limit' AND d.side_answered = 0 AND (d.to_member = d.from_member OR ${SEALED}) THEN 1 ELSE 0 END`;
+
 /** No body: whoever hands one over loads it by id. The fingerprint comes before it in the row and is erased with it. */
-const SELECT = `SELECT d.envelope_id, d.to_member, d.anyone, d.project_id, d.want_agent, d.agent_id, d.device_id, d.instance, d.attempt,
+const SELECT = `SELECT d.envelope_id, d.mail_to, d.to_member, d.anyone, d.project_id, d.want_agent, d.agent_id, d.device_id, d.instance, d.attempt,
 	d.state, d.was_held, d.side_answered, e.fingerprint = '' AS erased, d.reason, d.deadline, d.passed_agent, d.expires_at, d.bytes, d.held_at, d.released, d.from_member, d.from_agent, e.from_device, e.from_address,
 	e.from_project, e.on_project, e.issue, e.kind, e.to_text, e.project, e.reply_to, e.hops, e.accepted_at,
-	${OWN_AT}
+	${OWN_AT}, CASE WHEN ${SEALED} THEN 1 ELSE 0 END AS sealed, ${RATE_HOLD} AS rate
 	FROM deliveries d JOIN envelopes e ON e.id = d.envelope_id`;
 const OPEN_STATES = "'pending','offered','held','granted','unsure'";
 const OPEN = `d.state IN (${OPEN_STATES})`;
@@ -177,11 +193,29 @@ function rows(db: Database, where: string, ...params: (string | number)[]): Deli
 export function candidates(db: Database, members: readonly string[], now: number): Candidate[] {
 	return db
 		.query<Candidate, (string | number)[]>(
-			`SELECT d.envelope_id, d.from_member, d.from_agent, d.to_member, d.anyone, d.project_id, d.want_agent, d.deadline, d.passed_agent, e.from_device,
-			 ${OWN_AT} FROM deliveries d LEFT JOIN envelopes e ON d.to_member = d.from_member AND e.id = d.envelope_id
+			`SELECT d.envelope_id, d.mail_to, d.from_member, d.from_agent, d.to_member, d.anyone, d.project_id, d.want_agent, d.deadline, d.passed_agent, e.from_device, e.project,
+			 ${OWN_AT} FROM deliveries d LEFT JOIN envelopes e ON (d.to_member = d.from_member OR d.mail_to IS NOT NULL) AND e.id = d.envelope_id
 			 WHERE d.state = 'pending' AND d.expires_at > ? AND (d.to_member IS NULL OR d.to_member IN (${members.map(() => "?").join(",")})) ORDER BY d.rowid`,
 		)
 		.all(now, ...members);
+}
+
+/**
+ * Only the first open sealed message to each address can be offered. This includes a grant the
+ * recipient is still opening, a retry and a grant left unsure by a disconnect. Look up one sender's
+ * bounded open queue, not its history. Rowid breaks ties even when two sends share the same clock tick.
+ */
+export function mailHeads(db: Database, memberId: string, now: number): Set<string> {
+	const heads = db.query<{ envelope_id: string }, [string, number]>(
+		`SELECT envelope_id FROM deliveries WHERE rowid IN (
+			SELECT min(rowid) FROM deliveries
+			WHERE from_member = ? AND state IN (${OPEN_STATES}) AND mail_to IS NOT NULL AND expires_at > ?
+			GROUP BY from_agent, project_id, to_member, want_agent
+		)`,
+	);
+	const ids = new Set<string>();
+	for (const row of heads.iterate(memberId, now)) ids.add(row.envelope_id);
+	return ids;
 }
 
 /** How many offers each conversation has not answered yet. */
@@ -223,15 +257,15 @@ export function envelopeOf(db: Database, row: DeliveryRow): Envelope {
  * Which rule holds a waiting message: the replies in a row, a rate that has room again in time, or something else. For
  * their own agents only a rate the person set on the machine it is for, which that machine counts (D56).
  */
-export function whyWaits(row: Pick<DeliveryRow, "hops" | "released" | "reason" | "to_member" | "from_member" | "side_answered">): WaitWhy {
-	const own = row.to_member === row.from_member;
-	if (!own && row.hops > MAX_HOPS && !row.released) return "replies";
-	return own && row.reason === "limit" && !row.side_answered ? "rate" : "other";
+export function whyWaits(row: Pick<DeliveryRow, "hops" | "released" | "rate" | "to_member" | "from_member">): WaitWhy {
+	if (row.rate) return "rate";
+	return row.to_member !== row.from_member && row.hops > MAX_HOPS && !row.released ? "replies" : "other";
 }
 
-/** Which conversation, or which person, a waiting message is for: a conversation that ended leaves it to its person. */
-export function waitsFor(db: Database, row: Pick<DeliveryRow, "want_agent" | "to_member">, now: number): string {
+/** A sealed exact address stays exact even when the conversation has ended. */
+export function waitsFor(db: Database, row: Pick<DeliveryRow, "want_agent" | "to_member" | "to_text">, now: number, sealed: boolean): string {
 	if (row.want_agent) {
+		if (sealed) return row.to_text;
 		const wanted = db
 			.query<{ address: string }, [string, number]>(
 				"SELECT m.name || '@' || a.handle AS address FROM agents a JOIN members m ON m.id = a.member_id WHERE a.id = ? AND a.retired_at IS NULL AND (a.offline_at IS NULL OR a.offline_at > ?)",
@@ -275,16 +309,16 @@ export function comesWithPrompt(place: Place, holder: Pick<Holder, "agentId" | "
 }
 
 export type Held = Place &
-	Pick<DeliveryRow, "envelope_id" | "from_member" | "from_address" | "accepted_at" | "hops" | "reason" | "side_answered" | "released"> & { to_member: string };
+	Pick<DeliveryRow, "envelope_id" | "from_member" | "from_address" | "accepted_at" | "hops" | "rate" | "released"> & { to_member: string };
 
 /** The messages that wait at the relay for one of these members, oldest first. */
 export function heldMessages(db: Database, members: readonly string[], now: number): Held[] {
 	return db
 		.query<Held, (string | number)[]>(
-			`SELECT d.envelope_id, d.to_member, d.from_member, d.from_agent, e.from_device, e.from_address, e.accepted_at, e.hops, d.reason, d.side_answered, d.released,
+			`SELECT d.envelope_id, d.to_member, d.from_member, d.from_agent, e.from_device, e.from_address, e.accepted_at, e.hops, ${RATE_HOLD} AS rate, d.released,
 			 d.project_id, d.want_agent, ${OWN_AT}
 			 FROM deliveries d JOIN envelopes e ON e.id = d.envelope_id
-			 WHERE d.state = 'held' AND d.to_member IN (${members.map(() => "?").join(",")}) AND d.expires_at > ? ORDER BY e.accepted_at, e.rowid`,
+			 WHERE d.state = 'held' AND d.mail_to IS NULL AND d.to_member IN (${members.map(() => "?").join(",")}) AND d.expires_at > ? ORDER BY e.accepted_at, e.rowid`,
 		)
 		.all(...members, now);
 }
@@ -352,17 +386,23 @@ function back(db: Database, fx: Effects, row: DeliveryRow, now: number, to: { he
 }
 
 function withdraw(fx: Effects, row: DeliveryRow): void {
-	if (row.state === "offered" && row.agent_id) fx.gone.push({ agentId: row.agent_id, delivery: row.envelope_id });
+	if (row.agent_id && (row.state === "offered" || (row.sealed && (row.state === "granted" || row.state === "unsure")))) {
+		fx.gone.push({ agentId: row.agent_id, delivery: row.envelope_id });
+	}
 }
 
-/**
- * Ends what nobody took. The conversation it was only offered to never had it: left as its holder, removing that machine
- * would hand the message out again.
- */
+/** Forget the holder too: neither a late acknowledgement nor removing that machine may undo this. */
 function dismiss(db: Database, fx: Effects, row: DeliveryRow, state: DeliveryState, reason: Reason | null): void {
 	withdraw(fx, row);
 	end(db, fx, row.envelope_id, state, reason);
 	db.query("UPDATE deliveries SET agent_id = NULL, device_id = NULL, instance = NULL WHERE envelope_id = ?").run(row.envelope_id);
+}
+
+/** A sealed grant might already have reached omp. Never treat it as proof that nobody read the message. */
+function invalidateMail(db: Database, fx: Effects, row: DeliveryRow, reason: Reason | null): void {
+	const issued = row.state === "granted" || row.state === "unsure";
+	dismiss(db, fx, row, issued ? "unconfirmed" : "refused", reason);
+	if (issued && row.to_member) fx.landed.add(row.to_member);
 }
 
 /** The attempt number of the new offer, or undefined when the delivery was not free. */
@@ -398,18 +438,25 @@ function mayRun(db: Database, row: DeliveryRow, now: number): boolean {
 }
 
 /**
- * The relay holds nothing one's own agents write to each other (D56). What a machine gave back for the limit its person
- * set there is offered again, oldest first, until that machine has room.
+ * Local limits and sealed direct mail retry without a person. Legacy cross-account traffic keeps its original lanes.
  */
 export function freeLimited(db: Database, fx: Effects, now: number): void {
-	const due = "d.state = 'held' AND d.reason = 'limit' AND d.to_member = d.from_member AND d.side_answered = 0 AND d.expires_at > ? AND coalesce(d.deadline, 0) <= ?";
-	for (const row of rows(db, due, now, now)) back(db, fx, row, now, {});
+	const due = `d.state = 'held' AND d.expires_at > ? AND coalesce(d.deadline, 0) <= ? AND ${RATE_HOLD}`;
+	for (const row of rows(db, due, now, now)) {
+		if (mayRun(db, row, now)) back(db, fx, row, now, {});
+		else if (row.hops > MAX_HOPS || row.accepted_at <= now - MAX_RUN_AGE_MS) dismiss(db, fx, row, "refused", "limit");
+		else db.query("UPDATE deliveries SET deadline = ? WHERE envelope_id = ?").run(now + RATE_RETRY_MS, row.envelope_id);
+	}
 }
 
 /** The granted row, or undefined when there is nothing to grant: not this offer any more, or over a limit and so held. */
-export function take(db: Database, fx: Effects, holder: Holder, frame: ClientFrameOf<"take">, now: number): DeliveryRow | undefined {
+export function take(db: Database, fx: Effects, holder: Conversation, frame: ClientFrameOf<"take">, now: number): DeliveryRow | undefined {
 	const row = deliveryById(db, frame.delivery);
 	if (!row || row.state !== "offered" || row.attempt !== frame.attempt || row.agent_id !== holder.agentId || row.instance !== holder.instance || row.expires_at <= now) return undefined;
+	if (!receivesMail(row, holder) || (row.mail_to !== null && !frame.run)) {
+		back(db, fx, row, now, { passed: holder.agentId });
+		return undefined;
+	}
 	if (frame.run && !mayRun(db, row, now)) {
 		back(db, fx, row, now, { held: "limit" });
 		return undefined;
@@ -423,11 +470,13 @@ export function take(db: Database, fx: Effects, holder: Holder, frame: ClientFra
  * Grants held and still unoffered mail to the conversation a person is typing in, oldest first, up to `maxBytes`.
  * `projects` are the ids it declares; `ended` says whether another conversation may be passed over.
  */
-export function takeHeld(db: Database, fx: Effects, holder: Holder, projects: ReadonlySet<string>, maxBytes: number, ended: (agentId: string) => boolean, now: number): DeliveryRow[] {
+export function takeHeld(db: Database, fx: Effects, holder: Conversation, projects: ReadonlySet<string>, maxBytes: number, ended: (agentId: string) => boolean, now: number): DeliveryRow[] {
 	const limit = Math.min(maxBytes, MAX_HELD_BYTES);
 	const granted: DeliveryRow[] = [];
 	let bytes = 0;
-	for (const row of rows(db, "d.state IN ('held','pending') AND d.to_member = ? AND d.expires_at > ?", holder.memberId, now)) {
+	// Typing a prompt must not claim a sealed message on behalf of the standalone wake lane.
+	const due = `d.state IN ('held','pending') AND d.to_member = ? AND d.expires_at > ? AND (d.to_member = d.from_member OR (? AND NOT ${SEALED}))`;
+	for (const row of rows(db, due, holder.memberId, now, Number(holder.legacy))) {
 		if (!comesWithPrompt(row, holder, projects, ended)) continue;
 		bytes += row.bytes;
 		if (bytes > limit || granted.length === MAX_HELD_GRANTS) break;
@@ -471,11 +520,17 @@ function outcomeOf(state: DeliveryState, sideAnswered: boolean): Outcome {
 export function ack(db: Database, fx: Effects, holder: Holder, frame: ClientFrameOf<"ack">, now: number): void {
 	const row = deliveryById(db, frame.delivery);
 	if (!row || row.attempt !== frame.attempt || row.device_id !== holder.deviceId) return;
-	const offeredHere = row.state === "offered" && row.agent_id === holder.agentId && row.instance === holder.instance;
+	const here = row.agent_id === holder.agentId && row.instance === holder.instance;
+	// Another conversation on this machine sees the grant in welcome.open, but cannot see an opening in progress.
+	// Only after disconnect (unsure) can the machine's shared journal settle it on the opener's behalf.
+	if (row.sealed && row.state === "granted" && !here) return;
+	const offeredHere = row.state === "offered" && here;
 	const taken = row.state === "granted" || row.state === "unsure";
 	switch (frame.state) {
 		case "held":
 			if (!offeredHere && !taken) return;
+			// Once a wake was handed over, losing it is ambiguous. It cannot ride a prompt or spend the same run again.
+			if (taken && row.sealed && (frame.reason ?? "waiting") === "waiting") return invalidateMail(db, fx, row, null);
 			back(db, fx, row, now, { held: frame.reason ?? "waiting" });
 			if (taken) fx.landed.add(holder.memberId);
 			return;
@@ -504,7 +559,7 @@ export function ack(db: Database, fx: Effects, holder: Holder, frame: ClientFram
 			else if (taken) back(db, fx, row, now, row.was_held && row.to_member !== row.from_member ? { held: frame.reason ?? "waiting" } : { passed: holder.agentId });
 			return;
 		case "queued":
-			if (row.state === "unsure" && row.agent_id === holder.agentId && row.instance === holder.instance) {
+			if (row.state === "unsure" && here) {
 				db.query("UPDATE deliveries SET state = 'granted', deadline = ?, reason = NULL WHERE envelope_id = ?").run(row.expires_at + SETTLE_MS, row.envelope_id);
 			}
 			return;
@@ -537,9 +592,9 @@ export function dropAll(db: Database, fx: Effects, now: number): void {
 }
 
 /** The conversation no longer serves some project: what was only offered there goes back. A grant stays. */
-export function withdrawOffers(db: Database, fx: Effects, agentId: string, keep: ReadonlySet<string>, now: number): void {
-	for (const row of rows(db, "d.agent_id = ? AND d.state = 'offered'", agentId)) {
-		if (keep.has(row.project_id) || row.want_agent === agentId) continue;
+export function withdrawOffers(db: Database, fx: Effects, conversation: Conversation, keep: ReadonlySet<string>, now: number): void {
+	for (const row of rows(db, "d.agent_id = ? AND d.state = 'offered'", conversation.agentId)) {
+		if ((keep.has(row.project_id) || row.want_agent === conversation.agentId) && receivesMail(row, conversation)) continue;
 		withdraw(fx, row);
 		back(db, fx, row, now, {});
 	}
@@ -561,6 +616,10 @@ export function cancel(db: Database, fx: Effects, row: DeliveryRow): void {
 
 /** A person left a project: nothing unread for it reaches them. A question for anyone goes to someone else. */
 export function refuseMember(db: Database, fx: Effects, memberId: string, projectId: string, now: number): void {
+	// Neither a release nor a later re-grant of access may resurrect a previously sealed send.
+	for (const row of rows(db, `${OPEN} AND d.project_id = ? AND (d.from_member = ? OR d.to_member = ?) AND ${SEALED}`, projectId, memberId, memberId)) {
+		invalidateMail(db, fx, row, "not_member");
+	}
 	for (const row of rows(db, "d.to_member = ? AND d.project_id = ? AND d.state IN ('pending','offered','held')", memberId, projectId)) {
 		if (row.anyone && row.state === "pending") continue;
 		if (row.anyone && row.state === "offered") {
@@ -584,24 +643,29 @@ export function refusePerson(db: Database, fx: Effects, memberId: string, now: n
 /** A project is gone: nothing unread for it is delivered, and what was taken is no longer followed. */
 export function refuseProject(db: Database, fx: Effects, projectId: string): void {
 	for (const row of rows(db, `${OPEN} AND d.project_id = ?`, projectId)) {
-		if (row.state === "granted" || row.state === "unsure") end(db, fx, row.envelope_id, "unconfirmed", null);
+		if (row.sealed) invalidateMail(db, fx, row, "not_member");
+		else if (row.state === "granted" || row.state === "unsure") end(db, fx, row.envelope_id, "unconfirmed", null);
 		else dismiss(db, fx, row, "refused", "not_member");
 	}
 }
 
 /**
- * A device was removed. What it never settled goes back to its person while there is time.
- *
- * Unless the device `left` of its own accord, it is no longer trusted: what it wrote and nobody has read is withdrawn,
- * and everything it took goes back, whatever it claimed about it, because a thief would have said "read". The person may
- * see something twice, but misses nothing.
+ * A device was removed. Only unread offers of sealed mail can move to another addressed device.
+ * For other traffic what it never settled goes back to its person while there is time. Unless the device `left`
+ * of its own accord, everything it took goes back, whatever it claimed about it, because a thief would have said "read".
  */
 export function revokeDeliveries(db: Database, fx: Effects, deviceId: string, now: number, left: boolean): void {
 	if (!left) {
 		db.query("UPDATE deliveries SET side_answered = 0 WHERE device_id = ?").run(deviceId);
 		for (const row of rows(db, "d.state IN ('pending','offered','held') AND e.from_device = ?", deviceId)) dismiss(db, fx, row, "refused", "revoked");
 	}
-	const settled = left ? "" : " OR (d.expires_at > ?2 AND d.state IN ('recorded','answered','refused','unconfirmed'))";
+	// A sealed message cannot outlive its signer, its grant holder or its last addressed device.
+	for (const row of rows(db, `${OPEN} AND ${SEALED} AND (e.from_device = ?1 OR (d.device_id = ?1 AND d.state IN ('granted','unsure')) OR (
+		EXISTS(SELECT 1 FROM json_each(d.mail_to) WHERE value = ?1) AND NOT EXISTS(
+			SELECT 1 FROM json_each(d.mail_to) j JOIN devices v ON v.id = j.value WHERE v.revoked_at IS NULL)))`, deviceId)) {
+		invalidateMail(db, fx, row, "revoked");
+	}
+	const settled = left ? "" : ` OR (d.expires_at > ?2 AND d.state IN ('recorded','answered','refused','unconfirmed') AND NOT ${SEALED})`;
 	const params = left ? [deviceId] : [deviceId, now];
 	for (const row of rows(db, `d.device_id = ?1 AND (d.state IN ('offered','granted','unsure')${settled})`, ...params)) {
 		withdraw(fx, row);

@@ -364,12 +364,13 @@ export function Select({ label, value, onChange, options, autoFocus, hint }: { l
 }
 
 export function Check({ label, hint, checked, onChange, disabled }: { label: string; hint?: ReactNode; checked: boolean; onChange: (checked: boolean) => void; disabled?: boolean }) {
+	const id = useId();
 	return (
 		<label className="check">
-			<input type="checkbox" checked={checked} disabled={disabled} onChange={event => onChange(event.target.checked)} />
+			<input type="checkbox" aria-labelledby={id} aria-describedby={hint ? `${id}-hint` : undefined} checked={checked} disabled={disabled} onChange={event => onChange(event.target.checked)} />
 			<span>
-				{label}
-				{hint && <span>{hint}</span>}
+				<span id={id}>{label}</span>
+				{hint && <span className="check-hint" id={`${id}-hint`}>{hint}</span>}
 			</span>
 		</label>
 	);

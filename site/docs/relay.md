@@ -4,7 +4,7 @@ How to build the relay, start it with TLS, keep it running, and make its first p
 
 ## Build it
 
-There is no published binary or image. You build it, with [Bun](https://bun.sh) 1.4.4 or later, on Linux:
+There is no published relay binary or image. To build from the default branch, use [Bun](https://bun.sh) 1.4.4 or later on Linux:
 
 ```sh
 git clone https://github.com/TechDufus/omp-mesh
@@ -13,11 +13,28 @@ bun install
 bun run build:relay
 ```
 
-The result is one file, `dist/omp-mesh-relay`. It runs without Bun. Build it on the kind of machine it is to run on, then put it on your `PATH`:
+### Build from a release tag
+
+To build from a specific public source release instead of the moving default branch, clone its tag. For example:
+
+```sh
+git clone --branch v0.3.3 https://github.com/TechDufus/omp-mesh omp-mesh-v0.3.3
+cd omp-mesh-v0.3.3
+git rev-parse HEAD
+bun install --frozen-lockfile
+bun run build:relay
+```
+
+Record the commit printed by `git rev-parse HEAD` along with the tag so you know which source produced your binary. The frozen install uses that checkout's lockfile without updating it.
+
+Both builds produce one file, `dist/omp-mesh-relay`. It runs without Bun. Build it on the kind of machine it is to run on, then put it on your `PATH`:
 
 ```sh
 sudo install -m 755 dist/omp-mesh-relay /usr/local/bin/
+omp-mesh-relay --version
 ```
+
+`omp-mesh-relay --version` prints the relay's own version. A relay built from `v0.3.3` reports `0.1.0` by design: `v0.3.3` identifies the source release and plugin version `0.3.3`, not the relay version. Use the tag and commit you recorded to identify the source you built from.
 
 > **Note:** If the relay is to run on another machine, build it with Bun from [bun.sh](https://bun.sh), not with one from your distribution's packages. Arch's Bun, for example, needs libraries of that system, and so does every program it builds. The [container](#in-a-container) is built with the right one.
 

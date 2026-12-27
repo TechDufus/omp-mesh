@@ -15,6 +15,9 @@ import {
 	OPEN_ANYONE_PER_PROJECT,
 	OPEN_ANYONE_TOTAL,
 	parseAddress,
+	PEER_MAIL_PREFIX,
+	PEER_MAIL_V2_PREFIX,
+	peerRecipients,
 	type SendEnvelope,
 	SENDS_PER_MINUTE,
 	sha256,
@@ -22,12 +25,12 @@ import {
 } from "@omp-mesh/protocol";
 import type { Conn, Conversation, Hub } from "./hub";
 import { issueText } from "./hub";
-import { ack, deliveryById, envelopeOf, type Holder, openLoad, receiptOf, take, takeHeld, withdrawOffers } from "./store/deliveries";
+import { changedMail, syncMail } from "./mail";
+import { ack, deliveryById, envelopeOf, openLoad, receiptOf, take, takeHeld, withdrawOffers } from "./store/deliveries";
 import { audit, createCode, deviceByKey, isOnProject, memberByName, projectByName, remotesOf, settleVouched, shareProject, splitProjects } from "./store/directory";
 
 export function handle(hub: Hub, conn: Conn, conversation: Conversation, frame: ClientFrame): void {
 	const db = hub.store.db;
-	const holder: Holder = { agentId: conversation.agentId, deviceId: conversation.deviceId, memberId: conversation.memberId, instance: conversation.instance, openedAt: conversation.openedAt };
 	switch (frame.t) {
 		case "send":
 			return send(hub, conn, conversation, frame.envelope, frame.auto === true);
@@ -41,7 +44,7 @@ export function handle(hub: Hub, conn: Conn, conversation: Conversation, frame: 
 			return;
 		case "take": {
 			const row = hub.commit((fx, now) => {
-				const granted = take(db, fx, holder, frame, now);
+				const granted = take(db, fx, conversation, frame, now);
 				return granted && { granted, now };
 			});
 			if (!row) hub.send(conn, { t: "gone", delivery: frame.delivery });
@@ -54,7 +57,7 @@ export function handle(hub: Hub, conn: Conn, conversation: Conversation, frame: 
 		}
 		case "take_held": {
 			if (!conversation.vouched) return;
-			const { rows, now } = hub.commit((fx, now) => ({ rows: takeHeld(db, fx, holder, hub.declaredIds(conversation), frame.max_bytes, id => hub.ended(id, now), now), now }));
+			const { rows, now } = hub.commit((fx, now) => ({ rows: takeHeld(db, fx, conversation, hub.declaredIds(conversation), frame.max_bytes, id => hub.ended(id, now), now), now }));
 			for (const row of rows) {
 				const age_s = Math.floor((now - row.accepted_at) / 1000);
 				hub.send(conn, { t: "grant", delivery: row.envelope_id, attempt: row.attempt, envelope: envelopeOf(db, row), age_s, may_run: false });
@@ -62,9 +65,9 @@ export function handle(hub: Hub, conn: Conn, conversation: Conversation, frame: 
 			return;
 		}
 		case "ack": {
-			hub.commit((fx, now) => ack(db, fx, holder, frame, now));
+			hub.commit((fx, now) => ack(db, fx, conversation, frame, now));
 			const refused = frame.state === "refused" ? deliveryById(db, frame.delivery) : undefined;
-			if (refused?.state === "refused" && refused.device_id === holder.deviceId) {
+			if (refused?.state === "refused" && refused.device_id === conversation.deviceId) {
 				hub.log(`${conversation.address} refused a message from ${refused.from_address}: ${refused.reason ?? "no reason given"}`);
 			}
 			return hub.route();
@@ -74,7 +77,7 @@ export function handle(hub: Hub, conn: Conn, conversation: Conversation, frame: 
 			// Tells the plugin that everything its earlier frames caused has been sent.
 			return hub.send(conn, { t: "pong" });
 		case "projects":
-			return projects(hub, conn, conversation, frame.names);
+			return projects(hub, conn, conversation, frame);
 		case "invite":
 			return invite(hub, conn, conversation);
 		case "certify":
@@ -179,6 +182,7 @@ interface Target {
 	anyone: boolean;
 	wantAgent: string | null;
 	projectId: string;
+	recipients?: string[];
 }
 
 /**
@@ -210,8 +214,10 @@ function resolve(hub: Hub, conversation: Conversation, envelope: SendEnvelope, n
 	const onIt = isOnProject(db, conversation.memberId, project.id);
 	const visible = !project.hidden || onIt;
 
+	const direct = envelope.body.startsWith(PEER_MAIL_V2_PREFIX);
+	const sealed = envelope.body.startsWith(PEER_MAIL_PREFIX);
 	if (address.kind === "anyone") {
-		if (!visible) return "not_found";
+		if (!conversation.legacy || !visible || sealed || direct) return "not_found";
 		const open = db
 			.query<{ here: number; total: number }, [string, string, number]>(
 				`SELECT count(*) FILTER (WHERE d.project_id = ?1) AS here, count(*) AS total FROM envelopes e JOIN deliveries d ON d.envelope_id = e.id
@@ -224,6 +230,27 @@ function resolve(hub: Hub, conversation: Conversation, envelope: SendEnvelope, n
 
 	const member = memberByName(db, address.member);
 	if (!member) return "not_found";
+	if (member.id !== conversation.memberId) {
+		if (direct || !conversation.legacy) {
+			const mail = conversation.mail;
+			if (!mail || conversation.private || !mail.projects.includes(project.name) || !onIt || !isOnProject(db, member.id, project.id)) return "not_found";
+			if (envelope.kind !== "message" || envelope.reply_to) return "forbidden";
+			const recipients = peerRecipients(envelope.body);
+			const peer = mail.directory.get(project.name)?.get(member.id);
+			if (!recipients || !peer || !recipients.every(id => peer.devices.some(device => device.id === id))) return "not_found";
+			let wantAgent: string | null = null;
+			if (address.kind === "conversation") {
+				if (recipients.length !== 1) return "not_found";
+				const agent = db
+					.query<{ id: string }, [string, string, string]>("SELECT id FROM agents WHERE member_id = ? AND handle = ? AND device_id = ? AND retired_at IS NULL")
+					.get(member.id, `${address.device}.${address.n}`, recipients[0]);
+				if (!agent) return "not_found";
+				wantAgent = agent.id;
+			}
+			return { toMember: member.id, anyone: false, wantAgent, projectId: project.id, recipients };
+		}
+		if (sealed && (!onIt || !conversation.declared.includes(project.name) || !isOnProject(db, member.id, project.id))) return "not_found";
+	}
 	if (address.kind === "person") {
 		if (!onIt || !isOnProject(db, member.id, project.id)) return "not_found";
 		return { toMember: member.id, anyone: false, wantAgent: null, projectId: project.id };
@@ -291,7 +318,7 @@ function accept(hub: Hub, conversation: Conversation, envelope: SendEnvelope, no
 		now,
 		expires,
 	);
-	db.query("INSERT INTO deliveries(envelope_id, from_member, from_agent, bytes, to_member, anyone, project_id, want_agent, state, expires_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)").run(
+	db.query("INSERT INTO deliveries(envelope_id, from_member, from_agent, bytes, to_member, anyone, project_id, want_agent, state, expires_at, mail_to) VALUES(?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)").run(
 		envelope.id,
 		conversation.memberId,
 		conversation.agentId,
@@ -301,6 +328,7 @@ function accept(hub: Hub, conversation: Conversation, envelope: SendEnvelope, no
 		target.projectId,
 		target.wantAgent,
 		expires,
+		target.recipients ? JSON.stringify(target.recipients) : null,
 	);
 	// A reply closes the question it answers; a progress note does not.
 	let reply: Reply | undefined;
@@ -340,8 +368,10 @@ function status(hub: Hub, conversation: Conversation, frame: ClientFrameOf<"stat
 	const issue = frame.issue && listed.has(frame.issue.repo) ? frame.issue : undefined;
 	const work = (frame.work ?? []).filter(({ repo }) => listed.has(repo)).map(({ since_s, ...item }) => ({ ...item, since: now - since_s * 1000 }));
 	const named = (items: Conversation["work"]) => JSON.stringify(items.map(({ since: _since, ...item }) => item));
+	const wasReady = conversation.state === "idle" && !conversation.private;
 	const changed =
 		conversation.state !== frame.state ||
+		(!!conversation.mail && conversation.private !== (frame.private === true)) ||
 		conversation.branch !== frame.branch ||
 		(conversation.issue && issueText(conversation.issue)) !== (issue && issueText(issue));
 	// How long ago shifts by a second with every status. The others count on from the time they were told, so the same file
@@ -354,9 +384,13 @@ function status(hub: Hub, conversation: Conversation, frame: ClientFrameOf<"stat
 	conversation.issue = issue;
 	if (frame.typed_ago_s !== undefined) conversation.typedAt = now - frame.typed_ago_s * 1000;
 	conversation.activeAt = now;
+	conversation.private = frame.private === true;
 	if (changed) hub.markPresence(hub.joined(conversation));
 	else if (worked) hub.markPresence(hub.joined(conversation), conversation.memberId);
-	conversation.private = frame.private === true;
+	if (conversation.mail && conversation.vouched && wasReady !== (conversation.state === "idle" && !conversation.private)) {
+		if (wasReady) hub.commit((fx, at) => withdrawOffers(db, fx, conversation, hub.declaredIds(conversation), at));
+		hub.route();
+	}
 	if (conversation.private || !conversation.vouched) return;
 	hub.meter.heartbeat(conversation, frame.state === "busy", frame.typed_ago_s);
 	if (changed && issue) sameIssue(hub, conversation, issueText(issue));
@@ -371,18 +405,13 @@ function sameIssue(hub: Hub, conversation: Conversation, issue: string): void {
 	}
 }
 
-function projects(hub: Hub, conn: Conn, conversation: Conversation, names: string[]): void {
-	const db = hub.store.db;
-	const before = hub.joined(conversation);
-	conversation.declared = [...new Set(names)];
-	const keep = new Set(
-		conversation.declared.flatMap(name => {
-			const project = projectByName(db, name);
-			return project ? [project.id] : [];
-		}),
-	);
-	hub.commit((fx, now) => withdrawOffers(db, fx, conversation.agentId, keep, now));
+function projects(hub: Hub, conn: Conn, conversation: Conversation, frame: ClientFrameOf<"projects">): void {
+	const before = conversation.joined;
+	conversation.declared = [...new Set(frame.names)];
+	if (conversation.mail) conversation.mail.projects = frame.mail_projects ?? [];
+	hub.commit((fx, now) => withdrawOffers(hub.store.db, fx, conversation, hub.declaredIds(conversation), now));
 	hub.send(conn, hub.welcomeFrame(conversation));
+	syncMail(hub, conversation);
 	hub.sendPresenceTo(conversation);
 	hub.markPresence([...before, ...hub.joined(conversation)]);
 	hub.route();
@@ -417,11 +446,12 @@ function certify(hub: Hub, conn: Conn, conversation: Conversation, frame: Client
 		verifyStatement(conversation.deviceKey, ["device", hub.key.publicKey, conversation.member, frame.about], frame.sig);
 	if (!about || !valid) return hub.send(conn, { t: "error", code: "forbidden" });
 	hub.store.tx(now => {
-		db.query("INSERT OR REPLACE INTO device_certs(device_id, by_key, sig, created_at) VALUES(?, ?, ?, ?)").run(about.id, conversation.deviceKey, frame.sig, now);
+		const added = db.query("INSERT OR IGNORE INTO device_certs(device_id, by_key, sig, created_at) VALUES(?, ?, ?, ?)").run(about.id, conversation.deviceKey, frame.sig, now);
 		db.query("UPDATE devices SET vouch_code = NULL, vouch_mac = NULL WHERE id = ?").run(about.id);
 		audit(db, now, conversation.deviceId, "certify", about.id);
 		// Counts only when the signer counts itself; its statement is kept until then.
 		settleVouched(db, conversation.memberId);
+		if (added.changes && conversation.vouched) changedMail(db, conversation.memberId, now);
 	});
 	hub.log(`${conversation.address} vouched for ${conversation.member}'s ${about.name}`);
 	hub.pushDevices(conversation.memberId, conn);

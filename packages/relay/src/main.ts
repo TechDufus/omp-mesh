@@ -49,7 +49,12 @@ const COMMANDS: Record<string, Spec> = {
 	"project hide": { takes: "<name>", about: "list a project only to those on it", options: [], words: [1, 1] },
 	"project show": { takes: "<name>", about: "list a project to everyone on the relay again", options: [], words: [1, 1] },
 	"project list": { takes: "", about: "the projects and their repositories", options: [], words: [0, 0] },
-	"member add": { takes: "<name> --project <p>…", about: "create a member, or put one on more projects", options: ["project"], words: [1, 1] },
+	"member add": {
+		takes: "<name> [--project <p>…]",
+		about: "create a member without granting project access, or grant direct access with one --project per project; without --project, an existing member is unchanged",
+		options: ["project"],
+		words: [1, 1],
+	},
 	"member remove": {
 		takes: "<name> [--project <p>…]",
 		about: "take a member off projects; without --project, remove them and their devices",
@@ -63,7 +68,7 @@ const COMMANDS: Record<string, Spec> = {
 	"member list": { takes: "", about: "the members, their projects, devices and who is online", options: [], words: [0, 0] },
 	"team add": {
 		takes: "<name> [--member <m>…] [--project <p>…]",
-		about: "create a team, or add members and projects to one; its members are on its projects",
+		about: "create a team, or add members and projects to one. Team names are 1–24 characters: a-z, 0-9 and hyphens, starting and ending with a letter or digit. For team-only access: `member add bob`, then `team add code-review --member bob --project web-app`",
 		options: ["member", "project"],
 		words: [1, 1],
 	},
@@ -218,7 +223,7 @@ function request(name: string, args: string[], values: Values): AdminCommand {
 		case "project show":
 			return { cmd: "project-hide", name: args[0], hidden: name === "project hide" };
 		case "member add":
-			return { cmd: "member-add", name: args[0], projects: values.project ?? need("project") };
+			return { cmd: "member-add", name: args[0], projects: values.project ?? [] };
 		case "member remove":
 			return { cmd: "member-remove", name: args[0], projects: values.project ?? [] };
 		case "member restore":

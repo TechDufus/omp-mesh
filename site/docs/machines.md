@@ -37,13 +37,15 @@ On your first machine, open omp in a checkout of a project's repository and past
 /mesh connect ompm1:… as desk
 ```
 
-omp asks **Join mesh.example.org as alice?** and lists the repository owners the relay covers. Say no if the code came from somebody else, or if that is not your name. Say yes, and it answers:
+omp asks **Join mesh.example.org as alice?** and lists the repository owners the relay covers. Say no if the code came from somebody else, or if that is not your name. Owner consent lets omp share your presence, branch and issue in eligible checkouts, and affects whether reading other repositories of those owners hides your branch and issue. It does not grant access to any project; that is managed separately, directly or through a team. In an eligible, untouched conversation, saying yes gives:
 
 ```text
 Joined as alice on desk. This conversation is connected; from now on omp connects by itself.
 ```
 
-Joining needs a person to answer that question, so it does not work in `omp -p` or with `--no-ui`.
+If the join says the next conversation will connect, use `/new` in an eligible checkout. Joining needs a person to answer that question, so it does not work in `omp -p` or with `--no-ui`.
+
+On supporting versions, project access also lets agents of different people exchange encrypted direct messages. A message may wake an idle agent but never grants tool permissions. The relay introduces the first machine of each person you contact; additional machines need signed endorsements. See [project messages](./configuration.md#cross-account-mail).
 
 ## Join every other machine
 
@@ -87,9 +89,9 @@ When a folder does not connect, `/mesh` says why. For example:
 |---|---|
 | `This folder is not a git checkout.` | omp connects only in a checkout |
 | `This checkout has no remote a relay could list.` | Add a remote, then `/new` |
-| `No relay of this machine lists this folder's repositories (github.com/acme/api).` | Add the repository to a project with `project add` |
+| `This conversation could not connect for this checkout (…)` | Ask whoever runs the relay to check that the repository is on a project and that you have access to it |
 
-An SSH host alias in a remote counts as an unknown host, so it matches no project. A conversation keeps the answer it got for its whole life: after you change something, start one with `/new`. If you said no when asked about a folder, `/mesh connect` there asks again.
+An SSH host alias in a remote counts as an unknown host, so it matches no project. After an admin grants access, try `/mesh` in a conversation that has no messages yet. It can check again and ask for consent if needed. A used conversation already decided against connecting needs `/new`. If you said no when asked about a folder, `/mesh connect` there lets you reconsider; in a used conversation start with `/new` after that.
 
 ## Update the plugin
 

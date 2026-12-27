@@ -1,7 +1,7 @@
 /** A generated company of the size the relay aims for: 1,000 people, 500 projects, 2,000 conversations. */
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { Mesh } from "./harness";
 
@@ -45,19 +45,22 @@ test("messages go through while a backup of a big database is written, and a cha
 		const alice = await mesh.open(await mesh.device("alice"));
 
 		let written = false;
-		const file = join(mesh.dir, "backup.db");
+		const out = mkdtempSync(join(mesh.dir, "out-"));
+		const file = join(out, "backup.db");
 		const backup = mesh.admin({ cmd: "backup", file }).then(() => {
 			written = true;
 		});
-		// The relay has the command, and the copy is under way, once its file is there.
-		while (!existsSync(file)) {
+		// Wait for work in the empty output folder, not the final name: that must appear only at the end.
+		while (readdirSync(out).length === 0) {
 			const turn = Promise.withResolvers<void>();
 			setImmediate(turn.resolve);
 			await turn.promise;
 		}
+		expect(existsSync(file)).toBe(false);
 		expect(await alice.say({ to: "bob@web-app", project: "web-app" })).toMatchObject({ state: "pending" });
 		expect(written).toBe(false);
 		await backup;
+		expect(readdirSync(out)).toEqual(["backup.db"]);
 
 		const started = performance.now();
 		await mesh.admin({ cmd: "member-add", name: "alice", projects: ["proj-7"] });

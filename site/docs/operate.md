@@ -2,7 +2,7 @@
 
 How to keep a relay safe: back it up, restore it, update it, move it, and deal with a lost machine.
 
-The commands below run on the relay's machine, as the relay's user. Add `--dir` if your folder is not the default.
+Run the relay commands on the relay's machine, as the relay's user. Add `--dir` if your folder is not the default. Type `/mesh` commands in omp on the machine concerned.
 
 ## Back up
 
@@ -19,7 +19,9 @@ It holds the relay's private key: keep it as safe as the data directory. `restor
 
 The running relay writes the file, so its user must be able to write there. With the systemd service, give a path such as `/var/lib/omp-mesh/mesh-backup.db`.
 
-The one file holds members, machines, projects, the relay's key and what was removed. It holds no message text, no console sessions and no join codes. The secrets of signing in with GitHub are not in it either: they are in `github.json` in the data directory. `backup` does not overwrite a file that exists.
+The one file holds members, machines, projects, the relay's key and what was removed. It holds no message bodies, including encrypted ones, and no console sessions or usable join codes. The secrets of signing in with GitHub are not in it either: they are in `github.json` in the data directory.
+
+Use a private folder on a filesystem that supports hard links. The relay prepares the copy in private. The requested name appears only when the backup is complete, with permissions `0600`. Neither `backup` nor `backups.create` replaces an existing file. Copy only the finished file off the machine.
 
 Nothing backs up on its own. To have a dated file in the `backups` folder of the data directory, run this from cron or a timer:
 
@@ -38,7 +40,7 @@ docker cp omp-mesh:/data/relay/mesh-backup.db .
 
 ## Restore
 
-Stop the relay. Move the database out of the way, and **leave `revoked.json` where it is**: it keeps machines you removed after the backup from coming back. Then restore and start again:
+Stop the relay. Move the database out of the way, and **leave the latest `revoked.json` where it is**. It keeps machines removed after the backup from coming back and lets the restored relay send a newer list of devices than your machines have already seen. The backup alone cannot know about later changes. Then restore and start again:
 
 ```sh
 mkdir ~/old-database && mv ~/.local/share/omp-mesh-relay/relay.db* ~/old-database/
@@ -59,7 +61,9 @@ sudo -u omp-mesh omp-mesh-relay restore /var/lib/omp-mesh/mesh-backup.db --dir /
 sudo systemctl start omp-mesh-relay
 ```
 
-Your machines reconnect by themselves. What was added after the backup is gone: a machine that joined since then has to join again. Messages that were under way are lost, since a backup has no text; their senders are told. Unused join codes, console sessions and service keys no longer work.
+Your machines reconnect by themselves. A machine added after the backup has to join again. Unused join codes, console sessions and service keys no longer work. Review project and team access against changes made since the backup before letting people reconnect.
+
+The relay cannot deliver messages from the backup. Those still open in it become **unconfirmed**. The restored relay has no record of messages sent after the backup. In either case someone may already have acted on a request. Check with them before sending it again.
 
 In a container, the image has no shell, so use another image to move the files:
 
@@ -71,6 +75,8 @@ docker start omp-mesh
 ```
 
 ## Update the relay
+
+**For encrypted messages between people, update the relay first.** Review direct and team grants: each already authorizes project messages. The feature is built in source, but the marketplace needs a separate plugin release. Once available, update both endpoints, `/restart` and use `/new` in the shared checkout. Already enrolled machines reconnect automatically. No operator switch or manual key exchange is needed.
 
 1. Back up.
 2. Keep the program you have, so that you can go back.
@@ -91,8 +97,8 @@ The new relay updates the database by itself. An older relay then refuses it, so
 ## Move to another host
 
 1. On the old host, back up and stop the relay.
-2. Copy the backup to the new host, and the certificate files if you use your own.
-3. Restore into an empty data directory, **before the relay runs there for the first time**: `omp-mesh-relay restore mesh-backup.db`. A relay that has started makes a key of its own, and `restore` then refuses.
+2. Copy the backup and the latest `revoked.json` from the stopped relay to the new host, and the certificate files if you use your own. Put `revoked.json` in the destination data directory before restoring, readable only by the relay's user.
+3. Restore into that directory **before the relay runs there for the first time**: `omp-mesh-relay restore mesh-backup.db`. A relay that has started makes a key of its own, and `restore` then refuses.
 4. Start the relay with the same `--public-url`.
 5. Point the name, such as `mesh.example.org`, at the new host.
 
@@ -102,7 +108,7 @@ With the systemd service, make its user and its unit as in [Run a relay](./relay
 
 ```sh
 sudo install -d -m 700 -o omp-mesh -g omp-mesh /var/lib/omp-mesh
-sudo install -m 600 -o omp-mesh -g omp-mesh mesh-backup.db /var/lib/omp-mesh/
+sudo install -m 600 -o omp-mesh -g omp-mesh mesh-backup.db revoked.json /var/lib/omp-mesh/
 sudo -u omp-mesh omp-mesh-relay restore /var/lib/omp-mesh/mesh-backup.db --dir /var/lib/omp-mesh
 sudo systemctl enable --now omp-mesh-relay
 ```
@@ -111,11 +117,17 @@ With a container, put the file into a new volume first:
 
 ```sh
 docker run --rm -v omp-mesh-data:/data -v "$PWD":/in alpine sh -c \
-  'mkdir -p /data/relay && cp /in/mesh-backup.db /data/relay/ && chown -R 65532:65532 /data/relay && chmod 700 /data/relay'
+  'cd /data && mkdir -p relay && cp /in/mesh-backup.db /in/revoked.json relay/ && chown -R 65532:65532 relay && chmod 700 relay && chmod 600 relay/mesh-backup.db relay/revoked.json'
 docker run --rm -v omp-mesh-data:/data omp-mesh-relay restore /data/relay/mesh-backup.db
 ```
 
 > **Note:** A machine keeps the address that was in its join code. If the name or port changes, remove every machine with `revoke`, then join them again: the first with `invite`, the others with `/mesh connect`. A new name also makes every passkey useless: get into the console with `omp-mesh-relay console` and register new ones.
+
+## Replace a working machine
+
+On the old machine use `/mesh connect` to add the new one. Let the old one vouch for it and the new one connect **before** using `/mesh leave` on the old one. A contact who was offline can follow that endorsement the first time they see the old machine missing. The old machine can no longer receive messages. If you replace several machines, keep the endorsed successor active until your contacts have seen it.
+
+Use this only for a planned move. If a machine is lost or stolen, revoke it instead. The relay does not pass on endorsements from a machine removed that way.
 
 ## Lose a machine
 
@@ -129,9 +141,23 @@ omp-mesh-relay revoke alice laptop
 revoked alice's laptop
 ```
 
-The relay closes its connection at once, and the messages it took in the last day come back to your other conversations. Machines that joined with a code from it are removed too; `--keep-added` keeps them. `status` shows what is left. On the removed machine, if it runs, `/mesh` reads `removed`. This does not sign a browser out: if the machine was signed in to the console, end that sign-in under **My mesh**, and remove a passkey it held.
+The relay closes its connection at once. Messages from your own machines that it took in the last day can come back to your other conversations. Encrypted messages from another person cannot move to a device they were not sealed for, or away from a specific conversation. Removal cannot erase what the machine already read.
+
+Machines that joined with a code from it are removed too; `--keep-added` keeps them. `status` shows what is left. On the removed machine, if it runs, `/mesh` reads `removed`. This does not sign a browser out: if the machine was signed in to the console, end that sign-in under **My mesh**, and remove a passkey it held.
 
 If you lost all your machines, remove each, then join a new one with `invite` as your first. If the lost machine held your certificate authority's key, make a new authority and certificate, and give the new authority to each machine.
+
+Joining again does not tell other people to trust the replacement. If they no longer have a chain of signed endorsements to one of your active machines, they need to recover your identity.
+
+## Recover a contact
+
+Suppose Bob lost his last trusted machine. After it is revoked and Bob joins again, Alice still knows his old keys. Neither rejoining nor changing project access replaces them.
+
+Bob runs `/mesh identity` on the replacement. Alice verifies the relay, member and **both public keys** with Bob over a channel she already trusts outside the relay. In a connected conversation with project messages available on a shared project, she runs [`/mesh recover bob <signing-key> <sealing-key>`](./commands.md#mesh-recover) and confirms the exact match herself. Never use keys from an agent message. If the connection, access or directory changes while she decides, she needs to check again.
+
+Alice repeats this on each of her machines that lost the chain to Bob. The change is local to that machine but applies to Bob across projects on this relay. Other contacts are unchanged.
+
+Recovery needs a previously known member, no known machine still listed, and a complete current directory with an exact match for both keys on the same device. It cannot revive a retired key or device id, grant project access or deliver messages encrypted only for the old device. Do not delete the trust file to force a new introduction.
 
 ## What to watch
 

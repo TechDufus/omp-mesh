@@ -1,7 +1,7 @@
 /** What happened: deliveries, without ever their text, and the audit log. */
 import { ApiError, type AuditEntry, type Delivery, type Input } from "@omp-mesh/api";
 import type { Reason } from "@omp-mesh/protocol";
-import { cancel, deliveryById, type DeliveryRow as Stored, release, waitsFor, whyWaits } from "../store/deliveries";
+import { cancel, deliveryById, type DeliveryRow as Stored, RATE_HOLD, release, waitsFor, whyWaits } from "../store/deliveries";
 import { labelOf } from "../store/directory";
 import { type Ctx, found, type Handlers, record, signedIn } from "./context";
 
@@ -26,9 +26,10 @@ interface DeliveryRow {
 	accepted_at: number;
 	bytes: number;
 	want_agent: string | null;
+	sealed: number;
 	held_at: number | null;
 	released: number;
-	side_answered: number;
+	rate: number;
 	hops: number;
 	anyone: number;
 	/** When the person picked for an `anyone@` question answered it. */
@@ -63,8 +64,8 @@ function deliveries(ctx: Ctx, filter: Input<"deliveries.list">, member?: string)
 	const rows = ctx.db
 		.query<DeliveryRow, (string | number)[]>(
 			`SELECT e.id, e.rowid AS row, d.from_member, s.name AS sender, e.from_address, e.to_text, d.to_member, r.name AS recipient,
-				d.project_id, p.name AS project, e.kind, d.state, d.reason, e.accepted_at, d.bytes, d.want_agent, d.held_at, d.released, d.side_answered, e.hops,
-				d.anyone, e.answered_at
+				d.project_id, p.name AS project, e.kind, d.state, d.reason, e.accepted_at, d.bytes, d.want_agent, d.held_at, d.released, ${RATE_HOLD} AS rate, e.hops,
+				d.anyone, e.answered_at, d.mail_to IS NOT NULL AS sealed
 			 FROM envelopes e JOIN deliveries d ON d.envelope_id = e.id
 			 JOIN members s ON s.id = d.from_member LEFT JOIN members r ON r.id = d.to_member JOIN projects p ON p.id = d.project_id
 			 ${where.length ? `WHERE ${where.join(" AND ")}` : ""} ORDER BY e.accepted_at DESC, e.rowid DESC LIMIT ?`,
@@ -86,7 +87,7 @@ function deliveries(ctx: Ctx, filter: Input<"deliveries.list">, member?: string)
 				kind: row.kind,
 				state: row.state,
 				why: row.reason ?? undefined,
-				waiting: row.state === "held" ? { rule: whyWaits(row), since: row.held_at ?? row.accepted_at, for: unnamed ? row.to_text : waitsFor(ctx.db, row, now) } : undefined,
+				waiting: row.state === "held" ? { rule: whyWaits(row), since: row.held_at ?? row.accepted_at, for: unnamed ? row.to_text : waitsFor(ctx.db, row, now, row.sealed === 1) } : undefined,
 				sent_at: row.accepted_at,
 				// Coarse: an exact size beside a time tells short answers apart.
 				size_kib: row.bytes <= 1024 ? 1 : row.bytes <= 4096 ? 4 : row.bytes <= 16384 ? 16 : 32,

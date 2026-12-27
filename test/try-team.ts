@@ -22,12 +22,13 @@ const GUIDE = `
    1  omp-mesh-relay member add bob --project web-app
    2  omp-mesh-relay invite --member bob              the code is copied, if your terminal allows it
    3  in Bob's omp:  /mesh connect <code> as laptop   and answer Yes
-   4  in both omps:  /mesh                            each now lists the other
+   4  in both omps:  /new  then  /mesh                each now lists the other's project address
 
  Then, for example:
    - Both on one issue: type  !git switch -c issue-12-form  in both omps. Within half a minute both get a notice,
      and each agent reads it with your next prompt.
-   - A message: in Bob's omp, ask agent://alice@web-app what she is doing. Refused, it is still switched off.
+   - A message: in Bob's omp, type  agent://alice@web-app How is the form going?
+     In Alice's, reply with  agent://bob@web-app The form is ready.  The stand-in never replies on its own.
    - Bob is away: type  /exit  in his omp, then  /mesh  in Alice's.
    - The console: omp-mesh-relay console alice  prints a link for one minute. Its page People adds somebody, too.
    - Access ends: omp-mesh-relay member remove bob --project web-app
@@ -39,7 +40,7 @@ const GUIDE = `
 const quote = (text: string): string => `'${text.replaceAll("'", `'\\''`)}'`;
 
 /** A line omp-mesh put before the agent, as against what the person typed. */
-const OURS = /^Teammates' agents, over omp-mesh|^omp-mesh: |works on issue \d+ of /;
+const OURS = /^Teammates' agents, over omp-mesh|^omp-mesh: |works on issue \d+ of |^\[omp-mesh\] |^> /;
 
 /** The stand-in's turn, from all that came since its last one: it writes where it is asked to, and repeats what it was told. */
 function turn(messages: ChatMessage[], able: boolean): { say: string } | { path: string; content: string } {
@@ -48,7 +49,8 @@ function turn(messages: ChatMessage[], able: boolean): { say: string } | { path:
 	// A title, or what the person might type next: omp does without either.
 	if (!able || said.some(line => line.startsWith("<composer-prediction>"))) return { say: "" };
 	const result = since.findLast(({ role }) => role === "tool");
-	const [, to, what] = said.filter(line => !OURS.test(line)).flatMap(line => /agent:\/\/([\w-]+@[\w.-]+)[\s,:]*(.*)/.exec(line) ?? []);
+	// Only a typed address starts a send, never quoted text or the reply instructions on an incoming message.
+	const [, to, what] = said.flatMap(line => /^(?:ask )?agent:\/\/([\w-]+@[\w.-]+)[\s,:]*(.*)/.exec(line) ?? []);
 	if (to && !result) return { path: `agent://${to}`, content: what || "What are you working on?" };
 	const told = [...new Set(said.filter(line => OURS.test(line)))];
 	const parts = [...(told.length > 0 ? [`omp-mesh told me: ${told.join(" ")}`] : []), ...(result ? [`The tool answered: ${textOf(result.content)}`] : [])];

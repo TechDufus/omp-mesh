@@ -1,11 +1,11 @@
 # Management: teams, API, console, metrics
 
-Status: **step A, the console, the metrics and sign-in with GitHub are built**; sign-in has been tried against an invented GitHub only, not yet a real one. Missing from A: asking for access, teams that follow a GitHub team, and "Start over". Decisions D45 to D50. Corrected after two reviews (access, data and API). Builds on [phase 1](phase-1.md) and replaces the console part of [the research](research/05-console.md) where they differ.
+Status: **step A, the console, the metrics and sign-in with GitHub are built**. Invite-only sign-in has been tested with real GitHub accounts. Organization-based sign-in and membership changes have only been tested against a GitHub stand-in. Missing from A: asking for access, teams that follow a GitHub team, and "Start over". Decisions D45 to D50. Corrected after two reviews (access, data and API). Builds on [phase 1](phase-1.md) and replaces the console part of [the research](research/05-console.md) where they differ.
 
 ## In short
 
 - People sign in with GitHub, as members of one organization or as accounts an admin invited. Nobody hands out join codes by hand any more.
-- People get into projects directly or through a team. Only admins change that.
+- People get into projects directly or through a team. Only admins change that. Either grant authorizes encrypted direct messages between project members on supporting clients. Neither a role nor a console sign-in does.
 - One HTTP API does everything. The console, the command line and scripts use the same operations, checks and audit log.
 - Admins see many numbers per person, and never the text of a message.
 
@@ -36,7 +36,7 @@ flowchart LR
 - **Access** is the sum of a person's own membership and that of their teams. The console shows every reason: "through team platform", "added by Alice". Taking one away leaves the other.
 - Whatever changes access (a person, a team, a project, GitHub) goes through one function: it compares who had access before and after, in one transaction, and ends only what was really lost. Then waiting messages are refused, the right to reply ends, and open connections learn it at once.
 - **A team may follow a GitHub team** (not built yet), by its id. GitHub's list includes child teams, so the console shows who that would be before it is linked. If the team cannot be read, it freezes and an admin is told; it is never emptied.
-- **A new project is visible only to those on it.** An admin can open it, so that everyone sees its name and repositories, may ask it questions (`anyone@…`) and may ask to join.
+- **A new project is visible only to those on it.** An admin can list it for everyone. This reveals its name and repositories, not who is on it, and grants no messaging rights.
 
 ## Signing in
 
@@ -121,8 +121,8 @@ Owner's decision (D45). Three lines keep it honest:
 ## Messages stay private
 
 - No page, API or export returns a message body. Admins see sender, recipient, project, time, state and a rough size.
-- A body, its hash and its signature are erased 24 hours after sending, whatever became of it, also from the file's free space. Today it is 30 days. The row without text stays, so that a repeat is still recognised.
-- **Until messages are encrypted**, whoever runs the relay's machine or ends TLS in front of it can read what was sent in the last 24 hours. Encryption between machines is step C and comes before other people's messages are switched on.
+- A body, its hash and its signature are erased 24 hours after sending, whatever became of it, also from the file's free space. The row without text stays for 30 days, so that a repeat is still recognised.
+- Between one person's own machines the relay and TLS proxy can read the text. Between different people the plugin seals it to verified devices before sending. The relay is trusted to introduce the first device of each member and enforce membership and revocation.
 - This gives up message search and reading threads in the console, which D13 wanted.
 
 ## API
@@ -174,14 +174,14 @@ Part of the relay's one file. It looks and handles like omp's own `/stats` (MIT,
 | If they have | They get | What limits it |
 |---|---|---|
 | The address | The sign-in page, whether GitHub is on and the organization's name, the console's files, `/healthz` | Every other operation refuses before reading its input; requests, sign-ins and unidentified connections are limited per address and in all |
-| An invited or member account | Their own pages; the names and repositories of open projects, and `anyone@` questions to them; the people of their own projects | New projects are hidden unless opened |
+| An invited or member account | Their own pages; the names and repositories of open projects; the people of their own projects | New projects are hidden unless opened. Direct messages require a shared project and verified devices |
 | A member's browser session | Their pages and numbers; can remove their machines | A code needs a fresh sign-in, and its machine gets nothing until vouched for |
 | An admin's session | Members, projects, all numbers; can add themselves to a project | Audit log; members of a project are told of new ones; no text, no codes for others, no power over admins |
 | An owner's session | Also roles and sign-in | Fresh sign-in; backups cannot be downloaded; the command line stays above |
 | An owner's or admin's GitHub account | A member's view of them: their own pages, no join code, no admin or owner operation | The passkey, which GitHub does not hold; no first passkey without the command line or an owner's code |
 | A service key | Its scopes, on members only | Expiry, last use shown, ends with its maker |
 | The organization on GitHub | New sign-ins as anybody in it | Existing people's machines are unaffected; a new machine needs vouching; "Start over" shows |
-| The relay's machine or a backup | The last day's messages (a backup has none); can invent a first machine for somebody who has none | Step C |
+| The relay's machine or a backup | Relay identity, grants and metadata; the running relay also has the last day's same-person text and could lie at first contact | Backups omit message bodies. A remembered signing key cannot be silently replaced; new devices require signed endorsements |
 
 Also: `Origin` checks on every change and every live channel against the relay's configured public address, a strict content security policy, no third-party scripts, limits per address and account. The audit log has actor, what kind of thing it is (person, key, machine, relay, command line, stranger) with the person behind it, action, target, time, address and result, refused attempts too, and cannot be changed through the API. Nobody new is named like the relay, its command line or a stranger.
 
@@ -205,7 +205,7 @@ The console's first pages come together with A: the command line prints a one-ti
 
 **B. Sign-in, console, metrics.** *Done when* nobody outside the organization gets in and whoever leaves is out within the hour, against a stand-in for GitHub that also fails in every way listed above; a stolen session gets no message; a fork, a resume, a compaction, a side turn and twelve subagents each count once; private work sends nothing; browser tests cover every page; the same is then tried with a real GitHub organization.
 
-**C. Between people.** Encryption, trust in other people's machines without trusting the relay, the rest of the [team gate](roadmap.md#team-gate), and the numbers about working together. Only then can different people's agents write to each other.
+**C. Between people.** Encrypted direct messages and trust on first use are built in source. The [team gate](roadmap.md#team-gate) covers rollout: upgrade the relay before releasing the supporting plugin.
 
 **D. For a company to install.** License, released files, container image, updating the plugin everywhere, Kubernetes example, monitoring, scheduled backups and a restore drill.
 

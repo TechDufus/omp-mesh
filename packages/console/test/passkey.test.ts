@@ -182,7 +182,8 @@ describe.skipIf(!chrome)("passkeys in a browser", () => {
 		await browser.go("#/keys");
 		await press("New key", "Service keys");
 		await browser.fill("Name", "reports");
-		await browser.click("See peoplepeople:read");
+		await browser.focus("See people");
+		await browser.view.press("Space");
 		mesh.time += 16 * MINUTE;
 		await browser.click("Make key");
 		await arrive("This needs your passkey to have confirmed you in the last 15 minutes. Nothing was changed.");

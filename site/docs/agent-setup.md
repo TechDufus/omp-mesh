@@ -2,7 +2,7 @@
 
 A prompt for omp, with which an agent sets omp-mesh up with you. It runs the commands and asks where a decision is yours.
 
-omp-mesh connects the [omp](https://omp.sh) instances of a team through a relay that you host. People who share a project see who is there, on which branch and issue. **Agents write only to agents of the same person**, on that person's other machines. Messages between different people are built, and still switched off.
+omp-mesh connects the [omp](https://omp.sh) instances of a team through a relay that you host. People who share a project see who is there, on which branch and issue. Agents write to their person's other machines. [Encrypted direct messages between people](./configuration.md#cross-account-mail) are built in source, pending a plugin release. The relay must be updated first, then the plugin on both machines. Do not promise this feature from an older marketplace package.
 
 ## The prompt
 
@@ -60,6 +60,7 @@ Ask everything you need in one message, with what you found. NEVER decide these 
 - **The machine's name.** The default is the host name. The people on their projects can see it. `/mesh connect <code> as <name>` sets another: up to 24 letters, digits and hyphens, and not `main`, `me`, `all`, `peers`, `parent` or `anyone`.
 - **Automatic updates.** Yes or no. It counts for all their plugins from marketplaces.
 - **That the relay records numbers.** It counts each person's prompts, runs, tokens and estimated cost, never text. They see their own, and the relay's admins see everyone's, unless an owner has set it to keep only sums of groups. omp says so when the machine joins. Tell them before. [What is recorded](./console.md#metrics).
+- **Who can reach them.** Tell them before joining: on supporting versions, a direct or team project grant authorizes encrypted direct messages. The authenticated relay introduces the first device of each member; later devices need signed endorsements. A message may wake an idle agent without asking. It grants no tool permissions.
 - **For a new relay:** which machine runs it, under which name (for example `mesh.example.org`) and port, the member name, a project name, and which repositories belong to it. And who provides TLS: a proxy that is already there, a certificate they have for that name, or [an authority of their own](#b2-get-a-certificate), which you make.
 - **Anything that opens a port, needs root, installs a service, or changes a proxy, DNS or a firewall.** Show the exact command or change first and wait for a yes.
 
@@ -124,15 +125,18 @@ Your turn:
      address, with its port unless that is 443)
    The code works once, for ten minutes. Do not paste it to me.
 2. On this machine, open omp in a checkout of a repository the relay lists.
-   If omp is already open, type /restart and then /new.
+   If omp is already open and has not loaded the plugin, type /restart.
+   If this conversation already has messages and is not on the relay, type /new.
    (With NODE_EXTRA_CA_CERTS newly set: close omp and start it in a new
    terminal instead. /restart keeps the old environment.)
 3. Type /mesh connect <code>        (or: /mesh connect <code> as laptop)
-4. omp asks "Join mesh.example.org as alice?". Say Yes only if that name is you.
+4. omp asks "Join mesh.example.org as alice?". Say Yes only if that name is you
+   and you agree to the disclosure described for the repository owners it lists.
+   That consent does not grant project access.
 5. Type /mesh. It should say: connected as alice@laptop.1
 ```
 
-`/new` matters: a conversation that was used before the join stays unconnected for life, this one included.
+An untouched conversation can connect during the join. If it is still waiting for a project grant, use `/mesh` after the grant and answer any consent question; no `/new` is needed if it connects. A conversation already on that relay does not need `/new` just to join again. A previously used conversation that was held back or already decided against connecting needs `/new` to start clean.
 
 A `/mesh connect` with no code, which makes a code, works only in a conversation where `/mesh` says connected. Once the new machine has joined, omp warns on the one that made the code that the new one can act as your person. That is expected.
 
@@ -243,7 +247,7 @@ The web console is optional. Your person runs `omp-mesh-relay console alice` and
 
 ## Check that it works
 
-The conversation you set things up in stays unconnected. So your person checks in the new one:
+If the join says this conversation is connected, your person checks it here. If it says the next conversation will connect, they start it with `/new` first:
 
 ```text
 /mesh
@@ -259,13 +263,15 @@ Read agent://peers and tell me which of my other agents omp-mesh lists.
 
 Good: a section headed `# Teammates' agents (omp-mesh)` that says `You are alice@laptop.1`. With a second machine connected, its conversation is listed below.
 
+For another member, have your person start with `/new` in the shared checkout and check `Project messages` in `/mesh`. `agent://peers` lists verified addresses, such as `bob@web-app`. No manual keys, contact list or separate profile are needed. If the address is absent, [check access, versions and session settings](./troubleshooting.md#no-verified-route-to-that-address-on-a-shared-project). Never remove trust records or change local policy to force a connection.
+
 A test message wakes the other agent and costs a model run. Send one only if your person asks for it. See [Guide for agents](./agents.md).
 
 | `/mesh` says | Meaning |
 | --- | --- |
 | `This machine has not joined a relay. …` | The join did not happen. Back to A4. |
 | `This folder is not a git checkout. …` | Open omp in a checkout. |
-| `No relay of this machine lists this folder's repositories (…)` | Whoever runs the relay adds the repository with `omp-mesh-relay project add`. |
+| `This conversation could not connect for this checkout (…)` | Ask whoever runs the relay to check that the repository is on a project and that your person has access to it. |
 | `You said No to connecting this folder …` or `You said No to …` | `/mesh connect` there asks again. Only if your person wants that. |
 | `This conversation was decided before this folder could connect, …` | Type `/new`. |
 

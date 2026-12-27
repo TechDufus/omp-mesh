@@ -1,6 +1,7 @@
 /** The plugin as people get it: from this repository's own catalog, with omp's own commands. */
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
-import { cp, mkdir, readFile } from "node:fs/promises";
+import { cp, mkdir, readFile, realpath } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { version } from "../../packages/plugin/package.json";
 import { HEARTBEAT_MS } from "../../packages/protocol/src";
@@ -13,6 +14,16 @@ beforeAll(async () => {
 });
 afterEach(() => world.tell());
 afterAll(() => world?.close());
+
+test("the plugin bundle includes both complete HPKE license notices", async () => {
+	const bundle = await readFile(PLUGIN, "utf8");
+	const core = await realpath(createRequire(PLUGIN).resolve("@hpke/core/package.json"));
+	const common = createRequire(core).resolve("@hpke/common/package.json");
+	for (const manifest of [core, common]) {
+		const notice = await readFile(join(dirname(manifest), "LICENSE"), "utf8");
+		expect(bundle.includes(notice.trim()), `missing license from ${manifest}`).toBe(true);
+	}
+});
 
 test("installs from the catalog; a version installed under a running omp is announced there, and the next start loads it", async () => {
 	const root = join(world.root, "laptop");

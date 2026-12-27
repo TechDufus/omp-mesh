@@ -26,6 +26,16 @@ test("keeps records privately and forgets them on request", () => {
 	expect(sessions.get("../a/b")).toBeUndefined();
 });
 
+test("a local write outside the project closes shared mail even across a concurrent session save", () => {
+	const file = path.join(world.dir, "scope/sessions.json");
+	const recipient = new Sessions(file);
+	const record = { relay: "r1", peerDevice: Bun.randomUUIDv7(), peerProjects: ["web"] };
+	recipient.set("recipient", record);
+	new Sessions(file).restrict("recipient");
+	recipient.set("recipient", { ...record, peerProject: "web" });
+	expect(recipient.get("recipient")).toEqual({ ...record, peerProject: "web", peerProjects: [] });
+});
+
 test("a hold of an older version stays, though there is no such kind any more", () => {
 	const file = path.join(world.dir, "older/sessions.json");
 	const sessions = new Sessions(file);

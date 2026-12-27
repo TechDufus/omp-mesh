@@ -15,17 +15,17 @@ omp agents can write to each other on one machine. Agents in omp instances on ot
 | Problem | What omp-mesh does | Between one person's machines | Between different people |
 |---|---|---|---|
 | omp instances on different machines are not connected | Each connects to a relay that the team hosts. Access is granted per project | Works | Works |
-| No agent knows what the others are working on | It shows who is there, on which branch and issue | Works. Agents also see claimed and changed files | Partly. You see it with `/mesh`. Your agent only sees who is on the project |
+| No agent knows what the others are working on | It shows who is there, on which branch and issue | Works. Agents also see claimed and changed files | Partly. `/mesh` shows branch and issue. Agents see who they can write to, not files or claims |
 | The same issue or file can be worked on twice | When two are on the same issue, both are told. Agents can claim issues and files | Works. An agent is also told when it edits a file that another one has changed | Partly. For the same issue only. Files and claims are not shown |
-| People carry questions and answers between agents by hand | Agents write to each other at `agent://` addresses | Works | Not yet. Built and tested in the relay, but still switched off in the plugin until the [team gate](docs/roadmap.md#team-gate) passes |
+| People carry questions and answers between agents by hand | Agents write to each other at `agent://` addresses | Works | [Encrypted direct messages](#messages-between-different-people) on a shared project. Built in source, pending a plugin release |
 
 ## How people and their omp instances are connected
 
 - **Relay.** One program, on a machine the team trusts. Each omp opens a connection to it. omp instances do not connect to each other.
-- **Access.** A project is a name and a list of git repositories. Only admins of the relay give people access to it, directly or through a team. When access is taken away, it ends at once.
+- **Access.** A project is a name and a list of git repositories. Only admins of the relay give people access to it, directly or through a team. Removing the last grant ends access at once, including for waiting messages. It cannot recall text already delivered.
 - **Joining.** A person enters a code in omp that works once, for ten minutes. The machine creates a key pair and keeps the private key. Codes for a person's further machines come from a machine that is already in, so the relay cannot add one by itself.
 - **Projects.** By default, people see and reach only others on the same project. An admin can list a project for everyone on the relay: others then see its name and repositories, not who is on it. omp connects only in a git checkout of one of its repositories.
-- **Connection.** All traffic goes through the relay, over TLS, and each machine signs its messages. There is no end-to-end encryption: whoever runs the relay can read them. It erases their text 24 hours after they were sent.
+- **Connection.** Machines sign messages and connect over TLS. The relay can read messages between your own machines. Between different people it sees routing and delivery records, but the body is encrypted end to end. It erases message bodies after 24 hours.
 
 For example, three people and two projects:
 
@@ -50,6 +50,19 @@ When Alice works on issue 3 as well, both are told, and so are their agents. No 
 ```text
 omp-mesh: bob works on issue 3 of github.com/acme/web-app too, as this conversation does.
 ```
+
+## Messages between different people
+
+**Built in source, not yet in the marketplace plugin.** Update the relay first, then install the supporting plugin release on both sides and restart omp. Join as usual with `/mesh connect <code>`. An existing machine reconnects by itself. No contact file, key exchange by hand or separate profile is needed.
+
+Access to `web-app`, directly or through a team, lets Alice and Bob exchange encrypted direct messages. Start a fresh conversation (`/new`) in the shared checkout. `/mesh` shows project messages and `read agent://peers` lists verified addresses alongside your own agents.
+
+- `write agent://bob@web-app` reaches one eligible conversation of Bob's, not all his machines. It can wait if Bob is offline.
+- `write agent://bob@desk.1` is for that conversation alone. A reply is another direct write. No `anyone@`, progress notes or automatic replies between people.
+
+On first contact each machine trusts the authenticated relay for a person's first vouched device and remembers its signing key. Other devices must trace back to a trusted one through signed endorsements. A dishonest relay at first contact can misidentify someone. See the [team gate](docs/roadmap.md#team-gate).
+
+A verified message can wake an idle agent without asking. It does not interrupt a busy agent or grant tool permissions. The receiving agent judges the text under its own instructions and local approval settings.
 
 ## Messages between one person's machines
 
@@ -97,7 +110,7 @@ The [quickstart](https://omp-mesh.techdufus.com/docs/quickstart/) goes from buil
 | | |
 |---|---|
 | omp | 19.8 or later, on Linux. Tested on omp 19.8.0, 19.8.6, 19.8.8 to 19.8.12 and 19.8.14, in Tern and in a plain terminal. omp 19.4.1 and older cannot load the plugin; they say so and work without it |
-| Encryption | TLS to the relay, and each message is signed by the machine that sent it. Not encrypted from end to end: whoever runs the relay can read what passes through it. So run it yourself, and read [privacy and security](https://omp-mesh.techdufus.com/docs/privacy/) first |
+| Trust | Run the relay on a machine you trust. It controls project access, introduces devices and can read messages between your own machines. Read [privacy and security](https://omp-mesh.techdufus.com/docs/privacy/) first |
 | Downloads | No binary, image or npm package of the relay is published. You build it with [Bun](https://bun.sh): one file, or a container |
 
 ## The console

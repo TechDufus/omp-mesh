@@ -202,6 +202,8 @@ export class Peer extends Client {
 
 export interface Join {
 	projects?: string[];
+	mail?: ClientFrameOf<"hello">["mail"];
+	mail_projects?: string[];
 	agentKey?: string;
 	instance?: string;
 	opened?: boolean;
@@ -337,7 +339,7 @@ export class Mesh {
 		const projects = options.projects ?? ["web-app", "api"];
 		const opened = options.opened ?? false;
 		const sig = signStatement(device.key, ["hello", this.relay.relayKey, nonce, challenge.nonce, device.id, peer.instance, peer.agentKey, projects, opened]);
-		peer.write({ t: "hello", device: device.id, instance: peer.instance, agent_key: peer.agentKey, projects, opened, sig });
+		peer.write({ t: "hello", device: device.id, instance: peer.instance, agent_key: peer.agentKey, projects, opened, sig, mail: options.mail, mail_projects: options.mail_projects });
 		peer.welcome = await peer.next("welcome");
 		return peer;
 	}

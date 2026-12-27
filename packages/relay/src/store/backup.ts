@@ -1,7 +1,8 @@
 /** The relay's two files beside its database, and writing and restoring a backup of all three. */
-import { Database } from "bun:sqlite";
-import { chmodSync, closeSync, copyFileSync, existsSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { constants, Database } from "bun:sqlite";
+import { chmodSync, closeSync, copyFileSync, existsSync, linkSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { type Role, ROLES } from "@omp-mesh/api";
 import { backupSchema, DB_FILE, prepareDir, schemaOf } from "./db";
 import { MIGRATIONS } from "./schema";
@@ -35,6 +36,8 @@ export interface Revoked {
 	unlinked: string[];
 	/** Credential ids of passkeys that were removed. */
 	passkeys: string[];
+	/** Highest mail directory revision given out, even since the last backup. */
+	mailRevision?: number;
 }
 
 export function parseRevoked(text: string, path: string): Revoked {
@@ -51,6 +54,8 @@ export function parseRevoked(text: string, path: string): Revoked {
 	const invitations: unknown = Reflect.get(value, "invitations") ?? [];
 	const unlinked: unknown = Reflect.get(value, "unlinked") ?? [];
 	const passkeys: unknown = Reflect.get(value, "passkeys") ?? [];
+	const mailRevision: unknown = Reflect.get(value, "mailRevision");
+	if (mailRevision !== undefined && (typeof mailRevision !== "number" || !Number.isSafeInteger(mailRevision) || mailRevision < 1)) throw damaged();
 	const texts = (list: unknown): list is string[] => Array.isArray(list) && list.every(each => typeof each === "string");
 	if (!texts(keys) || !texts(invitations) || !texts(unlinked) || !texts(passkeys) || typeof marks !== "object" || marks === null) throw damaged();
 	const people: Record<string, PersonMark> = {};
@@ -65,7 +70,7 @@ export function parseRevoked(text: string, path: string): Revoked {
 		if ((erased !== undefined && typeof erased !== "number") || (ends !== undefined && typeof ends !== "number")) throw damaged();
 		people[id] = { role, suspended, removed, erased, ends };
 	}
-	return { keys, people, invitations, unlinked, passkeys };
+	return { keys, people, invitations, unlinked, passkeys, mailRevision };
 }
 
 export const revokedText = (revoked: Revoked): string => JSON.stringify(revoked);
@@ -75,36 +80,67 @@ export function writeRevoked(path: string, revoked: Revoked): void {
 	renameSync(`${path}.tmp`, path);
 }
 
-/**
- * Writes a consistent copy of the database at `database` that knows it is one: serving it, once restored, starts a new
- * epoch. `files` are the relay's other files by name, carried inside so that one file restores everything. It holds no
- * message text, no session and no code, and of passkeys only public keys. Reads through a connection of its own, so it
- * may run beside the relay.
- */
-export function writeBackup(database: string, file: string, files: Readonly<Record<string, string>>): void {
-	if (existsSync(file)) throw new Error(`${file} exists already; choose another name`);
-	closeSync(openSync(file, "wx", 0o600));
-	const source = new Database(database, { readonly: true });
+/** Use only our own definitions. Install triggers after the rows, lest they change versions as we copy. */
+function definitions() {
+	const db = new Database(":memory:");
 	try {
-		source.run("VACUUM INTO ?", [file]);
+		for (const migration of MIGRATIONS) db.run(migration);
+		return db.query<{ type: string; name: string; sql: string }, []>("SELECT type, name, sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY type <> 'table'").all();
 	} finally {
-		source.close();
+		db.close();
 	}
-	chmodSync(file, 0o600);
-	const copy = new Database(file);
+}
+
+/** One read snapshot. Not even the staging file or its journal ever holds a body, session or sign-in code. */
+function copyData(database: string, staging: string, files: Readonly<Record<string, string>>): void {
+	const copy = new Database(staging, constants.SQLITE_OPEN_READWRITE | constants.SQLITE_OPEN_URI);
 	try {
-		copy.run("PRAGMA secure_delete = ON");
+		copy.run("PRAGMA journal_mode = DELETE");
+		copy.run("PRAGMA foreign_keys = OFF"); // Tables need not be copied in reference order.
+		copy.run("ATTACH DATABASE ? AS live", [`${pathToFileURL(database).href}?mode=ro`]);
+		const schema = definitions();
 		copy.transaction(() => {
+			if (copy.query<{ user_version: number }, []>("PRAGMA live.user_version").get()?.user_version !== MIGRATIONS.length) throw new Error("the relay database version changed");
+			for (const { type, name, sql } of schema) {
+				copy.run(sql);
+				if (type !== "table") continue;
+				let columns = "*";
+				if (name === "envelopes") {
+					columns = copy.query<{ name: string }, []>("PRAGMA main.table_info(envelopes)").all()
+						.map(({ name }) => name === "body" || name === "sig" || name === "fingerprint" ? "''" : name).join(", ");
+				}
+				// Even for an empty table, require the source to have the expected shape.
+				const empty = name === "sessions" || name === "owner_links" || name === "passkey_codes";
+				copy.run(`INSERT INTO main.${name} SELECT ${columns} FROM live.${name}${empty ? " WHERE 0" : ""}`);
+			}
+			copy.run(`PRAGMA user_version = ${MIGRATIONS.length}`);
 			copy.run("UPDATE meta SET restored = 1");
-			copy.run("UPDATE envelopes SET body = '', sig = '', fingerprint = '' WHERE body <> ''");
-			copy.run("DELETE FROM sessions");
-			copy.run("DELETE FROM owner_links");
-			copy.run("DELETE FROM passkey_codes");
 			copy.run(BACKUP_SCHEMA);
 			for (const [name, content] of Object.entries(files)) copy.query(`INSERT INTO ${BACKUP_TABLE}(name, content) VALUES(?, ?)`).run(name, content);
 		})();
 	} finally {
-		copy.close();
+		copy.close(true);
+	}
+}
+
+/** Publish only the closed, complete backup. A hard link, unlike rename, cannot replace a racing writer's file. */
+export function writeBackup(database: string, file: string, files: Readonly<Record<string, string>>): void {
+	const taken = () => new Error(`${file} exists already; choose another name`);
+	if (existsSync(file)) throw taken();
+	const dir = mkdtempSync(join(dirname(file), ".backup-"));
+	try {
+		const staging = join(dir, "copy");
+		closeSync(openSync(staging, "wx", 0o600));
+		copyData(database, staging, files);
+		try {
+			linkSync(staging, file);
+		} catch (error) {
+			if (typeof error === "object" && error !== null && Reflect.get(error, "code") === "EEXIST") throw taken();
+			throw error;
+		}
+	} finally {
+		// Includes any SQLite sidecars left by a failed write.
+		rmSync(dir, { recursive: true, force: true });
 	}
 }
 
@@ -175,6 +211,7 @@ export function restoreBackup(dir: string, file: string): void {
 			invitations: [...new Set([...merged.invitations, ...kept.invitations])],
 			unlinked: kept.unlinked,
 			passkeys: [...new Set([...merged.passkeys, ...kept.passkeys])],
+			mailRevision: Math.max(merged.mailRevision ?? 0, kept.mailRevision ?? 0) || undefined,
 		};
 	}
 

@@ -1,6 +1,7 @@
 import { CLOSE, CODE_TTL_MS, type ClientFrame, type ClientFrameOf, type ErrorCode, newNonce, PROTO, type RelayFrameOf, sameText, sha256, signStatement, verifyStatement } from "@omp-mesh/protocol";
 import type { Conn, Conversation, Hub } from "./hub";
 import type { SourceLimiter } from "./limiter";
+import { changedMail, syncMail } from "./mail";
 import { dropAgent, landed, receiptOf, sendsToTell } from "./store/deliveries";
 import {
 	activeDevices,
@@ -186,8 +187,19 @@ function hello(hub: Hub, conn: Conn, frame: ClientFrameOf<"hello">): void {
 	// The list of removed keys holds even if the database has been made to forget.
 	if (device.revoked_at !== null || hub.isRevokedKey(device.key)) return refuseRemoved(hub, conn, device);
 	if (turnedOut(hub, conn, device.member_id)) return;
+	const member = memberName(db, device.member_id);
+	const bound = db.query<{ mail_key: string | null }, [string]>("SELECT mail_key FROM devices WHERE id = ?").get(device.id)?.mail_key;
+	const mail = frame.mail;
+	if (mail) {
+		const valid = verifyStatement(device.key, ["mail-device", hub.key.publicKey, member, device.id, device.name, device.key, mail.encryption_key], mail.sig);
+		if (!valid || (bound && bound !== mail.encryption_key)) return refuse(hub, conn, "unauthorized", CLOSE.unauthorized);
+	}
 
 	const agent = hub.commit((fx, now) => {
+		if (mail && !bound) {
+			db.query("UPDATE devices SET mail_key = ?, mail_sig = ? WHERE id = ?").run(mail.encryption_key, mail.sig, device.id);
+			if (device.vouched) changedMail(db, device.member_id, now);
+		}
 		// Batches this process left may be sent by a later one; only from this machine.
 		db.query("INSERT INTO usage_batches(instance, device_id, seq, at) VALUES(?, ?, 0, ?) ON CONFLICT(instance) DO UPDATE SET at = excluded.at WHERE device_id = excluded.device_id").run(
 			frame.instance,
@@ -223,7 +235,6 @@ function hello(hub: Hub, conn: Conn, frame: ClientFrameOf<"hello">): void {
 
 	const previous = hub.live.get(agent.id);
 	const same = previous?.instance === frame.instance ? previous : undefined;
-	const member = memberName(db, device.member_id);
 	const conversation: Conversation = {
 		agentId: agent.id,
 		deviceId: device.id,
@@ -233,6 +244,8 @@ function hello(hub: Hub, conn: Conn, frame: ClientFrameOf<"hello">): void {
 		address: `${member}@${agent.handle}`,
 		instance: frame.instance,
 		declared: [...new Set(frame.projects)],
+		mail: mail && { projects: frame.mail_projects ?? [], directory: new Map() },
+		legacy: !mail && !bound,
 		state: same?.state ?? "idle",
 		branch: same?.branch,
 		issue: same?.issue,
@@ -269,6 +282,10 @@ function hello(hub: Hub, conn: Conn, frame: ClientFrameOf<"hello">): void {
 	hub.send(conn, hub.welcomeFrame(conversation));
 	hub.send(conn, hub.devicesFrame(device.member_id));
 	hub.send(conn, hub.catalogFrame(conversation.catalog));
+	if (mail && !bound) {
+		for (const c of hub.live.values()) if (c.deviceId === device.id) c.legacy = false;
+	}
+	syncMail(hub, mail && !bound && device.vouched ? undefined : conversation);
 	hub.sendPresenceTo(conversation);
 	for (const row of sendsToTell(db, device.member_id, agent.id, hub.store.now())) hub.send(conn, receiptOf(row));
 	if (conversation.vouched) hub.send(conn, { t: "landed", items: landed(db, device.member_id, hub.store.now()) });

@@ -321,7 +321,7 @@ const bothOn = { repo, number: 12 };
 /** Who else is on a project of Alice's, as the relay tells her omp. Carol is not: she is on another one. */
 export const mates: wording.Roster["joined"][number] = {
 	project,
-	peers: [{ member: "bob", conversations: [{ address: colleague, state: "busy", branch: "issue-12-form", issue: bothOn }] }],
+	peers: [{ member: "bob", conversations: [{ address: colleague, state: "busy", branch: "issue-12-form", issue: bothOn, mail: true }] }],
 };
 
 /** How `/mesh` lists them. The command writes this for a person, not `wording.ts`; the test holds it against the command. */
