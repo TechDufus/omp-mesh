@@ -1,7 +1,7 @@
 /** What the database and its backups hold: text for a day, nothing of a session, and older files that upgrade in place. */
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createClient } from "@omp-mesh/api";
@@ -65,12 +65,46 @@ describe("message text", () => {
 		await ownerSecrets("olga");
 		const alice = await mesh.open(await mesh.device("alice"));
 		await alice.say({ to: "bob@web-app", project: "web-app", body: SECRET });
-		const file = join(mesh.dir, "backup.db");
+		const out = mkdtempSync(join(mesh.dir, "out-"));
+		const file = join(out, "backup.db");
 		await mesh.admin({ cmd: "backup", file });
+		expect(readdirSync(out)).toEqual(["backup.db"]);
 		expect(holds(file)).toBe(false);
 		const db = new Database(file, { readonly: true });
+		expect(db.query("SELECT body, sig, fingerprint FROM envelopes").all()).toEqual([{ body: "", sig: "", fingerprint: "" }]);
 		expect(db.query("SELECT count(*) AS n FROM sessions").get()).toEqual({ n: 0 });
 		db.close();
+	});
+
+	test("a failed backup leaves no message bytes or partial file", async () => {
+		mesh = await Mesh.team();
+		const alice = await mesh.open(await mesh.device("alice"));
+		await alice.say({ to: "bob@web-app", project: "web-app", body: SECRET });
+		// Damage a later table. The old copy-then-redact path rolled back the redaction, not the copy.
+		const db = new Database(join(mesh.dir, "relay.db"));
+		db.run("DROP TABLE passkey_codes");
+		db.close();
+		const out = mkdtempSync(join(mesh.dir, "out-"));
+		const file = join(out, "backup.db");
+		await expect(mesh.admin({ cmd: "backup", file })).rejects.toThrow("passkey_codes");
+		expect(holds(file)).toBe(false);
+		expect(readdirSync(out)).toEqual([]);
+	});
+
+	test("a backup never replaces an existing file", async () => {
+		mesh = await Mesh.team();
+		const out = mkdtempSync(join(mesh.dir, "out-"));
+		const file = join(out, "backup.db");
+		writeFileSync(file, "keep this");
+		await expect(mesh.admin({ cmd: "backup", file })).rejects.toThrow("exists already");
+		expect(readFileSync(file, "utf8")).toBe("keep this");
+
+		// A dangling link passes the early existence check but blocks publication after the copy.
+		const link = join(out, "link.db");
+		symlinkSync("missing", link);
+		await expect(mesh.admin({ cmd: "backup", file: link })).rejects.toThrow("exists already");
+		expect(readlinkSync(link)).toBe("missing");
+		expect(readdirSync(out).sort()).toEqual(["backup.db", "link.db"]);
 	});
 });
 
@@ -191,8 +225,10 @@ describe("an older file", () => {
 	test("a damaged list of what was taken away is not served", async () => {
 		mesh = await Mesh.team();
 		await mesh.relay.stop();
-		writeFileSync(join(mesh.dir, "revoked.json"), '{"keys":[],"people":{"x":{"role":"king"}}}');
-		await expect(mesh.boot()).rejects.toThrow("is damaged");
+		for (const bad of [{ people: { x: { role: "king" } } }, { mailRevision: 0 }, { mailRevision: Number.MAX_SAFE_INTEGER + 1 }]) {
+			writeFileSync(join(mesh.dir, "revoked.json"), JSON.stringify({ keys: [], ...bad }));
+			await expect(mesh.boot()).rejects.toThrow("is damaged");
+		}
 		writeFileSync(join(mesh.dir, "revoked.json"), '{"keys":[]}');
 		await mesh.boot();
 	});

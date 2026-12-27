@@ -186,6 +186,8 @@ export class Hub {
 	#invitations = new Set<string>();
 	#unlinked = new Set<string>();
 	#passkeys = new Set<string>();
+	/** Highest mail directory revision given out, kept beside the database across restores. */
+	#mailRevision?: number;
 	#refusals = { since: Number.NEGATIVE_INFINITY, n: 0 };
 	/** Projects whose list is to be sent again: to everybody, or only to the people whose own work changed. */
 	#dirty = new Map<string, "all" | Set<string>>();
@@ -219,14 +221,17 @@ export class Hub {
 			this.#invitations = new Set(revoked.invitations);
 			this.#unlinked = new Set(revoked.unlinked);
 			this.#passkeys = new Set(revoked.passkeys);
+			this.#mailRevision = revoked.mailRevision;
 		}
 		const restored = db.query<{ restored: number }, []>("SELECT restored FROM meta").get()?.restored === 1;
 		if (restored) {
 			this.commit((fx, now) => {
 				abandonOpen(db, fx);
 				db.query("UPDATE meta SET epoch = ?, restored = 0").run(crypto.randomUUID());
-				// The next catalog each member is sent is versioned anew, past what was given out since the backup.
-				db.run("UPDATE members SET catalog_hash = NULL");
+				// Reissue catalogs and advance even unchanged mail directories. Several revisions can share
+				// one millisecond, and the clock may have gone back since the last publication.
+				const revision = Math.max(now, (this.#mailRevision ?? 0) + 1);
+				db.query("UPDATE members SET catalog_hash = NULL, mail_revision = max(mail_revision + 1, ?)").run(revision);
 				db.run(`UPDATE devices SET next_handle = next_handle + ${RESTORE_HANDLE_SKIP}`);
 				db.run("UPDATE enroll_codes SET expires_at = 0");
 				db.run("DELETE FROM sessions");
@@ -334,13 +339,14 @@ export class Hub {
 		db.run("UPDATE github_check SET restored = 1");
 	}
 
-	#taken(): Revoked {
-		return { keys: [...this.#revoked], people: this.#people, invitations: [...this.#invitations], unlinked: [...this.#unlinked], passkeys: [...this.#passkeys] };
+	#taken(mailRevision = this.#mailRevision): Revoked {
+		return { keys: [...this.#revoked], people: this.#people, invitations: [...this.#invitations], unlinked: [...this.#unlinked], passkeys: [...this.#passkeys], mailRevision };
 	}
 
-	/** Beside the database, so that restoring an older copy of it cannot undo what was taken. */
-	#writeTaken(): void {
-		writeRevoked(this.#revokedPath, this.#taken());
+	/** Beside the database, so that restoring an older copy of it cannot undo what was taken or published. */
+	#writeTaken(mailRevision = this.#mailRevision): void {
+		writeRevoked(this.#revokedPath, this.#taken(mailRevision));
+		this.#mailRevision = mailRevision;
 	}
 
 	/** An invitation was used or withdrawn. */
@@ -532,6 +538,8 @@ export class Hub {
 
 	send(conn: Conn, frame: RelayFrame): void {
 		if (conn.closed) return;
+		// Record a new high before any reader can remember it, not once per recipient or project.
+		if (frame.t === "mail_directory" && frame.revision > (this.#mailRevision ?? 0)) this.#writeTaken(frame.revision);
 		// Zero means Bun dropped it: the reader is too slow to keep.
 		if (conn.ws.send(JSON.stringify(frame)) === 0) this.close(conn, CLOSE.slow);
 	}
