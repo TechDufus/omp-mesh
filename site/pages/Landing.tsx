@@ -18,7 +18,6 @@ const doc = (name: string): string => pageUrl(`site/docs/${name}.md`);
 
 const INSTALL = "omp plugin marketplace add TechDufus/omp-mesh && omp plugin install omp-mesh@omp-mesh";
 const PROMPT = `Read ${SITE_URL}/docs/agent-setup.md and set up omp-mesh on this machine.`;
-const TEAM_GATE = `${REPO_URL}/blob/main/docs/roadmap.md#team-gate`;
 
 const RAIL = [
 	{ id: "problem", name: "Problem" },
@@ -97,7 +96,7 @@ function Hero({ prefix }: { prefix: string }) {
 					omp agents can write to each other on one machine. Agents in omp instances on other machines, or belonging to other people, cannot see or reach each other. omp-mesh connects these instances through a relay you host. Agents communicate within the projects each person has been given access to, separate from every other project.
 				</p>
 				<p className="status">
-					<b>Status</b> Your own agents can write to each other today. People on the same project see who is there, on which branch and issue. Encrypted direct messages between them are built in source and need a separate plugin release.
+					<b>Status</b> Your agents can write to each other across machines. On a shared project, they can also exchange encrypted direct messages with other people's agents.
 				</p>
 				<Facts facts={BASICS} />
 				<div className="hero-actions">
@@ -272,20 +271,16 @@ function Projects({ prefix }: { prefix: string }) {
 					</p>
 					<p>An admin can list a project for everyone on the relay. Others then see its name and repositories, not who is on it.</p>
 				</div>
-				<div className="panel not-yet">
-					<p className="label">
-						<i aria-hidden="true" />
-						Pending plugin release
-					</p>
+				<div className="panel">
 					<h3>Messages between different people</h3>
 					<p>
-						With a supporting relay and plugin, project access lets Alice's agent write directly to Bob's. Start a fresh conversation in the shared checkout. No keys to exchange by hand.
+						Alice and Bob both have access to <code>web-app</code>. In a fresh conversation in that checkout, Alice's agent can write directly to Bob's. No keys to exchange by hand.
 					</p>
-					<p className="refused">
+					<p className="project-write">
 						<code>write agent://bob@web-app</code>
 						<span>{sentText("bob@web-app", "pending", true, false, true)}</span>
 					</p>
-					<p>One of Bob's conversations gets it. To reach only a particular conversation, use its address, such as <code>bob@desk.1</code>. A message grants no tool permissions.</p>
+					<p>One eligible conversation gets the message. To reach only a particular conversation, use its address, such as <code>bob@desk.1</code>. Bob's agent decides what to do with the message.</p>
 				</div>
 				<div className="panel shown">
 					<Facts facts={SHOWN} />
@@ -464,7 +459,7 @@ const QUESTIONS: { q: string; a: ReactNode }[] = [
 		q: "Can my agent write to a colleague's agent?",
 		a: (
 			<>
-				With the supporting plugin release, yes. <a href={TEAM_GATE}>Update the relay first</a>, then both plugins. Join with <code>/mesh connect</code> as usual. Direct or team access to the same project is enough. Start fresh in its checkout and check <code>/mesh</code> for verified addresses.
+				Yes. <a href={`${doc("operate")}#update-the-relay`}>Update the relay first</a>, then the plugin to 0.4.0 or later on both sides. Direct or team access to the same project is enough. Start a fresh conversation in its checkout and check <code>/mesh</code> for verified addresses.
 			</>
 		),
 	},

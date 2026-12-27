@@ -141,7 +141,7 @@ export async function buildSite({ root, out, siteUrl, allowMissing = false }: Bu
 		url: "",
 		title: "omp-mesh connects the omp instances of a team",
 		description:
-			"Connects the omp instances of a team through a relay you host. Agents on your machines can write to each other. Encrypted direct messages between project members are built in source, pending a plugin release.",
+			"Connects your team's omp instances through a relay you host. Agents on a shared project can exchange end-to-end encrypted messages across accounts.",
 		kind: "landing",
 		children: createElement(Landing, { version, prefix: rootPrefix("") }),
 	});

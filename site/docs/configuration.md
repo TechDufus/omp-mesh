@@ -64,7 +64,7 @@ The two settings, added to the `relay.json` of that profile, then make sure of i
 
 ### Cross-account mail
 
-**Built in source, pending a plugin release.** [Upgrade the relay first](./operate.md#update-the-relay). Once the supporting plugin is released, update it on both sides and `/restart`. Older machines cannot receive these messages. Nothing falls back to plaintext.
+[Upgrade the relay first](./operate.md#update-the-relay), then [update the plugin](./machines.md#update-the-plugin) to **0.4.0 or later** on both sides and `/restart`. Older plugins cannot receive these messages. Nothing falls back to plaintext.
 
 1. An admin gives both people access to the same project, directly or through a team. Existing grants count. Listing a project for everyone does not.
 2. Join normally with `/mesh connect <code>` on a new machine. An enrolled machine reconnects by itself. The plugin exchanges signed public keys automatically. `/mesh identity` shows the public keys for diagnostics and recovery. Existing profile and daemon restrictions still apply.

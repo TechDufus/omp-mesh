@@ -205,7 +205,7 @@ The console's first pages come together with A: the command line prints a one-ti
 
 **B. Sign-in, console, metrics.** *Done when* nobody outside the organization gets in and whoever leaves is out within the hour, against a stand-in for GitHub that also fails in every way listed above; a stolen session gets no message; a fork, a resume, a compaction, a side turn and twelve subagents each count once; private work sends nothing; browser tests cover every page; the same is then tried with a real GitHub organization.
 
-**C. Between people.** Encrypted direct messages and trust on first use are built in source. The [team gate](roadmap.md#team-gate) covers rollout: upgrade the relay before releasing the supporting plugin.
+**C. Between people.** Encrypted direct messages and trust on first use shipped in 0.4.0. The [team gate](roadmap.md#team-gate) covers rollout: upgrade the relay before the plugins.
 
 **D. For a company to install.** License, released files, container image, updating the plugin everywhere, Kubernetes example, monitoring, scheduled backups and a restore drill.
 

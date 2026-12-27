@@ -76,7 +76,7 @@ docker start omp-mesh
 
 ## Update the relay
 
-**For encrypted messages between people, update the relay first.** Review direct and team grants: each already authorizes project messages. The feature is built in source, but the marketplace needs a separate plugin release. Once available, update both endpoints, `/restart` and use `/new` in the shared checkout. Already enrolled machines reconnect automatically. No operator switch or manual key exchange is needed.
+**For encrypted messages between people, update the relay first.** Review direct and team grants: each already authorizes project messages. After the relay upgrade, [update the plugin](./machines.md#update-the-plugin) to 0.4.0 or later on both sides, `/restart` and use `/new` in the shared checkout. Already enrolled machines reconnect automatically. No operator switch or manual key exchange is needed.
 
 1. Back up.
 2. Keep the program you have, so that you can go back.

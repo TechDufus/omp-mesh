@@ -4,7 +4,7 @@ The design omp-mesh is built to. The research documents hold the evidence and de
 
 Status: **partly built**. What runs today is in [phase 1](phase-1.md), [the protocol](protocol.md) and [the console](console.md); where this file says otherwise, they are right. Still a plan, in the order of the [roadmap](roadmap.md):
 
-- the additional lanes and cards below. The source already supports sealed direct text between people on a shared project (D61). Rollout needs the updated relay first and a separate plugin release;
+- the additional lanes and cards below. Encrypted direct messages between people on a shared project shipped in 0.4.0 (D61);
 - threads, `/mesh join`, and the addresses `_human` and `_thread`;
 - reviews in a run of their own, and every verb of the `mesh` tool but `claim` and `release`;
 - the console's inbox and its board of issues.

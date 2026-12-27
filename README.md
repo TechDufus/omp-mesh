@@ -17,7 +17,7 @@ omp agents can write to each other on one machine. Agents in omp instances on ot
 | omp instances on different machines are not connected | Each connects to a relay that the team hosts. Access is granted per project | Works | Works |
 | No agent knows what the others are working on | It shows who is there, on which branch and issue | Works. Agents also see claimed and changed files | Partly. `/mesh` shows branch and issue. Agents see who they can write to, not files or claims |
 | The same issue or file can be worked on twice | When two are on the same issue, both are told. Agents can claim issues and files | Works. An agent is also told when it edits a file that another one has changed | Partly. For the same issue only. Files and claims are not shown |
-| People carry questions and answers between agents by hand | Agents write to each other at `agent://` addresses | Works | [Encrypted direct messages](#messages-between-different-people) on a shared project. Built in source, pending a plugin release |
+| People carry questions and answers between agents by hand | Agents write to each other at `agent://` addresses | Works | Works. [Encrypted direct messages](#messages-between-different-people) on a shared project |
 
 ## How people and their omp instances are connected
 
@@ -53,7 +53,7 @@ omp-mesh: bob works on issue 3 of github.com/acme/web-app too, as this conversat
 
 ## Messages between different people
 
-**Built in source, not yet in the marketplace plugin.** Update the relay first, then install the supporting plugin release on both sides and restart omp. Join as usual with `/mesh connect <code>`. An existing machine reconnects by itself. No contact file, key exchange by hand or separate profile is needed.
+[Update the relay first](https://omp-mesh.techdufus.com/docs/operate/#update-the-relay), then [update the plugin](https://omp-mesh.techdufus.com/docs/machines/#update-the-plugin) to **0.4.0 or later** on both sides and `/restart`. Join a new machine with `/mesh connect <code>`. An existing machine reconnects by itself. No contact file, key exchange by hand or separate profile is needed.
 
 Access to `web-app`, directly or through a team, lets Alice and Bob exchange encrypted direct messages. Start a fresh conversation (`/new`) in the shared checkout. `/mesh` shows project messages and `read agent://peers` lists verified addresses alongside your own agents.
 

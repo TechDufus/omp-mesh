@@ -2,7 +2,7 @@
 
 A prompt for omp, with which an agent sets omp-mesh up with you. It runs the commands and asks where a decision is yours.
 
-omp-mesh connects the [omp](https://omp.sh) instances of a team through a relay that you host. People who share a project see who is there, on which branch and issue. Agents write to their person's other machines. [Encrypted direct messages between people](./configuration.md#cross-account-mail) are built in source, pending a plugin release. The relay must be updated first, then the plugin on both machines. Do not promise this feature from an older marketplace package.
+omp-mesh connects the [omp](https://omp.sh) instances of a team through a relay that you host. People who share a project see who is there, on which branch and issue. Agents write to their person's other machines. For [encrypted direct messages between people](./configuration.md#cross-account-mail), [update the relay first](./operate.md#update-the-relay), then check that both machines run plugin 0.4.0 or later.
 
 ## The prompt
 

@@ -1,6 +1,6 @@
 # Roadmap
 
-Each phase ends with something that can be shown to work or fail. Direct messages on shared projects are built in source. The [team gate](#team-gate) covers rollout, not a switch or another enrollment step.
+Each phase ends with something that can be shown to work or fail. Direct messages on shared projects shipped in 0.4.0. The [team gate](#team-gate) covers rollout, not a switch or another enrollment step.
 
 ```mermaid
 flowchart LR
