@@ -290,6 +290,6 @@ Open by design: an unpacked archive whose only planted remote is a project repos
 
 ## Not in phase 1
 
-General cross-account delivery, `anyone@`, and threads are not part of phase 1. The relay already routes these addresses and checks grants. D61 adds an opt-in path for sealed direct text with pinned project contacts without enabling general team delivery. The [team gate](roadmap.md#team-gate) still governs rollout.
+General cross-account delivery, `anyone@`, and threads are not part of phase 1. The relay already routes these addresses and checks grants. D61 adds an opt-in path for sealed direct text with pinned project contacts under the [private pilot gate](roadmap.md#private-d61-pilot). The [team gate](roadmap.md#team-gate) still governs general rollout.
 
 Built since: claims (D57 in [decisions](decisions.md)), and [the console](console.md) with its API and keys.

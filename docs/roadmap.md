@@ -84,6 +84,12 @@ Nobody else is enrolled until all of these hold:
 - Somebody from another project who answers an `anyone@` question can ask back before answering. Today the first reply ends their right to write.
 - Whoever owns the work content has approved where the relay runs.
 
+### Private D61 pilot
+
+On an owner-approved private relay, already-enrolled contacts with explicit grants to the same project can opt into direct text. The pilot still requires out-of-band device pins, sealed text, membership checks, audit and export, exercised backup and restore, project context isolation, recipient-local tool policy, and device-local wake limits. Provider-hosted tools and background memory must respect the same boundary or be off.
+
+An eligible message can wake an idle agent; a busy recipient does not join the run. The recipient decides whether to answer. Automatic protocol answers and `anyone@` follow-ups remain disabled and are not prerequisites for this pilot. The general team and internet gates are unchanged.
+
 ## Internet gate
 
 No relay gets a public address, not even for one person, until all of these hold (D51):
