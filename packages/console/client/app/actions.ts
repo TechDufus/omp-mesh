@@ -57,6 +57,7 @@ export const ACTIONS: Readonly<Record<string, readonly [done: string, tried: str
 	"keys.create": ["Made a service key", "Tried to make a service key"],
 	"keys.rotate": ["Gave a key a new secret", "Tried to give a key a new secret"],
 	"keys.revoke": ["Revoked a key", "Tried to revoke a key"],
+	"health.checkUpdate": ["Checked for updates", "Tried to check for updates"],
 	"settings.update": ["Changed settings", "Tried to change settings"],
 	"backups.create": ["Made a backup", "Tried to make a backup"],
 
