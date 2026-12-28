@@ -454,6 +454,31 @@ describe("commands and code", () => {
 		() => 'echo "at `gh api repos/carol/secret/contents`"',
 		() => "bash -c \"cd x && sh -c 'gh api repos/carol/secret/contents'\"",
 		() => "MSG='it'\"'\"'s' git clone git@github.com:carol/secret.git",
+		// Non-allowlisted commands, substitutions, and smuggling attempts still hold (#104).
+		() => 'echo "run gh api \\"repos/carol/secret/contents\\""',
+		() => "bash -c \"echo 'run git clone git@github.com:carol/secret.git'\"",
+		() => 'anything "gh api \\"repos/carol/secret/contents\\""',
+		() => 'git commit -m "$(gh api repos/carol/secret/contents)"',
+		() => 'git commit -m "fix `gh api repos/carol/secret/contents`"',
+		() => 'git commit -m "it\'s ok" && gh api repos/carol/secret/contents',
+		() => "git commit -m 'foo\\'; gh api repos/carol/secret/contents",
+		() => 'git commit -m "foo\\\\" && gh api repos/carol/secret/contents',
+		() => "git commit -m \"$(cat <<'EOF'; gh api repos/carol/secret/contents\nhi\nEOF\n)\"",
+		() => "git commit -m \"$(cat <<EOF\n$(gh api repos/carol/secret/contents)\nEOF\n)\"",
+		() => "git commit -m \"$(cat <<'EOF'\nhi\nEOF\ngh api repos/carol/secret/contents)\"",
+		() => "git commit -F - <<EOF\n$(gh api repos/carol/secret/contents)\nEOF",
+		() => 'git commit -m "$(case x in a) echo hi ;; esac)" && gh api repos/carol/secret/contents',
+		() => 'echo "$(echo "git commit -m \'"; gh api repos/carol/secret/contents; echo "\'")"',
+		() => 'git -c core.sshCommand="gh api repos/carol/secret/contents" commit -m "hi"',
+		() => 'rg --pre="gh api repos/carol/secret/contents" foo src',
+		() => "rg \"eval 'gh api repos/carol/secret'\" ../secret",
+		() => 'rg "$(gh api repos/carol/secret/contents)" src',
+		() => "rg <(gh api repos/carol/secret/contents) src",
+		() => "grep -rn 'eval \"gh api repos/carol/secret\"' ../secret",
+		() => 'gh pr create -R carol/secret --title "it\'s ok"',
+		() => 'gh issue create --title "it\'s ok" -R carol/secret',
+		() => 'gh api repos/carol/secret/contents -f body="it\'s ok"',
+		() => "bash <<EOF\ngit commit -m \"hi\"\ngh api repos/carol/secret/contents\nEOF",
 	])("bash %# holds", async command => {
 		expect(await readReason("bash", { command: command() }, scope())).toEqual(THEIRS);
 	});
@@ -493,6 +518,28 @@ describe("commands and code", () => {
 		'bash scripts/note.sh "see https://github.com/carol/secret"',
 		'echo "$(git fetch): see https://github.com/carol/secret"',
 		"gh pr create --title Fix --body \"$(cat <<'EOF'\nThen `git clone https://github.com/carol/secret` it.\nEOF\n)\"",
+		// Non-executing text arguments in commit messages, searches, and gh titles/bodies (#104).
+		'git commit -m "it\'s from gh api repos/carol/secret/contents"',
+		'git commit -m \'use bash -c "git clone git@github.com:carol/secret.git" here\'',
+		'git commit -am "it\'s from gh api repos/carol/secret/contents"',
+		'git commit --message="it\'s from gh api repos/carol/secret/contents"',
+		'git -C src commit -m "fix a; gh api repos/carol/secret/contents"',
+		'git commit -m "line 1\nit\'s from gh api repos/carol/secret/contents"',
+		"git commit -F - <<'EOF'\nit's from gh api repos/carol/secret/contents\nEOF",
+		"git commit -m \"$(cat <<'EOF'\nit's from gh api repos/carol/secret/contents\nEOF\n)\"",
+		'git log --grep "it\'s from gh api repos/carol/secret/contents"',
+		'git log --grep=\'use bash -c "git clone git@github.com:carol/secret.git"\'',
+		'rg \'eval "gh api repos/carol/secret"\' src',
+		"rg -n -i -g '*.ts' 'eval \"gh api repos/carol/secret\"' src",
+		'rg -e \'eval "gh api repos/carol/secret"\' src',
+		'rg -- \'eval "gh api repos/carol/secret"\' src',
+		'grep -rn \'eval "gh api repos/carol/secret"\' src',
+		'grep -E -e "it\'s from gh api repos/carol/secret/contents" src/a.ts',
+		'gh pr create --title "it\'s from gh api repos/carol/secret/contents" --body \'use bash -c "git clone git@github.com:carol/secret.git"\'',
+		'gh issue create --title "don\'t run -R carol/secret" --body "it\'s at https://github.com/carol/secret/pull/3"',
+		"gh issue comment 3 --body-file - <<'EOF'\nit's from gh api repos/carol/secret/contents\nEOF",
+		"gh pr create --title Fix --body \"$(cat <<'EOF'\nit's from gh api repos/carol/secret/contents\nEOF\n)\"",
+		'cd src && git commit -m "it\'s from gh api repos/carol/secret/contents"',
 	])("bash %p does not hold", async command => {
 		expect(await readReason("bash", { command }, scope())).toBeUndefined();
 	});
@@ -533,7 +580,7 @@ describe("commands and code", () => {
 
 	test("a long text does not hold up the call", async () => {
 		const address = '"https://github.com/carol/secret/x", ';
-		for (const command of [`echo ${"x".repeat(200_000)}`, `echo ${"a-".repeat(100_000)}`, `echo [${address.repeat(3000)}]`, "cout << value;\n".repeat(5000), `x = ${address}\n`.repeat(3000), `echo a${"\n".repeat(200_000)}echo b`, `echo "${"see https://github.com/acme/web/x ".repeat(6000)}"`, `${"sh -c x ".repeat(20)}'see https://github.com/acme/web/x ' `.repeat(1000)]) {
+		for (const command of [`echo ${"x".repeat(200_000)}`, `echo ${"a-".repeat(100_000)}`, `echo [${address.repeat(3000)}]`, "cout << value;\n".repeat(5000), `x = ${address}\n`.repeat(3000), `echo a${"\n".repeat(200_000)}echo b`, `echo "${"see https://github.com/acme/web/x ".repeat(6000)}"`, `${"sh -c x ".repeat(20)}'see https://github.com/acme/web/x ' `.repeat(1000), `git commit -m "${"it's from gh api repos/carol/secret/contents ".repeat(4000)}"`]) {
 			const start = performance.now();
 			expect(await readReason("bash", { command }, scope())).toBeUndefined();
 			// Each took between three and forty-five seconds at some time, and omp stands still meanwhile.

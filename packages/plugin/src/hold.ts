@@ -5,6 +5,7 @@ import { sessionIdOfFile } from "./binding";
 import type { PublicRepos } from "./public";
 import { type Checkout, checkoutOf, expandHome, homeDir, looksBare, realish, statOf } from "./repos";
 import type { HoldReason } from "./sessions";
+import { inSpans, inertTextSpans, type Span } from "./shell-text";
 
 /** By what it is told whose a repository is. */
 export interface Ownership {
@@ -316,6 +317,7 @@ function runs(before: string, sign: string): boolean {
 	// `bash -lc "…"`, `su bob -c "…"`, `sh <<< "…"`, `pwsh -Command '…'`
 	if (/(?:^|[\s(/])(?:(?:ba|da|fi|k|z|pw)?sh|su|script|flock)\s/.test(bare) && /\s(?:-\w*c|-[cC]ommand|<<<)\s*\$?$/.test(bare)) return true;
 	if (/(?:^|[\s(])(?:ssh\s+\S|watch\s|tmux\s|parallel\s|eval\s+\$?$)/.test(bare)) return true;
+	if (/(?:^|[\s(])(?:rg\s[^\n;|&]*--pre|git\s[^\n;|&]*\bcore\.sshCommand)=$/.test(bare)) return true;
 	// `["bash", "-c", "…"]`, `os.system("…")`, `sh(f"…")`, a program's `` $`…` ``, and a shell's `` x=`…` ``
 	if (/["'/](?:ba|da|fi|k|z)?sh["'],\s*\[?["']-\w*c["'],\s*$/.test(before)) return true;
 	if (/\b(?:system|popen|exec(?:Sync)?|spawn(?:Sync)?|run|call|check_call|check_output|get(?:status)?output|sh)\s*\(\s*[a-zA-Z]{0,2}(?:""|'')?$/.test(before)) return true;
@@ -346,10 +348,18 @@ function isRead(text: string, at: number): boolean {
 }
 
 /** What a command or a program's source would read, as far as its text says. It only ever adds holds. */
-async function textReason(source: string, scope: HoldScope): Promise<HoldReason | undefined> {
+async function textReason(source: string, scope: HoldScope, shell = false): Promise<HoldReason | undefined> {
 	const spelled = source.replace(/\\\n/g, " ").replace(/\$\{?HOME\}?(?=\/|\b)/g, homeDir()).replace(/\$\{?PWD\}?(?=\/|\b)/g, scope.cwd);
 	// An odd number of quotes means that the push stands inside a string, which must stay whole.
 	const text = spelled.replace(GIT_PUSH, (all, push: string, operands: string) => (PUSH_RUNS.test(operands) || operands.split(/["']/).length % 2 === 0 ? all : push));
+	let inert: Span[] | undefined;
+	const reads = (at: number): boolean => {
+		if (shell) {
+			inert ??= inertTextSpans(text);
+			if (inSpans(inert, at)) return false;
+		}
+		return isRead(text, at);
+	};
 
 	// All that a tool is given is what it reads.
 	const alone = /^\s*\S+\s*$/.test(text);
@@ -365,13 +375,13 @@ async function textReason(source: string, scope: HoldScope): Promise<HoldReason 
 		// `ssh://git@host/owner/repo` is a git address, not omp's remote files.
 		const remote = scheme === "git" || scheme === "ssh" || scheme === "git+ssh" ? repoOf(url) : undefined;
 		const forge = remote !== undefined && (PUBLIC_HOSTS[remote.split("/", 1)[0]] === true || /:\/\/git@/.test(url));
-		if ((forge || scheme === "http" || scheme === "https") && !alone && !isRead(text, match.index + (match[1]?.length ?? 0))) continue;
+		if ((forge || scheme === "http" || scheme === "https") && !alone && !reads(match.index + (match[1]?.length ?? 0))) continue;
 		const reason = forge ? await repoReason([remote], scope) : await urlReason(url, scope, match[1] !== undefined);
 		if (reason) return reason;
 	}
 
 	const named: (string | undefined)[] = [];
-	for (const match of text.matchAll(/\bgit@[a-z0-9.-]+:[\w./~-]+/gi)) if (alone || isRead(text, match.index)) named.push(repoOf(match[0]));
+	for (const match of text.matchAll(/\bgit@[a-z0-9.-]+:[\w./~-]+/gi)) if (alone || reads(match.index)) named.push(repoOf(match[0]));
 	for (const match of text.matchAll(/\b(gh|glab)\b([^\n;&|]*)/g)) {
 		const host = match[1] === "gh" ? "github.com" : "gitlab.com";
 		// One blank for each sign, so that a place in it is one in the text.
@@ -379,13 +389,13 @@ async function textReason(source: string, scope: HoldScope): Promise<HoldReason 
 		for (const pattern of [/(?:\s-R\s*|\s--repo(?:\s+|=))([^\s=]+)/g, /\srepo\s+(?:clone|view|fork)\s+([^-\s]\S*)/g, /\sapi\s[^\n]*?(\/?repos\/[\w.-]+\/[\w.-]+)/g]) {
 			for (const found of args.matchAll(pattern)) {
 				const at = match.index + match[1].length + found.index + found[0].length - found[1].length;
-				if (isRead(text, at)) named.push(cliRepo(found[1].replace(/^\/?repos\/(?=[^/]+\/)/, ""), host));
+				if (reads(at)) named.push(cliRepo(found[1].replace(/^\/?repos\/(?=[^/]+\/)/, ""), host));
 			}
 		}
 	}
 	for (const match of text.matchAll(/(\bgit\s+clone\b)([^\n;&|]*)/g)) {
 		for (const word of match[2].matchAll(/[^"'\s,]+/g)) {
-			if (/^[^-/.][^/]*:/.test(word[0]) && isRead(text, match.index + match[1].length + word.index)) named.push(repoOf(word[0]));
+			if (/^[^-/.][^/]*:/.test(word[0]) && reads(match.index + match[1].length + word.index)) named.push(repoOf(word[0]));
 		}
 	}
 	const foreign = await repoReason(named.filter(repo => repo !== undefined), scope);
@@ -481,7 +491,7 @@ export async function readReason(toolName: string, input: Record<string, unknown
 		case "edit":
 			return firstReason(editTargets(input), scope, LISTING);
 		case "bash":
-			return typeof input.command === "string" ? textReason(input.command, scope) : undefined;
+			return typeof input.command === "string" ? textReason(input.command, scope, true) : undefined;
 		case "eval":
 			return typeof input.code === "string" ? textReason(input.code, scope) : undefined;
 		case "lsp": {
@@ -514,9 +524,9 @@ export async function readReason(toolName: string, input: Record<string, unknown
 
 /** `@file` mentions, `!` and `$` commands in what the person types. */
 export async function mentionReason(text: string, scope: HoldScope): Promise<HoldReason | undefined> {
-	const command = /^\s*(?:!{1,2}|\${1,2}(?=\s))([\s\S]*)$/.exec(text)?.[1];
-	if (command !== undefined) {
-		const reason = await textReason(command, scope);
+	const command = /^\s*(!{1,2}|\${1,2}(?=\s))([\s\S]*)$/.exec(text);
+	if (command !== null) {
+		const reason = await textReason(command[2], scope, command[1].startsWith("!"));
 		if (reason) return reason;
 	}
 	for (const match of text.matchAll(/(?<![^\s([{<"'`])@(?:"([^"]+)"|'([^']+)'|([^\s@]+))/g)) {
