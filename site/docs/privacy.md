@@ -24,6 +24,7 @@ Only the recipient gets the text you send. Other project members see presence, n
 | They see | They do not see |
 |---|---|
 | That you are there: name, machine name, conversation address | Claimed and changed files |
+| Linked GitHub username and, when available, display name, even while you are offline | GitHub email and bio |
 | Idle, busy or connection lost, and how long since you typed | Any conversation text |
 | Branch and issue of that project's repositories | Messages between your machines |
 | In the console: your role, your GitHub username, and how you came to the project | |
@@ -55,7 +56,7 @@ To decide whether a remote is public, the plugin asks `github.com`, `gitlab.com`
 | Audit log: who did what and from which address, refused attempts too | Nothing removes it |
 | Console sign-ins | 7 days at most, 12 hours when unused |
 | Passkeys: the public key | Until removed |
-| GitHub account id and username | While linked |
+| GitHub account id, username and usable display name | While linked. The display name is refreshed on GitHub sign-in |
 | Numbers: prompts, runs, tool calls by kind, models with tokens and estimated cost, versions ([the whole list](./console.md#metrics)) | By day 13 months, then by month 3 years. A person's own are deleted 90 days after removal; the sums they are part of stay |
 
 The relay also prints a log line when a machine joins, connects, leaves or is refused. It never prints message text; how long the log is kept is up to the machine it runs on.

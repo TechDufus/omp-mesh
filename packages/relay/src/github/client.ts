@@ -62,6 +62,8 @@ interface Answer {
 
 /** A list of 100 accounts is about 120 KiB; anything near this is not an answer of GitHub's. */
 const MAX_ANSWER_BYTES = 1024 * 1024;
+/** A long profile name is no reason to refuse sign-in. Only a usable label is kept. */
+const viewer = object({ ...account.shape, name: optional(text({ max: MAX_ANSWER_BYTES })) });
 /** A hundred thousand members. */
 const MAX_PAGES = 1000;
 
@@ -160,8 +162,8 @@ export class GithubApi {
 	}
 
 	/** Whom a person's token stands for. */
-	viewer(token: string): Promise<{ id: number; login: string }> {
-		return this.#expect(account, "who signed in", this.#call("/user", `Bearer ${token}`));
+	viewer(token: string): Promise<Infer<typeof viewer>> {
+		return this.#expect(viewer, "who signed in", this.#call("/user", `Bearer ${token}`));
 	}
 
 	/** An account by its username, or nothing when there is none. */

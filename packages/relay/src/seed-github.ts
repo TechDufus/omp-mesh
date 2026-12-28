@@ -298,7 +298,7 @@ export function startGithub(options: InventedGithubOptions = {}): InventedGithub
 		}
 		if (path === "/user") {
 			const user = users.get(userTokens.get(authorization?.replace(/^Bearer /, "") ?? "") ?? 0);
-			return user ? json({ id: user.id, login: user.login, type: "User" }) : json({ message: "Requires authentication" }, 401);
+			return user ? json({ id: user.id, login: user.login, type: "User", name: user.name ?? null }) : json({ message: "Requires authentication" }, 401);
 		}
 		if (parts[0] === "users" && parts.length === 2) {
 			const user = userByLogin(parts[1]);

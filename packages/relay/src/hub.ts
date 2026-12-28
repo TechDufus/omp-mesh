@@ -5,6 +5,7 @@ import {
 	exportKey,
 	GRACE_MS,
 	HOUR,
+	isGithubLogin,
 	type Issue,
 	type WorkItem,
 	type KeyPair,
@@ -165,6 +166,7 @@ export class Hub {
 	readonly store: Store;
 	readonly key: KeyPair;
 	readonly log: (line: string) => void;
+	readonly githubUrl: string;
 	/** For what need not prove who it is, or could repeat itself without end. */
 	readonly quiet: QuietLog;
 	/** Conversations by agent id. */
@@ -196,7 +198,8 @@ export class Hub {
 	#erased = false;
 	#checkpointed = Number.NEGATIVE_INFINITY;
 
-	constructor(dir: string, store: Store, key: KeyPair, log: (line: string) => void) {
+	constructor(dir: string, store: Store, key: KeyPair, log: (line: string) => void, githubUrl: string) {
+		this.githubUrl = githubUrl;
 		this.store = store;
 		this.key = key;
 		this.log = log;
@@ -729,7 +732,7 @@ export class Hub {
 			work.set(c.address, shown);
 		}
 		const member = working[0].member;
-		const peers = list.peers.map(peer => (peer.member === member ? { member, conversations: peer.conversations.map(c => ({ ...c, ...work.get(c.address) })) } : peer));
+		const peers = list.peers.map(peer => (peer.member === member ? { ...peer, conversations: peer.conversations.map(c => ({ ...c, ...work.get(c.address) })) } : peer));
 		return { ...list, peers };
 	}
 
@@ -738,8 +741,13 @@ export class Hub {
 		const project = projectByName(db, name);
 		if (!project) return undefined;
 		const remotes = remotesOf(db, project.id);
-		const peers: RelayFrameOf<"presence">["peers"] = projectMembers(db, project.id)
-			.slice(0, 256)
+		const peers: RelayFrameOf<"presence">["peers"] = db
+			.query<{ id: string; name: string; login: string | null; display_name: string | null }, [string, string]>(
+				`SELECT m.id, m.name, i.login, i.display_name FROM access a JOIN members m ON m.id = a.member_id
+				 LEFT JOIN identities i ON i.member_id = m.id AND i.server = ?
+				 WHERE a.project_id = ? ORDER BY m.name LIMIT 256`,
+			)
+			.all(this.githubUrl, project.id)
 			.map(member => {
 				const conversations: RelayFrameOf<"presence">["peers"][number]["conversations"] = [];
 				for (const c of this.live.values()) {
@@ -753,9 +761,13 @@ export class Hub {
 						typed_ago_s: c.typedAt === undefined ? undefined : Math.max(0, Math.floor((this.store.now() - c.typedAt) / 1000)),
 					});
 				}
-				return { member: member.name, conversations };
+				const github = member.login && isGithubLogin(member.login) ? { login: member.login, name: member.display_name ?? undefined } : undefined;
+				return { member: member.name, github, conversations };
 			});
 		const frame: RelayFrameOf<"presence"> = { t: "presence", project: name, peers };
+		if (Buffer.byteLength(JSON.stringify(frame)) <= MAX_FRAME_BYTES) return frame;
+		// A display hint must never displace a route or a conversation.
+		for (const peer of peers) peer.github = undefined;
 		if (Buffer.byteLength(JSON.stringify(frame)) > MAX_FRAME_BYTES) {
 			for (const peer of peers) for (const c of peer.conversations) c.branch = c.issue = undefined;
 			while (Buffer.byteLength(JSON.stringify(frame)) > MAX_FRAME_BYTES) peers.pop();

@@ -476,7 +476,9 @@ test("shares sealed text with verified people alongside own agents; a directory 
 	expect(verifyStatement(store.deviceKey.publicKey, ["mail-device", relay.publicKey, "alice", store.settings.device, "laptop", store.deviceKey.publicKey, hello.mail.encryption_key], hello.mail.sig)).toBe(true);
 	for (const person of [bob, carol]) say({ t: "mail_directory", project: "web", revision: 1, member: person.presence.member, devices: [person.binding] });
 	say({ t: "presence", project: "web", peers: [
-		{ member: "alice", conversations: [{ address: PEER, state: "idle" }] }, bob.presence, carol.presence,
+		{ member: "alice", conversations: [{ address: PEER, state: "idle" }] },
+		{ ...bob.presence, github: { login: "builder", name: "Bob Smith" } },
+		{ ...carol.presence, github: { login: "reviewer", name: "Carol" } },
 	] });
 	await until(() => AgentRegistry.global().get("carol@web") !== undefined);
 	for (const to of [PEER, "bob@web", bob.address, carol.address]) expect(mesh.writeRefusal(to)).toBeUndefined();
@@ -494,8 +496,13 @@ test("shares sealed text with verified people alongside own agents; a directory 
 	const { id, body, offer } = await sealedReply(bob, reply, "alice@web");
 	offer(1);
 	await until(() => handed.some(message => message.id === id));
-	expect(handed.find(message => message.id === id)?.body).toContain(reply);
-	expect(handed.find(message => message.id === id)?.body).not.toContain(body);
+	const received = handed.find(message => message.id === id)?.body;
+	expect(received).toContain(reply);
+	expect(received).not.toContain(body);
+	expect(received).toMatch(/bob@web[^\n]*\n> [^\n]*@builder[^\n]*Bob Smith/);
+	expect(received).not.toMatch(/reviewer|Carol/);
+	expect(received).toContain(`agent://${bob.address}`);
+	expect(mesh.writeRefusal("builder@web")).toContain("not sent");
 
 	say({ t: "mail_directory", project: "web", revision: 2, member: "bob", devices: [] });
 	await until(() => AgentRegistry.global().get(bob.address) === undefined);

@@ -14,7 +14,7 @@
  * A pinned contact on a joined project can only wake an idle conversation with a direct message. Its text is information,
  * and what the agent then may do is up to omp's own approvals.
  */
-import { type ClientFrame, type ClientFrameOf, type Envelope, HOUR, MAX_HELD_BYTES, MAX_HOPS, MAX_RUN_AGE_MS, MESSAGE_TTL_MS, parseAddress, type Reason, type RelayFrameOf, verifyStatement, type WaitingItem } from "@omp-mesh/protocol";
+import { type ClientFrame, type ClientFrameOf, type Envelope, HOUR, MAX_HELD_BYTES, MAX_HOPS, MAX_RUN_AGE_MS, MESSAGE_TTL_MS, parseAddress, type Peer, type Reason, type RelayFrameOf, verifyStatement, type WaitingItem } from "@omp-mesh/protocol";
 import type { Journal, JournalEntry, Origin } from "./journal";
 import { framed, LATE_MS } from "./wording";
 
@@ -104,6 +104,8 @@ export interface InboundHost {
 	deviceKey(device: string): string | undefined;
 	/** Signing key of this exact verified device, while both endpoints still share the signed project. */
 	peerKey?: (member: string, project: string, device: string, address: string) => string | undefined;
+	/** A hint from current presence, looked up only after verifying the signed sender and project. */
+	peerGithub?: (member: string, project: string) => Peer["github"];
 	/** Opens a cross-account body only after its signature and scope have been verified. */
 	openPeerBody?: (envelope: Envelope) => Promise<string | undefined>;
 	/** Reserves room in the recipient's cross-account run budget after authentication, before handing text to omp. */
@@ -551,7 +553,8 @@ export class Inbound {
 		const owes = kind === "message" && asked === undefined ? { late: how === "prompt" || item.waited || ageMs >= LATE_MS } : undefined;
 		this.#handed.set(id, { ...item, owes, handedAt: Date.now(), peerWake: sender.member === this.#host.member ? undefined : "pending" });
 		const sentTo = parseAddress(to)?.kind === "conversation" && to !== this.#host.address ? to : undefined;
-		const text = framed(body, { from: sender.address, project: envelope.project, member: this.#host.member, asked, note: kind === "progress", sentTo, ageMs });
+		const github = sender.member === this.#host.member ? undefined : this.#host.peerGithub?.(sender.member, envelope.project);
+		const text = framed(body, { from: sender.address, project: envelope.project, member: this.#host.member, github, asked, note: kind === "progress", sentTo, ageMs });
 		this.#host.entering(envelope, how);
 		try {
 			await this.#host.hand(envelope, text);

@@ -179,13 +179,13 @@ async function seed(dir: string, githubPort: number): Promise<void> {
 	const store = Store.open(dir, () => time);
 	const key = generateKey();
 	await Bun.write(join(dir, KEY_FILE), exportKey(key), { mode: 0o600 });
-	const hub = new Hub(dir, store, key, () => {});
+	const hub = new Hub(dir, store, key, () => {}, github.url);
 	// Chooses this machine's time zone, which the days of the numbers are in.
 	hub.start();
 	const db = store.db;
 	// The demo's relay is a plain loopback one, where passkeys are optional.
 	const passkeys = new Passkeys(false, relyingParty(true, undefined, 8765));
-	const signIn = new GithubSignIn({ hub, dir, server: github.url, origins: RELAY_ORIGINS, passkeys, log: line => console.log(line) });
+	const signIn = new GithubSignIn({ hub, dir, origins: RELAY_ORIGINS, passkeys, log: line => console.log(line) });
 	const env: Env = { hub, dir, startedAt: time, codeUrl: "ws://127.0.0.1:8765", github: signIn, passkeys };
 	const later = (ms: number) => {
 		time += ms;

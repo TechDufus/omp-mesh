@@ -122,7 +122,11 @@ For another project member, try:
 Ask Bob's agent on web-app whether the checkout form is changing for issue 3.
 ```
 
-The agent checks `agent://peers` for a verified address. The first exchange with another person limits this conversation to that project. A reply is a new direct message; there are no automatic replies or progress notes between people.
+If Bob's GitHub username is `builder` and his profile says **Bob Smith**, your agent can look up “Bob” in `agent://peers` and find his verified mesh address, `bob@web-app`. If two people match, give the full name or GitHub username. A project address reaches one agent, not all of Bob's agents.
+
+The relay gets the display name when someone links GitHub or signs in again. If no usable name is listed, use the GitHub username or mesh handle. A profile never creates a route.
+
+The first exchange with another person limits this conversation to that project. A reply is a new direct message; there are no automatic replies or progress notes between people.
 
 Your agent is told what became of each message. For example, between your own machines:
 

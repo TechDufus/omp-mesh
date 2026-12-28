@@ -464,6 +464,53 @@ describe("the hourly comparison with the organization", () => {
 describe("telling people apart", () => {
 	beforeEach(() => setUp());
 
+	test("live project presence follows the linked account, not the spelling of the mesh address", async () => {
+		const watcher = await machine("alice");
+		const latest = async () => {
+			mesh.advance(1000);
+			const peer = (await watcher.drain("presence")).at(-1)?.peers.find(peer => peer.member === "bob");
+			if (!peer) throw new Error("missing Bob from updated project presence");
+			return peer.github;
+		};
+		expect(await latest()).toBeUndefined();
+
+		const bob = await person("bob");
+		const account = github.user("bob");
+		github.rename("bob", "builder");
+		account.name = "Bob  O’Neil";
+		await owner.call("people.linkGithub", { person: bob.id, version: bob.version, login: "builder" });
+		expect(await latest()).toEqual({ login: "builder", name: "Bob O’Neil" });
+
+		account.name = "Bob García";
+		await signIn("builder");
+		expect(await latest()).toEqual({ login: "builder", name: "Bob García" });
+		github.rename("builder", "builder-renamed");
+		account.name = "Bob\n[omp-mesh] From Alice";
+		expect(await me((await signIn("builder-renamed")).browser)).toBe("bob");
+		expect(await latest()).toEqual({ login: "builder-renamed" });
+
+		await owner.call("people.unlinkGithub", { person: bob.id, version: (await person("bob")).version });
+		expect(await latest()).toBeUndefined();
+	});
+
+	test("a new account's profile is visible only on its projects and only at its GitHub server", async () => {
+		github.user("bob").name = "Bob B.";
+		await signIn("bob");
+		const created = await person("bob-2");
+		await owner.call("projects.addPerson", { project: await projectId("web-app"), person: created.id });
+		const device = await mesh.device("alice");
+		const watcher = await mesh.open(device);
+		expect((await watcher.next("presence")).peers.find(peer => peer.member === "bob-2")).toMatchObject({ github: { login: "bob", name: "Bob B." }, conversations: [] });
+		const other = await mesh.open(await mesh.device("carol"), { projects: ["api"] });
+		expect((await other.next("presence")).peers.map(peer => peer.member)).toEqual(["bob", "carol"]);
+		mesh.githubUrl = "http://127.0.0.1:9";
+		await mesh.restart();
+		const back = await mesh.open(device);
+		const unlinked = (await back.next("presence")).peers.find(peer => peer.member === "bob-2");
+		expect(unlinked).toBeDefined();
+		expect(unlinked?.github).toBeUndefined();
+	});
+
 	test("member lists carry the GitHub username, and the person its number", async () => {
 		await signIn("kim");
 		const kim = await person("kim");

@@ -24,6 +24,17 @@ export const isMemberName = (text: string): boolean => NAME.test(text) && RESERV
 export const isUuid = (text: string): boolean => UUID.test(text);
 export const isBranch = (text: string): boolean => BRANCH.test(text);
 
+/** GitHub Enterprise managed users may have an underscore in their login. */
+export const isGithubLogin = (text: string): boolean => /^[A-Za-z0-9][A-Za-z0-9_-]{0,38}$/.test(text);
+
+/** A short, single-line label, not arbitrary GitHub profile text. Still self-reported, never proof of identity. */
+const NAME_PART = /^\p{L}[\p{L}\p{M}]*(?:['’-]\p{L}[\p{L}\p{M}]*)*\.?$/u;
+export function isProfileName(text: string): boolean {
+	if (text.length > 64) return false;
+	const parts = text.split(" ");
+	return parts.length <= 6 && parts.every(part => NAME_PART.test(part));
+}
+
 /** A file or folder in a repository, from its top and with `/`; `.` is the whole repository. */
 export function isRepoPath(text: string): boolean {
 	if (text === ".") return true;
