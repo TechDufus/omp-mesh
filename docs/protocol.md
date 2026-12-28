@@ -131,7 +131,8 @@ A field with `?` may be left out or be `null`.
 | `mail device` | `id`, `name`, `key`, `certs`, `encryption_key`, `sig` | `mail_directory.devices`: `key` is the signing public key; `sig` signs the same statement as in `hello.mail` |
 | `cert` | `by`, `sig` | `certs`: the key that signed a `device` statement, and the signature |
 | `vouch` | `code`, `mac` | `vouch`: the join code and the vouching MAC, until that code's maker has checked it |
-| `peer` | `member`, `conversations` | `presence.peers` |
+| `peer` | `member`, `github?`, `conversations` | `presence.peers`. Omit profile hints before dropping conversations to fit a frame |
+| `github` | `login`, `name?` | Linked account on this relay's GitHub server. Display hints only, not signed identity, addresses or permissions |
 | `conversation` | `address`, `state`, `branch?`, `issue?`, `typed_ago_s?`, `work?`, `idle_s?`, `mail?` | `conversations`. Only your own include `work` and `idle_s`. `mail: true` means eligible for sealed mail on this project, not proof of identity |
 | `work` | `repo`, `claimed`, `since_s`, `issue?`, `paths` | `work`, at most 20, for repositories of the project. `claimed`: its agent said that it will work on this; otherwise the files it has changed, in one entry for all changed about as long ago. `since_s`: since the claim, or since the latest change to one of the files. `paths`: at most 50, from the top of the repository, a folder with all under it, `.` for all of it |
 | `issue` | `repo`, `number` | `issue` |
@@ -144,6 +145,7 @@ A field with `?` may be left out or be `null`.
 | `model` | `model`, `caused`, `calls`, `input`, `output`, `cache_read`, `cache_write`, `cost_microusd`, `unpriced` | `usage.models` |
 
 - Names are 1 to 24 of `a-z`, `0-9` and `-`, not starting or ending with `-`. Member and device names are not `anyone`, `all`, `peers`, `parent`, `main` or `me`.
+- `github.login`: 1 to 39 ASCII letters, digits, hyphens or underscores, starting with a letter or digit. `github.name`: at most 64 UTF-16 units, one to six space-separated parts. Each consists of Unicode letters with combining marks, optionally joined by hyphens or apostrophes (`'` or `’`), with an optional final period.
 - Addresses are `member@project`, `anyone@project`, or `member@device.number` for one conversation.
 - Ids are lowercase UUIDs. `sent_at`, `accepted_at` and `expires_at` are milliseconds since 1970; fields ending in `_s` are seconds. A repository is written `host/owner/name`; a name may begin with a dot, an owner may not.
 

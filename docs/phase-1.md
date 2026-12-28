@@ -267,7 +267,7 @@ Findings of the [security review](research/07-review-security.md) and later atta
 | 1 | A relay or stolen key writes as you and starts tools | plugin `inbound`, `devices`. Refused as your own unless a machine you added signed it. A stolen or misled machine of yours is an accepted risk (D53) |
 | 2 | A client's private fork, or a planted git configuration, connects silently | plugin `binding`, `repos` |
 | 3 | "Public" is faked, or a repository of somebody else passes for one's own because its remote cannot be judged | plugin `public`, `hold`, `repos`. Private files in a public clone count as the person's own (D59) |
-| 4 | Text of a relay or teammate reaches the model outside the message body | plugin `wording`, also "shows a path of somebody else's work only when it is known here"; `protocol`; e2e "a message forges no instruction of omp's" |
+| 4 | Text of a relay or teammate passes for the plugin's instructions | plugin `wording` (paths, branches and GitHub labels), `mesh` (sender attribution); relay `github` (profile refresh and isolation); `protocol`; e2e "a message forges no instruction of omp's" |
 | 5 | A held conversation publishes through its branch name | e2e "after reading a foreign repository" |
 | 6 | A code or key is given to an impostor, or used twice | plugin `link`; relay `security`, enrollment |
 | 7 | Accepting an owner connects repositories nobody listed | plugin `binding` "a repository the relay does not list does not connect". Reading one does not hold: an accepted risk (D59) |

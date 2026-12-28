@@ -1,6 +1,6 @@
 import { MAX_BODY_BYTES, MAX_FRAME_BYTES, MAX_WAITING_ITEMS, MAX_WORK, MAX_WORK_PATHS, MOST_HOPS } from "./limits";
 import { isSealingKey } from "./mail";
-import { isBranch, isMemberName, isName, isRepoPath, isUuid, parseAddress } from "./names";
+import { isBranch, isGithubLogin, isMemberName, isName, isProfileName, isRepoPath, isUuid, parseAddress } from "./names";
 import { parseRepo } from "./remotes";
 import { AGENT_KINDS, TOOL_KINDS } from "./usage";
 
@@ -173,8 +173,10 @@ const peerConversation = object({
 	/** Eligible for sealed mail on this project. Not proof of identity. */
 	mail: optional(bool),
 });
+const github = object({ login: text("GitHub login", isGithubLogin), name: optional(text("display name", isProfileName)) });
 const peer = object({
 	member,
+	github: optional(github),
 	/** Empty for someone on the project who is not there now. */
 	conversations: list(peerConversation, 64),
 });
@@ -363,7 +365,7 @@ export type UsageMode = NonNullable<RelayFrameOf<"welcome">["usage"]>;
 export const WIRE = {
 	clientFrames,
 	relayFrames,
-	shapes: { signed, envelope, sender, open: openDelivery, device, mail, "mail device": mailDevice, cert, vouch, peer, conversation: peerConversation, issue, work: workItem, item: landedItem, "waiting item": waitingItem, catalog, project: catalogProject, tool: toolCount, agent: agentCount, model: modelUsage },
+	shapes: { signed, envelope, sender, open: openDelivery, device, mail, "mail device": mailDevice, cert, vouch, peer, github, conversation: peerConversation, issue, work: workItem, item: landedItem, "waiting item": waitingItem, catalog, project: catalogProject, tool: toolCount, agent: agentCount, model: modelUsage },
 	values: { kind, "agent state": agentState, "conversation state": peerState, "delivery state": deliveryState, "ack state": ackState, reason, why: waitWhy, outcome, "usage mode": usageMode, "tool kind": toolKind, "agent kind": agentKind, system },
 	errorCodes: errorCode.values,
 };

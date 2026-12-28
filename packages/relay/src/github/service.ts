@@ -7,7 +7,7 @@
  */
 import { createPrivateKey } from "node:crypto";
 import { ApiError, type GithubOutcome, type GithubState, type SignInOptions, type WayIn } from "@omp-mesh/api";
-import { HOUR, isMisleadingName, MINUTE, newSecret, sameText, sha256, toName } from "@omp-mesh/protocol";
+import { HOUR, isMisleadingName, isProfileName, MINUTE, newSecret, sameText, sha256, toName } from "@omp-mesh/protocol";
 import type { Hub } from "../hub";
 import type { Passkeys } from "../passkey/policy";
 import { openSession, type SessionRow } from "../api/session";
@@ -88,6 +88,12 @@ type OrgState = "member" | "pending" | "not";
 interface Viewer {
 	id: number;
 	login: string;
+	name?: string;
+}
+
+function displayName({ name }: Viewer): string | null {
+	const label = name?.normalize().replace(/ +/g, " ").replace(/^ | $/g, "");
+	return label && isProfileName(label) ? label : null;
 }
 
 interface CheckRow {
@@ -102,8 +108,6 @@ interface CheckRow {
 export interface SignInEnv {
 	hub: Hub;
 	dir: string;
-	/** The GitHub server, as `--github-url` names it. */
-	server: string;
 	/** The addresses a browser may use to reach this relay: the public one and this machine's own. */
 	origins: readonly string[];
 	/** What a session may do without a passkey, for the visits that change sign-in. */
@@ -135,10 +139,10 @@ export class GithubSignIn {
 
 	constructor(env: SignInEnv) {
 		this.#env = env;
-		this.server = env.server;
-		this.api = new GithubApi(env.server, () => env.hub.store.now(), this.#closed.signal);
+		this.server = env.hub.githubUrl;
+		this.api = new GithubApi(this.server, () => env.hub.store.now(), this.#closed.signal);
 		const config = readConfig(env.dir);
-		if (config && config.server !== env.server) env.log(`sign-in with GitHub was set up for ${config.server}, not ${env.server}; it stays off until --github-url names that server`);
+		if (config && config.server !== this.server) env.log(`sign-in with GitHub was set up for ${config.server}, not ${this.server}; it stays off until --github-url names that server`);
 		else this.#config = config;
 		const db = env.hub.store.db;
 		if (!this.#config || !orgCounts(this.#config.who)) db.run("DELETE FROM github_check");
@@ -433,7 +437,7 @@ export class GithubSignIn {
 			const member = anyMember(db, known.member_id);
 			if (!member || member.removed_at !== null) return { member: known.member_id, refused: "removed" };
 			const orgMember = org === undefined ? known.org_member : org === "member" ? 1 : known.org_member === null ? null : 0;
-			db.query("UPDATE identities SET login = ?, verified_at = ?, org_member = ? WHERE member_id = ?").run(viewer.login, now, orgMember, member.id);
+			db.query("UPDATE identities SET login = ?, display_name = ?, verified_at = ?, org_member = ? WHERE member_id = ?").run(viewer.login, displayName(viewer), now, orgMember, member.id);
 			settle(db, member.id, who, now, today);
 			if (member.suspended_at !== null) return { member: member.id, refused: "suspended" };
 			const identity = identityOf(db, member.id) ?? known;
@@ -462,6 +466,7 @@ export class GithubSignIn {
 			subject: viewer.id,
 			member_id: id,
 			login: viewer.login,
+			display_name: displayName(viewer),
 			linked_at: now,
 			verified_at: now,
 			org_member: org === "member" ? 1 : null,
@@ -514,13 +519,14 @@ export class GithubSignIn {
 	attach(memberId: string, account: Viewer, orgMember: boolean, now: number): void {
 		const { hub } = this.#env;
 		const db = hub.store.db;
-		if (identityOf(db, memberId)) db.query("UPDATE identities SET login = ?, verified_at = ?, org_member = coalesce(?, org_member) WHERE member_id = ?").run(account.login, now, orgMember ? 1 : null, memberId);
+		if (identityOf(db, memberId)) db.query("UPDATE identities SET login = ?, display_name = ?, verified_at = ?, org_member = coalesce(?, org_member) WHERE member_id = ?").run(account.login, displayName(account), now, orgMember ? 1 : null, memberId);
 		else {
 			addIdentity(db, {
 				server: this.server,
 				subject: account.id,
 				member_id: memberId,
 				login: account.login,
+				display_name: displayName(account),
 				linked_at: now,
 				verified_at: now,
 				org_member: orgMember ? 1 : null,

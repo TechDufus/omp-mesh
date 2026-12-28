@@ -118,7 +118,7 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
 	const store = Store.open(dir, options.now ?? Date.now);
 	let hub: Hub;
 	try {
-		hub = new Hub(dir, store, relayKey(dir), log);
+		hub = new Hub(dir, store, relayKey(dir), log, githubUrl);
 		hub.start(options.timeZone);
 	} catch (error) {
 		store.close();
@@ -255,7 +255,7 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
 		const elsewhere = store.db.query<{ n: number }, [string]>("SELECT count(*) AS n FROM passkeys WHERE rp_id <> ?").get(rp.id)?.n ?? 0;
 		if (elsewhere > 0) log(`${elsewhere} passkeys were registered for another address than ${rp.id} and do not work here: owners get in with \`console\`, admins with a code from an owner`);
 	}
-	const github = new GithubSignIn({ hub, dir, server: githubUrl, origins, passkeys, log });
+	const github = new GithubSignIn({ hub, dir, origins, passkeys, log });
 	env = {
 		hub,
 		dir,

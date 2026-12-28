@@ -38,12 +38,13 @@ export function identities(db: Database, server: string): Identity[] {
 	return db.query<Identity, [string]>(`${IDENTITY} WHERE server = ? AND member_id IN (SELECT id FROM members WHERE removed_at IS NULL) ORDER BY login`).all(server);
 }
 
-export function addIdentity(db: Database, identity: Identity): void {
-	db.query("INSERT INTO identities(server, subject, member_id, login, linked_at, verified_at, org_member, invited_by, invited_at, ends_day) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
+export function addIdentity(db: Database, identity: Identity & { display_name: string | null }): void {
+	db.query("INSERT INTO identities(server, subject, member_id, login, display_name, linked_at, verified_at, org_member, invited_by, invited_at, ends_day) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run(
 		identity.server,
 		identity.subject,
 		identity.member_id,
 		identity.login,
+		identity.display_name,
 		identity.linked_at,
 		identity.verified_at,
 		identity.org_member,

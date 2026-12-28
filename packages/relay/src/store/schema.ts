@@ -478,4 +478,8 @@ ALTER TABLE members ADD COLUMN mail_revision INTEGER NOT NULL DEFAULT 1;
 -- The signed envelope's recipient device ids only, so routing never loads ciphertext.
 ALTER TABLE deliveries ADD COLUMN mail_to TEXT;
 `,
+	`
+-- A display hint from the linked account, never a member name or a sign-in key.
+ALTER TABLE identities ADD COLUMN display_name TEXT;
+`,
 ];

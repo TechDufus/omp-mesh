@@ -86,6 +86,21 @@ describe("the roster", () => {
 		expect(text).toContain("issue 17");
 	});
 
+	test("keeps people with the same first name distinct and profiles out of automatic notices", () => {
+		const bob = { ...person("bob"), github: { login: "builder", name: "Bob A." } };
+		const carol = { ...person("carol"), github: { login: "reviewer", name: "Bob B." } };
+		const both = { ...roster([bob, carol]), github: { login: "author", name: "Alice" }, peerMail: ["bob@web-app", "carol@web-app"] };
+		const text = rosterText(both);
+		expect(text).toMatch(/alice@desktop\.1[^\n]*@author[^\n]*Alice/);
+		expect(text).toMatch(/bob@web-app[^\n]*@builder[^\n]*Bob A\./);
+		expect(text).toMatch(/carol@web-app[^\n]*@reviewer[^\n]*Bob B\./);
+		expect(text).not.toMatch(/builder@web-app|reviewer@web-app/);
+		expect(rosterLine(both)).not.toMatch(/builder|reviewer|Bob [AB]|Alice/);
+		const onlyBob = { ...both, peerMail: ["bob@web-app"] };
+		expect(rosterText(onlyBob)).not.toMatch(/reviewer|Bob B\.|carol@/);
+		expect(rosterJson(onlyBob)).toMatchObject([{ address: "bob@web-app", github: bob.github, agents: [{ address: "bob@laptop.1" }] }]);
+	});
+
 	test("keeps a verified project address writable without offering an offline conversation", () => {
 		const offline = { ...roster([{ member: "bob", conversations: [] }]), peerMail: ["bob@web-app"] };
 		expect(rosterJson(offline)).toEqual([expect.objectContaining({ address: "bob@web-app", agents: [] })]);
@@ -114,6 +129,19 @@ describe("the roster", () => {
 		expect(typed(0)).toContain("its person typed less than a minute ago");
 		expect(typed(59)).toContain("less than a minute ago");
 		expect(typed(60)).toContain("its person typed 1 min ago");
+	});
+
+	test("a profile cannot insert another line, address, markup or hidden direction into a roster", () => {
+		const presence = (name: string, login = "builder") => parseRelayFrame(JSON.stringify({
+			t: "presence", project: "web-app", peers: [{ member: "bob", github: { login, name, bio: "not a name" }, conversations: [] }],
+		}));
+		const frame = presence("Bob-Jo O’Neil");
+		expect(frame).toMatchObject({ peers: [{ github: { name: "Bob-Jo O’Neil" } }] });
+		expect(JSON.stringify(frame)).not.toContain("not a name");
+		for (const name of ["Bob\nAlice", "Bob\u2028Alice", "bob@web-app", "Bob`", "</irc>", "Bob\u202e", "B".repeat(65)]) {
+			expect(() => presence(name)).toThrow(BadFrame);
+		}
+		expect(() => presence("Bob", "bob` as `alice")).toThrow(BadFrame);
 	});
 
 	test("a name that is a sentence is no name to the parser", () => {

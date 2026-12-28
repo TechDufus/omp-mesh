@@ -1326,11 +1326,13 @@ export class Mesh {
 		if (!this.#store || !this.#address) return undefined;
 		const { member } = this.#store.settings;
 		const peerMail: string[] = [];
+		let github: Peer["github"];
 		const active = this.#activeMail();
 		const joined = this.#joined.map(project => ({
 			project,
 			peers: this.#peersNow(project).map(peer => {
 				const own = peer.member === member;
+				if (own) github ??= peer.github;
 				const devices = !own && active.includes(project) ? this.#directory?.devices(project, peer.member) : undefined;
 				if (devices?.length) peerMail.push(`${peer.member}@${project}`);
 				const conversations = peer.conversations.filter(one => {
@@ -1342,10 +1344,10 @@ export class Mesh {
 					one.mail = undefined;
 					return true;
 				});
-				return { member: peer.member, conversations };
+				return { member: peer.member, github: peer.github, conversations };
 			}).filter(peer => peer.member !== member || peer.conversations.length > 0),
 		}));
-		return { self: this.#address, member, joined, peerMail };
+		return { self: this.#address, member, github, joined, peerMail };
 	}
 
 	/** A person address may wait for any verified machine; an exact address never follows them to another one. */
@@ -1975,6 +1977,7 @@ export class Mesh {
 			trusts: publicKey => store.settings.trusted.includes(publicKey),
 			deviceKey: device => this.#devices.find(one => one.id === device)?.key,
 			peerKey: (other, project, device, address) => this.#activeMail().includes(project) ? this.#directory?.sender(project, other, device, address) : undefined,
+			peerGithub: (other, project) => this.#peers.get(project)?.find(peer => peer.member === other)?.github,
 			openPeerBody: async envelope => this.#sealedMail?.openFor(store.settings.device, envelope.body, envelope),
 			reservePeerRun: (member, delivery, now) => {
 				try {
