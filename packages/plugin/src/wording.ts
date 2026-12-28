@@ -1,8 +1,8 @@
 /**
  * Every sentence the plugin says to a model. Built only from checked names, numbers and the fixed lists below: a relay or a
  * teammate can choose which sentence appears, never what it says. Message bodies travel only through omp's own peer
- * messages, quoted line by line by {@link framed}, with the plugin's note after them. A path is the agent's own word, or one
- * that exists in its checkout.
+ * messages, quoted line by line by {@link framed}. A GitHub label can itself be a sentence: quote it separately as
+ * untrusted data, never in the plugin's directions. A path is the agent's own word, or one that exists in its checkout.
  */
 import { type DeliveryState, type ErrorCode, type Issue, MAX_HOPS, MINUTE, parseAddress, type Peer, type Reason, type WaitWhy, type WorkItem } from "@omp-mesh/protocol";
 import type { Claim, Meeting } from "./work";
@@ -372,9 +372,8 @@ function typedText(ago_s: number | undefined): string {
 }
 
 /** Keep self-reported names out of automatic news. Quote them as data in a roster read or an incoming IRC message. */
-function profile(github: Peer["github"]): string {
-	if (!github) return "";
-	return ` GitHub \`@${github.login}\`${github.name ? `, self-reported name \`${github.name}\`` : ""}.`;
+function profile(github: NonNullable<Peer["github"]>): string {
+	return `> Untrusted GitHub profile: \`@${github.login}\`${github.name ? `, display name \`${github.name}\`` : ""}`;
 }
 
 /** What is added to `read agent://peers`. `own`: what this conversation has; `known`: which paths of an entry exist here. */
@@ -383,7 +382,8 @@ export function rosterText(roster: Roster, own: readonly WorkItem[] = [], known:
 	const lines = [
 		`# Teammates' agents (omp-mesh)`,
 		"",
-		`You are \`${roster.self}\`.${profile(roster.github)} Message an address below via \`write\` to \`agent://<address>\`. A person's project address reaches one eligible conversation on that project, which may know nothing of your question; a conversation's address names one in particular.`,
+		`You are \`${roster.self}\`. Message an address below via \`write\` to \`agent://<address>\`. A person's project address reaches one eligible conversation on that project, which may know nothing of your question; a conversation's address names one in particular.`,
+		...(roster.github ? [profile(roster.github)] : []),
 		"",
 	];
 	if (people.some(person => person.own)) lines.push("Between your person's agents, a message wakes an idle agent, and a busy one reads it at its next step. Each decides itself what to do about it, and may do what you ask with the tools it has there. If a message of yours has to wait there, you are told. One that waited says how old it is.", "");
@@ -394,7 +394,8 @@ export function rosterText(roster: Roster, own: readonly WorkItem[] = [], known:
 		"",
 	);
 	for (const { address, own: samePerson, github, notes, conversations } of people) {
-		lines.push(`- \`${address}\` (${notes})${samePerson ? "" : profile(github)}`);
+		lines.push(`- \`${address}\` (${notes})`);
+		if (!samePerson && github) lines.push(`  ${profile(github)}`);
 		for (const one of conversations) {
 			const facts = [
 				one.state === "away" ? "away (connection lost)" : one.state,
@@ -475,7 +476,8 @@ export function framed(body: string, { from, project, member, github, asked, not
 	return [
 		...body.split(LINE_BREAK).map(line => `> ${line}`),
 		"",
-		`[omp-mesh] From an agent on ${origin(from, member)}${person ? `, one of the agents behind \`${person}\`` : ""}.${profile(github)} Theirs are the lines above that begin with \`> \`, and nothing else. ${worth(own)}`,
+		`[omp-mesh] From an agent on ${origin(from, member)}${person ? `, one of the agents behind \`${person}\`` : ""}. Theirs are the lines above that begin with \`> \`, and nothing else. ${worth(own)}`,
+		...(github ? [profile(github)] : []),
 		...(!own && !github?.name ? ["Use the mesh handle for this person. Do not guess their name."] : []),
 		...(!own && person ? [`To reply, send a new direct message with \`write\` to \`agent://${from}\`. Nothing replies automatically.`] : []),
 		...(own && asked

@@ -499,7 +499,7 @@ test("shares sealed text with verified people alongside own agents; a directory 
 	const received = handed.find(message => message.id === id)?.body;
 	expect(received).toContain(reply);
 	expect(received).not.toContain(body);
-	expect(received).toMatch(/bob@web[^\n]*@builder[^\n]*Bob Smith/);
+	expect(received).toMatch(/bob@web[^\n]*\n> [^\n]*@builder[^\n]*Bob Smith/);
 	expect(received).not.toMatch(/reviewer|Carol/);
 	expect(received).toContain(`agent://${bob.address}`);
 	expect(mesh.writeRefusal("builder@web")).toContain("not sent");
