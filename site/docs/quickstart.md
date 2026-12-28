@@ -36,7 +36,7 @@ omp-mesh-relay --version
 
 This builds from the default branch. To pin a public source release such as `v0.5.0`, follow [Build from a release tag](./relay.md#build-from-a-release-tag) instead. The relay is built from source either way; there is no published binary or image.
 
-The last command prints the relay's own version. A build from `v0.5.0` intentionally reports `0.1.0`: the tag identifies the source release and plugin version `0.5.0`, not the relay version.
+The last command prints the relay's version and git revision (for example, `0.5.1 (…)`).
 
 ## 2. Make a certificate
 

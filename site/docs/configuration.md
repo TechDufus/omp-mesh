@@ -171,6 +171,8 @@ These are options of `omp-mesh-relay serve`. The other commands are in [omp-mesh
 | `--public-url https://host[:port]` | none | Where browsers and machines reach the relay. Used in join codes and by the console. `http://` only on loopback |
 | `--time-zone <zone>` | this machine's | Which day a number belongs to. Taken at the first start |
 | `--github-url <url>` | `https://github.com` | A GitHub Enterprise Server to sign in with |
+| `--no-update-check` | off | Turns off checks for newer omp-mesh releases |
+| `--update-url <url>` | GitHub Releases API | Custom release endpoint URL, for a mirror or local testing |
 | `--dir <directory>` | see below | Where the relay keeps its database, key and revocations. Every command takes it |
 
 | Environment variable | Effect |
@@ -190,6 +192,7 @@ An owner changes these under Settings.
 | New projects visible only to those on them | on | Otherwise everyone on the relay sees a new project's name and repositories. Existing projects do not change |
 | Numbers about people | per person | [Per person or groups only](./console.md#metrics) |
 | Time zone | from the first start | Days already recorded stay as they are |
+| Check for newer omp-mesh releases automatically | on (packaged builds) | Checks GitHub Releases once a day for a newer version tag; sends no relay data. Turn off here or with `--no-update-check` |
 
 ## Fixed limits
 

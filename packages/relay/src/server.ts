@@ -1,5 +1,6 @@
 import { chmodSync, existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import type { InstallMode } from "@omp-mesh/api";
 import { BadFrame, CLOSE, type ErrorCode, exportKey, generateKey, importKey, isUuid, type KeyPair, MAX_BODY_BYTES, MAX_FRAME_BYTES, parseClientFrame } from "@omp-mesh/protocol";
 import type { Server, ServerWebSocket } from "bun";
 import { type AdminEnv, parseAdminCommand, runAdmin } from "./admin";
@@ -12,6 +13,7 @@ import { type Conn, Hub, type SocketData } from "./hub";
 import { SourceLimiter } from "./limiter";
 import { KEY_FILE } from "./store/backup";
 import { prepareDir, Store } from "./store/db";
+import { UpdateChecker } from "./updates";
 
 export const ADMIN_SOCKET = "admin.sock";
 const HI_MS = 5000;
@@ -37,6 +39,14 @@ export interface RelayOptions {
 	timeZone?: string;
 	/** The GitHub server people sign in with: `https://github.com`, or a GitHub Enterprise Server. */
 	githubUrl?: string;
+	/** Turn off outbound checks for newer omp-mesh releases. */
+	noUpdateCheck?: boolean;
+	/** Override the GitHub Releases API URL (for tests or a mirror). */
+	updateUrl?: string;
+	/** Override build metadata (for tests). */
+	updateVersion?: string;
+	updateRevision?: string;
+	installMode?: InstallMode;
 	/**
 	 * Owners and admins need a passkey on a plain loopback relay too, which needs none. It only adds: nothing turns the
 	 * requirement off elsewhere. For trying it in a browser, which makes passkeys for `localhost` without a certificate.
@@ -63,6 +73,16 @@ function originOf(what: string, text: string): string {
 		throw new Error(`${what} must be https://host[:port] (http:// only on loopback), not ${text}`);
 	}
 	return url.origin;
+}
+
+/** An HTTPS URL (or loopback HTTP URL) with a path, for a release endpoint or test fixture. */
+function originAndPathOf(what: string, text: string): string {
+	const url = URL.parse(text);
+	const secure = url?.protocol === "https:" || (url?.protocol === "http:" && isLoopback(url.hostname));
+	if (!url || !secure || url.username || url.password || url.hash) {
+		throw new Error(`${what} must be https://host[:port]/path (http:// only on loopback), not ${text}`);
+	}
+	return url.href;
 }
 
 /** Connections that have not said who they are: what one address may hold at once, and all of them together. */
@@ -105,6 +125,7 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
 	if (!tls && !behindProxy && !isLoopback(host)) throw new Error(`refusing to listen on ${host} without TLS; give --tls-cert and --tls-key, or --behind-proxy when a proxy ends TLS`);
 	const publicUrl = options.publicUrl === undefined ? undefined : originOf("the public address", options.publicUrl);
 	const githubUrl = originOf("the GitHub address", options.githubUrl ?? "https://github.com");
+	const updateUrl = options.updateUrl === undefined ? undefined : originAndPathOf("the update address", options.updateUrl);
 	const publicSecure = publicUrl?.startsWith("https://") ?? false;
 	const proxyHost = behindProxy && publicUrl && publicSecure ? new URL(publicUrl).host : undefined;
 	const bare = host.replace(/^\[|\]$/g, "");
@@ -256,6 +277,17 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
 		if (elsewhere > 0) log(`${elsewhere} passkeys were registered for another address than ${rp.id} and do not work here: owners get in with \`console\`, admins with a code from an owner`);
 	}
 	const github = new GithubSignIn({ hub, dir, origins, passkeys, log });
+	const updates = new UpdateChecker({
+		db: store.db,
+		now: () => store.now(),
+		log,
+		disabled: options.noUpdateCheck,
+		url: updateUrl,
+		version: options.updateVersion,
+		revision: options.updateRevision,
+		install: options.installMode,
+		onAvailable: version => hub.setRelayUpdate(version),
+	});
 	env = {
 		hub,
 		dir,
@@ -266,12 +298,14 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
 		consoleUrl: publicUrl && (publicSecure || tls) ? publicUrl : `${scheme}://${local ?? address}`,
 		github,
 		passkeys,
+		updates,
 	};
 	web = createWeb({ env, tls: tls !== undefined, log });
 
 	const tick = () => {
 		hub.tick();
 		github.tick();
+		updates.tick();
 	};
 	const timer = setInterval(() => {
 		try {
@@ -289,6 +323,7 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
 		hub.stopped = true;
 		clearInterval(timer);
 		github.close();
+		updates.close();
 		for (const conn of hub.conns) {
 			// Spread the reconnects out.
 			if (conn.stage === "live") hub.send(conn, { t: "drain", retry_after_ms: 500 + Math.floor(Math.random() * 4500) });

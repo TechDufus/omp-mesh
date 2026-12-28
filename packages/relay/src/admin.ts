@@ -59,6 +59,8 @@ export interface RelayStatus {
 	teams: { name: string; members: string[]; projects: string[] }[];
 	/** `waiting`: for one that waits at the relay, the rule that holds it, for how long, and for whom. */
 	open: { id: string; from: string; to: string; state: string; age_s: number; waiting?: { rule: WaitWhy; for_s: number; for: string } }[];
+	/** Present when the running relay knows a newer release is available. */
+	update?: { current: string; available: string };
 }
 
 export type AdminReply = { ok: true; code?: string; status?: RelayStatus; message?: string; warning?: string } | { ok: false; error: string };
@@ -439,7 +441,10 @@ async function execute(env: AdminEnv, command: AdminCommand): Promise<AdminReply
 				if (list) list.push(entry);
 				else online.set(c.deviceId, [entry]);
 			}
-			return { ok: true, status: statusOf(db, hub.store.now(), online) };
+			const status = statusOf(db, hub.store.now(), online);
+			const available = env.updates.availableVersion;
+			if (available) status.update = { current: env.updates.version, available };
+			return { ok: true, status };
 		}
 		case "audit":
 			return { ok: true, message: auditOf(db) };

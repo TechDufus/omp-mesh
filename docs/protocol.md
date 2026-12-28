@@ -101,7 +101,7 @@ A field with `?` may be left out or be `null`.
 | `enrolled` | `device`, `member`, `name`, `others` | joined; `others` counts your other devices |
 | `left` | none | this device was removed at its own request |
 | `catalog` | `payload`, `sig` | the projects, as JSON in `payload`; sent again when they change |
-| `welcome` | `address`, `member`, `joined`, `visiting`, `open`, `epoch`, `vouched`, `usage?` | on connecting, when your projects change, when this device is vouched for and when `usage` changes. A new `epoch`: the relay was restored from a backup |
+| `welcome` | `address`, `member`, `joined`, `visiting`, `open`, `epoch`, `vouched`, `usage?`, `relay_update?` | on connecting, when your projects change, when this device is vouched for, when `usage` changes and (for owners) when the relay learns of a newer release. A new `epoch`: the relay was restored from a backup |
 | `usage_ok` | `instance`, `seq` | the batch is counted, or was before; forget it |
 | `devices` | `devices` | on connecting and when your devices change |
 | `mail_directory` | `project`, `member`, `revision`, `devices`, `unavailable?` | before the corresponding presence and offers; replaces one member's directory on this project |

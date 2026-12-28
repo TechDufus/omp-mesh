@@ -16630,6 +16630,10 @@
 											"type": "string",
 											"maxLength": 512
 										},
+										"revision": {
+											"type": "string",
+											"maxLength": 512
+										},
 										"now": {
 											"type": "integer",
 											"minimum": 0
@@ -16902,6 +16906,55 @@
 												"without"
 											],
 											"additionalProperties": false
+										},
+										"update": {
+											"type": "object",
+											"properties": {
+												"enabled": {
+													"type": "boolean"
+												},
+												"forced_off": {
+													"type": "boolean"
+												},
+												"install": {
+													"type": "string",
+													"enum": [
+														"writable",
+														"readonly",
+														"container",
+														"source"
+													]
+												},
+												"target": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"latest": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"published_at": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"available": {
+													"type": "boolean"
+												},
+												"checked_at": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"problem": {
+													"type": "string",
+													"maxLength": 512
+												}
+											},
+											"required": [
+												"enabled",
+												"install",
+												"available"
+											],
+											"additionalProperties": false
 										}
 									},
 									"required": [
@@ -16916,7 +16969,383 @@
 										"deliveries",
 										"database_bytes",
 										"ending",
-										"passkeys"
+										"passkeys",
+										"update"
+									],
+									"additionalProperties": false
+								}
+							}
+						}
+					},
+					"default": {
+						"$ref": "#/components/responses/Problem"
+					}
+				}
+			}
+		},
+		"/health/check-update": {
+			"post": {
+				"operationId": "health.checkUpdate",
+				"summary": "Checks GitHub Releases now for a newer omp-mesh version.",
+				"x-role": "admin",
+				"security": [
+					{
+						"session": []
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Done",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"properties": {
+										"version": {
+											"type": "string",
+											"maxLength": 512
+										},
+										"revision": {
+											"type": "string",
+											"maxLength": 512
+										},
+										"now": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"started_at": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"public_url": {
+											"type": "string",
+											"maxLength": 512
+										},
+										"connected": {
+											"type": "object",
+											"properties": {
+												"people": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"machines": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"conversations": {
+													"type": "integer",
+													"minimum": 0
+												}
+											},
+											"required": [
+												"people",
+												"machines",
+												"conversations"
+											],
+											"additionalProperties": false
+										},
+										"people": {
+											"type": "object",
+											"properties": {
+												"active": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"suspended": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"removed": {
+													"type": "integer",
+													"minimum": 0
+												}
+											},
+											"required": [
+												"active",
+												"suspended",
+												"removed"
+											],
+											"additionalProperties": false
+										},
+										"teams": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"projects": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"machines": {
+											"type": "object",
+											"properties": {
+												"active": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"unvouched": {
+													"type": "integer",
+													"minimum": 0
+												}
+											},
+											"required": [
+												"active",
+												"unvouched"
+											],
+											"additionalProperties": false
+										},
+										"deliveries": {
+											"type": "object",
+											"properties": {
+												"open": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"held": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"failed_24h": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"oldest_open_s": {
+													"type": "integer",
+													"minimum": 0
+												}
+											},
+											"required": [
+												"open",
+												"held",
+												"failed_24h"
+											],
+											"additionalProperties": false
+										},
+										"database_bytes": {
+											"type": "integer",
+											"minimum": 0
+										},
+										"backup": {
+											"type": "object",
+											"properties": {
+												"name": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"at": {
+													"type": "integer",
+													"minimum": 0
+												}
+											},
+											"required": [
+												"name",
+												"at"
+											],
+											"additionalProperties": false
+										},
+										"github": {
+											"type": "object",
+											"properties": {
+												"who": {
+													"type": "string",
+													"enum": [
+														"invited",
+														"organization",
+														"both"
+													]
+												},
+												"organization": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"ok_at": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"problem": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"waiting": {
+													"type": "boolean"
+												}
+											},
+											"required": [
+												"who",
+												"waiting"
+											],
+											"additionalProperties": false
+										},
+										"ending": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"properties": {
+													"person": {
+														"type": "object",
+														"properties": {
+															"id": {
+																"type": "string",
+																"maxLength": 36,
+																"format": "uuid"
+															},
+															"name": {
+																"type": "string",
+																"maxLength": 512
+															}
+														},
+														"required": [
+															"id",
+															"name"
+														],
+														"additionalProperties": false
+													},
+													"github": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"ends": {
+														"type": "string",
+														"pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+													}
+												},
+												"required": [
+													"person",
+													"ends"
+												],
+												"additionalProperties": false
+											}
+										},
+										"proxy": {
+											"type": "object",
+											"properties": {
+												"refused": {
+													"type": "integer",
+													"minimum": 1
+												},
+												"at": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"problem": {
+													"type": "string",
+													"maxLength": 512
+												}
+											},
+											"required": [
+												"refused",
+												"at",
+												"problem"
+											],
+											"additionalProperties": false
+										},
+										"passkeys": {
+											"type": "object",
+											"properties": {
+												"required": {
+													"type": "boolean"
+												},
+												"origin": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"elsewhere": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"without": {
+													"type": "array",
+													"items": {
+														"type": "object",
+														"properties": {
+															"id": {
+																"type": "string",
+																"maxLength": 36,
+																"format": "uuid"
+															},
+															"name": {
+																"type": "string",
+																"maxLength": 512
+															}
+														},
+														"required": [
+															"id",
+															"name"
+														],
+														"additionalProperties": false
+													}
+												}
+											},
+											"required": [
+												"required",
+												"elsewhere",
+												"without"
+											],
+											"additionalProperties": false
+										},
+										"update": {
+											"type": "object",
+											"properties": {
+												"enabled": {
+													"type": "boolean"
+												},
+												"forced_off": {
+													"type": "boolean"
+												},
+												"install": {
+													"type": "string",
+													"enum": [
+														"writable",
+														"readonly",
+														"container",
+														"source"
+													]
+												},
+												"target": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"latest": {
+													"type": "string",
+													"maxLength": 512
+												},
+												"published_at": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"available": {
+													"type": "boolean"
+												},
+												"checked_at": {
+													"type": "integer",
+													"minimum": 0
+												},
+												"problem": {
+													"type": "string",
+													"maxLength": 512
+												}
+											},
+											"required": [
+												"enabled",
+												"install",
+												"available"
+											],
+											"additionalProperties": false
+										}
+									},
+									"required": [
+										"version",
+										"now",
+										"started_at",
+										"connected",
+										"people",
+										"teams",
+										"projects",
+										"machines",
+										"deliveries",
+										"database_bytes",
+										"ending",
+										"passkeys",
+										"update"
 									],
 									"additionalProperties": false
 								}
@@ -16961,6 +17390,12 @@
 											"type": "string",
 											"maxLength": 64
 										},
+										"check_updates": {
+											"type": "boolean"
+										},
+										"check_updates_locked": {
+											"type": "boolean"
+										},
 										"version": {
 											"type": "integer",
 											"minimum": 1
@@ -16974,6 +17409,7 @@
 										"new_projects_hidden",
 										"metrics",
 										"time_zone",
+										"check_updates",
 										"version"
 									],
 									"additionalProperties": false
@@ -17026,6 +17462,9 @@
 									"time_zone": {
 										"type": "string",
 										"maxLength": 64
+									},
+									"check_updates": {
+										"type": "boolean"
 									}
 								},
 								"additionalProperties": false
@@ -17055,6 +17494,12 @@
 											"type": "string",
 											"maxLength": 64
 										},
+										"check_updates": {
+											"type": "boolean"
+										},
+										"check_updates_locked": {
+											"type": "boolean"
+										},
 										"version": {
 											"type": "integer",
 											"minimum": 1
@@ -17068,6 +17513,7 @@
 										"new_projects_hidden",
 										"metrics",
 										"time_zone",
+										"check_updates",
 										"version"
 									],
 									"additionalProperties": false

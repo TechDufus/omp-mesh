@@ -197,6 +197,7 @@ export class Hub {
 	/** Text was erased that the write-ahead log still holds. */
 	#erased = false;
 	#checkpointed = Number.NEGATIVE_INFINITY;
+	#relayUpdate: string | undefined;
 
 	constructor(dir: string, store: Store, key: KeyPair, log: (line: string) => void, githubUrl: string) {
 		this.githubUrl = githubUrl;
@@ -595,13 +596,34 @@ export class Hub {
 		return splitProjects(this.store.db, conversation.memberId, conversation.declared).joined;
 	}
 
+	setRelayUpdate(version: string | undefined): void {
+		if (this.#relayUpdate === version) return;
+		this.#relayUpdate = version;
+		for (const conversation of this.live.values()) {
+			if (!conversation.conn || !conversation.vouched) continue;
+			if (anyMember(this.store.db, conversation.memberId)?.role === "owner") this.send(conversation.conn, this.welcomeFrame(conversation));
+		}
+	}
+
 	welcomeFrame(conversation: Conversation): RelayFrameOf<"welcome"> {
 		const { joined, visiting } = splitProjects(this.store.db, conversation.memberId, conversation.declared);
 		conversation.welcomed = JSON.stringify([joined, visiting]);
 		conversation.joined = joined;
 		const { address, member, vouched } = conversation;
 		const usage = vouched ? this.meter.mode : undefined;
-		return { t: "welcome", address, member, joined, visiting, open: unsettled(this.store.db, conversation.deviceId), epoch: this.store.epoch(), vouched, usage };
+		const relayUpdate = vouched && this.#relayUpdate && anyMember(this.store.db, conversation.memberId)?.role === "owner" ? this.#relayUpdate : undefined;
+		return {
+			t: "welcome",
+			address,
+			member,
+			joined,
+			visiting,
+			open: unsettled(this.store.db, conversation.deviceId),
+			epoch: this.store.epoch(),
+			vouched,
+			usage,
+			...(relayUpdate ? { relay_update: relayUpdate } : {}),
+		};
 	}
 
 	catalogPayload(memberId: string, projects?: readonly ListedProject[]): string {

@@ -308,8 +308,8 @@ const relayFrames = {
 	 * `vouched` is false while the person has other devices and none has vouched for this one: it gets no mail, nobody's
 	 * presence and no `landed`, and cannot send. A new `welcome` says when that is over.
 	 */
-	/** `usage`: the relay wants numbers, and keeps them this way. Absent: send none. */
-	welcome: object({ address: conversation, member, joined: list(name, 64), visiting: list(name, 64), open: list(openDelivery, 256), epoch: uuid, vouched: bool, usage: optional(usageMode) }),
+	/** `usage`: the relay wants numbers, and keeps them this way. Absent: send none. `relay_update`: newer release known to the relay, sent to owners only. */
+	welcome: object({ address: conversation, member, joined: list(name, 64), visiting: list(name, 64), open: list(openDelivery, 256), epoch: uuid, vouched: bool, usage: optional(usageMode), relay_update: optional(version) }),
 	/** The batch is counted, now or before, or is too old to be: forget it. */
 	usage_ok: object({ instance: uuid, seq: int(1, 1_000_000_000) }),
 	devices: object({ devices: list(device, 64) }),

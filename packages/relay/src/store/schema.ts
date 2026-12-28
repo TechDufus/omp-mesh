@@ -482,4 +482,8 @@ ALTER TABLE deliveries ADD COLUMN mail_to TEXT;
 -- A display hint from the linked account, never a member name or a sign-in key.
 ALTER TABLE identities ADD COLUMN display_name TEXT;
 `,
+	`
+-- Automatic daily check for newer omp-mesh releases (on by default; turned off in Settings or with --no-update-check).
+ALTER TABLE settings ADD COLUMN check_updates INTEGER NOT NULL DEFAULT 1;
+`,
 ];

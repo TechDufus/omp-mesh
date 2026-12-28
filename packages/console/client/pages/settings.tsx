@@ -75,6 +75,7 @@ const settingsFacts = (settings: Settings): Facts => ({
 	"How numbers are collected": settings.metrics === "groups" ? "only sums of groups" : "per person",
 	"A new project": settings.new_projects_hidden ? "visible only to its people" : "visible to everyone",
 	"The time zone": settings.time_zone,
+	"Update checks": settings.check_updates_locked ? "off (--no-update-check)" : settings.check_updates ? "on (daily)" : "off",
 });
 
 const useSettings = (settings: Settings) => useOpened(settings, () => api("settings.get", {}), settingsFacts);
@@ -152,7 +153,7 @@ function Form({ settings, owner }: { settings: Settings; owner: boolean }) {
 	const [zone, setZone] = useState(settings.time_zone);
 	const zones = useId();
 
-	const save = (change: { new_projects_hidden?: boolean; time_zone?: string }) => {
+	const save = (change: { new_projects_hidden?: boolean; time_zone?: string; check_updates?: boolean }) => {
 		setBusy(true);
 		setProblem(undefined);
 		api("settings.update", { ...change, version: settings.version }).then(
@@ -223,6 +224,19 @@ function Form({ settings, owner }: { settings: Settings; owner: boolean }) {
 					)}
 				</form>
 				<p className="section-note">It decides which day a number belongs to, and so what “first and last activity” of a day means. Days already recorded stay as they are when you change it.</p>
+			</Section>
+			<Section title="Updates">
+				<Check
+					label="Check for newer omp-mesh releases automatically"
+					hint={
+						settings.check_updates_locked
+							? "Turned off when the relay started (--no-update-check)."
+							: "Checks GitHub Releases once a day for a newer version number. Sends no relay data and installs nothing on its own."
+					}
+					checked={settings.check_updates && !settings.check_updates_locked}
+					disabled={!owner || busy || settings.check_updates_locked === true}
+					onChange={check_updates => save({ check_updates })}
+				/>
 			</Section>
 			<Section title="Address">
 				<dl className="facts">

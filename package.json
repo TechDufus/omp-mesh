@@ -13,7 +13,7 @@
 		"try:team": "bun run build:plugin && bun test/try-team.ts",
 		"build:plugin": "bun packages/plugin/build.ts",
 		"release": "bun packages/plugin/release.ts",
-		"build:relay": "bun build packages/relay/src/main.ts packages/relay/src/backup-worker.ts packages/relay/src/report-worker.ts --compile --outfile dist/omp-mesh-relay"
+		"build:relay": "bun packages/relay/build.ts"
 	},
 	"devDependencies": {
 		"@oh-my-pi/pi-coding-agent": "19.8.9",

@@ -23,6 +23,7 @@ A command that fails prints why and exits with status 1. Names of members, proje
 ```text
 omp-mesh-relay serve --host <host> --port <port> [--tls-cert <file> --tls-key <file>]
   [--behind-proxy] [--public-url https://host[:port]] [--time-zone <zone>] [--github-url <url>]
+  [--no-update-check] [--update-url <url>]
 ```
 
 | Option | Default | Meaning |
@@ -34,6 +35,8 @@ omp-mesh-relay serve --host <host> --port <port> [--tls-cert <file> --tls-key <f
 | `--public-url` | none | Where machines and browsers reach the relay. `https://`, or `http://` on loopback, with a host and a port and no path. Join codes and console links use it |
 | `--time-zone` | this machine's | Names the days of the recorded numbers. Chosen at the first start; change it later with `api settings.update` |
 | `--github-url` | `https://github.com` | A GitHub Enterprise Server, for sign-in |
+| `--no-update-check` | off | Turns off checks for newer omp-mesh releases (both automatic and manual) |
+| `--update-url` | GitHub Releases API | Custom release endpoint URL, for a mirror or local testing |
 
 ```sh
 omp-mesh-relay serve --host 127.0.0.1 --port 7440 --behind-proxy --public-url https://mesh.example.org

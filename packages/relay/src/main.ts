@@ -4,8 +4,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import pkg from "../package.json";
 import { type AdminCommand, type AdminReply, auditOf, type RelayStatus, statusOf } from "./admin";
+import { formatVersion } from "./build-info";
 import { ADMIN_SOCKET, claimSocket, startRelay } from "./server";
 import { fileReason, restoreBackup } from "./store/backup";
 import { DB_FILE } from "./store/db";
@@ -21,9 +21,9 @@ interface Spec {
 
 const COMMANDS: Record<string, Spec> = {
 	serve: {
-		takes: "--host <host> --port <port> [--tls-cert <file> --tls-key <file>] [--behind-proxy] [--public-url https://host[:port]] [--time-zone <zone>] [--github-url <url>]",
-		about: "run the relay; without TLS or a proxy that ends it, only on a loopback address. --public-url is where browsers and machines reach it. --time-zone names the days of the numbers, chosen at the first start, else this machine's. --github-url is a GitHub Enterprise Server",
-		options: ["host", "port", "tls-cert", "tls-key", "behind-proxy", "public-url", "time-zone", "github-url"],
+		takes: "--host <host> --port <port> [--tls-cert <file> --tls-key <file>] [--behind-proxy] [--public-url https://host[:port]] [--time-zone <zone>] [--github-url <url>] [--no-update-check] [--update-url <url>]",
+		about: "run the relay; without TLS or a proxy that ends it, only on a loopback address. --public-url is where browsers and machines reach it. --time-zone names the days of the numbers, chosen at the first start, else this machine's. --github-url is a GitHub Enterprise Server. --no-update-check turns off checks for newer releases",
+		options: ["host", "port", "tls-cert", "tls-key", "behind-proxy", "public-url", "time-zone", "github-url", "no-update-check", "update-url"],
 		words: [0, 0],
 	},
 	console: {
@@ -132,6 +132,8 @@ interface Values {
 	"public-url"?: string;
 	"time-zone"?: string;
 	"github-url"?: string;
+	"no-update-check"?: boolean;
+	"update-url"?: string;
 	github?: string;
 	team?: string[];
 	ends?: string;
@@ -160,6 +162,8 @@ function parse(argv: string[]): { values: Values; positionals: string[] } {
 				"public-url": { type: "string" },
 				"time-zone": { type: "string" },
 				"github-url": { type: "string" },
+				"no-update-check": { type: "boolean" },
+				"update-url": { type: "string" },
 				github: { type: "string" },
 				team: { type: "string", multiple: true },
 				ends: { type: "string" },
@@ -338,6 +342,8 @@ async function serve(dir: string, values: Values): Promise<void> {
 		publicUrl: values["public-url"],
 		timeZone: values["time-zone"],
 		githubUrl: values["github-url"],
+		noUpdateCheck: values["no-update-check"],
+		updateUrl: values["update-url"],
 		log: line => console.log(`${new Date().toISOString()} ${line}`),
 	});
 	const stop = () => {
@@ -355,7 +361,7 @@ async function serve(dir: string, values: Values): Promise<void> {
 
 async function main(argv: string[]): Promise<void> {
 	const { values, positionals } = parse(argv);
-	if (values.version) return console.log(pkg.version);
+	if (values.version) return console.log(formatVersion());
 	const asked = positionals[0] === "help";
 	if (asked || values.help) {
 		const words = asked ? positionals.slice(1) : positionals;
@@ -393,7 +399,13 @@ async function main(argv: string[]): Promise<void> {
 				? describeProjects(status)
 				: name === "team list"
 					? describeTeams(status)
-					: [...describeMembers(status), ...describeProjects(status), ...describeTeams(status), ...describeOpen(status)];
+					: [
+							...describeMembers(status),
+							...describeProjects(status),
+							...describeTeams(status),
+							...describeOpen(status),
+							...(status.update ? [`update available: v${status.update.available} (running ${status.update.current})`] : []),
+						];
 	console.log(lines.join("\n"));
 }
 

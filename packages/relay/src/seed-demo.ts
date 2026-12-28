@@ -25,6 +25,7 @@ import { KEY_FILE } from "./store/backup";
 import { dateOf } from "./store/days";
 import { DB_FILE, prepareDir, Store } from "./store/db";
 import { audit, createDevice } from "./store/directory";
+import { UpdateChecker } from "./updates";
 
 const PEOPLE: [name: string, role: Role, machines: string[]][] = [
 	["alice", "owner", ["laptop", "desk"]],
@@ -186,7 +187,8 @@ async function seed(dir: string, githubPort: number): Promise<void> {
 	// The demo's relay is a plain loopback one, where passkeys are optional.
 	const passkeys = new Passkeys(false, relyingParty(true, undefined, 8765));
 	const signIn = new GithubSignIn({ hub, dir, origins: RELAY_ORIGINS, passkeys, log: line => console.log(line) });
-	const env: Env = { hub, dir, startedAt: time, codeUrl: "ws://127.0.0.1:8765", github: signIn, passkeys };
+	const updates = new UpdateChecker({ db, now: () => store.now(), log: () => {}, disabled: true });
+	const env: Env = { hub, dir, startedAt: time, codeUrl: "ws://127.0.0.1:8765", github: signIn, passkeys, updates };
 	const later = (ms: number) => {
 		time += ms;
 	};

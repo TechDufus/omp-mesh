@@ -832,6 +832,14 @@ export const operations = {
 	}),
 
 	"health.get": operation({ method: "GET", path: "/health", role: "admin", scope: "health:read", about: "The relay's state.", input: none, output: t.health }),
+	"health.checkUpdate": operation({
+		method: "POST",
+		path: "/health/check-update",
+		role: "admin",
+		about: "Checks GitHub Releases now for a newer omp-mesh version.",
+		input: none,
+		output: t.health,
+	}),
 	"settings.get": operation({ method: "GET", path: "/settings", role: "admin", about: "The relay's settings.", input: none, output: t.settings }),
 	"settings.update": operation({
 		method: "PATCH",
@@ -839,7 +847,13 @@ export const operations = {
 		role: "owner",
 		versioned: true,
 		about: "Changes the relay's settings.",
-		input: object({ new_projects_hidden: optional(bool), metrics: optional(choice(...t.USAGE_MODES)), time_zone: optional(t.timeZone), version: t.version }),
+		input: object({
+			new_projects_hidden: optional(bool),
+			metrics: optional(choice(...t.USAGE_MODES)),
+			time_zone: optional(t.timeZone),
+			check_updates: optional(bool),
+			version: t.version,
+		}),
 		output: t.settings,
 	}),
 	"backups.list": operation({ method: "GET", path: "/backups", role: "owner", about: "The backups made through the API, newest first.", input: none, output: items(t.backup) }),
