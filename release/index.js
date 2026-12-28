@@ -811,7 +811,7 @@ import { readFileSync as readFileSync2, realpathSync } from "fs";
 import { join as join2 } from "path";
 import { getPluginsNodeModules } from "@oh-my-pi/pi-utils";
 // packages/plugin/package.json
-var version2 = "0.5.0";
+var version2 = "0.5.1";
 
 // packages/plugin/src/version.ts
 var RUNNING = version2;
@@ -1771,6 +1771,893 @@ async function decide(input) {
 // packages/plugin/src/hold.ts
 import { readdir as readdir2 } from "fs/promises";
 import path3 from "path";
+
+// packages/plugin/src/shell-text.ts
+var ENV_ASSIGN = /^[A-Za-z_]\w*=/;
+var GIT_GLOBAL_BOOL = new Set([
+  "-p",
+  "--paginate",
+  "-P",
+  "--no-pager",
+  "--bare",
+  "--no-replace-objects",
+  "--no-lazy-fetch",
+  "--no-optional-locks",
+  "--literal-pathspecs",
+  "--glob-pathspecs",
+  "--noglob-pathspecs",
+  "--icase-pathspecs"
+]);
+var GIT_GLOBAL_VALUE = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--exec-path"]);
+var GIT_COMMIT_SHORT_BOOL = new Set("apsnvqeoiz");
+var GIT_COMMIT_VALUE = new Set(["-C", "-c", "-F", "-t", "--reuse-message", "--reedit-message", "--fixup", "--squash", "--file", "--template", "--author", "--date", "--cleanup", "--trailer", "--pathspec-from-file"]);
+var GH_TEXT_SUBCOMMANDS = {
+  pr: new Set(["create", "edit", "comment", "close", "reopen", "review", "merge"]),
+  issue: new Set(["create", "edit", "comment", "close", "reopen"])
+};
+var GH_VALUE_FLAGS = new Set([
+  "-R",
+  "--repo",
+  "-B",
+  "--base",
+  "-H",
+  "--head",
+  "-a",
+  "--assignee",
+  "-l",
+  "--label",
+  "-m",
+  "--milestone",
+  "-p",
+  "--project",
+  "-r",
+  "--reviewer",
+  "-F",
+  "--body-file",
+  "-T",
+  "--template",
+  "--add-assignee",
+  "--remove-assignee",
+  "--add-label",
+  "--remove-label",
+  "--add-project",
+  "--remove-project",
+  "--add-reviewer",
+  "--remove-reviewer",
+  "--match-head-commit",
+  "--author-email",
+  "--reason",
+  "--jq",
+  "--json",
+  "--recover"
+]);
+var RG_SHORT_BOOL = new Set("abcFHhiILlNnoPpPqSsuvwxz0.");
+var RG_SHORT_VALUE = new Set("ABCEfgjMmrtT");
+var RG_LONG_BOOL = new Set([
+  "--hidden",
+  "--no-ignore",
+  "--no-ignore-vcs",
+  "--no-ignore-dot",
+  "--no-ignore-global",
+  "--no-ignore-parent",
+  "--no-ignore-files",
+  "--fixed-strings",
+  "--ignore-case",
+  "--case-sensitive",
+  "--smart-case",
+  "--line-number",
+  "--no-line-number",
+  "--with-filename",
+  "--no-filename",
+  "--heading",
+  "--no-heading",
+  "--vimgrep",
+  "--json",
+  "--count",
+  "--count-matches",
+  "--files-with-matches",
+  "--files-without-match",
+  "--only-matching",
+  "--invert-match",
+  "--word-regexp",
+  "--line-regexp",
+  "--multiline",
+  "--multiline-dotall",
+  "--pcre2",
+  "--follow",
+  "--no-follow",
+  "--glob-case-insensitive",
+  "--quiet",
+  "--no-messages",
+  "--passthru",
+  "--text",
+  "--binary",
+  "--search-zip",
+  "--trim",
+  "--column",
+  "--byte-offset",
+  "--null",
+  "--null-data",
+  "--crlf",
+  "--mmap",
+  "--no-mmap",
+  "--stats",
+  "--max-columns-preview",
+  "--no-config"
+]);
+var RG_LONG_VALUE = new Set([
+  "--after-context",
+  "--before-context",
+  "--context",
+  "--encoding",
+  "--file",
+  "--glob",
+  "--iglob",
+  "--max-count",
+  "--max-depth",
+  "--max-filesize",
+  "--max-columns",
+  "--replace",
+  "--threads",
+  "--type",
+  "--type-not",
+  "--type-add",
+  "--type-clear",
+  "--color",
+  "--colors",
+  "--engine",
+  "--sort",
+  "--sortr",
+  "--path-separator",
+  "--field-context-separator",
+  "--field-match-separator",
+  "--context-separator",
+  "--ignore-file"
+]);
+var GREP_SHORT_BOOL = new Set("abcEFGHhiILlnoPqrRsUuvwZz");
+var GREP_SHORT_VALUE = new Set("ABCDdfm");
+var GREP_LONG_BOOL = new Set([
+  "--extended-regexp",
+  "--fixed-strings",
+  "--basic-regexp",
+  "--perl-regexp",
+  "--ignore-case",
+  "--no-ignore-case",
+  "--invert-match",
+  "--word-regexp",
+  "--line-regexp",
+  "--count",
+  "--files-with-matches",
+  "--files-without-match",
+  "--only-matching",
+  "--line-number",
+  "--with-filename",
+  "--no-filename",
+  "--recursive",
+  "--dereference-recursive",
+  "--quiet",
+  "--silent",
+  "--no-messages",
+  "--text",
+  "--byte-offset",
+  "--null",
+  "--null-data",
+  "--color",
+  "--colour"
+]);
+var GREP_LONG_VALUE = new Set([
+  "--after-context",
+  "--before-context",
+  "--context",
+  "--devices",
+  "--directories",
+  "--file",
+  "--max-count",
+  "--include",
+  "--exclude",
+  "--exclude-from",
+  "--exclude-dir",
+  "--label",
+  "--binary-files"
+]);
+function inSpans(spans, at) {
+  let low = 0;
+  let high = spans.length - 1;
+  while (low <= high) {
+    const mid = low + high >> 1;
+    const span = spans[mid];
+    if (at < span.start)
+      high = mid - 1;
+    else if (at >= span.end)
+      low = mid + 1;
+    else
+      return true;
+  }
+  return false;
+}
+function clipFrom(parts, offset) {
+  const out = [];
+  for (const { start, end } of parts) {
+    if (end <= offset)
+      continue;
+    out.push({ start: Math.max(start, offset), end });
+  }
+  return out;
+}
+function safeCatHeredocWord(text, quoteStart) {
+  if (text[quoteStart] !== '"' || text[quoteStart + 1] !== "$" || text[quoteStart + 2] !== "(")
+    return;
+  let i = quoteStart + 3;
+  while (i < text.length && (text[i] === " " || text[i] === "\t"))
+    i++;
+  if (!text.startsWith("cat", i))
+    return;
+  i += 3;
+  if (i >= text.length || text[i] !== " " && text[i] !== "\t")
+    return;
+  while (i < text.length && (text[i] === " " || text[i] === "\t"))
+    i++;
+  if (!text.startsWith("<<", i))
+    return;
+  i += 2;
+  const stripTabs = text[i] === "-";
+  if (stripTabs)
+    i++;
+  while (i < text.length && (text[i] === " " || text[i] === "\t"))
+    i++;
+  let delim = "";
+  if (text[i] === "'") {
+    const close = text.indexOf("'", i + 1);
+    if (close < 0 || close === i + 1)
+      return;
+    delim = text.slice(i + 1, close);
+    i = close + 1;
+  } else if (text[i] === "\\") {
+    const from = i + 1;
+    i = from;
+    while (i < text.length && !/[\s;&|<>()]/.test(text[i]))
+      i++;
+    if (i === from)
+      return;
+    delim = text.slice(from, i);
+  } else {
+    return;
+  }
+  if (/[\r\n]/.test(delim))
+    return;
+  while (i < text.length && (text[i] === " " || text[i] === "\t"))
+    i++;
+  if (text[i] !== `
+`)
+    return;
+  const bodyStart = i + 1;
+  let lineStart = bodyStart;
+  while (lineStart <= text.length) {
+    const nl = text.indexOf(`
+`, lineStart);
+    const lineEnd = nl < 0 ? text.length : nl;
+    const rawLine = text.slice(lineStart, lineEnd);
+    const line = stripTabs ? rawLine.replace(/^\t+/, "") : rawLine;
+    if (line === delim) {
+      let after = nl < 0 ? text.length : nl + 1;
+      while (after < text.length && /[\s]/.test(text[after]))
+        after++;
+      if (text[after] !== ")" || text[after + 1] !== '"')
+        return;
+      return { body: { start: bodyStart, end: lineStart }, end: after + 2 };
+    }
+    if (nl < 0)
+      return;
+    lineStart = nl + 1;
+  }
+  return;
+}
+function skipCommandSub(text, start) {
+  let i = start + 2;
+  let depth = 1;
+  while (i < text.length && depth > 0) {
+    const ch = text[i];
+    if (ch === "\\") {
+      i += 2;
+      continue;
+    }
+    if (ch === "'") {
+      const close = text.indexOf("'", i + 1);
+      if (close < 0)
+        return;
+      i = close + 1;
+      continue;
+    }
+    if (ch === '"') {
+      i++;
+      while (i < text.length && text[i] !== '"') {
+        if (text[i] === "\\")
+          i += 2;
+        else if (text[i] === "$" && text[i + 1] === "(") {
+          const next = skipCommandSub(text, i);
+          if (next === undefined)
+            return;
+          i = next;
+        } else if (text[i] === "`")
+          return;
+        else
+          i++;
+      }
+      if (i >= text.length)
+        return;
+      i++;
+      continue;
+    }
+    if (ch === "`")
+      return;
+    if (ch === "c" && text.startsWith("case", i) && (i === 0 || /[\s;&|()]/.test(text[i - 1])) && (i + 4 >= text.length || /[\s;&|()]/.test(text[i + 4])))
+      return;
+    if (ch === "(")
+      depth++;
+    else if (ch === ")")
+      depth--;
+    i++;
+  }
+  return depth === 0 ? i : undefined;
+}
+var isWordBreak = (ch) => ch === " " || ch === "\t" || ch === "\r" || ch === `
+` || ch === ";" || ch === "&" || ch === "|" || ch === "<" || ch === ">" || ch === "(" || ch === ")";
+function readWord(text, start) {
+  const safeCat = safeCatHeredocWord(text, start);
+  if (safeCat && (safeCat.end >= text.length || isWordBreak(text[safeCat.end]))) {
+    return { word: { value: undefined, parts: [safeCat.body], start }, next: safeCat.end };
+  }
+  let i = start;
+  let value = "";
+  let dynamic = false;
+  const parts = [];
+  const pushSpan = (from, to) => {
+    if (to <= from)
+      return;
+    const last = parts.at(-1);
+    if (last && last.end === from)
+      last.end = to;
+    else
+      parts.push({ start: from, end: to });
+  };
+  while (i < text.length && !isWordBreak(text[i])) {
+    const ch = text[i];
+    if (ch === "'") {
+      const close = text.indexOf("'", i + 1);
+      if (close < 0)
+        return { word: { value: undefined, parts: [], start }, next: text.length, bail: true };
+      pushSpan(i + 1, close);
+      value += text.slice(i + 1, close);
+      i = close + 1;
+    } else if (ch === "$" && text[i + 1] === "'") {
+      const segStart = i + 2;
+      i += 2;
+      while (i < text.length && text[i] !== "'") {
+        if (text[i] === "\\")
+          i += 2;
+        else
+          i++;
+      }
+      if (i >= text.length)
+        return { word: { value: undefined, parts: [], start }, next: text.length, bail: true };
+      pushSpan(segStart, i);
+      value += text.slice(segStart, i);
+      i++;
+    } else if (ch === '"') {
+      const segStart = i + 1;
+      i++;
+      while (i < text.length && text[i] !== '"') {
+        if (text[i] === "\\") {
+          if (i + 1 < text.length) {
+            const escaped = text[i + 1];
+            value += escaped === '"' || escaped === "\\" || escaped === "$" || escaped === "`" ? escaped : text.slice(i, i + 2);
+            i += 2;
+          } else
+            i++;
+        } else if (text[i] === "$" && text[i + 1] === "(") {
+          dynamic = true;
+          const next = skipCommandSub(text, i);
+          if (next === undefined)
+            return { word: { value: undefined, parts: [], start }, next: text.length, bail: true };
+          i = next;
+        } else if (text[i] === "`") {
+          return { word: { value: undefined, parts: [], start }, next: text.length, bail: true };
+        } else {
+          value += text[i];
+          i++;
+        }
+      }
+      if (i >= text.length)
+        return { word: { value: undefined, parts: [], start }, next: text.length, bail: true };
+      if (!dynamic)
+        pushSpan(segStart, i);
+      i++;
+    } else if (ch === "$" && text[i + 1] === "(") {
+      dynamic = true;
+      const next = skipCommandSub(text, i);
+      if (next === undefined)
+        return { word: { value: undefined, parts: [], start }, next: text.length, bail: true };
+      i = next;
+    } else if (ch === "`") {
+      return { word: { value: undefined, parts: [], start }, next: text.length, bail: true };
+    } else if (ch === "\\") {
+      if (i + 1 < text.length) {
+        pushSpan(i, i + 2);
+        value += text[i + 1];
+        i += 2;
+      } else
+        i++;
+    } else {
+      const litStart = i;
+      while (i < text.length && !isWordBreak(text[i]) && text[i] !== "'" && text[i] !== '"' && text[i] !== "\\" && text[i] !== "`" && !(text[i] === "$" && (text[i + 1] === "(" || text[i + 1] === "'"))) {
+        i++;
+      }
+      pushSpan(litStart, i);
+      value += text.slice(litStart, i);
+    }
+  }
+  return { word: { value: dynamic ? undefined : value, parts: dynamic ? [] : parts, start }, next: i };
+}
+function readHeredocDelim(text, start) {
+  let i = start;
+  while (i < text.length && (text[i] === " " || text[i] === "\t"))
+    i++;
+  if (i >= text.length || isWordBreak(text[i]))
+    return;
+  let delim = "";
+  let quoted = false;
+  while (i < text.length && !isWordBreak(text[i])) {
+    const ch = text[i];
+    if (ch === "'") {
+      const close = text.indexOf("'", i + 1);
+      if (close < 0)
+        return;
+      quoted = true;
+      delim += text.slice(i + 1, close);
+      i = close + 1;
+    } else if (ch === '"') {
+      quoted = true;
+      i++;
+      while (i < text.length && text[i] !== '"') {
+        if (text[i] === "\\" && i + 1 < text.length) {
+          delim += text[i + 1];
+          i += 2;
+        } else {
+          delim += text[i];
+          i++;
+        }
+      }
+      if (i >= text.length)
+        return;
+      i++;
+    } else if (ch === "\\") {
+      quoted = true;
+      if (i + 1 < text.length) {
+        delim += text[i + 1];
+        i += 2;
+      } else
+        i++;
+    } else {
+      delim += ch;
+      i++;
+    }
+  }
+  return delim === "" ? undefined : { delim, quoted, next: i };
+}
+function consumeHeredocs(text, start, pending) {
+  let i = start;
+  for (const doc of pending) {
+    const bodyStart = i;
+    let found = false;
+    while (i <= text.length) {
+      const nl = text.indexOf(`
+`, i);
+      const lineEnd = nl < 0 ? text.length : nl;
+      const rawLine = text.slice(i, lineEnd);
+      const line = doc.stripTabs ? rawLine.replace(/^\t+/, "") : rawLine;
+      if (line === doc.delim) {
+        if (doc.quoted)
+          doc.body = { start: bodyStart, end: i };
+        i = nl < 0 ? text.length : nl + 1;
+        found = true;
+        break;
+      }
+      if (nl < 0)
+        break;
+      i = nl + 1;
+    }
+    if (!found)
+      return;
+  }
+  return i;
+}
+function parseCommands(text) {
+  const commands = [];
+  let current = { words: [], heredocs: [], clean: true };
+  let pendingHeredocs = [];
+  const flush = () => {
+    if (current.words.length > 0)
+      commands.push(current);
+    current = { words: [], heredocs: [], clean: true };
+  };
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === " " || ch === "\t" || ch === "\r") {
+      i++;
+      continue;
+    }
+    if (ch === `
+`) {
+      flush();
+      i++;
+      if (pendingHeredocs.length > 0) {
+        const next = consumeHeredocs(text, i, pendingHeredocs);
+        pendingHeredocs = [];
+        if (next === undefined)
+          return commands;
+        i = next;
+      }
+      continue;
+    }
+    if (ch === "#") {
+      const nl = text.indexOf(`
+`, i);
+      if (nl < 0)
+        break;
+      i = nl;
+      continue;
+    }
+    if (ch === ";" || ch === "&" || ch === "|") {
+      if (ch === "&" && text[i + 1] === ">") {
+        i += text[i + 2] === ">" ? 3 : 2;
+        while (i < text.length && (text[i] === " " || text[i] === "\t"))
+          i++;
+        if (i < text.length && !isWordBreak(text[i])) {
+          const target = readWord(text, i);
+          if (target.bail)
+            return commands;
+          i = target.next;
+        }
+        continue;
+      }
+      flush();
+      if (ch === "&" && text[i + 1] === "&" || ch === "|" && (text[i + 1] === "|" || text[i + 1] === "&"))
+        i += 2;
+      else
+        i++;
+      continue;
+    }
+    if (ch === "(" || ch === ")") {
+      flush();
+      i++;
+      continue;
+    }
+    let redirAt = i;
+    if (ch >= "0" && ch <= "9") {
+      let d = i;
+      while (d < text.length && text[d] >= "0" && text[d] <= "9")
+        d++;
+      if (d < text.length && (text[d] === "<" || text[d] === ">"))
+        redirAt = d;
+    }
+    if (text[redirAt] === "<" || text[redirAt] === ">") {
+      const fd = redirAt > i ? text.slice(i, redirAt) : "";
+      const op = text[redirAt];
+      if (text[redirAt + 1] === "(") {
+        current.clean = false;
+        const next = skipCommandSub(text, redirAt);
+        if (next === undefined)
+          return commands;
+        i = next;
+        continue;
+      }
+      if (op === "<" && text[redirAt + 1] === "<" && text[redirAt + 2] !== "<") {
+        const stripTabs = text[redirAt + 2] === "-";
+        const parsed = readHeredocDelim(text, redirAt + (stripTabs ? 3 : 2));
+        if (!parsed)
+          return commands;
+        const doc = { delim: parsed.delim, quoted: parsed.quoted, stripTabs };
+        pendingHeredocs.push(doc);
+        if (fd === "" || fd === "0")
+          current.heredocs.push(doc);
+        i = parsed.next;
+        continue;
+      }
+      if (op === "<" && text[redirAt + 1] === "<" && text[redirAt + 2] === "<")
+        i = redirAt + 3;
+      else if (text[redirAt + 1] === op || text[redirAt + 1] === "&" || text[redirAt + 1] === ">" || text[redirAt + 1] === "|")
+        i = redirAt + 2;
+      else
+        i = redirAt + 1;
+      while (i < text.length && (text[i] === " " || text[i] === "\t"))
+        i++;
+      if (i < text.length && !isWordBreak(text[i])) {
+        const target = readWord(text, i);
+        if (target.bail)
+          return commands;
+        i = target.next;
+      }
+      continue;
+    }
+    const { word, next, bail } = readWord(text, i);
+    if (bail) {
+      current.clean = false;
+      return commands;
+    }
+    current.words.push(word);
+    i = next;
+  }
+  flush();
+  return commands;
+}
+function gitSpans(text, words, heredocs, startAt) {
+  let i = startAt;
+  while (i < words.length) {
+    const v = words[i].value;
+    if (v === undefined)
+      return [];
+    if (!v.startsWith("-") || v === "-")
+      break;
+    if (v.includes("=")) {
+      const name = v.slice(0, v.indexOf("="));
+      if (!GIT_GLOBAL_VALUE.has(name) && !GIT_GLOBAL_BOOL.has(name))
+        return [];
+      i++;
+    } else if (GIT_GLOBAL_BOOL.has(v)) {
+      i++;
+    } else if (GIT_GLOBAL_VALUE.has(v)) {
+      i += 2;
+    } else {
+      return [];
+    }
+  }
+  const sub = words[i]?.value;
+  if (sub === "commit")
+    return gitCommitSpans(text, words, heredocs, i + 1);
+  if (sub === "log")
+    return gitLogSpans(text, words, i + 1);
+  return [];
+}
+function gitCommitSpans(text, words, heredocs, startAt) {
+  const out = [];
+  let readsStdin = false;
+  for (let i = startAt;i < words.length; i++) {
+    const word = words[i];
+    const v = word.value;
+    if (v === undefined)
+      continue;
+    if (v === "--")
+      break;
+    if (v === "-m" || v === "--message") {
+      if (i + 1 < words.length)
+        out.push(...words[++i].parts);
+    } else if (v.startsWith("--message=") && text.startsWith("--message=", word.start)) {
+      out.push(...clipFrom(word.parts, word.start + "--message=".length));
+    } else if (v === "-F" || v === "--file") {
+      if (i + 1 < words.length && words[++i].value === "-")
+        readsStdin = true;
+    } else if (v === "-F-" || v === "--file=-") {
+      readsStdin = true;
+    } else if (GIT_COMMIT_VALUE.has(v)) {
+      i++;
+    } else if (v.startsWith("-") && !v.startsWith("--") && v.length > 1) {
+      let k = 1;
+      while (k < v.length && GIT_COMMIT_SHORT_BOOL.has(v[k]))
+        k++;
+      if (k < v.length && v[k] === "m") {
+        if (k === v.length - 1) {
+          if (i + 1 < words.length)
+            out.push(...words[++i].parts);
+        } else if (text.startsWith(v.slice(0, k + 1), word.start)) {
+          out.push(...clipFrom(word.parts, word.start + k + 1));
+        }
+      }
+    }
+  }
+  if (readsStdin) {
+    for (const doc of heredocs)
+      if (doc.body)
+        out.push(doc.body);
+  }
+  return out;
+}
+function gitLogSpans(text, words, startAt) {
+  const out = [];
+  for (let i = startAt;i < words.length; i++) {
+    const word = words[i];
+    const v = word.value;
+    if (v === undefined)
+      continue;
+    if (v === "--")
+      break;
+    if (v === "--grep") {
+      if (i + 1 < words.length)
+        out.push(...words[++i].parts);
+    } else if (v.startsWith("--grep=") && text.startsWith("--grep=", word.start)) {
+      out.push(...clipFrom(word.parts, word.start + "--grep=".length));
+    }
+  }
+  return out;
+}
+function ghSpans(text, words, heredocs, startAt) {
+  const group = words[startAt]?.value;
+  const action = words[startAt + 1]?.value;
+  if (!group || !action || !GH_TEXT_SUBCOMMANDS[group]?.has(action))
+    return [];
+  const out = [];
+  let readsStdin = false;
+  for (let i = startAt + 2;i < words.length; i++) {
+    const word = words[i];
+    const v = word.value;
+    if (v === undefined)
+      continue;
+    if (v === "--")
+      break;
+    if (v === "--title" || v === "-t" || v === "--body" || v === "-b") {
+      if (i + 1 < words.length)
+        out.push(...words[++i].parts);
+    } else if (v.startsWith("--title=") && text.startsWith("--title=", word.start)) {
+      out.push(...clipFrom(word.parts, word.start + "--title=".length));
+    } else if (v.startsWith("--body=") && text.startsWith("--body=", word.start)) {
+      out.push(...clipFrom(word.parts, word.start + "--body=".length));
+    } else if ((v.startsWith("-t") || v.startsWith("-b")) && v.length > 2 && text.startsWith(v.slice(0, 2), word.start)) {
+      out.push(...clipFrom(word.parts, word.start + 2));
+    } else if (v === "-F" || v === "--body-file") {
+      if (i + 1 < words.length && words[++i].value === "-")
+        readsStdin = true;
+    } else if (v === "-F-" || v === "--body-file=-") {
+      readsStdin = true;
+    } else if (GH_VALUE_FLAGS.has(v)) {
+      i++;
+    }
+  }
+  if (readsStdin) {
+    for (const doc of heredocs)
+      if (doc.body)
+        out.push(doc.body);
+  }
+  return out;
+}
+function searchSpans(text, words, startAt, isRg) {
+  const shortBool = isRg ? RG_SHORT_BOOL : GREP_SHORT_BOOL;
+  const shortValue = isRg ? RG_SHORT_VALUE : GREP_SHORT_VALUE;
+  const longBool = isRg ? RG_LONG_BOOL : GREP_LONG_BOOL;
+  const longValue = isRg ? RG_LONG_VALUE : GREP_LONG_VALUE;
+  if (isRg && words.some((w) => w.value === "--pre" || w.value?.startsWith("--pre=") || w.value === "--pre-glob" || w.value?.startsWith("--pre-glob=")))
+    return [];
+  const out = [];
+  let hasExplicitPattern = false;
+  let hasFilesFlag = false;
+  let positionalAllowed = true;
+  let afterDoubleDash = false;
+  for (let i = startAt;i < words.length; i++) {
+    const word = words[i];
+    const v = word.value;
+    if (afterDoubleDash) {
+      if (!hasExplicitPattern && !hasFilesFlag && positionalAllowed) {
+        out.push(...word.parts);
+        hasExplicitPattern = true;
+      }
+      break;
+    }
+    if (v === undefined) {
+      if (!hasExplicitPattern && !hasFilesFlag && positionalAllowed) {
+        out.push(...word.parts);
+        hasExplicitPattern = true;
+      }
+      break;
+    }
+    if (v === "--") {
+      afterDoubleDash = true;
+      continue;
+    }
+    if (v === "-e" || v === "--regexp") {
+      hasExplicitPattern = true;
+      if (i + 1 < words.length)
+        out.push(...words[++i].parts);
+      continue;
+    }
+    if (v.startsWith("--regexp=") && text.startsWith("--regexp=", word.start)) {
+      hasExplicitPattern = true;
+      out.push(...clipFrom(word.parts, word.start + "--regexp=".length));
+      continue;
+    }
+    if (v === "-f" || v === "--file") {
+      hasExplicitPattern = true;
+      i++;
+      continue;
+    }
+    if (v.startsWith("--file=")) {
+      hasExplicitPattern = true;
+      continue;
+    }
+    if (isRg && v === "--files") {
+      hasFilesFlag = true;
+      continue;
+    }
+    if (v.startsWith("--")) {
+      const eq = v.indexOf("=");
+      if (eq >= 0) {
+        const name = v.slice(0, eq);
+        if (!longValue.has(name) && !longBool.has(name))
+          positionalAllowed = false;
+      } else if (longBool.has(v)) {
+        continue;
+      } else if (longValue.has(v)) {
+        i++;
+      } else {
+        positionalAllowed = false;
+      }
+      continue;
+    }
+    if (v.startsWith("-") && v.length > 1) {
+      let k = 1;
+      let unknown = false;
+      while (k < v.length) {
+        const flag = v[k];
+        if (flag === "e") {
+          hasExplicitPattern = true;
+          if (k === v.length - 1) {
+            if (i + 1 < words.length)
+              out.push(...words[++i].parts);
+          } else if (text.startsWith(v.slice(0, k + 1), word.start)) {
+            out.push(...clipFrom(word.parts, word.start + k + 1));
+          }
+          break;
+        }
+        if (flag === "f") {
+          hasExplicitPattern = true;
+          if (k === v.length - 1)
+            i++;
+          break;
+        }
+        if (shortBool.has(flag)) {
+          k++;
+        } else if (shortValue.has(flag)) {
+          if (k === v.length - 1)
+            i++;
+          break;
+        } else {
+          unknown = true;
+          break;
+        }
+      }
+      if (unknown)
+        positionalAllowed = false;
+      continue;
+    }
+    if (!hasExplicitPattern && !hasFilesFlag && positionalAllowed) {
+      out.push(...word.parts);
+      hasExplicitPattern = true;
+    }
+    break;
+  }
+  return out;
+}
+function inertTextSpans(text) {
+  const spans = [];
+  for (const { words, heredocs, clean } of parseCommands(text)) {
+    if (!clean || words.length === 0)
+      continue;
+    let at = 0;
+    while (at < words.length && words[at].value !== undefined && ENV_ASSIGN.test(words[at].value))
+      at++;
+    const cmd = words[at]?.value;
+    if (cmd === "git")
+      spans.push(...gitSpans(text, words, heredocs, at + 1));
+    else if (cmd === "gh")
+      spans.push(...ghSpans(text, words, heredocs, at + 1));
+    else if (cmd === "rg")
+      spans.push(...searchSpans(text, words, at + 1, true));
+    else if (cmd === "grep" || cmd === "egrep" || cmd === "fgrep")
+      spans.push(...searchSpans(text, words, at + 1, false));
+  }
+  spans.sort((a, b) => a.start - b.start);
+  return spans;
+}
+
+// packages/plugin/src/hold.ts
 var LISTING = { depth: 2 };
 var DEEP = { depth: Number.POSITIVE_INFINITY };
 var SHALLOW = { depth: 0 };
@@ -2043,6 +2930,8 @@ function runs(before, sign) {
     return true;
   if (/(?:^|[\s(])(?:ssh\s+\S|watch\s|tmux\s|parallel\s|eval\s+\$?$)/.test(bare))
     return true;
+  if (/(?:^|[\s(])(?:rg\s[^\n;|&]*--pre|git\s[^\n;|&]*\bcore\.sshCommand)=$/.test(bare))
+    return true;
   if (/["'/](?:ba|da|fi|k|z)?sh["'],\s*\[?["']-\w*c["'],\s*$/.test(before))
     return true;
   if (/\b(?:system|popen|exec(?:Sync)?|spawn(?:Sync)?|run|call|check_call|check_output|get(?:status)?output|sh)\s*\(\s*[a-zA-Z]{0,2}(?:""|'')?$/.test(before))
@@ -2066,9 +2955,18 @@ function isRead(text, at) {
   const mentioned = quotes.length % 2 === 0 && quotes.at(-1)?.trim() !== "";
   return !mentioned && hasReader(statement) || readsWithin(statement);
 }
-async function textReason(source, scope) {
+async function textReason(source, scope, shell = false) {
   const spelled = source.replace(/\\\n/g, " ").replace(/\$\{?HOME\}?(?=\/|\b)/g, homeDir()).replace(/\$\{?PWD\}?(?=\/|\b)/g, scope.cwd);
   const text = spelled.replace(GIT_PUSH, (all, push, operands) => PUSH_RUNS.test(operands) || operands.split(/["']/).length % 2 === 0 ? all : push);
+  let inert;
+  const reads = (at) => {
+    if (shell) {
+      inert ??= inertTextSpans(text);
+      if (inSpans(inert, at))
+        return false;
+    }
+    return isRead(text, at);
+  };
   const alone = /^\s*\S+\s*$/.test(text);
   for (const match of text.matchAll(/(>\s*["']?)?\b([a-z][a-z0-9+.-]{0,30}):\/\/[^\s'"`<>|;&)\]]*/gi)) {
     const url = match[0].slice(match[1]?.length ?? 0).replace(/[.,:]+$/, "");
@@ -2081,7 +2979,7 @@ async function textReason(source, scope) {
     }
     const remote = scheme === "git" || scheme === "ssh" || scheme === "git+ssh" ? repoOf(url) : undefined;
     const forge = remote !== undefined && (PUBLIC_HOSTS[remote.split("/", 1)[0]] === true || /:\/\/git@/.test(url));
-    if ((forge || scheme === "http" || scheme === "https") && !alone && !isRead(text, match.index + (match[1]?.length ?? 0)))
+    if ((forge || scheme === "http" || scheme === "https") && !alone && !reads(match.index + (match[1]?.length ?? 0)))
       continue;
     const reason = forge ? await repoReason([remote], scope) : await urlReason(url, scope, match[1] !== undefined);
     if (reason)
@@ -2089,7 +2987,7 @@ async function textReason(source, scope) {
   }
   const named = [];
   for (const match of text.matchAll(/\bgit@[a-z0-9.-]+:[\w./~-]+/gi))
-    if (alone || isRead(text, match.index))
+    if (alone || reads(match.index))
       named.push(repoOf(match[0]));
   for (const match of text.matchAll(/\b(gh|glab)\b([^\n;&|]*)/g)) {
     const host = match[1] === "gh" ? "github.com" : "gitlab.com";
@@ -2097,14 +2995,14 @@ async function textReason(source, scope) {
     for (const pattern of [/(?:\s-R\s*|\s--repo(?:\s+|=))([^\s=]+)/g, /\srepo\s+(?:clone|view|fork)\s+([^-\s]\S*)/g, /\sapi\s[^\n]*?(\/?repos\/[\w.-]+\/[\w.-]+)/g]) {
       for (const found of args.matchAll(pattern)) {
         const at = match.index + match[1].length + found.index + found[0].length - found[1].length;
-        if (isRead(text, at))
+        if (reads(at))
           named.push(cliRepo(found[1].replace(/^\/?repos\/(?=[^/]+\/)/, ""), host));
       }
     }
   }
   for (const match of text.matchAll(/(\bgit\s+clone\b)([^\n;&|]*)/g)) {
     for (const word of match[2].matchAll(/[^"'\s,]+/g)) {
-      if (/^[^-/.][^/]*:/.test(word[0]) && isRead(text, match.index + match[1].length + word.index))
+      if (/^[^-/.][^/]*:/.test(word[0]) && reads(match.index + match[1].length + word.index))
         named.push(repoOf(word[0]));
     }
   }
@@ -2205,7 +3103,7 @@ async function readReason(toolName, input, scope) {
     case "edit":
       return firstReason(editTargets(input), scope, LISTING);
     case "bash":
-      return typeof input.command === "string" ? textReason(input.command, scope) : undefined;
+      return typeof input.command === "string" ? textReason(input.command, scope, true) : undefined;
     case "eval":
       return typeof input.code === "string" ? textReason(input.code, scope) : undefined;
     case "lsp": {
@@ -2237,9 +3135,9 @@ async function readReason(toolName, input, scope) {
   }
 }
 async function mentionReason(text, scope) {
-  const command = /^\s*(?:!{1,2}|\${1,2}(?=\s))([\s\S]*)$/.exec(text)?.[1];
-  if (command !== undefined) {
-    const reason = await textReason(command, scope);
+  const command = /^\s*(!{1,2}|\${1,2}(?=\s))([\s\S]*)$/.exec(text);
+  if (command !== null) {
+    const reason = await textReason(command[2], scope, command[1].startsWith("!"));
     if (reason)
       return reason;
   }
@@ -4718,7 +5616,13 @@ function localTargets(toolName, input) {
     else
       unclear = /[$%{\\`*]/.test(host);
   } else {
+    let inert;
     for (const match of text.matchAll(/agent:\/\/([^\s/?#'"`;|&<>(),\]}]*)/gi)) {
+      if (toolName === "bash") {
+        inert ??= inertTextSpans(text);
+        if (inSpans(inert, match.index))
+          continue;
+      }
       const rest = text.slice(match.index + match[0].length);
       const quotes = QUOTES.exec(rest)?.[0] ?? "";
       const after = rest.slice(quotes.length);
