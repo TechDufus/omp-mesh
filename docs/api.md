@@ -850,6 +850,14 @@ who: admin; key: `health:read`.
 
 Returns: `Health`
 
+#### health.checkUpdate
+
+`POST /health/check-update` — Checks GitHub Releases now for a newer omp-mesh version.
+
+who: admin.
+
+Returns: `Health`
+
 ### settings
 
 #### settings.get
@@ -866,7 +874,7 @@ Returns: `Settings`
 
 who: owner; `If-Match`.
 
-Body: `new_projects_hidden?: boolean`, `metrics?: "people" \| "groups"`, `time_zone?: string`
+Body: `new_projects_hidden?: boolean`, `metrics?: "people" \| "groups"`, `time_zone?: string`, `check_updates?: boolean`
 
 Returns: `Settings`
 
@@ -905,8 +913,8 @@ Returns: `Backup`
 - **Delivery** `{id: uuid, sender: {person: Ref, address: string}, to: string, recipient?: Ref, project: Ref, kind: "message" \| "progress", state: "pending" \| "offered" \| "held" \| "granted" \| "unsure" \| "recorded" \| "answered" \| "refused" \| "expired" \| "unconfirmed", why?: string, waiting?: {rule: "rate" \| "replies" \| "other", since: integer, for: string}, sent_at: integer, size_kib: 1 \| 4 \| 16 \| 32}`
 - **ServiceKey** `{id: uuid, name: string, scopes: ["people:read" \| "people:write" \| "teams:read" \| "teams:write" \| "projects:read" \| "projects:write" \| "machines:read" \| "machines:write" \| "deliveries:read" \| "audit:read" \| "health:read" \| "metrics:read"], maker: Ref, created_at: integer, expires_at: integer, last_used_at?: integer, revoked_at?: integer}`
 - **AuditEntry** `{id: integer, at: integer, actor: string, actor_kind: "person" \| "key" \| "machine" \| "relay" \| "cli" \| "stranger" \| "unknown", actor_person?: uuid, action: string, target: string, address?: string, result: "ok" \| "refused"}`
-- **Health** `{version: string, now: integer, started_at: integer, public_url?: string, connected: {people: integer, machines: integer, conversations: integer}, people: {active: integer, suspended: integer, removed: integer}, teams: integer, projects: integer, machines: {active: integer, unvouched: integer}, deliveries: {open: integer, held: integer, failed_24h: integer, oldest_open_s?: integer}, database_bytes: integer, backup?: {name: string, at: integer}, github?: {who: "invited" \| "organization" \| "both", organization?: string, ok_at?: integer, problem?: string, waiting: boolean}, ending: [{person: Ref, github?: string, ends: string}], proxy?: {refused: integer, at: integer, problem: string}, passkeys: {required: boolean, origin?: string, elsewhere: integer, without: [Ref]}}`
-- **Settings** `{new_projects_hidden: boolean, metrics: "people" \| "groups", time_zone: string, version: integer, public_url?: string}`
+- **Health** `{version: string, revision?: string, now: integer, started_at: integer, public_url?: string, connected: {people: integer, machines: integer, conversations: integer}, people: {active: integer, suspended: integer, removed: integer}, teams: integer, projects: integer, machines: {active: integer, unvouched: integer}, deliveries: {open: integer, held: integer, failed_24h: integer, oldest_open_s?: integer}, database_bytes: integer, backup?: {name: string, at: integer}, github?: {who: "invited" \| "organization" \| "both", organization?: string, ok_at?: integer, problem?: string, waiting: boolean}, ending: [{person: Ref, github?: string, ends: string}], proxy?: {refused: integer, at: integer, problem: string}, passkeys: {required: boolean, origin?: string, elsewhere: integer, without: [Ref]}, update: {enabled: boolean, forced_off?: boolean, install: "writable" \| "readonly" \| "container" \| "source", target?: string, latest?: string, published_at?: integer, available: boolean, checked_at?: integer, problem?: string}}`
+- **Settings** `{new_projects_hidden: boolean, metrics: "people" \| "groups", time_zone: string, check_updates: boolean, check_updates_locked?: boolean, version: integer, public_url?: string}`
 - **Numbers** `{open_s: integer, conversations: integer, prompts: integer, runs: integer, run_s: integer, started_by_message: integer, joined_by_message: integer, secrets: integer, gated: integer, sent: integer, received: integer, got_reply: integer, expired: integer, refused: integer, held: integer, limits: integer, same_issue: integer, tool_calls: integer, subagents: integer, calls: integer, input_tokens: integer, output_tokens: integer, cache_read_tokens: integer, cache_write_tokens: integer, cost_microusd: integer, unpriced_calls: integer}`
 - **MetricsDay** `{date: string, first_at?: integer, last_at?: integer, open_s: integer, conversations: integer, prompts: integer, runs: integer, run_s: integer, started_by_message: integer, joined_by_message: integer, secrets: integer, gated: integer, sent: integer, received: integer, got_reply: integer, expired: integer, refused: integer, held: integer, limits: integer, same_issue: integer, tool_calls: integer, subagents: integer, calls: integer, input_tokens: integer, output_tokens: integer, cache_read_tokens: integer, cache_write_tokens: integer, cost_microusd: integer, unpriced_calls: integer}`
 - **ModelNumbers** `{model: string, caused: boolean, calls: integer, input_tokens: integer, output_tokens: integer, cache_read_tokens: integer, cache_write_tokens: integer, cost_microusd: integer, unpriced_calls: integer}`

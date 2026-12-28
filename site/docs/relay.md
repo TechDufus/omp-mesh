@@ -34,7 +34,7 @@ sudo install -m 755 dist/omp-mesh-relay /usr/local/bin/
 omp-mesh-relay --version
 ```
 
-`omp-mesh-relay --version` prints the relay's own version. A relay built from `v0.5.0` reports `0.1.0` by design: `v0.5.0` identifies the source release and plugin version `0.5.0`, not the relay version. Use the tag and commit you recorded to identify the source you built from.
+`omp-mesh-relay --version` prints the relay's version and stamped git revision (for example, `0.5.1 (a868867...)` when built with `bun run build:relay`). Use the tag and commit to identify the exact source you built from.
 
 > **Note:** If the relay is to run on another machine, build it with Bun from [bun.sh](https://bun.sh), not with one from your distribution's packages. Arch's Bun, for example, needs libraries of that system, and so does every program it builds. The [container](#in-a-container) is built with the right one.
 

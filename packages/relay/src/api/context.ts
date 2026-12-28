@@ -6,6 +6,7 @@ import { confirmedAt } from "../passkey/policy";
 import type { GithubSignIn } from "../github/service";
 import type { Hub } from "../hub";
 import type { Passkeys } from "../passkey/policy";
+import type { UpdateChecker } from "../updates";
 import type { SessionRow } from "./session";
 import { anyMember, audit, type MemberRow } from "../store/directory";
 
@@ -34,6 +35,7 @@ export interface Env {
 	startedAt: number;
 	github: GithubSignIn;
 	passkeys: Passkeys;
+	updates: UpdateChecker;
 }
 
 /** What only a browser's request carries. */

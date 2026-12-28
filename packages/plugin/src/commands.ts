@@ -341,6 +341,7 @@ function describe(mesh: Mesh, store: RelayStore): string {
 	const numbers = mesh.numbers();
 	if (numbers) lines.push(numbers);
 	lines.push(versionText());
+	if (mesh.relayUpdate) lines.push(`Relay update available: omp-mesh ${mesh.relayUpdate} (open the console's Health page to update).`);
 	for (const { project, peers } of roster?.joined ?? []) {
 		lines.push("", peers.length ? project : `${project}: nobody else here yet`);
 		for (const peer of peers) {

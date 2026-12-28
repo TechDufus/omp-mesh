@@ -287,6 +287,8 @@ export class Mesh {
 	#courier: Courier | undefined;
 	/** Whether this connection's relay asked for numbers. */
 	#wanted = false;
+	/** Newer omp-mesh release known to the relay (sent to owners only). */
+	#relayUpdate: string | undefined;
 	/** What the other processes and threads of this omp were last told, to write it only when it changes. */
 	#published: string | undefined;
 
@@ -315,6 +317,9 @@ export class Mesh {
 	}
 	get vouched(): boolean {
 		return this.#vouched;
+	}
+	get relayUpdate(): string | undefined {
+		return this.#relayUpdate;
 	}
 	get waiting(): number {
 		return this.#inbound?.waiting ?? 0;
@@ -479,6 +484,7 @@ export class Mesh {
 		this.#seen.clear();
 		this.#devices = [];
 		this.#vouched = true;
+		this.#relayUpdate = undefined;
 		this.#landed = { items: [], at: 0 };
 		this.#facts = [];
 		this.#told = "";
@@ -849,6 +855,7 @@ export class Mesh {
 				this.#address = frame.address;
 				this.#joined = frame.joined;
 				this.#vouched = frame.vouched;
+				this.#relayUpdate = frame.relay_update;
 				// Only the first connection counts as the person opening the conversation.
 				this.#opened = false;
 				this.#wanted = frame.usage !== undefined;

@@ -209,6 +209,7 @@ const RULES: { [K in OperationId]: Rule & { input: (target: Target) => Input<K> 
 	"audit.list": { who: "admin", key: true, input: () => ({ limit: 5 }) },
 	"audit.export": { who: "admin", key: true, input: () => ({}) },
 	"health.get": { who: "admin", key: true, input: () => ({}) },
+	"health.checkUpdate": { who: "admin", key: false, input: () => ({}) },
 	"settings.get": { who: "admin", key: false, input: () => ({}) },
 	"settings.update": { who: "owner", key: false, input: () => ({ metrics: "groups", version: STALE }) },
 	"backups.list": { who: "owner", key: false, input: () => ({}) },

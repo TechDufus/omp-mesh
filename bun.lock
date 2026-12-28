@@ -46,7 +46,7 @@
     },
     "packages/relay": {
       "name": "@omp-mesh/relay",
-      "version": "0.1.0",
+      "version": "0.5.1",
       "dependencies": {
         "@omp-mesh/api": "workspace:*",
         "@omp-mesh/console": "workspace:*",

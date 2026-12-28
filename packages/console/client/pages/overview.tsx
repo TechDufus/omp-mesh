@@ -166,6 +166,17 @@ function attention(health: Health, people: readonly Person[], machines: readonly
 			),
 		});
 	}
+	if (health.update.available && health.update.latest) {
+		found.push({
+			id: "update",
+			tone: "off",
+			text: (
+				<>
+					omp-mesh {health.update.latest} is available (this relay runs {health.version}). <a href="#/health">See Health</a>
+				</>
+			),
+		});
+	}
 	return found;
 }
 

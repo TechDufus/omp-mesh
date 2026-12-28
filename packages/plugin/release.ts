@@ -9,6 +9,7 @@ import { join } from "node:path";
 
 const ROOT = join(import.meta.dir, "../..");
 const MANIFEST = join(import.meta.dir, "package.json");
+const RELAY_MANIFEST = join(ROOT, "packages/relay/package.json");
 const DIST = join(import.meta.dir, "dist");
 const RELEASE = join(ROOT, "release");
 
@@ -32,13 +33,17 @@ async function make(version: string): Promise<void> {
 	// The same one again is for a branch that was brought up to date.
 	if (!/^\d+\.\d+\.\d+$/.test(version) || Bun.semver.order(version, last) < 0) fail(`usage: bun run release <version>, ${last} or later`);
 	await Bun.write(MANIFEST, manifest.replace(/("version":\s*")[^"]*/, `$1${version}`));
+	if (await Bun.file(RELAY_MANIFEST).exists()) {
+		const relayManifest = await Bun.file(RELAY_MANIFEST).text();
+		await Bun.write(RELAY_MANIFEST, relayManifest.replace(/("version":\s*")[^"]*/, `$1${version}`));
+	}
 	// It names the version too, and the next install of anybody would change it.
 	const locked = run(process.execPath, "install", "--lockfile-only");
 	if (locked.exitCode !== 0) fail(`bun.lock could not be brought up to date: ${locked.stderr}`);
 	await build();
 	await rm(RELEASE, { recursive: true, force: true });
 	await cp(DIST, RELEASE, { recursive: true });
-	console.log(`release/ holds omp-mesh ${version}. Commit it with packages/plugin/package.json and bun.lock in a pull request of its own.`);
+	console.log(`release/ holds omp-mesh ${version}. Commit it with packages/plugin/package.json, packages/relay/package.json and bun.lock in a pull request of its own.`);
 }
 
 async function check(before: string): Promise<void> {

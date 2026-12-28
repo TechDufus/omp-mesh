@@ -218,8 +218,11 @@ export const auditEntry = object({
 	result: choice("ok", "refused"),
 });
 
+export const INSTALL_MODES = ["writable", "readonly", "container", "source"] as const;
+
 export const health = object({
 	version: text(),
+	revision: optional(text()),
 	now: time,
 	started_at: time,
 	public_url: optional(text()),
@@ -250,6 +253,20 @@ export const health = object({
 		/** Owners and admins with none that works here. */
 		without: list(ref),
 	}),
+	/** Release update status; checks GitHub Releases daily when enabled, never storing untrusted text or links. */
+	update: object({
+		enabled: bool,
+		/** True when `--no-update-check` prevents checks on this relay. */
+		forced_off: optional(bool),
+		/** How this binary is installed: determines whether an operator updates in place or rolls a container image. */
+		install: choice(...INSTALL_MODES),
+		target: optional(text()),
+		latest: optional(text()),
+		published_at: optional(time),
+		available: bool,
+		checked_at: optional(time),
+		problem: optional(text()),
+	}),
 });
 
 export const USAGE_MODES = ["people", "groups"] as const;
@@ -267,6 +284,10 @@ export const settings = object({
 	metrics: choice(...USAGE_MODES),
 	/** Which day a number belongs to. Days already recorded stay as they are when it changes. */
 	time_zone: timeZone,
+	/** Check GitHub Releases daily for newer omp-mesh versions. */
+	check_updates: bool,
+	/** True when `--no-update-check` was passed on `serve`, overriding `check_updates`. */
+	check_updates_locked: optional(bool),
 	version,
 	/** Set with `serve --public-url`; it cannot be changed through the API. */
 	public_url: optional(text()),
@@ -619,6 +640,7 @@ export type Delivery = Infer<typeof delivery>;
 export type ServiceKey = Infer<typeof serviceKey>;
 export type AuditEntry = Infer<typeof auditEntry>;
 export type Health = Infer<typeof health>;
+export type InstallMode = (typeof INSTALL_MODES)[number];
 export type Settings = Infer<typeof settings>;
 export type MetricsNumbers = Infer<typeof numbers>;
 export type MetricsDay = Infer<typeof metricsDay>;

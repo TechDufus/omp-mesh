@@ -2,7 +2,6 @@
 import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { ApiError, type Backup, type Health, type Settings } from "@omp-mesh/api";
-import pkg from "../../package.json";
 import { fileReason } from "../store/backup";
 import { dateOf, zoneName } from "../store/days";
 import { prepareDir } from "../store/db";
@@ -48,7 +47,8 @@ function health(ctx: Ctx): Health {
 		.get()?.at;
 	const latest = backups(ctx)[0];
 	return {
-		version: pkg.version,
+		version: ctx.updates.version,
+		...(ctx.updates.revision ? { revision: ctx.updates.revision } : {}),
 		now,
 		started_at: ctx.startedAt,
 		public_url: ctx.publicUrl,
@@ -79,6 +79,7 @@ function health(ctx: Ctx): Health {
 		ending: ending(ctx),
 		proxy: ctx.hub.proxyRefused,
 		passkeys: passkeyHealth(ctx),
+		update: ctx.updates.state(),
 	};
 }
 
@@ -118,27 +119,51 @@ function ending(ctx: Ctx): Health["ending"] {
 
 function settings(ctx: Ctx): Settings {
 	const row = ctx.db
-		.query<{ new_projects_hidden: number; metrics: Settings["metrics"]; time_zone: string; version: number }, []>("SELECT new_projects_hidden, metrics, time_zone, version FROM settings")
+		.query<{ new_projects_hidden: number; metrics: Settings["metrics"]; time_zone: string; check_updates: number; version: number }, []>(
+			"SELECT new_projects_hidden, metrics, time_zone, check_updates, version FROM settings",
+		)
 		.get();
 	if (!row) throw new Error("the relay database has no settings");
-	return { ...row, new_projects_hidden: row.new_projects_hidden === 1, public_url: ctx.publicUrl };
+	return {
+		...row,
+		new_projects_hidden: row.new_projects_hidden === 1,
+		check_updates: row.check_updates === 1,
+		...(ctx.updates.forcedOff ? { check_updates_locked: true } : {}),
+		public_url: ctx.publicUrl,
+	};
 }
 
-export const system: Handlers<"health.get" | "settings.get" | "settings.update" | "backups.list" | "backups.create"> = {
+export const system: Handlers<"health.get" | "health.checkUpdate" | "settings.get" | "settings.update" | "backups.list" | "backups.create"> = {
 	"health.get": health,
+	"health.checkUpdate": async ctx => {
+		try {
+			await ctx.updates.checkNow();
+		} catch (error) {
+			throw new ApiError("conflict", error instanceof Error ? error.message : "update checks are disabled on this relay");
+		}
+		return health(ctx);
+	},
 	"settings.get": settings,
-	"settings.update": (ctx, { new_projects_hidden, metrics, time_zone, version }) => {
+	"settings.update": (ctx, { new_projects_hidden, metrics, time_zone, check_updates, version }) => {
 		const zone = time_zone === undefined ? undefined : zoneName(time_zone);
 		if (time_zone !== undefined && zone === undefined) throw new ApiError("bad_request", `${time_zone} is not a time zone; name one such as Europe/Berlin`);
 		ctx.hub.changeSettings(() => {
 			sameVersion(settings(ctx), version);
 			ctx.db
-				.query("UPDATE settings SET new_projects_hidden = coalesce(?, new_projects_hidden), metrics = coalesce(?, metrics), time_zone = coalesce(?, time_zone), version = version + 1")
-				.run(new_projects_hidden === undefined ? null : Number(new_projects_hidden), metrics ?? null, zone ?? null);
+				.query(
+					"UPDATE settings SET new_projects_hidden = coalesce(?, new_projects_hidden), metrics = coalesce(?, metrics), time_zone = coalesce(?, time_zone), check_updates = coalesce(?, check_updates), version = version + 1",
+				)
+				.run(
+					new_projects_hidden === undefined ? null : Number(new_projects_hidden),
+					metrics ?? null,
+					zone ?? null,
+					check_updates === undefined ? null : Number(check_updates),
+				);
 			const changed = [
 				...(new_projects_hidden === undefined ? [] : [`new projects ${new_projects_hidden ? "hidden" : "listed"}`]),
 				...(metrics === undefined ? [] : [`numbers ${metrics === "groups" ? "only of groups" : "per person"}`]),
 				...(zone === undefined ? [] : [`time zone ${zone}`]),
+				...(check_updates === undefined ? [] : [`update checks ${check_updates ? "on" : "off"}`]),
 			];
 			record(ctx, changed.join(", "));
 		});

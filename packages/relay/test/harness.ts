@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { InstallMode } from "@omp-mesh/api";
 import {
 	type ClientFrame,
 	type ClientFrameOf,
@@ -217,6 +218,12 @@ export class Mesh {
 	#clients: Client[] = [];
 	/** Where the relay takes GitHub to be. Nothing listens there unless a test says where an invented one does. */
 	githubUrl = "http://127.0.0.1:9";
+	/** Where the relay checks for newer releases; absent disables checks in tests unless overridden. */
+	updateUrl?: string;
+	noUpdateCheck?: boolean;
+	updateVersion?: string;
+	updateRevision?: string;
+	installMode?: InstallMode;
 	/** The relay's `--public-url`; https makes owners and admins need a passkey. */
 	publicUrl?: string;
 	/** Owners and admins need a passkey on this loopback relay too. */
@@ -249,7 +256,22 @@ export class Mesh {
 	}
 
 	async boot(): Promise<void> {
-		this.relay = await startRelay({ dir: this.dir, host: "127.0.0.1", port: 0, now: () => this.time, timeZone: "UTC", githubUrl: this.githubUrl, publicUrl: this.publicUrl, requirePasskeys: this.requirePasskeys, log: line => this.logged.push(line) });
+		this.relay = await startRelay({
+			dir: this.dir,
+			host: "127.0.0.1",
+			port: 0,
+			now: () => this.time,
+			timeZone: "UTC",
+			githubUrl: this.githubUrl,
+			noUpdateCheck: this.noUpdateCheck ?? this.updateUrl === undefined,
+			updateUrl: this.updateUrl,
+			updateVersion: this.updateVersion,
+			updateRevision: this.updateRevision,
+			installMode: this.installMode,
+			publicUrl: this.publicUrl,
+			requirePasskeys: this.requirePasskeys,
+			log: line => this.logged.push(line),
+		});
 	}
 
 	async restart(): Promise<void> {
