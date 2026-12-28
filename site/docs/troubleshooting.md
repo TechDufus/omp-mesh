@@ -18,7 +18,7 @@ The plugin could not start, and the message says why. Fix that and `/restart`. M
 
 `relay.json` or the key beside it cannot be read, often after an edit by hand. Repair the JSON, then `/restart`. If it cannot be repaired, have this machine removed on the relay (`omp-mesh-relay revoke`, or in the console), and join again with a new code. Without that, the old entry stays, and the new one may get no messages.
 
-### omp-mesh 0.3.2 is installed, and this omp still runs 0.3.1
+### omp-mesh 0.5.0 is installed, and this omp still runs 0.4.0
 
 Type `/restart`. It goes on with the conversation.
 

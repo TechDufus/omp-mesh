@@ -30,7 +30,7 @@ mesh.example.org: connected as alice@laptop.1
 Your other agents see of this conversation:
   changed src/session.ts, last 2 min ago
 Numbers are recorded here (kept per person, never text). Today from this machine: 12 prompt(s), 12 run(s), 24 model call(s), 2.8K tokens in and 72 cached, 48 out, about $0.42.
-omp-mesh 0.3.1.
+omp-mesh 0.5.0.
 
 web-app
   alice
@@ -112,7 +112,7 @@ Each waiting message is listed with its sender, its age and its text, shortened.
 
 ### Numbers and version
 
-The numbers line is there when the relay records [metrics](./console.md#metrics). The version line shows the plugin that runs. When a newer one is installed it reads `omp-mesh 0.3.1 runs here, and 0.3.2 is installed: /restart loads it.`
+The numbers line is there when the relay records [metrics](./console.md#metrics). The version line shows the plugin that runs. When a newer one is installed it reads `omp-mesh 0.4.0 runs here, and 0.5.0 is installed: /restart loads it.`
 
 ### Projects and people
 
@@ -136,7 +136,7 @@ In a conversation on no relay, `/mesh` says why:
 
 ```text
 omp-mesh: this conversation is not connected. This folder is not a git checkout. omp connects by itself in a checkout of a repository a relay lists.
-omp-mesh 0.3.1. /mesh shows who is here and what waits. /mesh take lets in what waits. /mesh connect <code> [as <name>] joins a relay; without a code it makes one for another machine of yours. /mesh leave removes this machine's access.
+omp-mesh 0.5.0. /mesh shows who is here and what waits. /mesh take lets in what waits. /mesh connect <code> [as <name>] joins a relay; without a code it makes one for another machine of yours. /mesh leave removes this machine's access.
 ```
 
 It may first ask you about this folder or a new repository owner. Every reason is in [when something is wrong](./troubleshooting.md#not-connected).

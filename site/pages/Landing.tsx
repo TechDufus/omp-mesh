@@ -213,7 +213,7 @@ const ACCESS = [
 ];
 
 const SHOWN = [
-	{ name: "Others on the project see", text: "Your name and machine, whether omp is busy or idle, how long ago you typed, and the branch and issue you are on. In the console also your role and GitHub name." },
+	{ name: "Others on the project see", text: "Your name and machine, linked GitHub username and display name, whether omp is busy or idle, how long ago you typed, and the branch and issue you are on. In the console also your role." },
 	{ name: "They do not see", text: "The conversation, which files you changed, what your agents claimed, and your other projects." },
 ] as const;
 

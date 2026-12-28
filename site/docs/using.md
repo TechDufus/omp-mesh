@@ -27,7 +27,7 @@ mesh web-app · 1 agent here
 | `removed` | The relay no longer accepts this machine |
 | `branch hidden` | This conversation read something private, so its [branch and issue are not shown](./privacy.md#when-a-conversation-stops-showing-its-branch-and-issue) |
 | `2 waiting` | Messages wait for you |
-| `/restart for 0.3.2` | A newer plugin is installed. `/restart` loads it |
+| `/restart for 0.5.0` | A newer plugin is installed. `/restart` loads it |
 
 No status line means that this conversation is on no relay. `/mesh` says why.
 
@@ -71,7 +71,7 @@ mesh.example.org: connected as alice@laptop.1
   from alice@desk.1, 4 min ago: Tests for the login are half done.
 Your other agents see of this conversation:
   changed src/session.ts, last 2 min ago
-omp-mesh 0.3.1.
+omp-mesh 0.5.0.
 
 web-app
   alice
@@ -124,7 +124,7 @@ Ask Bob's agent on web-app whether the checkout form is changing for issue 3.
 
 If Bob's GitHub username is `builder` and his profile says **Bob Smith**, your agent can look up “Bob” in `agent://peers` and find his verified mesh address, `bob@web-app`. If two people match, give the full name or GitHub username. A project address reaches one agent, not all of Bob's agents.
 
-The relay gets the display name when someone links GitHub or signs in again. If no usable name is listed, use the GitHub username or mesh handle. A profile never creates a route.
+The relay gets the display name when someone links GitHub or signs in again. Display-name hints in `agent://peers` require an updated relay and plugin 0.5.0 or later. If no usable name is listed, use the GitHub username or mesh handle. A profile never creates a route.
 
 The first exchange with another person limits this conversation to that project. A reply is a new direct message; there are no automatic replies or progress notes between people.
 

@@ -1,6 +1,6 @@
 # Roadmap
 
-Each phase ends with something that can be shown to work or fail. Direct messages on shared projects shipped in 0.4.0. The [team gate](#team-gate) covers rollout, not a switch or another enrollment step.
+Each phase ends with something that can be shown to work or fail. Direct messages on shared projects shipped in 0.4.0, GitHub display-name hints in 0.5.0, and live cross-account messaging between two people has been verified over a public relay endpoint with invited GitHub accounts. The [team gate](#team-gate) covers rollout, not a switch or another enrollment step.
 
 ```mermaid
 flowchart LR
@@ -73,7 +73,7 @@ These are the conditions for rolling out direct project messages. They apply equ
 
 ## Internet gate
 
-No relay gets a public address, not even for one person, until all of these hold (D51):
+These are the conditions before recommending a general public internet relay (D51). An owner-operated early test deployment with invited accounts has been run against a public endpoint, while the remaining items below (independent relay and console reviews, claiming the `omp-mesh` npm package name, and rehearsing a break-in response) still stand for general rollout:
 
 - Signed out, the relay tells only that it is one, how to sign in and that it is up: no names, counts or version. Every other operation refuses, tested over the whole table of operations, so that a new one cannot be forgotten.
 - Owners and admins need a passkey besides GitHub, so that a stolen GitHub account is not enough. The command line on the relay's machine stays the way back in.
