@@ -18,8 +18,8 @@ bun run build:relay
 To build from a specific public source release instead of the moving default branch, clone its tag. For example:
 
 ```sh
-git clone --branch v0.4.0 https://github.com/TechDufus/omp-mesh omp-mesh-v0.4.0
-cd omp-mesh-v0.4.0
+git clone --branch v0.5.0 https://github.com/TechDufus/omp-mesh omp-mesh-v0.5.0
+cd omp-mesh-v0.5.0
 git rev-parse HEAD
 bun install --frozen-lockfile
 bun run build:relay
@@ -34,7 +34,7 @@ sudo install -m 755 dist/omp-mesh-relay /usr/local/bin/
 omp-mesh-relay --version
 ```
 
-`omp-mesh-relay --version` prints the relay's own version. A relay built from `v0.4.0` reports `0.1.0` by design: `v0.4.0` identifies the source release and plugin version `0.4.0`, not the relay version. Use the tag and commit you recorded to identify the source you built from.
+`omp-mesh-relay --version` prints the relay's own version. A relay built from `v0.5.0` reports `0.1.0` by design: `v0.5.0` identifies the source release and plugin version `0.5.0`, not the relay version. Use the tag and commit you recorded to identify the source you built from.
 
 > **Note:** If the relay is to run on another machine, build it with Bun from [bun.sh](https://bun.sh), not with one from your distribution's packages. Arch's Bun, for example, needs libraries of that system, and so does every program it builds. The [container](#in-a-container) is built with the right one.
 

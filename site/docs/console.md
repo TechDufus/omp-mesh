@@ -60,7 +60,7 @@ With an organization, the relay compares its members every hour and suspends who
 
 Use only invented accounts and a fresh, private data directory. This simulates GitHub on your own machine; never point a shared relay at the stand-in or enter real credentials. Use separate disposable browser contexts for Alice and Bob so they do not share a sign-in.
 
-1. From the [v0.4.0 source release](https://github.com/TechDufus/omp-mesh/tree/v0.4.0), run `bun install && bun run build:relay`. Start the seed in one terminal and leave it running:
+1. From the [v0.5.0 source release](https://github.com/TechDufus/omp-mesh/tree/v0.5.0), run `bun install && bun run build:relay`. Start the seed in one terminal and leave it running:
 
    ```sh
    bun packages/relay/src/seed-github.ts --port 0
