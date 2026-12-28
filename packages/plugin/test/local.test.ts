@@ -63,6 +63,16 @@ test.each([
 	["bash", { command: `awk -F':' -v p="$pid" 'BEGIN { print "hi" > ("agent://" p) }'` }, { pids: [], unclear: true }],
 	["bash", { command: `perl -e 'open my $f, ">", "agent://" . $ENV{P}'` }, { pids: [], unclear: true }],
 	["bash", { command: `perl -e 'open my $f, ">", "agent://".$p'` }, { pids: [], unclear: true }],
+	// Real writes and non-allowlisted commands still trigger (#107).
+	["bash", { command: "tee model.ts <<'EOF'\nconst path = `agent://${to}`;\nEOF" }, { pids: [], unclear: true }],
+	["bash", { command: "bash <<'EOF'\necho hi > agent://$PID\nEOF" }, { pids: [], unclear: true }],
+	["bash", { command: "python3 - <<'EOF'\nwrite(f\"agent://{pid}\")\nEOF" }, { pids: [], unclear: true }],
+	["bash", { command: "grep -rn 'agent://${' src > agent://$PID" }, { pids: [], unclear: true }],
+	["bash", { command: 'git commit -m "$(echo hi > agent://$PID)"' }, { pids: [], unclear: true }],
+	["bash", { command: 'git commit -m "$(echo hi > agent://12)"' }, { pids: [12], unclear: false }],
+	["bash", { command: "git commit -m 'foo\\'; echo hi > agent://$PID" }, { pids: [], unclear: true }],
+	["bash", { command: "rg --pre='echo hi > agent://$PID' foo src" }, { pids: [], unclear: true }],
+	["bash", { command: "git commit -F - <<EOF\n$(echo hi > agent://$PID)\nEOF" }, { pids: [], unclear: true }],
 ])("localTargets of %s %p", (tool, input, expected) => {
 	expect(localTargets(tool, input)).toEqual(expected);
 });
@@ -85,6 +95,14 @@ test.each([
 	["eval", { code: 'import re\nre.findall(r"agent://(\\d+)", text)' }],
 	["eval", { code: 're.compile("agent://\\\\S+")' }],
 	["eval", { code: 'if line.startswith("agent://"):\n    name = line[len("agent://"):]' }],
+	// Non-executing command text arguments (#107).
+	["bash", { command: "grep -rn 'agent://${' src" }],
+	["bash", { command: "rg 'agent://${pid}' src" }],
+	["bash", { command: "git commit -F - <<'EOF'\nsee agent://${pid}\nEOF" }],
+	["bash", { command: 'git commit -m "handle agent://${pid} and agent://12"' }],
+	["bash", { command: "git log --grep 'agent://${pid}'" }],
+	["bash", { command: "gh issue create --title 'Fix agent://${pid}' --body 'see agent://${to}'" }],
+	["bash", { command: "gh pr create --title 'Fix' --body \"$(cat <<'EOF'\nconst p = `agent://${pid}`;\nEOF\n)\"" }],
 ])("localTargets of %s %p is nothing", (tool, input) => {
 	expect(localTargets(tool, input)).toBeUndefined();
 });

@@ -1,6 +1,7 @@
 import { readFileSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { writePrivate } from "./sessions";
+import { inSpans, inertTextSpans, type Span } from "./shell-text";
 
 export interface LocalSession {
 	pid: number;
@@ -116,7 +117,12 @@ export function localTargets(toolName: string, input: Record<string, unknown>): 
 		if (/^\d+$/.test(host)) pids.add(Number(host));
 		else unclear = /[$%{\\`*]/.test(host);
 	} else {
+		let inert: Span[] | undefined;
 		for (const match of text.matchAll(/agent:\/\/([^\s/?#'"`;|&<>(),\]}]*)/gi)) {
+			if (toolName === "bash") {
+				inert ??= inertTextSpans(text);
+				if (inSpans(inert, match.index)) continue;
+			}
 			const rest = text.slice(match.index + match[0].length);
 			const quotes = QUOTES.exec(rest)?.[0] ?? "";
 			const after = rest.slice(quotes.length);
