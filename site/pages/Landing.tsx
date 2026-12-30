@@ -280,7 +280,7 @@ function Projects({ prefix }: { prefix: string }) {
 						<code>write agent://bob@web-app</code>
 						<span>{sentText("bob@web-app", "pending", true, false, true)}</span>
 					</p>
-					<p>One eligible conversation gets the message. To reach only a particular conversation, use its address, such as <code>bob@desk.1</code>. Bob's agent decides what to do with the message.</p>
+					<p>By default Bob can preview the message in <code>/mesh inbox</code>, accept once, allow Alice on this project or dismiss it. Only one idle agent can receive it. To reach only a particular conversation, use its address, such as <code>bob@desk.1</code>.</p>
 				</div>
 				<div className="panel shown">
 					<Facts facts={SHOWN} />
@@ -331,7 +331,7 @@ const TOOLS: Record<Call["id"], { title: string; text: string; between?: ReactNo
 			</>
 		),
 	},
-	ask: { title: "Write to an agent", text: "Between your own machines an idle agent starts a run for the message. A busy one reads it at its next step.", between: "Encrypted direct text can wake one idle agent. It never joins a busy run." },
+	ask: { title: "Write to an agent", text: "By default, between your own machines an idle agent starts a run for the message. A busy one reads it at its next step.", between: "The recipient decides who can wake an idle agent. Encrypted direct text never joins a busy run." },
 	claim: { title: "Claim an issue or files", text: "The other agents see the claim, and are told when they start on the same. It blocks nobody.", between: "Claims are not shown." },
 	wait: { title: "Wait for the answer", text: "The answer arrives in the conversation that asked, with the address it came from." },
 };

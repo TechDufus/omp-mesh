@@ -6,6 +6,7 @@ Status: **step A, the console, the metrics and sign-in with GitHub are built**. 
 
 - People sign in with GitHub, as members of one organization or as accounts an admin invited. Nobody hands out join codes by hand any more.
 - People get into projects directly or through a team. Only admins change that. Either grant authorizes encrypted direct messages between project members on supporting clients. Neither a role nor a console sign-in does.
+- Project access permits contact, not automatic wake. Only the recipient manages allowances and device settings in omp's `/mesh inbox` (D64). A console release cannot accept a message for them.
 - One HTTP API does everything. The console, the command line and scripts use the same operations, checks and audit log.
 - Admins see many numbers per person, and never the text of a message.
 

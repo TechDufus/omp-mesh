@@ -20,6 +20,7 @@ import {
 import type { ServerWebSocket } from "bun";
 import { type Change, compare, snapshot } from "./access";
 import type { BackupJob, BackupResult } from "./backup-worker";
+import { automatic, type Policy, syncInbox } from "./inbox";
 import { QuietLog } from "./limiter";
 import { changedMail, type MailSession, receivesMail, syncMail } from "./mail";
 import { ReportThread } from "./report-thread";
@@ -114,6 +115,11 @@ export interface Conversation {
 	instance: string;
 	declared: string[];
 	mail?: MailSession;
+	inbox: boolean;
+	inboxSummary?: string;
+	policy: Policy;
+	/** Human acceptance is for one attempt on this connection only. */
+	accepted: Map<string, number>;
 	/** Neither this connection nor this device has ever advertised sealed mail. */
 	legacy: boolean;
 	state: "idle" | "busy";
@@ -487,7 +493,10 @@ export class Hub {
 			if (event.what === "delivered") this.meter.delivered(event.sender, event.recipient, event.project);
 			else this.meter.count(event.member, [event.project], { [event.what]: 1 });
 		}
-		for (const { agentId, delivery } of fx.gone) this.sendTo(agentId, { t: "gone", delivery });
+		for (const { agentId, delivery } of fx.gone) {
+			this.live.get(agentId)?.accepted.delete(delivery);
+			this.sendTo(agentId, { t: "gone", delivery });
+		}
 		for (const id of fx.receipts) {
 			const row = deliveryById(this.store.db, id);
 			if (row) this.sendTo(row.from_agent, receiptOf(row));
@@ -517,6 +526,7 @@ export class Hub {
 	syncWaiting(): void {
 		const listening = [...this.live.values()].filter(c => c.conn && c.vouched);
 		if (listening.length === 0) return;
+		syncInbox(this, listening);
 		const now = this.store.now();
 		const held = Map.groupBy(heldMessages(this.store.db, [...new Set(listening.map(c => c.memberId))], now), row => row.to_member);
 		// Many messages wait for few conversations: each is looked up once.
@@ -528,7 +538,7 @@ export class Hub {
 		};
 		for (const conversation of listening) {
 			if (!conversation.conn) continue;
-			const mine = held.get(conversation.memberId) ?? [];
+			const mine = conversation.policy.own === "queue" ? [] : held.get(conversation.memberId) ?? [];
 			const projects = mine.length > 0 ? this.declaredIds(conversation) : new Set<string>();
 			const here = mine.filter(row => (conversation.legacy || row.from_member === conversation.memberId) && comesWithPrompt(row, conversation, projects, ended));
 			const oldest = here.slice(0, MAX_WAITING_ITEMS).map(row => ({ row, why: whyWaits(row) }));
@@ -582,6 +592,7 @@ export class Hub {
 			);
 			conversation.lostAt = now;
 		});
+		conversation.accepted.clear();
 		conversation.conn = undefined;
 		if (how !== "lost") this.live.delete(conversation.agentId);
 		this.log(`${conversation.address} ${how === "lost" ? "lost its connection" : how === "bye" ? "disconnected" : "ended its conversation"}`);
@@ -614,6 +625,7 @@ export class Hub {
 		const relayUpdate = vouched && this.#relayUpdate && anyMember(this.store.db, conversation.memberId)?.role === "owner" ? this.#relayUpdate : undefined;
 		return {
 			t: "welcome",
+			inbox: conversation.inbox || undefined,
 			address,
 			member,
 			joined,
@@ -777,7 +789,7 @@ export class Hub {
 					conversations.push({
 						address: c.address,
 						state: c.conn ? c.state : "away",
-						mail: (c.conn && !c.private && c.mail?.projects.includes(name)) || undefined,
+						mail: (c.conn && c.inbox && !c.private && c.mail?.projects.includes(name)) || undefined,
 						branch: c.branch,
 						issue: c.issue && remotes.includes(c.issue.repo) ? c.issue : undefined,
 						typed_ago_s: c.typedAt === undefined ? undefined : Math.max(0, Math.floor((this.store.now() - c.typedAt) / 1000)),
@@ -880,7 +892,8 @@ export class Hub {
 	/** Those of them this message could be offered to now. */
 	#pool(row: Candidate, reach: readonly Conversation[], offers: ReadonlyMap<string, number>, now: number): Conversation[] {
 		// The conversation a message names is never a way back to where it came from.
-		let pool = reach.filter(c => (offers.get(c.agentId) ?? 0) < MAX_OPEN_OFFERS && (c.agentId === row.want_agent || !returnsHome(row, c)) && receivesMail(row, c));
+		let pool = reach.filter(c => (offers.get(c.agentId) ?? 0) < MAX_OPEN_OFFERS && (c.agentId === row.want_agent || !returnsHome(row, c))
+			&& receivesMail(row, c) && automatic(this.store.db, row, c));
 		if (row.passed_agent) {
 			const rest = pool.filter(c => c.agentId !== row.passed_agent);
 			if (rest.length > 0 || (row.deadline ?? 0) > now) pool = rest;
@@ -940,27 +953,32 @@ export class Hub {
 		const made = this.store.tx(at => chosen.map(({ row, holder }) => ({ row, holder, at, attempt: offer(db, row.envelope_id, holder, at) })));
 		return () => {
 			for (const { row, holder, at, attempt } of made) {
-				if (attempt === undefined) continue;
-				this.sendTo(holder.agentId, {
-					t: "offer",
-					released: row.released === 1 || undefined,
-					delivery: row.envelope_id,
-					attempt,
-					kind: row.kind,
-					sender: {
-						member: memberName(db, row.from_member),
-						address: row.from_address,
-						device: row.from_device,
-						project: row.from_project,
-						on_project: row.on_project === 1,
-					},
-					to: row.to_text,
-					reply_to: row.reply_to ?? undefined,
-					hops: row.hops,
-					age_s: Math.floor((at - row.accepted_at) / 1000),
-				});
+				if (attempt !== undefined) this.sendOffer(row, holder, attempt, at);
 			}
 		};
+	}
+
+	sendOffer(row: DeliveryRow, holder: Conversation, attempt: number, at: number, accepted = false): void {
+		this.sendTo(holder.agentId, {
+			t: "offer",
+			accepted: accepted || undefined,
+			allowed: (!accepted && !!row.mail_to && holder.policy.others === "ask") || undefined,
+			released: row.released === 1 || undefined,
+			delivery: row.envelope_id,
+			attempt,
+			kind: row.kind,
+			sender: {
+				member: memberName(this.store.db, row.from_member),
+				address: row.from_address,
+				device: row.from_device,
+				project: row.from_project,
+				on_project: row.on_project === 1,
+			},
+			to: row.to_text,
+			reply_to: row.reply_to ?? undefined,
+			hops: row.hops,
+			age_s: Math.floor((at - row.accepted_at) / 1000),
+		});
 	}
 
 	route(): void {

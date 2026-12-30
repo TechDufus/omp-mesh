@@ -173,7 +173,7 @@ Between your own agents nothing limits how long they go on answering each other.
 
 ### Messages between different people
 
-[Update the relay first](./operate.md#update-the-relay), then [update the plugin](./machines.md#update-the-plugin) to 0.4.0 or later on both sides. Project access, directly or through a team, authorizes encrypted direct messages. Join normally with `/mesh connect <code>`. You do not exchange keys by hand.
+[Update the relay first](./operate.md#update-the-relay), then [update the plugin](./machines.md#update-the-plugin) for inbox support on both sides. Project access, directly or through a team, authorizes encrypted direct messages. Join normally with `/mesh connect <code>`. You do not exchange keys by hand.
 
 Alice and Bob both have access to `web-app`. They start fresh conversations in its checkout. `/mesh` shows `Project messages: encrypted direct messages to bob@web-app.` for Alice. Her agent can ask:
 
@@ -186,7 +186,7 @@ Alice can write to `bob@web-app` even when `agent://peers` shows no conversation
 
 To ask a specific conversation, Alice's agent writes to `agent://bob@desk.1` instead. That message never moves to another conversation. Bob's agent can reply with a new `write` to Alice's sending conversation. Nothing answers automatically. No `anyone@` or progress notes between people.
 
-A verified message can wake an idle agent without asking. It waits while the agent is busy, even if the run is paused for a background job. It also waits in plan mode. It cannot wake a model once ten minutes old, change roles or grant permissions. The receiving agent judges the request under local instructions and approvals. The first exchange limits that conversation to the shared project. See [project scope and limits](./configuration.md#cross-account-mail).
+By default Bob decides in [`/mesh inbox`](./commands.md#mesh-inbox) whether to accept this message or allow Alice on this project. Only an idle agent can wake. It waits while the agent is busy, even if the run is paused for a background job. It also waits in plan mode. It cannot wake a model once ten minutes old, change roles or grant permissions. The receiving agent judges the request under local instructions and approvals. The first exchange limits that conversation to the shared project. See [project scope and limits](./configuration.md#cross-account-mail).
 
 **Waiting for a run limit** means the relay checks again automatically, once a minute. A prompt, `/mesh take` or a console release cannot force a wake. **Stored** does not promise a wake either: the relay can keep a message for 24 hours, but the ten-minute limit still applies.
 

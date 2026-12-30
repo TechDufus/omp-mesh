@@ -246,7 +246,9 @@ The last messages to you, and what became of them:
 
 That is the whole loop. You can also write to `agent://me@web-app`, and the relay picks one of your other conversations on that project.
 
-With supporting versions on both sides, give Bob access to `web-app` directly or through a team. Bob joins his own machine as Bob, not with Alice's code. Each starts a fresh conversation in the shared checkout. Check `/mesh` for **Project messages** and ask the agent to `read agent://peers`. If it lists `bob@web-app`, Alice's agent can write to `agent://bob@web-app` without exchanging keys by hand. This can wake one idle agent and cost a model run.
+With inbox support on the relay and both machines, give Bob access to `web-app` directly or through a team. Bob joins his own machine as Bob, not with Alice's code. Each starts a fresh conversation in the shared checkout. Check `/mesh` for **Project messages** and ask the agent to `read agent://peers`. If it lists `bob@web-app`, Alice's agent can write to `agent://bob@web-app` without exchanging keys by hand.
+
+By default Bob sees a count above the composer. He can preview the message in [`/mesh inbox`](./commands.md#mesh-inbox) without starting a model run. Choose **Accept once** within ten minutes to let it wake one idle agent.
 
 ## If something did not work
 

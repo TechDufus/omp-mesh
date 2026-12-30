@@ -59,7 +59,10 @@ async function open(one: Mesh, id: string, where: () => string, parentSession?: 
 }
 
 const say = (frame: RelayFrame) => void socket.send(JSON.stringify(frame));
-const welcome = (vouched = true) => say({ t: "welcome", address: SELF, member: "alice", joined: ["web"], visiting: [], open: [], epoch: Bun.randomUUIDv7(), vouched });
+function welcome(vouched = true) {
+	say({ t: "welcome", inbox: true, address: SELF, member: "alice", joined: ["web"], visiting: [], open: [], epoch: Bun.randomUUIDv7(), vouched });
+	if (vouched) say({ t: "inbox", count: 0, items: [], allowances: [], more_allowances: false, own: "automatic", others: "automatic" });
+}
 const sends = (): SendEnvelope[] => heard.flatMap(frame => (frame.t === "send" ? [frame.envelope] : []));
 
 /** Polls, since what is awaited comes over a real socket, which no fake clock moves. */
@@ -331,6 +334,101 @@ async function sealedReply(bob: { mail: SealedMail; address: string; signing: Ke
 	return { id, body, offer: (attempt: number) => say({ t: "offer", delivery: id, attempt, kind: "message", sender, to, hops: 1, age_s: 0 }) };
 }
 
+test("a directory without inbox support is not permission to wake the agent", async () => {
+	const bob = await contact();
+	say({ t: "welcome", address: SELF, member: "alice", joined: ["web"], visiting: [], open: [], epoch: Bun.randomUUIDv7(), vouched: true });
+	say({ t: "mail_directory", project: "web", revision: 1, member: "bob", devices: [bob.binding] });
+	say({ t: "presence", project: "web", peers: [bob.presence] });
+	const { id, offer } = await sealedReply(bob, "Check the migration.", SELF);
+	offer(1);
+	await heardOut();
+	expect(heard.find(frame => frame.t === "ack" && frame.delivery === id)).toMatchObject({ state: "refused", reason: "unsupported" });
+	expect(heard.some(frame => frame.t === "take" && frame.delivery === id)).toBe(false);
+	expect(handed).toEqual([]);
+});
+
+test("accepting queued own mail mid-turn does not wait for the running prompt submission", async () => {
+	const id = Bun.randomUUIDv7();
+	const sent_at = Date.now();
+	const sig = signStatement(peer, ["message", relay.publicKey, id, "message", PEER, SELF, "web", "join this run", "", 0, sent_at]);
+	const own: Envelope = { id, kind: "message", from: PEER, to: SELF, project: "web", body: "join this run", hops: 0, sent_at, sig, sender: { member: "alice", address: PEER, device, project: "web", on_project: true }, accepted_at: sent_at, expires_at: sent_at + MINUTE };
+	stored.set(id, own);
+	say({ t: "inbox", count: 1, items: [], allowances: [], more_allowances: false, own: "queue", others: "ask" });
+	await heardOut();
+
+	const session = AgentRegistry.global().get("Main")!.session!;
+	Object.assign(session, { isStreaming: true, isRunActive: true, hasAdmittedSubmission: true, waitForAdmittedSubmissions: () => new Promise<void>(() => {}) });
+	mesh.runStarted();
+
+	const inboxPromise = mesh.inbox!.show({
+		mode: "rpc",
+		ui: {
+			async select(_title: string, options: string[]) {
+				return options.find(label => label.startsWith("1. ")) ?? "Accept once";
+			},
+			async confirm() { return true; },
+			notify() {},
+		},
+	} as never);
+	await until(() => heard.some(frame => frame.t === "inbox"));
+	const list = heard.findLast(frame => frame.t === "inbox")!;
+	say({ t: "inbox", request: list.request, count: 1, items: [{ delivery: id, from: PEER, project: "web", sent_at, expired: false }], allowances: [], more_allowances: false, own: "queue", others: "ask" });
+	await until(() => heard.some(frame => frame.t === "preview"));
+	const preview = heard.findLast(frame => frame.t === "preview")!;
+	say({ t: "preview", request: preview.request, envelope: own });
+	await until(() => heard.some(frame => frame.t === "decide"));
+	const decide = heard.findLast(frame => frame.t === "decide")!;
+	say({ t: "offer", delivery: id, attempt: 1, accepted: true, kind: "message", sender: own.sender, to: SELF, hops: 0, age_s: 0 });
+	say({ t: "decision", request: decide.request, result: "ok" });
+	await inboxPromise;
+
+	await until(() => heard.some(frame => frame.t === "take" && frame.delivery === id));
+	expect(heard.some(frame => frame.t === "ack" && frame.delivery === id && frame.state === "released")).toBe(false);
+	Object.assign(session, { isStreaming: false, isRunActive: false, hasAdmittedSubmission: false });
+	mesh.runEnded(false);
+	await until(() => handed.some(message => message.id === id));
+	expect(handed.map(message => message.id)).toEqual([id]);
+});
+
+test("switching others to automatic defers immediate peer offers until the inbox command exits", async () => {
+	const bob = await contact();
+	say({ t: "inbox", count: 1, items: [], allowances: [], more_allowances: false, own: "automatic", others: "ask" });
+	say({ t: "mail_directory", project: "web", revision: 1, member: "bob", devices: [bob.binding] });
+	say({ t: "presence", project: "web", peers: [bob.presence] });
+	await until(() => mesh.writeRefusal(bob.address) === undefined);
+	const { id, offer } = await sealedReply(bob, "Automatic now.", SELF);
+
+	const exiting = Promise.withResolvers<void>();
+	const session = AgentRegistry.global().get("Main")!.session!;
+	Object.assign(session, { hasAdmittedSubmission: true, waitForAdmittedSubmissions: () => exiting.promise });
+
+	const answers = ["Settings", "Other people's agents: Ask once", "Automatic"];
+	const inboxPromise = mesh.inbox!.show({
+		mode: "rpc",
+		ui: {
+			async select() { return answers.shift(); },
+			async confirm() { return true; },
+			notify() {},
+		},
+	} as never);
+	await until(() => heard.some(frame => frame.t === "inbox"));
+	const list = heard.findLast(frame => frame.t === "inbox")!;
+	say({ t: "inbox", request: list.request, count: 1, items: [], allowances: [], more_allowances: false, own: "automatic", others: "ask" });
+	await until(() => heard.some(frame => frame.t === "policy"));
+	const policyReq = heard.findLast(frame => frame.t === "policy")!;
+	say({ t: "inbox", count: 0, items: [], allowances: [], more_allowances: false, own: "automatic", others: "automatic" });
+	say({ t: "decision", request: policyReq.request, result: "ok" });
+	offer(1);
+	await inboxPromise;
+	await Bun.sleep(25);
+	expect(heard.some(frame => frame.t === "ack" && frame.delivery === id && frame.state === "released")).toBe(false);
+
+	Object.assign(session, { hasAdmittedSubmission: false });
+	exiting.resolve();
+	await until(() => handed.some(message => message.id === id));
+	expect(handed.map(message => message.id)).toEqual([id]);
+});
+
 test("project mail waits for native ownership to end, while my own machines can still join", async () => {
 	const bob = await contact();
 	say({ t: "mail_directory", project: "web", revision: 1, member: "bob", devices: [bob.binding] });
@@ -527,7 +625,7 @@ test("the first exchange chooses one of two matching projects for this conversat
 	const bob = await contact();
 	const carol = await contact("carol");
 	const both = () => {
-		say({ t: "welcome", address: SELF, member: "alice", joined: ["web", "docs"], visiting: [], open: [], epoch: Bun.randomUUIDv7(), vouched: true });
+		say({ t: "welcome", inbox: true, address: SELF, member: "alice", joined: ["web", "docs"], visiting: [], open: [], epoch: Bun.randomUUIDv7(), vouched: true });
 		for (const [project, person] of [["web", bob], ["docs", carol]] as const) {
 			say({ t: "mail_directory", project, revision: 1, member: person.presence.member, devices: [person.binding] });
 			say({ t: "presence", project, peers: [person.presence] });

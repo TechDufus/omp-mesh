@@ -84,6 +84,7 @@ describe("the roster", () => {
 			expect(view).toContain("bob@desk.2");
 		}
 		expect(text).toContain("issue 17");
+		expect(text).toContain("By default the recipient must accept your message or allow you on this project in `/mesh inbox`. Do not ask for a bypass.");
 	});
 
 	test("keeps people with the same first name distinct and profiles out of automatic notices", () => {
@@ -183,6 +184,8 @@ describe("answers of the relay", () => {
 
 	test("a lost grant can be at either end, and an unconfirmed delivery may already have been read", () => {
 		expect(receiptText("bob@web-app", "refused", "not_member")).toContain("sender or recipient");
+		expect(receiptText("bob@web-app", "expired", undefined, undefined, undefined, true, true)).toContain("Wake window expired before acceptance. No agent was started.");
+		expect(receiptText("bob@web-app", "refused", undefined, undefined, undefined, true)).toContain("dismissed before delivery");
 		const uncertain = receiptText("bob@web-app", "unconfirmed", "not_member");
 		expect(uncertain).toContain("may or may not have been read");
 		expect(uncertain).toContain("stopped trying");

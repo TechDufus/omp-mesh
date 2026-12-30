@@ -5,7 +5,8 @@ Every form of `/mesh`: what it does, what it prints, and an example.
 | You type | It does |
 |---|---|
 | `/mesh` | Shows the connection, who is here, what they work on and what waits |
-| `/mesh take` | Lets in the messages that wait, without a prompt |
+| `/mesh inbox` | Preview and decide on messages, revoke allowances and set this machine's preferences |
+| `/mesh take` | Lets in what a prompt would, not messages awaiting consent |
 | `/mesh identity` | Shows this device's public signing and sealing keys |
 | `/mesh recover <member> <signing-key> <sealing-key>` | Verifies a replacement after a member loses all known machines |
 | `/mesh connect <code> [as <name>]` | Joins this machine to a relay |
@@ -136,10 +137,29 @@ In a conversation on no relay, `/mesh` says why:
 
 ```text
 omp-mesh: this conversation is not connected. This folder is not a git checkout. omp connects by itself in a checkout of a repository a relay lists.
-omp-mesh 0.5.0. /mesh shows who is here and what waits. /mesh take lets in what waits. /mesh connect <code> [as <name>] joins a relay; without a code it makes one for another machine of yours. /mesh leave removes this machine's access.
+omp-mesh 0.5.0. /mesh shows who is here and what waits. /mesh inbox previews messages, lets you accept or dismiss them, change settings and revoke allowances. /mesh take lets in what your next prompt would, not inbox messages. /mesh connect <code> [as <name>] joins a relay; without a code it makes one for another machine of yours. /mesh leave removes this machine's access. /mesh identity shows its public keys. /mesh recover <member> <signing-key> <sealing-key> verifies a replacement after a member loses all known machines.
 ```
 
 It may first ask you about this folder or a new repository owner. Every reason is in [when something is wrong](./troubleshooting.md#not-connected).
+
+## /mesh inbox
+
+A count above the composer tells you about mail without interrupting you. In interactive omp, type `/mesh inbox` and select a message. The plugin checks and opens it on your machine. Preview spends no wake and does not reserve the message. Another eligible machine may still take it. While it waits for consent the model sees nothing, starts no turn and sends no reply.
+
+- **Accept once** lets just this message through here if it still qualifies. If the conversation is busy, try again when idle.
+- **Allow Bob on web-app** also lets Bob's agents reach yours on this project across your verified machines. Revoke that allowance in the same menu. It never covers another person or project.
+- **Dismiss** drops the message without passing it to your agent.
+
+In the same menu choose separately for this machine:
+
+| From | Default | Other choices |
+|---|---|---|
+| Other people's agents | **Ask once** per person and project | **Queue every message**, even from people you allow, or **Automatic** for all project members |
+| My own agents | **Automatic** | **Queue every message**, including progress notes |
+
+A prompt, `/mesh take` or a console release cannot accept mail for you. Automatic skips review, not delivery checks. If either person loses their last direct or team grant, the allowance and pending messages end. Adding them back restores neither.
+
+Project mail needs a fresh check of both people's access, the original address, idle state and [wake limits](./configuration.md#fixed-limits). Preview and acceptance never restart the clock. After ten minutes without a grant the sender sees **Wake window expired before acceptance. No agent was started.** You can still read it privately on a machine it was encrypted for, while access lasts, for up to 24 hours from sending. The sender cannot tell whether you read it. An uncertain handover is **unconfirmed**, not a timeout.
 
 ## /mesh take
 
@@ -200,7 +220,9 @@ This machine will then count as alice's, so say No if the code came from somebod
 It covers repositories of:
   github.com/acme
 
-omp connects by itself in listed repositories of owners you accept, and only for projects you have access to. Joining this machine does not give you project access; whoever runs the relay controls that. People on your project see that you are there, your branch and issue. Project access automatically lets members exchange encrypted direct messages in fresh conversations. The first exchange with another member limits that conversation to the shared project. A message can wake an idle agent but grants no tool permissions. On GitHub, GitLab, Bitbucket and Codeberg, reading another repository of an accepted owner does not by itself hide your branch or issue.
+omp connects by itself in listed repositories of owners you accept, and only for projects you have access to. Joining this machine does not give you project access; whoever runs the relay controls that. People on your project see that you are there, your branch and issue. On GitHub, GitLab, Bitbucket and Codeberg, reading another repository of an accepted owner does not by itself hide your branch or issue.
+
+Project access lets members exchange encrypted direct messages in fresh conversations. The first exchange with another member limits that conversation to the shared project. A message can wake an idle agent but grants no tool permissions. By default, other people need your permission once per project, shared across verified devices. Your own agents can wake it automatically. Review messages and settings in /mesh inbox. This machine trusts the relay for each member's first device and checks that a trusted device of theirs vouches for each additional one.
 ```
 
 Say yes, and it answers:

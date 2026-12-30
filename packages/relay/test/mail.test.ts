@@ -20,8 +20,29 @@ function binding(device: Device, name = device.name) {
 	return { encryption_key, sig };
 }
 
-function open(device: Device, mail = binding(device), mail_projects = [project]) {
-	return mesh.open(device, { mail, mail_projects });
+async function policy(peer: Peer, others: "automatic" | "ask" | "queue", own: "automatic" | "queue" = "automatic") {
+	const request = crypto.randomUUID();
+	peer.write({ t: "policy", request, others, own });
+	expect((await peer.next("decision", f => f.request === request)).result).toBe("ok");
+}
+
+async function inbox(peer: Peer, offset = 0) {
+	const request = crypto.randomUUID();
+	peer.write({ t: "inbox", request, offset });
+	return peer.next("inbox", f => f.request === request);
+}
+
+async function decide(peer: Peer, delivery: string, action: "accept" | "allow" | "dismiss") {
+	const request = crypto.randomUUID();
+	peer.write({ t: "decide", delivery, action, request });
+	return (await peer.next("decision", f => f.request === request)).result;
+}
+
+/** Existing delivery tests exercise unattended mail, independently of the default policy. */
+async function open(device: Device, mail = binding(device), mail_projects = [project]) {
+	const peer = await mesh.open(device, { mail, mail_projects, inbox: true });
+	if (peer.welcome.vouched) await policy(peer, "automatic");
+	return peer;
 }
 
 /** Check the wire refusal itself, not an error from a client waiting for a welcome that will never come. */
@@ -64,6 +85,182 @@ async function remove(device: Device, how: string) {
 	client.write({ t: "leave", device: device.id, sig });
 	await client.next("left");
 }
+
+test("two previews claim nothing; one fresh grant wins and neither a prompt nor a second acceptance can take it", async () => {
+	const alice = await open(await mesh.device("alice"));
+	const laptop = await mesh.device("bob");
+	const desk = await mesh.device("bob", "desk");
+	const bob = await mesh.open(laptop, { inbox: true, mail: binding(laptop), mail_projects: [project] });
+	const other = await mesh.open(desk, { inbox: true, mail: binding(desk), mail_projects: [project] });
+	const encrypted = body(laptop, desk);
+	const { id } = await alice.say({ ...toBob, body: encrypted });
+	for (const reader of [bob, other]) {
+		expect(await reader.next("inbox", f => f.count === 1)).toMatchObject({ own: "automatic", others: "ask", items: [] });
+		expect((await inbox(reader)).items).toMatchObject([{ delivery: id, from: alice.address, expired: false }]);
+		reader.write({ t: "preview", request: crypto.randomUUID(), delivery: id });
+		expect((await reader.next("preview")).envelope.body).toBe(encrypted);
+		reader.write({ t: "take_held", max_bytes: 65536 });
+		expect(await reader.drain("grant")).toEqual([]);
+		expect(await reader.drain("offer")).toEqual([]);
+	}
+	expect(await alice.stateOf(id)).toBe("pending");
+	expect(await decide(other, id, "accept")).toBe("ok");
+	expect(await decide(bob, id, "allow")).toBe("unavailable");
+	const grant = await other.accept(id);
+	await other.ack(id, grant.attempt, "recorded");
+	expect((await inbox(bob)).count).toBe(0);
+	expect((await inbox(bob)).allowances).toEqual([]);
+	const next = await alice.say({ ...toBob, body: encrypted });
+	expect(next.state).toBe("pending");
+	expect(await decide(bob, next.id, "dismiss")).toBe("ok");
+	expect(await alice.stateOf(next.id)).toBe("refused");
+	expect(await decide(other, next.id, "accept")).toBe("unavailable");
+});
+
+test.each(["alice", "bob"])("the allowance survives a redundant grant loss, not offline removal and re-addition of %s", async name => {
+	await mesh.admin({ cmd: "team-add", name: "platform", members: [name], projects: [project] });
+	await mesh.admin({ cmd: "member-add", name: "alice", projects: ["api"] });
+	const alice = await open(await mesh.device("alice"), undefined, [project, "api"]);
+	const laptop = await mesh.device("bob");
+	const desk = await mesh.device("bob", "desk");
+	const opts = { inbox: true, mail: binding(laptop), mail_projects: [project, "api"] };
+	const bob = await mesh.open(laptop, opts);
+	const other = await mesh.open(desk, { inbox: true, mail: binding(desk), mail_projects: [project] });
+	const first = await alice.say({ ...toBob, body: body(desk) });
+	expect(await decide(other, first.id, "allow")).toBe("ok");
+	await other.ack(first.id, (await other.accept(first.id)).attempt, "recorded");
+	await mesh.admin({ cmd: "member-remove", name, projects: [project] });
+	expect((await inbox(bob)).allowances).toEqual([{ member: "alice", project }]);
+	const cross = await alice.say({ to: "bob@api", project: "api", body: body(laptop) });
+	expect(cross.state).toBe("pending");
+	const draft = { ...toBob, body: body(laptop) };
+	const same = await alice.say(draft);
+	expect((await bob.next("offer", f => f.delivery === same.id)).allowed).toBe(true);
+	await bob.close();
+	await mesh.admin({ cmd: "team-remove", name: "platform", members: [name], projects: [] });
+	await mesh.admin({ cmd: "member-add", name, projects: [project] });
+	const back = await mesh.reopen(bob, opts);
+	expect(await alice.stateOf(same.id)).toBe("refused");
+	expect((await inbox(back)).allowances).toEqual([]);
+	const again = await alice.say(draft);
+	expect(again.state).toBe("pending");
+	expect((await inbox(back)).items.map(item => item.delivery)).toEqual([cross.id, again.id]);
+});
+
+test("queue on one device overrides a shared allowance, another can still take it, revoking withdraws an outstanding offer", async () => {
+	const alice = await open(await mesh.device("alice"));
+	const laptop = await mesh.device("bob");
+	const desk = await mesh.device("bob", "desk");
+	const bob = await mesh.open(laptop, { inbox: true, mail: binding(laptop), mail_projects: [project] });
+	const other = await mesh.open(desk, { inbox: true, mail: binding(desk), mail_projects: [project] });
+	await policy(bob, "queue");
+	const draft = { ...toBob, body: body(laptop, desk) };
+	const first = await alice.say(draft);
+	expect(await decide(bob, first.id, "allow")).toBe("ok");
+	await bob.ack(first.id, (await bob.accept(first.id)).attempt, "recorded");
+	const next = await alice.say(draft);
+	const attempt = (await other.next("offer", f => f.delivery === next.id)).attempt;
+	expect(await bob.drain("offer")).toEqual([]);
+	const request = crypto.randomUUID();
+	bob.write({ t: "revoke", request, member: "alice", project });
+	expect((await bob.next("decision", f => f.request === request)).result).toBe("ok");
+	await other.next("gone", f => f.delivery === next.id);
+	other.write({ t: "take", delivery: next.id, attempt, run: true });
+	expect(await other.drain("grant")).toEqual([]);
+	expect((await inbox(other)).items[0].delivery).toBe(next.id);
+	await policy(other, "automatic");
+	await other.ack(next.id, (await other.accept(next.id)).attempt, "recorded");
+	const exact = await alice.say({ to: bob.address, project, body: body(laptop) });
+	expect(exact.state).toBe("pending");
+	expect((await inbox(other)).items).toEqual([]);
+	expect(await decide(other, exact.id, "accept")).toBe("unavailable");
+});
+
+test("revoking an allowance or tightening policy does not cancel an explicitly accepted offer or grant", async () => {
+	const alice = await open(await mesh.device("alice"));
+	const laptop = await mesh.device("bob");
+	const desk = await mesh.device("bob", "desk");
+	const bob = await mesh.open(laptop, { inbox: true, mail: binding(laptop), mail_projects: [project] });
+	const other = await mesh.open(desk, { inbox: true, mail: binding(desk), mail_projects: [project] });
+	const draft = { ...toBob, body: body(laptop, desk) };
+
+	// Create a standing allowance while laptop stays in Queue, so laptop can still Accept once.
+	await policy(bob, "queue");
+	const seed = await alice.say(draft);
+	expect(await decide(bob, seed.id, "allow")).toBe("ok");
+	await bob.ack(seed.id, (await bob.accept(seed.id)).attempt, "recorded");
+
+	// Explicitly accept an offer on laptop, switch laptop to ask, and revoke the standing allowance while the offer is live.
+	const offered = await alice.say({ to: bob.address, project, body: body(laptop) });
+	expect(await decide(bob, offered.id, "accept")).toBe("ok");
+	await policy(bob, "ask");
+	const revokeOffer = crypto.randomUUID();
+	other.write({ t: "revoke", request: revokeOffer, member: "alice", project });
+	expect((await other.next("decision", f => f.request === revokeOffer)).result).toBe("ok");
+	expect(await bob.drain("gone")).toEqual([]);
+	const offerGrant = await bob.accept(offered.id);
+
+	// Re-establish an allowance from desk, then revoke it and tighten laptop to queue while the explicitly accepted grant is settling.
+	const second = await alice.say({ to: other.address, project, body: body(desk) });
+	expect(await decide(other, second.id, "allow")).toBe("ok");
+	await other.ack(second.id, (await other.accept(second.id)).attempt, "recorded");
+	await policy(bob, "queue");
+	const revokeGrant = crypto.randomUUID();
+	other.write({ t: "revoke", request: revokeGrant, member: "alice", project });
+	expect((await other.next("decision", f => f.request === revokeGrant)).result).toBe("ok");
+	expect(await bob.drain("gone")).toEqual([]);
+	await bob.ack(offered.id, offerGrant.attempt, "recorded");
+	expect(await alice.stateOf(offered.id)).toBe("recorded");
+});
+
+test("an old reader cannot claim sealed mail, and an own-device queue blocks even take_held until acceptance", async () => {
+	const alice = await open(await mesh.device("alice"));
+	const laptop = await mesh.device("bob");
+	const mail = binding(laptop);
+	const old = await mesh.open(laptop, { mail, mail_projects: [project] });
+	const sent = await alice.say({ ...toBob, body: body(laptop) });
+	expect(sent.state).toBe("pending");
+	expect(await old.drain("inbox")).toEqual([]);
+	expect(await old.drain("offer")).toEqual([]);
+	const bob = await mesh.open(laptop, { inbox: true, mail, mail_projects: [project] });
+	await policy(bob, "automatic", "queue");
+	await bob.ack(sent.id, (await bob.accept(sent.id)).attempt, "recorded");
+	const desk = await open(await mesh.device("bob", "desk"));
+	const own = await desk.say({ to: bob.address, project, body: "queue it" });
+	expect(own.state).toBe("pending");
+	for (const peer of [old, bob]) {
+		peer.write({ t: "take_held", max_bytes: 65536 });
+		expect(await peer.drain("grant")).toEqual([]);
+	}
+	expect(await decide(bob, own.id, "allow")).toBe("unavailable");
+	expect(await decide(bob, own.id, "accept")).toBe("ok");
+	expect((await bob.accept(own.id)).envelope.body).toBe("queue it");
+});
+
+test("ten minutes ends an unaccepted wake, not a private read, and never certifies a lost grant", async () => {
+	const alice = await open(await mesh.device("alice"));
+	const laptop = await mesh.device("bob");
+	const options = { inbox: true, mail: binding(laptop), mail_projects: [project] };
+	const bob = await mesh.open(laptop, options);
+	const encrypted = body(laptop);
+	const lost = await alice.say({ ...toBob, body: encrypted });
+	expect(await decide(bob, lost.id, "accept")).toBe("ok");
+	await bob.accept(lost.id);
+	const waiting = await alice.say({ project, to: bob.address, body: encrypted });
+	await bob.close();
+	mesh.advance(10 * MINUTE);
+	expect(await alice.next("receipt", f => f.id === waiting.id)).toMatchObject({ state: "expired", timeout: true });
+	expect(await alice.stateOf(lost.id)).toBe("unsure");
+	const back = await mesh.reopen(bob, options);
+	expect((await inbox(back)).items).toMatchObject([{ delivery: waiting.id, expired: true }]);
+	expect(await decide(back, waiting.id, "accept")).toBe("expired");
+	back.write({ t: "preview", request: crypto.randomUUID(), delivery: waiting.id });
+	expect((await back.next("preview")).envelope.body).toBe(encrypted);
+	expect(await alice.receipts(waiting.id)).toEqual([]);
+	mesh.advance((24 * 60 - 10) * MINUTE);
+	expect((await inbox(back)).count).toBe(0);
+	expect(await alice.stateOf(lost.id)).toBe("unconfirmed");
+});
 
 test("only an authenticated, vouched binding is published; peers see a full ordered replacement and no private vouch data", async () => {
 	const alice = await open(await mesh.device("alice"));
@@ -109,6 +306,7 @@ test.each(["leave", "revoke"])("after %s only a voluntary departure preserves th
 	const desk = await mesh.device("bob", "desk", { vouched: false });
 	const next = await open(desk);
 	const cert = await certify(laptop, desk);
+	await policy(next, "automatic");
 	const alice = await open(await mesh.device("alice"));
 	const before = await alice.next("mail_directory", f => f.member === "bob");
 	expect(before.devices.find(d => d.id === desk.id)?.certs).toEqual([cert]);
@@ -156,7 +354,7 @@ test("offline mail is offered in acceptance order, even across a retry and a fre
 	const second = await alice.say(draft);
 	expect([first.state, second.state]).toEqual(["pending", "pending"]);
 
-	const bob = await mesh.reopen(offline, { mail, mail_projects: [project] });
+	const bob = await mesh.reopen(offline, { mail, mail_projects: [project], inbox: true });
 	const grant = await bob.accept(first.id);
 	expect(await bob.drain("offer")).toEqual([]);
 	const third = await alice.say(draft);
@@ -187,7 +385,7 @@ test("an unsettled exact message orders only that sender, project and address", 
 	expect(second.state).toBe("pending");
 	const grant = await bob.accept(first.id);
 	await bob.close();
-	const back = await mesh.reopen(bob, { mail, mail_projects: [project, "api"] });
+	const back = await mesh.reopen(bob, { mail, mail_projects: [project, "api"], inbox: true });
 	expect(await alice.stateOf(first.id)).toBe("unsure");
 	expect(await back.drain("offer")).toEqual([]);
 	expect((await other.say(draft)).state).toBe("offered");
@@ -411,7 +609,7 @@ test.each(["leave", "revoke"])("%s moves an unread offer to another addressed de
 	await bob.accept(unsure.id);
 	await bob.close();
 	expect(await alice.stateOf(unsure.id)).toBe("unsure");
-	const back = await mesh.reopen(bob, { mail, mail_projects: [project] });
+	const back = await mesh.reopen(bob, { mail, mail_projects: [project], inbox: true });
 	const live = await second.say(draft);
 	await back.accept(live.id);
 	const unread = await third.say(draft);

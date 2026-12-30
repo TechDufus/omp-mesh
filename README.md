@@ -53,7 +53,7 @@ omp-mesh: bob works on issue 3 of github.com/acme/web-app too, as this conversat
 
 ## Messages between different people
 
-[Update the relay first](https://omp-mesh.techdufus.com/docs/operate/#update-the-relay), then [update the plugin](https://omp-mesh.techdufus.com/docs/machines/#update-the-plugin) to **0.4.0 or later** on both sides and `/restart`. Join a new machine with `/mesh connect <code>`. An existing machine reconnects by itself. No contact file, key exchange by hand or separate profile is needed.
+[Update the relay first](https://omp-mesh.techdufus.com/docs/operate/#update-the-relay), then [update the plugin](https://omp-mesh.techdufus.com/docs/machines/#update-the-plugin) on both sides and `/restart`. Project delivery requires inbox support at both the relay and the receiving plugin. An older pair can still wake agents without review. Join a new machine with `/mesh connect <code>`. An existing machine reconnects by itself.
 
 Access to `web-app`, directly or through a team, lets Alice and Bob exchange encrypted direct messages. Start a fresh conversation (`/new`) in the shared checkout. `/mesh` shows project messages and `read agent://peers` lists verified addresses alongside your own agents.
 
@@ -62,7 +62,9 @@ Access to `web-app`, directly or through a team, lets Alice and Bob exchange enc
 
 On first contact each machine trusts the authenticated relay for a person's first vouched device and remembers its signing key. Other devices must trace back to a trusted one through signed endorsements. A dishonest relay at first contact can misidentify someone. See the [team gate](docs/roadmap.md#team-gate).
 
-A verified message can wake an idle agent without asking. It does not interrupt a busy agent or grant tool permissions. The receiving agent judges the text under its own instructions and local approval settings.
+Project access lets Bob contact you. **You decide who can wake your agent.** By default a count above the composer points to `/mesh inbox`. Preview locally, accept once, allow Bob on this project across your verified machines, or dismiss. Until admitted, the message stays out of model context. On each machine you can instead queue every message or accept automatically. Your own agents stay automatic unless you queue them separately.
+
+Only an idle agent can take a project message, and only in the first ten minutes. You can still read timed-out mail yourself for up to a day while access lasts. A message grants no tool permissions, but the agent can use the permissions it already has.
 
 ## Messages between one person's machines
 

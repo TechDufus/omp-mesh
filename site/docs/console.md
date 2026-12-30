@@ -119,7 +119,7 @@ Access directly or through a team enables [encrypted direct messages](./concepts
 
 - **Projects:** the list polls for changes. A grant or removal may take a few seconds to appear, or you can reload the page. The relay checks access on each request, independently of the list; it can refuse an already-open project link before the row disappears.
 - **My machines:** remove one of yours, and with it those that joined with a code from it, unless you tick **Keep machines that joined with a code from this one**. **Connect a machine** makes a code for your very first machine, and is there only until you have one. For more, run `/mesh connect` on one you have. If you had machines before and removed them all, whoever runs the relay makes you a code with `omp-mesh-relay invite`; the page names the command.
-- **My messages under way:** release one that waits for your agents, or drop one nobody has taken. The sender is told that a person dropped it.
+- **My messages under way:** release one that waits for your agents, or drop one nobody has taken. Release cannot accept mail waiting in `/mesh inbox`. The sender is told that a person dropped it.
 - **Everything recorded about you:** the same numbers an admin sees.
 
 ### Backups

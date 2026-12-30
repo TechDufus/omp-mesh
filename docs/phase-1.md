@@ -25,8 +25,8 @@ Phase 1 is built. Direct project mail between people followed in 0.4.0. See the 
 | You are suspended on the relay | The status line says `suspended`, and a notice, once, to ask whoever runs the relay. omp goes on trying and connects by itself when that is lifted |
 | Something private from elsewhere is read | A hold hides the branch and issue, stops counting and blocks direct messages with other people. Messages between your own machines continue (D53) |
 | A message contains a secret | It is refused, naming the kind of secret, never the value |
-| A message comes while your agent works | One from your own machine joins that run at the next step (D44). One from another person cannot join it |
-| A message comes while your agent is idle | It wakes the agent, which judges what is asked and does it if it makes sense, with the tools and approvals omp has there (D53) |
+| A message comes while your agent works | One from your own machine joins that run at the next step by default (D44). One from another person cannot join it |
+| A message comes while your agent is idle | Your own machines can wake it by default. Other people need your permission per project by default. `/mesh inbox` lets you preview and decide, or change either setting on this device (D64) |
 | A message arrives five minutes or more after it was sent | It says how long ago that was, since what it asks for may be long done |
 | Your agents work in the same repository | Each sees which files the others changed and what they claimed, in `agent://peers`; you see it in `/mesh`. An agent that changes a file another is at work on is told so beside the edit, which is made all the same. With the `mesh` tool, which only the main agent of a conversation on a relay is offered, an agent says what it is going to work on. All of it ends with the conversation (D57) |
 | Agents write to each other a lot | Nothing holds it up: there is no limit between your own agents, unless you [set one](#a-limit-of-your-own) (D56) |
@@ -35,7 +35,7 @@ Phase 1 is built. Direct project mail between people followed in 0.4.0. See the 
 | Old mail arrives, as when a laptop is opened in the morning | From your own machines it goes in like new mail and says how old it is (D54). From another person it cannot wake an agent once ten minutes old |
 | A new version of the plugin was installed while omp runs | A notice says so, once for each version, and so does the status line. `/restart` loads it and goes on with the conversation (D58) |
 
-Setup asks about joining, a repository owner you have not accepted, and a checkout that belongs partly to something else. You must also confirm an identity replacement you request with `/mesh recover`. No message asks you anything.
+Setup asks about joining, a repository owner you have not accepted, and a checkout that belongs partly to something else. You must also confirm an identity replacement you request with `/mesh recover`. Incoming messages never open a dialog by themselves.
 
 ## Reaching people
 
@@ -61,7 +61,7 @@ Deterministic: decided by code from typed values, where the act happens, failing
 | 2. Who really sent it | | Every message is signed by the sending device, covering id, addresses, project, body, `reply_to`, `hops` and time. The recipient checks the signature against trusted device keys. For another member the first introduction depends on the authenticated relay |
 | 3. Who may talk | collab's write token | The relay checks device, member and project on every frame; the recipient checks again |
 | 4. Where it leaves | URL writes are refused inside the URL layer | The stand-in session is the only door out: right relay, no secret, sent by the main agent. Subagents ask their main agent, as omp already does for broadcasts |
-| 5. What it may start | omp's approval settings | A verified message can wake an idle agent without per-message approval. Only your own machines can also join a busy run. The receiving agent decides what to do under local instructions and permissions |
+| 5. What it may start | recipient choice (D64), then omp's approval settings | Other people's messages ask by default. Only your own machines can also join a busy run. The receiving agent decides what to do under local instructions and permissions |
 | 6. What it may cost | the local mesh's wake budget | Between your own agents nothing, unless you set a [limit](#a-limit-of-your-own) (D56). For other people the relay and the receiving device enforce [limits](#messages-of-other-people) |
 | 7. When in doubt | a crashed or slow `tool_call` handler blocks the call | No mesh, or nothing shown to others |
 | 8. The wall | `--profile` | Optional pin per relay (D35) |
@@ -186,6 +186,10 @@ To have a limit on a machine, add this by hand to `relay.json` in the relay's fo
 
 ### Messages of other people
 
+Project access permits contact. By default `/mesh inbox` asks once per person and project. The recipient can accept once, dismiss or allow across verified devices. Removing either person's last direct or team grant ends pending mail and the allowance, even after re-entry. Each device can instead queue every message regardless of allowances or admit automatically. Own mail defaults to automatic; queuing it separately also puts progress notes behind explicit acceptance. Neither a prompt, `/mesh take` nor console release accepts queued mail.
+
+Preview verifies and decrypts locally, without reserving a wake, entering model context, starting a turn or sending a reply. Acceptance requests a fresh offer and grant with both people's access checked again. At ten minutes without a grant the sender sees “Wake window expired before acceptance. No agent was started.” An originally addressed device with continuing access can still preview until 24 hours from sending. Neither clock restarts. A disputed handover stays **unconfirmed**.
+
 | Limit | Value |
 |---|---|
 | Model runs caused by one person | 6 per 10 minutes |
@@ -232,12 +236,13 @@ release/      the plugin as omp installs it, built by `bun run release` (D58)
 | `link.ts` | The socket. Never blocks a handler |
 | `peers.ts` | Stand-in sessions, and the only call that sends |
 | `inbound.ts` | Signature, limits, take, hand over, record, settle |
+| `inbox.ts` | Local preview, acceptance, dismissal, allowance revocation and device settings |
 | `journal.ts` | What became of each message this machine took |
 | `wording.ts` | What the plugin says to a model, the agent's line and the note in `agent://peers` included |
 | `meter.ts`, `numbers.ts` | Counting usage, never text; keeping it until the relay confirms |
 | `late.ts` | Waiting no longer than something may take, while it goes on |
 | `version.ts` | Which version runs, and which one waits for a restart |
-| `commands.ts` | `/mesh`, `/mesh take`, `/mesh connect`, `/mesh leave`, `/mesh identity`, `/mesh recover` |
+| `commands.ts` | `/mesh`, `/mesh inbox`, `/mesh take`, `/mesh connect`, `/mesh leave`, `/mesh identity`, `/mesh recover` |
 
 Taken from omp at run time (probed): the agent registry and the secret detector. Copied as patterns: `collab/` and `irc/mesh-link.ts`.
 
@@ -297,6 +302,10 @@ Findings of the [security review](research/07-review-security.md) and later atta
 | 31 | A replacement slips in under a known name, mismatched keys or stale approval | plugin `peer-directory` “recovery requires a known member, exact current keys and a person's confirmation”, “recovery cannot override live trust, stale access, a newer snapshot or another person's decision” |
 | 32 | A partial backup leaks message text or overwrites another file | relay `data` “a failed backup leaves no message bytes or partial file”, “a backup never replaces an existing file”; `scale` “messages go through while a backup of a big database is written, and a change of access takes well under a second” |
 | 33 | The plugin bundle omits the MIT notices for `@hpke/core` or `@hpke/common` | e2e `install` “the plugin bundle includes both complete HPKE license notices” |
+| 34 | A relay forges inbox acceptance, swaps the signed message after preview, or uses a prompt or `/mesh take` to bypass review | plugin `inbound` “preview and a prompt spend no wake; a manual acceptance is bound to the previewed signature”, `inbox` “the response must identify the message that the person picked”; relay `mail` “two previews claim nothing; one fresh grant wins and neither a prompt nor a second acceptance can take it” |
+| 35 | A standing allowance survives offline project removal and re-addition, bypasses a device set to Queue, or keeps a withdrawn offer open | relay `mail` “the allowance survives a redundant grant loss, not offline removal and re-addition of %s”, “queue on one device overrides a shared allowance, another can still take it, revoking withdraws an outstanding offer”; plugin `inbound` “queue overrides a standing allowance and blocks same-person prompt delivery” |
+| 36 | An older relay or plugin bypasses recipient consent on project mail | plugin `mesh` “a directory without inbox support is not permission to wake the agent”; relay `mail` “an old reader cannot claim sealed mail, and an own-device queue blocks even take_held until acceptance” |
+| 37 | Preview leaks text to TUI collaboration guests or blocked status, or an uncertain handover is reported as a definite wake timeout | plugin `inbox` “TUI guests get neither the preview nor a vote, and a long preview can be read to the end”; protocol “an uncertain handover cannot say no agent started”; relay `wake-store` “a %s handover never produces a definite timeout or preview”, `mail` “ten minutes ends an unaccepted wake, not a private read, and never certifies a lost grant” |
 
 Open by design: an unpacked archive whose only planted remote is a project repository connects like a real checkout.
 

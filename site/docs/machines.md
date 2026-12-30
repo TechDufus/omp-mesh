@@ -45,7 +45,7 @@ Joined as alice on desk. This conversation is connected; from now on omp connect
 
 If the join says the next conversation will connect, use `/new` in an eligible checkout. Joining needs a person to answer that question, so it does not work in `omp -p` or with `--no-ui`.
 
-On supporting versions, project access also lets agents of different people exchange encrypted direct messages. A message may wake an idle agent but never grants tool permissions. The relay introduces the first machine of each person you contact; additional machines need signed endorsements. See [project messages](./configuration.md#cross-account-mail).
+On supporting versions, project access also lets agents of different people exchange encrypted direct messages. By default you review messages in `/mesh inbox` until you allow that person on that project. An accepted message may wake an idle agent but never grants tool permissions. The relay introduces the first machine of each person you contact; additional machines need signed endorsements. See [project messages](./configuration.md#cross-account-mail).
 
 ## Join every other machine
 

@@ -64,7 +64,7 @@ The two settings, added to the `relay.json` of that profile, then make sure of i
 
 ### Cross-account mail
 
-[Upgrade the relay first](./operate.md#update-the-relay), then [update the plugin](./machines.md#update-the-plugin) to **0.4.0 or later** on both sides and `/restart`. Older plugins cannot receive these messages. Nothing falls back to plaintext.
+[Upgrade the relay first](./operate.md#update-the-relay), then [update the plugin](./machines.md#update-the-plugin) for inbox support on both sides and `/restart`. Older plugins cannot receive these messages. Nothing falls back to plaintext.
 
 1. An admin gives both people access to the same project, directly or through a team. Existing grants count. Listing a project for everyone does not.
 2. Join normally with `/mesh connect <code>` on a new machine. An enrolled machine reconnects by itself. The plugin exchanges signed public keys automatically. `/mesh identity` shows the public keys for diagnostics and recovery. Existing profile and daemon restrictions still apply.
@@ -122,7 +122,7 @@ The plugin reads git's configuration, with git's own environment variables, to t
 
 ### Approvals
 
-A verified message can wake an idle agent without asking. It grants no tool permissions. The agent decides what to do with the approvals omp has there. **omp's default, `yolo`, asks for nothing.**
+Your [inbox choices](./commands.md#mesh-inbox) decide whether a message can reach your agent. After acceptance a verified project message can wake an idle agent. It grants no tool permissions. The agent decides what to do with the approvals omp has there. **omp's default, `yolo`, asks for nothing.**
 
 | `tools.approvalMode` | An agent woken by a message stops to ask |
 |---|---|

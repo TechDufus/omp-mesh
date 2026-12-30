@@ -173,11 +173,16 @@ interface Traits {
 	offMs: number;
 }
 
-type Take = { lane: Lane | Wait; at: number; offer: Offer };
+type Take = { lane: Lane | Wait; at: number; offer: Offer; acceptedSignature?: string };
 
 export class Inbound {
 	readonly #host: InboundHost;
 	readonly #journal: Journal;
+	#own: RelayFrameOf<"inbox">["own"] = "automatic";
+	#others: RelayFrameOf<"inbox">["others"] = "ask";
+	/** A local choice authorizes only the exact signed message shown, never just an id supplied by the relay. */
+	#previewed?: Pick<Envelope, "id" | "sig">;
+	#accepted?: Pick<Envelope, "id" | "sig">;
 	/** `lane`: what it was taken to do, or why it is only fetched, to show the person and give back. */
 	readonly #taking = new Map<string, Take>();
 	/** The exact takes whose signed ciphertext is being opened on this connection. */
@@ -268,13 +273,72 @@ export class Inbound {
 		for (const id of this.#parked.keys()) if (!listed.has(id)) this.#parked.delete(id);
 	}
 
+	policy(own: RelayFrameOf<"inbox">["own"], others: RelayFrameOf<"inbox">["others"]): void {
+		this.#others = others;
+		if (own === this.#own) return;
+		this.#own = own;
+		if (own !== "queue") return;
+		const had = this.#waiting.size > 0 || this.#parked.size > 0;
+		for (const item of [...this.#waiting.values(), ...this.#ready.values()]) {
+			this.#ack(item.envelope.id, item.attempt, "released");
+		}
+		this.#waiting.clear();
+		this.#ready.clear();
+		this.#prompted.clear();
+		this.#parked.clear();
+		if (had) this.#host.waits();
+	}
+
+	/** This path never takes a delivery, writes a journal entry, or calls an agent hook. */
+	async preview(envelope: Envelope): Promise<string | undefined> {
+		this.#previewed = undefined;
+		const { id, sig, sender, project, sent_at, expires_at } = envelope;
+		if (this.#left || expires_at <= Date.now()) return;
+		let body: string | undefined;
+		if (sender.member === this.#host.member) {
+			if (!this.#genuine(envelope) || !this.#here(envelope)) return;
+			body = envelope.body;
+		} else {
+			const key = this.#peerKey(envelope, project);
+			const open = this.#host.openPeerBody;
+			if (!key || !open || envelope.from !== sender.address || envelope.kind !== "message" || envelope.reply_to !== undefined || !this.#signed(envelope, key)) return;
+			try {
+				body = await open.call(this.#host, envelope);
+			} catch {
+				return;
+			}
+			if (this.#left || this.#peerKey(envelope, project) !== key || this.#host.openPeerBody !== open) return;
+			if (Math.abs(Date.now() - sent_at) >= MESSAGE_TTL_MS || expires_at <= Date.now()) return;
+		}
+		if (body === undefined) return;
+		this.#previewed = { id, sig };
+		return shown(body, body.length);
+	}
+
+	authorize(delivery: string): void {
+		this.#accepted = this.#previewed?.id === delivery ? this.#previewed : undefined;
+		this.#previewed = undefined;
+	}
+
+	cancelAuthorization(delivery: string): void {
+		if (this.#accepted?.id === delivery) this.#accepted = undefined;
+	}
+
+	#automatic(offer: Offer): boolean {
+		if (offer.sender.member === this.#host.member) return this.#own === "automatic";
+		return this.#others === "automatic" || (this.#others === "ask" && offer.allowed === true);
+	}
+
 	offer(offer: Offer): void {
 		const { delivery, attempt, sender } = offer;
 		if (this.#opening.has(delivery)) return;
 		const peer = sender.member !== this.#host.member;
+		const acceptedSignature = offer.accepted && this.#accepted?.id === delivery ? this.#accepted.sig : undefined;
+		this.cancelAuthorization(delivery);
 		if (peer && (offer.kind !== "message" || offer.reply_to !== undefined || !this.#host.openPeerBody || !this.#host.reservePeerRun || !this.#peerKey(offer))) {
 			return this.#ack(delivery, attempt, "refused", "own_devices_only");
 		}
+		if (offer.accepted ? !acceptedSignature : !this.#automatic(offer)) return this.#ack(delivery, attempt, "released");
 		const entry = this.#journal.get(delivery);
 		if (entry?.peerWake) return this.#report(delivery, attempt, entry);
 		const done = entry?.done;
@@ -285,7 +349,7 @@ export class Inbound {
 		const lane = done ? "waiting" : peer ? "wake" : this.#lane({ kind: offer.kind, reply_to: offer.reply_to, offMs: 0 });
 		const over = this.#over.get(delivery);
 		if (lane === "limit" && over) return this.#park({ ...over.item, attempt }, "limit");
-		this.#taking.set(delivery, { lane, at: Date.now(), offer });
+		this.#taking.set(delivery, { lane, at: Date.now(), offer, acceptedSignature });
 		// Own-device text may also be fetched without a run, to show the person what waits for them.
 		const sent = this.#host.send({ t: "take", delivery, attempt, run: isLane(lane) && offer.kind === "message" });
 		if (peer && !sent) this.#taking.delete(delivery);
@@ -328,6 +392,9 @@ export class Inbound {
 		if (entry?.peerWake) return this.#report(delivery, attempt, entry);
 		if (entry?.done) return this.#ack(delivery, attempt, entry.done);
 		if (this.#tracked(delivery)) return this.#ack(delivery, attempt, "queued");
+		if (taking?.acceptedSignature) {
+			if (taking.offer.attempt !== attempt || taking.acceptedSignature !== envelope.sig) return this.#ack(delivery, attempt, "refused", "untrusted");
+		} else if (taking ? !this.#automatic(taking.offer) : this.#own === "queue") return this.#ack(delivery, attempt, "released");
 		if (envelope.sender.member !== this.#host.member || (taking && taking.offer.sender.member !== this.#host.member)) {
 			if (this.#left) return;
 			if (!taking || taking.lane !== "wake" || taking.offer.attempt !== attempt) return this.#ack(delivery, attempt, "refused", "untrusted");
@@ -350,6 +417,10 @@ export class Inbound {
 			this.#over.delete(delivery);
 			if (this.#fetching) this.#prompted.add(delivery);
 			this.#host.waits();
+			return;
+		}
+		if (taking.acceptedSignature && kind === "progress" && this.#host.able()) {
+			this.#hand(item, "prompt").catch(() => this.#putBack(item));
 			return;
 		}
 		if (!isLane(taking.lane)) return this.#park(item, taking.lane);
@@ -392,7 +463,8 @@ export class Inbound {
 			return this.#refuse(envelope, attempt, delivery, "it is not a direct message signed by a verified contact on this project");
 		}
 		const grantedAt = Date.now();
-		if (Math.abs(grantedAt - sent_at) >= MAX_RUN_AGE_MS || hops > MAX_HOPS) return this.#ack(delivery, attempt, "refused", "limit");
+		const since = Math.min(grantedAt - age_s * 1000, sent_at);
+		if (grantedAt - since >= MAX_RUN_AGE_MS || sent_at - grantedAt >= MAX_RUN_AGE_MS || hops > MAX_HOPS) return this.#ack(delivery, attempt, "refused", "limit");
 		if (!this.#peerIdle()) return this.#ack(delivery, attempt, "released");
 		if (!may_run || !this.#host.reservePeerRun) return this.#ack(delivery, attempt, "held", "limit");
 		const open = this.#host.openPeerBody;
@@ -414,8 +486,8 @@ export class Inbound {
 		if (body === undefined) return this.#refuse(envelope, attempt, delivery, "its encrypted text could not be opened");
 		const now = Date.now();
 		if (now - taking.at > GRANT_MS) return this.#ack(delivery, attempt, "released");
-		if (Math.abs(now - sent_at) >= MAX_RUN_AGE_MS) return this.#ack(delivery, attempt, "refused", "limit");
-		if (this.#host.address !== address || !this.#peerIdle()) return this.#ack(delivery, attempt, "released");
+		if (now - since >= MAX_RUN_AGE_MS || sent_at - now >= MAX_RUN_AGE_MS) return this.#ack(delivery, attempt, "refused", "limit");
+		if (this.#host.address !== address || !this.#peerIdle() || (!taking.acceptedSignature && !this.#automatic(offer))) return this.#ack(delivery, attempt, "released");
 		// Journal first: a crash after the durable reservation must never release this delivery as unread.
 		if (!this.#journal.claimWake(delivery, this.#entry(attempt, true))) {
 			const prior = this.#journal.get(delivery);
@@ -427,7 +499,7 @@ export class Inbound {
 			return this.#ack(delivery, attempt, "held", "limit");
 		}
 		// No await or queue between these checks and hand-over. A prompt never substitutes for a new offer and grant.
-		const item = { envelope, attempt, since: Math.min(grantedAt - age_s * 1000, sent_at), waited: offer.released === true || this.#wasHeld.has(delivery) };
+		const item = { envelope, attempt, since, waited: offer.accepted === true || offer.released === true || this.#wasHeld.has(delivery) };
 		this.#hand(item, "wake", body).catch(() => {
 			if (this.#handed.has(id)) this.#putBack(item);
 		});
@@ -439,6 +511,7 @@ export class Inbound {
 
 	/** Taken by another conversation, or taken back: nothing of it waits here. */
 	gone(delivery: string): void {
+		this.cancelAuthorization(delivery);
 		this.#taking.delete(delivery);
 		this.#opening.delete(delivery);
 	}
@@ -525,8 +598,8 @@ export class Inbound {
 			const { kind, sender, sent_at, reply_to } = envelope;
 			if (kind === "progress") this.#journal.set(envelope.id, { ...this.#entry(attempt, false), left: { kind, sender, sent_at, reply_to } });
 			else this.#journal.delete(envelope.id);
-			this.#parked.set(envelope.id, { ...item, wait, waited: true });
-		} else this.#waiting.set(envelope.id, { ...item, wait, waited: true });
+			if (this.#own !== "queue") this.#parked.set(envelope.id, { ...item, wait, waited: true });
+		} else if (this.#own !== "queue") this.#waiting.set(envelope.id, { ...item, wait, waited: true });
 		this.#host.waits();
 	}
 
@@ -630,7 +703,7 @@ export class Inbound {
 			bytes += size;
 			this.#prompted.add(envelope.id);
 		}
-		if (bytes < MAX_HELD_BYTES && (this.#held > 0 || idle) && this.#host.send({ t: "take_held", max_bytes: MAX_HELD_BYTES - bytes })) {
+		if (this.#own !== "queue" && bytes < MAX_HELD_BYTES && (this.#held > 0 || idle) && this.#host.send({ t: "take_held", max_bytes: MAX_HELD_BYTES - bytes })) {
 			// The heartbeat of a status sent from here on follows all that was fetched.
 			this.#host.publishStatus();
 			this.#fetching = this.#statuses;
@@ -723,6 +796,8 @@ export class Inbound {
 
 	/** The connection is gone: what was asked for over it will not come. */
 	disconnected(): void {
+		this.#previewed = undefined;
+		this.#accepted = undefined;
 		this.#taking.clear();
 		this.#opening.clear();
 		this.#fetching = 0;

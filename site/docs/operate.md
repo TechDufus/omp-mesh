@@ -76,7 +76,9 @@ docker start omp-mesh
 
 ## Update the relay
 
-**For encrypted messages between people, update the relay first.** Review direct and team grants: each already authorizes project messages. After the relay upgrade, [update the plugin](./machines.md#update-the-plugin) to 0.4.0 or later on both sides, `/restart` and use `/new` in the shared checkout. Already enrolled machines reconnect automatically. No operator switch or manual key exchange is needed.
+**For recipient control, update the relay first.** Review direct and team grants: each permits contact. Then [update the plugin](./machines.md#update-the-plugin) on both sides, `/restart` and use `/new` in the shared checkout. Already enrolled machines reconnect automatically. Check [`/mesh inbox`](./commands.md#mesh-inbox) on each machine.
+
+The updated relay does not offer another person's messages to plugins without inbox support. An updated plugin refuses those offers from an older relay. Your own mail stays automatic by default. An older relay paired with an older plugin can still wake agents without review, including after a rollback.
 
 1. Back up.
 2. Keep the program you have, so that you can go back.

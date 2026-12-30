@@ -25,6 +25,7 @@ import {
 } from "@omp-mesh/protocol";
 import type { Conn, Conversation, Hub } from "./hub";
 import { issueText } from "./hub";
+import { automatic, handleInbox, syncInbox } from "./inbox";
 import { changedMail, syncMail } from "./mail";
 import { ack, deliveryById, envelopeOf, openLoad, receiptOf, take, takeHeld, withdrawOffers } from "./store/deliveries";
 import { audit, createCode, deviceByKey, isOnProject, memberByName, projectByName, remotesOf, settleVouched, shareProject, splitProjects } from "./store/directory";
@@ -42,9 +43,20 @@ export function handle(hub: Hub, conn: Conn, conversation: Conversation, frame: 
 				hub.send(conn, row && row.from_agent === conversation.agentId ? receiptOf(row) : { t: "receipt", id, state: "unknown" });
 			}
 			return;
+		case "inbox":
+		case "preview":
+		case "decide":
+		case "policy":
+		case "revoke":
+			return handleInbox(hub, conn, conversation, frame);
 		case "take": {
 			const row = hub.commit((fx, now) => {
-				const granted = take(db, fx, conversation, frame, now);
+				const item = deliveryById(db, frame.delivery);
+				if (!item) return;
+				const accepted = conversation.accepted.get(frame.delivery) === frame.attempt;
+				if (!accepted && !automatic(db, item, conversation)) return;
+				const granted = take(db, fx, conversation, frame, now, item);
+				if (!granted && accepted) conversation.accepted.delete(frame.delivery);
 				return granted && { granted, now };
 			});
 			if (!row) hub.send(conn, { t: "gone", delivery: frame.delivery });
@@ -56,7 +68,7 @@ export function handle(hub: Hub, conn: Conn, conversation: Conversation, frame: 
 			return hub.route();
 		}
 		case "take_held": {
-			if (!conversation.vouched) return;
+			if (!conversation.vouched || conversation.policy.own === "queue") return;
 			const { rows, now } = hub.commit((fx, now) => ({ rows: takeHeld(db, fx, conversation, hub.declaredIds(conversation), frame.max_bytes, id => hub.ended(id, now), now), now }));
 			for (const row of rows) {
 				const age_s = Math.floor((now - row.accepted_at) / 1000);
@@ -65,6 +77,7 @@ export function handle(hub: Hub, conn: Conn, conversation: Conversation, frame: 
 			return;
 		}
 		case "ack": {
+			if (conversation.accepted.get(frame.delivery) === frame.attempt && frame.state !== "queued") conversation.accepted.delete(frame.delivery);
 			hub.commit((fx, now) => ack(db, fx, conversation, frame, now));
 			const refused = frame.state === "refused" ? deliveryById(db, frame.delivery) : undefined;
 			if (refused?.state === "refused" && refused.device_id === conversation.deviceId) {
@@ -175,6 +188,7 @@ function send(hub: Hub, conn: Conn, conversation: Conversation, envelope: SendEn
 	const offers = row && hub.offerPending([row]);
 	hub.send(conn, { t: "accepted", id: envelope.id, state: deliveryById(hub.store.db, envelope.id)?.state ?? "pending" });
 	offers?.();
+	if (result.to) syncInbox(hub, [...hub.live.values()].filter(c => c.memberId === result.to && c.conn && c.vouched));
 }
 
 interface Target {
@@ -292,7 +306,7 @@ function accept(hub: Hub, conversation: Conversation, envelope: SendEnvelope, no
 	if (load.count >= MAX_OPEN_MESSAGES || load.bytes + bytes > MAX_OPEN_BYTES) return { error: "too_many_open" };
 	const fromProject = senderProject(hub, conversation, envelope.project);
 	const onProject = isOnProject(db, conversation.memberId, target.projectId);
-	const expires = now + MESSAGE_TTL_MS;
+	const expires = (target.recipients ? Math.min(now, envelope.sent_at) : now) + MESSAGE_TTL_MS;
 
 	db.query(
 		`INSERT INTO envelopes(id, from_member, from_agent, from_device, from_address, from_project, on_project, issue, kind, to_text, project, body,
@@ -412,6 +426,7 @@ function projects(hub: Hub, conn: Conn, conversation: Conversation, frame: Clien
 	hub.commit((fx, now) => withdrawOffers(hub.store.db, fx, conversation, hub.declaredIds(conversation), now));
 	hub.send(conn, hub.welcomeFrame(conversation));
 	syncMail(hub, conversation);
+	if (conversation.vouched) syncInbox(hub, [conversation]);
 	hub.sendPresenceTo(conversation);
 	hub.markPresence([...before, ...hub.joined(conversation)]);
 	hub.route();

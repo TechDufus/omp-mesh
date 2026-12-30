@@ -11,6 +11,7 @@ import {
 	MAX_HELD_BYTES,
 	MAX_HOPS,
 	MAX_RUN_AGE_MS,
+	MESSAGE_TTL_MS,
 	MINUTE,
 	OFFER_MS,
 	PEER_MAIL_PREFIX,
@@ -45,6 +46,8 @@ export interface DeliveryRow {
 	instance: string | null;
 	attempt: number;
 	state: DeliveryState;
+	/** A definite timeout before handover, independent of whether preview remains available. */
+	wake_timeout: number;
 	was_held: number;
 	/** A side turn answered it. */
 	side_answered: number;
@@ -70,6 +73,7 @@ export interface DeliveryRow {
 	to_text: string;
 	project: string;
 	reply_to: string | null;
+	sent_at: number;
 	hops: number;
 	accepted_at: number;
 	/** When it was sent, for one that must not come back to the machine it left; else null. */
@@ -171,11 +175,13 @@ export const RATE_HOLD = `CASE WHEN d.reason = 'limit' AND d.side_answered = 0 A
 /** No body: whoever hands one over loads it by id. The fingerprint comes before it in the row and is erased with it. */
 const SELECT = `SELECT d.envelope_id, d.mail_to, d.to_member, d.anyone, d.project_id, d.want_agent, d.agent_id, d.device_id, d.instance, d.attempt,
 	d.state, d.was_held, d.side_answered, e.fingerprint = '' AS erased, d.reason, d.deadline, d.passed_agent, d.expires_at, d.bytes, d.held_at, d.released, d.from_member, d.from_agent, e.from_device, e.from_address,
-	e.from_project, e.on_project, e.issue, e.kind, e.to_text, e.project, e.reply_to, e.hops, e.accepted_at,
+	e.from_project, e.on_project, e.issue, e.kind, e.to_text, e.project, e.reply_to, e.hops, e.sent_at, e.accepted_at, d.wake_timeout,
 	${OWN_AT}, CASE WHEN ${SEALED} THEN 1 ELSE 0 END AS sealed, ${RATE_HOLD} AS rate
 	FROM deliveries d JOIN envelopes e ON e.id = d.envelope_id`;
 const OPEN_STATES = "'pending','offered','held','granted','unsure'";
 const OPEN = `d.state IN (${OPEN_STATES})`;
+// For addressed mail both clocks start at the earlier of signature and admission.
+const WAKE_BEFORE_EXPIRY = MESSAGE_TTL_MS - MAX_RUN_AGE_MS;
 /** How long until a message is offered again that a plugin gave back for a limit set there. */
 const RATE_RETRY_MS = MINUTE;
 /** Most grants one prompt yields, however small the messages: they all go down one socket at once. */
@@ -189,15 +195,23 @@ function rows(db: Database, where: string, ...params: (string | number)[]): Deli
 	return db.query<DeliveryRow, (string | number)[]>(`${SELECT} WHERE ${where} ORDER BY e.accepted_at, e.rowid`).all(...params);
 }
 
+/** Metadata only. Device, conversation, policy and current access are checked separately for each reader. */
+export function inboxRows(db: Database, members: readonly string[], now: number): DeliveryRow[] {
+	return rows(db, `d.to_member IN (${members.map(() => "?").join(",")}) AND d.expires_at > ?
+		AND (d.state IN ('pending','held') OR d.wake_timeout = 1) AND (d.mail_to IS NOT NULL OR d.to_member = d.from_member)
+		AND e.fingerprint <> ''`, ...members, now);
+}
+
 /** Pending, unexpired deliveries that one of these members, or anyone, might get now; oldest first. */
 export function candidates(db: Database, members: readonly string[], now: number): Candidate[] {
 	return db
 		.query<Candidate, (string | number)[]>(
 			`SELECT d.envelope_id, d.mail_to, d.from_member, d.from_agent, d.to_member, d.anyone, d.project_id, d.want_agent, d.deadline, d.passed_agent, e.from_device, e.project,
 			 ${OWN_AT} FROM deliveries d LEFT JOIN envelopes e ON (d.to_member = d.from_member OR d.mail_to IS NOT NULL) AND e.id = d.envelope_id
-			 WHERE d.state = 'pending' AND d.expires_at > ? AND (d.to_member IS NULL OR d.to_member IN (${members.map(() => "?").join(",")})) ORDER BY d.rowid`,
+			 WHERE d.state = 'pending' AND d.expires_at > ? AND (d.mail_to IS NULL OR d.expires_at > ?)
+			 AND (d.to_member IS NULL OR d.to_member IN (${members.map(() => "?").join(",")})) ORDER BY d.rowid`,
 		)
-		.all(now, ...members);
+		.all(now, now + WAKE_BEFORE_EXPIRY, ...members);
 }
 
 /**
@@ -234,7 +248,7 @@ export function openLoad(db: Database, memberId: string): { count: number; bytes
 
 export function envelopeOf(db: Database, row: DeliveryRow): Envelope {
 	const member = db.query<{ name: string }, [string]>("SELECT name FROM members WHERE id = ?").get(row.from_member)?.name ?? "";
-	const content = db.query<{ body: string; sig: string; sent_at: number }, [string]>("SELECT sent_at, sig, body FROM envelopes WHERE id = ?").get(row.envelope_id);
+	const content = db.query<{ body: string; sig: string }, [string]>("SELECT sig, body FROM envelopes WHERE id = ?").get(row.envelope_id);
 	if (!content) throw new Error("the envelope of a delivery is gone");
 	return {
 		id: row.envelope_id,
@@ -245,7 +259,7 @@ export function envelopeOf(db: Database, row: DeliveryRow): Envelope {
 		body: content.body,
 		reply_to: row.reply_to ?? undefined,
 		hops: row.hops,
-		sent_at: content.sent_at,
+		sent_at: row.sent_at,
 		sig: content.sig,
 		sender: { member, address: row.from_address, device: row.from_device, project: row.from_project, on_project: row.on_project === 1 },
 		accepted_at: row.accepted_at,
@@ -277,17 +291,19 @@ export function waitsFor(db: Database, row: Pick<DeliveryRow, "want_agent" | "to
 }
 
 export function receiptOf(row: DeliveryRow): RelayFrameOf<"receipt"> {
-	return { t: "receipt", id: row.envelope_id, state: row.state, reason: row.reason ?? undefined, why: row.state === "held" ? whyWaits(row) : undefined };
+	return {
+		t: "receipt", id: row.envelope_id, state: row.state, reason: row.reason ?? undefined,
+		why: row.state === "held" ? whyWaits(row) : undefined, timeout: row.wake_timeout === 1 || undefined,
+	};
 }
 
 /**
- * What one conversation gets receipts for when it connects: its open sends, and those a restore gave up on while it
- * was not there to be told, for as long as they could still have arrived.
+ * On reconnect report open sends and, for their original lifetime, definite wake timeouts and abandoned restores.
  */
 export function sendsToTell(db: Database, memberId: string, agentId: string, now: number): DeliveryRow[] {
-	// Every state is named, so that the index skips what a month of sending has left behind.
-	const which = `d.state IN (${OPEN_STATES},'unconfirmed') AND (d.state <> 'unconfirmed' OR (d.reason = 'restored' AND d.expires_at > ?))`;
-	return rows(db, `d.from_member = ? AND ${which} AND d.from_agent = ?`, memberId, now, agentId);
+	// Bound terminal results to one day even when the sender has a month of history.
+	const which = `(${OPEN} OR (d.expires_at > ? AND (d.wake_timeout = 1 OR (d.state = 'unconfirmed' AND d.reason = 'restored'))))`;
+	return rows(db, `d.from_member = ? AND d.from_agent = ? AND ${which}`, memberId, agentId, now);
 }
 
 /**
@@ -352,6 +368,7 @@ function end(db: Database, fx: Effects, id: string, state: DeliveryState, reason
  * again, which would answer it twice: it waits for the person.
  */
 function back(db: Database, fx: Effects, row: DeliveryRow, now: number, to: { held?: Reason; passed?: string | null }): void {
+	if (wakeExpired(row, now)) return timeout(db, fx, row, false);
 	const held = to.held ?? (row.side_answered ? "waiting" : undefined);
 	// Without its text, after a restore, there is nothing left to hand on.
 	const state: DeliveryState =
@@ -398,6 +415,17 @@ function dismiss(db: Database, fx: Effects, row: DeliveryRow, state: DeliverySta
 	db.query("UPDATE deliveries SET agent_id = NULL, device_id = NULL, instance = NULL WHERE envelope_id = ?").run(row.envelope_id);
 }
 
+export function wakeExpired(row: DeliveryRow, now: number): boolean {
+	return row.mail_to !== null && !row.side_answered && Math.min(row.sent_at, row.accepted_at) <= now - MAX_RUN_AGE_MS;
+}
+
+/** Only before a grant or after the holder explicitly gave it back. No read receipt for a later preview. */
+function timeout(db: Database, fx: Effects, row: DeliveryRow, outstanding = true): void {
+	if (outstanding) withdraw(fx, row);
+	end(db, fx, row.envelope_id, "expired", null);
+	db.query("UPDATE deliveries SET wake_timeout = 1, agent_id = NULL, device_id = NULL, instance = NULL WHERE envelope_id = ?").run(row.envelope_id);
+}
+
 /** A sealed grant might already have reached omp. Never treat it as proof that nobody read the message. */
 function invalidateMail(db: Database, fx: Effects, row: DeliveryRow, reason: Reason | null): void {
 	const issued = row.state === "granted" || row.state === "unsure";
@@ -428,12 +456,12 @@ function room(db: Database, to: string, from: string, now: number): number {
 }
 
 /**
- * Whether this may start a model run now. Between one person's own machines always (D54, D56). What a person released is
- * past the replies in a row and past its age, never past the rates.
+ * Whether this may start a model run now. Between one person's own machines always (D54, D56).
+ * Only legacy releases bypass the reply and age limits. No release bypasses the rates.
  */
 function mayRun(db: Database, row: DeliveryRow, now: number): boolean {
 	if (row.to_member === row.from_member) return true;
-	if (!row.released && (row.hops > MAX_HOPS || row.accepted_at <= now - MAX_RUN_AGE_MS)) return false;
+	if ((row.mail_to !== null || !row.released) && (row.hops > MAX_HOPS || row.accepted_at <= now - MAX_RUN_AGE_MS)) return false;
 	return room(db, row.to_member ?? "", row.from_member, now) > 0;
 }
 
@@ -443,16 +471,21 @@ function mayRun(db: Database, row: DeliveryRow, now: number): boolean {
 export function freeLimited(db: Database, fx: Effects, now: number): void {
 	const due = `d.state = 'held' AND d.expires_at > ? AND coalesce(d.deadline, 0) <= ? AND ${RATE_HOLD}`;
 	for (const row of rows(db, due, now, now)) {
-		if (mayRun(db, row, now)) back(db, fx, row, now, {});
+		if (wakeExpired(row, now)) timeout(db, fx, row);
+		else if (mayRun(db, row, now)) back(db, fx, row, now, {});
 		else if (row.hops > MAX_HOPS || row.accepted_at <= now - MAX_RUN_AGE_MS) dismiss(db, fx, row, "refused", "limit");
 		else db.query("UPDATE deliveries SET deadline = ? WHERE envelope_id = ?").run(now + RATE_RETRY_MS, row.envelope_id);
 	}
 }
 
 /** The granted row, or undefined when there is nothing to grant: not this offer any more, or over a limit and so held. */
-export function take(db: Database, fx: Effects, holder: Conversation, frame: ClientFrameOf<"take">, now: number): DeliveryRow | undefined {
-	const row = deliveryById(db, frame.delivery);
-	if (!row || row.state !== "offered" || row.attempt !== frame.attempt || row.agent_id !== holder.agentId || row.instance !== holder.instance || row.expires_at <= now) return undefined;
+export function take(db: Database, fx: Effects, holder: Conversation, frame: ClientFrameOf<"take">, now: number, row = deliveryById(db, frame.delivery)): DeliveryRow | undefined {
+	if (!row || row.state !== "offered" || row.attempt !== frame.attempt || row.agent_id !== holder.agentId || row.instance !== holder.instance) return undefined;
+	if (wakeExpired(row, now)) {
+		timeout(db, fx, row);
+		return undefined;
+	}
+	if (row.expires_at <= now) return undefined;
 	if (!receivesMail(row, holder) || (row.mail_to !== null && !frame.run)) {
 		back(db, fx, row, now, { passed: holder.agentId });
 		return undefined;
@@ -600,6 +633,17 @@ export function withdrawOffers(db: Database, fx: Effects, conversation: Conversa
 	}
 }
 
+/** Withdrawing automatic consent may free an offer, never a sealed grant that might already have arrived. */
+export function withdrawConsent(db: Database, fx: Effects, agentId: string, now: number, applies: (row: DeliveryRow) => boolean): void {
+	for (const row of rows(db, "d.agent_id = ? AND d.state IN ('offered','granted')", agentId)) {
+		if (!applies(row)) continue;
+		if (row.state === "offered") {
+			withdraw(fx, row);
+			back(db, fx, row, now, {});
+		} else if (row.sealed) invalidateMail(db, fx, row, null);
+	}
+}
+
 /** A person lets a waiting message be offered again. False when it does not wait any more. */
 export function release(db: Database, id: string, now: number): boolean {
 	return (
@@ -614,8 +658,16 @@ export function cancel(db: Database, fx: Effects, row: DeliveryRow): void {
 	dismiss(db, fx, row, row.side_answered ? "answered" : "refused", null);
 }
 
+/** Losing access ends human reads permanently without changing what the sender knows. */
+function erasePreviews(db: Database, where: string, ...ids: string[]): void {
+	db.query(`UPDATE envelopes SET body = '', sig = '', fingerprint = '' WHERE fingerprint <> '' AND id IN (
+		SELECT d.envelope_id FROM deliveries d WHERE d.wake_timeout = 1 AND ${where})`).run(...ids);
+}
+
 /** A person left a project: nothing unread for it reaches them. A question for anyone goes to someone else. */
 export function refuseMember(db: Database, fx: Effects, memberId: string, projectId: string, now: number): void {
+	db.query("DELETE FROM wake_allowances WHERE project_id = ?1 AND (recipient = ?2 OR sender = ?2)").run(projectId, memberId);
+	erasePreviews(db, "d.project_id = ?1 AND (d.from_member = ?2 OR d.to_member = ?2)", projectId, memberId);
 	// Neither a release nor a later re-grant of access may resurrect a previously sealed send.
 	for (const row of rows(db, `${OPEN} AND d.project_id = ? AND (d.from_member = ? OR d.to_member = ?) AND ${SEALED}`, projectId, memberId, memberId)) {
 		invalidateMail(db, fx, row, "not_member");
@@ -631,6 +683,8 @@ export function refuseMember(db: Database, fx: Effects, memberId: string, projec
 
 /** A person is out, suspended or removed: nothing unread of theirs, or for them, is delivered. */
 export function refusePerson(db: Database, fx: Effects, memberId: string, now: number): void {
+	db.query("DELETE FROM wake_allowances WHERE recipient = ?1 OR sender = ?1").run(memberId);
+	erasePreviews(db, "(d.from_member = ?1 OR d.to_member = ?1)", memberId);
 	for (const row of rows(db, "d.from_member = ? AND d.state IN ('pending','offered','held')", memberId)) dismiss(db, fx, row, "refused", "revoked");
 	for (const row of rows(db, "d.to_member = ? AND d.state IN ('pending','offered','held')", memberId)) {
 		if (row.anyone && row.state === "offered") {
@@ -642,6 +696,8 @@ export function refusePerson(db: Database, fx: Effects, memberId: string, now: n
 
 /** A project is gone: nothing unread for it is delivered, and what was taken is no longer followed. */
 export function refuseProject(db: Database, fx: Effects, projectId: string): void {
+	db.query("DELETE FROM wake_allowances WHERE project_id = ?").run(projectId);
+	erasePreviews(db, "d.project_id = ?", projectId);
 	for (const row of rows(db, `${OPEN} AND d.project_id = ?`, projectId)) {
 		if (row.sealed) invalidateMail(db, fx, row, "not_member");
 		else if (row.state === "granted" || row.state === "unsure") end(db, fx, row.envelope_id, "unconfirmed", null);
@@ -655,6 +711,7 @@ export function refuseProject(db: Database, fx: Effects, projectId: string): voi
  * of its own accord, everything it took goes back, whatever it claimed about it, because a thief would have said "read".
  */
 export function revokeDeliveries(db: Database, fx: Effects, deviceId: string, now: number, left: boolean): void {
+	erasePreviews(db, "EXISTS(SELECT 1 FROM envelopes e WHERE e.id = d.envelope_id AND e.from_device = ?)", deviceId);
 	if (!left) {
 		db.query("UPDATE deliveries SET side_answered = 0 WHERE device_id = ?").run(deviceId);
 		for (const row of rows(db, "d.state IN ('pending','offered','held') AND e.from_device = ?", deviceId)) dismiss(db, fx, row, "refused", "revoked");
@@ -678,6 +735,8 @@ export function revokeDeliveries(db: Database, fx: Effects, deviceId: string, no
 
 /** The database came from a backup: what was open in it may have been delivered since. */
 export function abandonOpen(db: Database, fx: Effects): void {
+	db.run("DELETE FROM wake_allowances");
+	db.run("UPDATE devices SET inbox_others = 'ask' WHERE inbox_others = 'automatic'");
 	for (const row of rows(db, OPEN)) end(db, fx, row.envelope_id, "unconfirmed", "restored");
 }
 
@@ -690,7 +749,13 @@ export function eraseText(db: Database, now: number): boolean {
 }
 
 export function sweep(db: Database, fx: Effects, now: number): void {
-	for (const row of rows(db, `${OPEN} AND (d.expires_at <= ?1 OR (d.state IN ('offered','granted') AND d.deadline <= ?1))`, now)) {
+	const due = `${OPEN} AND (d.expires_at <= ?1 OR (d.state IN ('offered','granted') AND d.deadline <= ?1)
+		OR (d.mail_to IS NOT NULL AND d.state IN ('pending','offered','held') AND d.side_answered = 0 AND d.expires_at <= ?2))`;
+	for (const row of rows(db, due, now, now + WAKE_BEFORE_EXPIRY)) {
+		if ((row.state === "pending" || row.state === "offered" || row.state === "held") && wakeExpired(row, now)) {
+			timeout(db, fx, row);
+			continue;
+		}
 		switch (row.state) {
 			case "offered":
 				withdraw(fx, row);

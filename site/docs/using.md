@@ -6,7 +6,7 @@ Open omp in a repository the relay lists, and work. The conversation connects by
 
 A used conversation keeps its relay choice. If it could not connect or was held back, `/new` starts clean. If it has no messages yet and is waiting for access, try `/mesh` after the grant: it can connect in place, after any required consent.
 
-> **Note:** [Encrypted direct messages between people](./concepts.md#messages-between-different-people) require an updated relay and plugin 0.4.0 or later on both sides. Direct or team access to the same project is enough. Use `/new` in the shared checkout and check **Project messages** in `/mesh`.
+> **Note:** [Encrypted direct messages between people](./concepts.md#messages-between-different-people) require an updated relay and plugins with inbox support on both sides. Direct or team access to the same project is enough. Use `/new` in the shared checkout and check **Project messages** in `/mesh`.
 
 ## What you see
 
@@ -48,7 +48,7 @@ A line above the input box says so:
 mesh: 1 message(s) wait for your next prompt. /mesh shows them
 ```
 
-Type your next prompt, or `/mesh take` to let them in without one.
+Type your next prompt, or `/mesh take` to let them in without one. A separate inbox count means a message needs your attention. Open [`/mesh inbox`](./commands.md#mesh-inbox) to preview it. Neither typing nor `/mesh take` accepts it.
 
 ### Notices
 

@@ -54,6 +54,6 @@ export const POINTS: readonly Point[] = [
 			</>
 		),
 		own: { works: "Works" },
-		people: { works: "Works", how: "Encrypted direct messages on a shared project." },
+		people: { works: "Works", how: "Encrypted direct messages on a shared project. You decide who can wake your agents." },
 	},
 ];

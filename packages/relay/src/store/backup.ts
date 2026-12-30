@@ -110,7 +110,8 @@ function copyData(database: string, staging: string, files: Readonly<Record<stri
 						.map(({ name }) => name === "body" || name === "sig" || name === "fingerprint" ? "''" : name).join(", ");
 				}
 				// Even for an empty table, require the source to have the expected shape.
-				const empty = name === "sessions" || name === "owner_links" || name === "passkey_codes";
+				// A recipient may have revoked permission after the backup was taken.
+				const empty = name === "sessions" || name === "owner_links" || name === "passkey_codes" || name === "wake_allowances";
 				copy.run(`INSERT INTO main.${name} SELECT ${columns} FROM live.${name}${empty ? " WHERE 0" : ""}`);
 			}
 			copy.run(`PRAGMA user_version = ${MIGRATIONS.length}`);

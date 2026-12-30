@@ -95,7 +95,11 @@ This uses omp's internal registry, which can change in any release. The plugin p
 
 The mesh carries information: questions, answers, findings, status and claims. It is not a way to run commands on someone else's machine, and no verb exists for that.
 
-Between one person's own machines a message can wake an idle agent or join a run (D53). Between people, project access directly or through a team enables encrypted direct text in a fresh, unheld conversation scoped to that project. After checking the sender, project, ciphertext, age and local limits, the plugin can wake an idle agent without asking. It never joins a busy run. A reply is a new direct write, not a progress note, automatic answer or `reply_to`.
+Between one person's own machines a message can wake an idle agent or join a run by default (D53). Between people, project access directly or through a team enables encrypted direct text in a fresh, unheld conversation scoped to that project. Only an idle agent can receive it. A reply is a new direct write, not a progress note, automatic answer or `reply_to`.
+
+The relay keeps the recipient's choices (D64). Ask once consults a revocable allowance for this recipient, sender and project across verified devices. Losing either person's last grant ends the allowance and pending delivery even for devices offline through removal and re-entry. Each device can instead queue every message regardless of allowances, or admit automatically. Own mail has a separate automatic or queue setting.
+
+Preview in `/mesh inbox` opens and verifies the envelope locally without reserving delivery, spending a wake or showing the model anything. Another eligible device can still take a person-addressed message. Accept once requests a new offer for this attempt in this conversation, not a transferable grant. Handover still checks both memberships, addressing, signatures, age, limits and local readiness. Neither preview nor acceptance resets the clock.
 
 Verified text is still untrusted. It grants no tool permissions and cannot change roles. A receiving model can choose to act on it with local permissions: omp's default approval mode is `yolo`, and framing and filters do not reliably stop injected instructions ([evidence](research/03-security.md)).
 
@@ -163,6 +167,8 @@ The database is the queue. The relay commits an envelope and its delivery rows, 
 | `injected` / `woken` | Entered a running / idle session | yes |
 | `refused` | Declined, muted or over budget, with a reason | yes |
 | `expired` | Nobody took it in time | yes |
+
+When the original ten minutes elapse before a project wake grant, the sender sees “Wake window expired before acceptance. No agent was started.” An uncertain handover stays **unconfirmed**. An originally addressed device can still preview timed-out mail while access remains, up to 24 hours from the earlier of signing and relay acceptance. A preview is not reported to the sender.
 
 omp's own receipt only knows `injected`, `woken`, `revived` and `failed`, so the sender's model gets the real state as text, for example: "Held for bob until 14:30. Not lost; do not resend."
 

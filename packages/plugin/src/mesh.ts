@@ -43,6 +43,7 @@ import { askOwners, catchUp, currentEnv, decide, existsHere, inheritedRecord, ty
 import { RelayStore } from "./config";
 import { type HoldScope, holdText, repoReason } from "./hold";
 import { Inbound, type InboundHost, Owed, type Pending } from "./inbound";
+import { Inbox } from "./inbox";
 import { Journal } from "./journal";
 import { LATE, within } from "./late";
 import { Link, type LinkState } from "./link";
@@ -98,6 +99,7 @@ import {
 	TOO_MANY_CLAIMS,
 	untoldText,
 	UNVOUCHED,
+	WAKE_TIMEOUT,
 	waitingText,
 	waitsHereText,
 } from "./wording";
@@ -137,7 +139,7 @@ const ADDRESS_IN_CALL = /\b(?:agent|history):\/\/([a-z0-9-]+@[a-z0-9-]+(?:\.[0-9
 const REMOTE_READ = /^\s*(?:agent|history):\/\/([^/?#:\s]+@[^/?#:\s]+)/;
 
 /** What the plugin writes into the conversation itself, so that a resumed or copied one still knows it. */
-type Note = { record: SessionRecord } | { projectWake: string; projected?: true } | { asked: string; to: string; by: string } | { answered: string } | { claims: readonly Claim[]; by: string } | { changed: readonly Change[]; by: string };
+type Note = { record: SessionRecord } | { projectWake: string; projected?: true } | { asked: string; to: string; by: string } | { reply: string; to: string; by: string } | { answered: string } | { claims: readonly Claim[]; by: string } | { changed: readonly Change[]; by: string };
 
 /** What a `write` that omp calls delivered did: the words for it, and what its card may say. */
 export interface Sent {
@@ -206,6 +208,12 @@ export class Mesh {
 	#store: RelayStore | undefined;
 	#link: Link | undefined;
 	#inbound: Inbound | undefined;
+	#inbox: Inbox | undefined;
+	/** Peer offers waiting only for the inbox slash command to leave omp's input bracket. */
+	#deferredOffers = new Map<string, RelayFrameOf<"offer">>();
+	#drainingOffers = false;
+	#inboxExiting = false;
+	#inboxExitToken = 0;
 	#directory: PeerDirectory | undefined;
 	#advertised: string[] = [];
 	#policyBlock: PeerPolicyBlock | undefined;
@@ -320,6 +328,12 @@ export class Mesh {
 	}
 	get relayUpdate(): string | undefined {
 		return this.#relayUpdate;
+	}
+	get inbox(): Inbox | undefined {
+		return this.#inbox;
+	}
+	get sessionId(): string {
+		return this.#sessionId;
 	}
 	get waiting(): number {
 		return this.#inbound?.waiting ?? 0;
@@ -445,6 +459,9 @@ export class Mesh {
 
 	/** Closes everything of the conversation, before anything of the next one exists. */
 	#leave(farewell: "bye" | "retire"): void {
+		this.#inbox?.close();
+		this.#inbox = undefined;
+		this.#resetDeferredOffers();
 		this.#inbound?.close();
 		this.#peerBudget?.close();
 		this.#peerBudget = undefined;
@@ -556,7 +573,11 @@ export class Mesh {
 			}
 			// A copy of the conversation did not ask what the original did: the relay would not know it.
 			if ("asked" in note && note.by === this.#sessionId) this.#asked.set(note.asked, note.to);
-			if ("answered" in note) this.#asked.delete(note.answered);
+			if ("reply" in note && note.by === this.#sessionId) this.#replies.set(note.reply, note.to);
+			if ("answered" in note) {
+				this.#asked.delete(note.answered);
+				this.#replies.delete(note.answered);
+			}
 		}
 		// Nor does a copy have what the original claimed and changed.
 		const mine = notes.filter(note => "by" in note && note.by === this.#sessionId);
@@ -827,6 +848,9 @@ export class Mesh {
 		}
 		if (state === "replaced") this.notice("omp-mesh: this conversation is open in another omp, which has the connection now. Type here to take it back.");
 		if (state !== "up") {
+			this.#inbox?.close();
+			this.#inbox = undefined;
+			this.#resetDeferredOffers();
 			this.#inbound?.disconnected();
 			this.#directory?.clear();
 			for (const [project, peers] of this.#peers) this.#peers.set(project, peers.filter(peer => peer.member === this.#store?.settings.member));
@@ -855,6 +879,14 @@ export class Mesh {
 				this.#address = frame.address;
 				this.#joined = frame.joined;
 				this.#vouched = frame.vouched;
+				if (!frame.inbox || !frame.vouched || left.length) this.#resetDeferredOffers();
+				if (!frame.inbox || !frame.vouched) {
+					this.#inbox?.close();
+					this.#inbox = undefined;
+				} else if (left.length) this.#inbox?.cancel();
+				const link = this.#link;
+				if (frame.inbox && frame.vouched && this.#inbound && this.#store && link)
+					this.#inbox ??= new Inbox(this.#store.settings.member, request => link.send(request), this.#inbound);
 				this.#relayUpdate = frame.relay_update;
 				// Only the first connection counts as the person opening the conversation.
 				this.#opened = false;
@@ -911,23 +943,37 @@ export class Mesh {
 				}
 				else this.#code?.reject(new Error(frame.code === "unvouched" ? UNVOUCHED : frame.code === "rate_limited" ? "you have too many unused codes; they expire within ten minutes" : "the relay refused it"));
 				break;
+			case "inbox":
+			case "preview":
+			case "decision":
+				if (this.#inbox?.receive(frame)) this.#noteInboxExit();
+				if (frame.t === "inbox" && frame.request === undefined) this.#showWaiting();
+				break;
 			case "waiting":
 				this.#inbound?.held(frame.count, frame.items);
 				this.#showStatus();
 				break;
 			case "receipt":
-				this.#receipt(frame.id, frame.state, frame.reason, frame.why);
+				this.#receipt(frame.id, frame.state, frame.reason, frame.why, frame.timeout);
 				break;
-			case "offer":
+			case "offer": {
+				const peer = frame.sender.member !== this.#store?.settings.member;
+				if (!this.#inbox && peer) {
+					this.#link?.send({ t: "ack", delivery: frame.delivery, attempt: frame.attempt, state: "refused", reason: "unsupported" });
+					break;
+				}
 				// Foreign offer metadata cannot change which local question is waiting.
-				if (frame.reply_to && frame.sender.member === this.#store?.settings.member) this.#read.delete(frame.reply_to);
-				this.#inbound?.offer(frame);
+				if (frame.reply_to && !peer) this.#read.delete(frame.reply_to);
+				if (peer && (frame.accepted || this.#inboxExiting)) this.#deferOffer(frame);
+				else this.#inbound?.offer(frame);
 				this.#showStatus();
 				break;
+			}
 			case "grant":
 				this.#inbound?.grant(frame);
 				break;
 			case "gone":
+				this.#deferredOffers.delete(frame.delivery);
 				this.#inbound?.gone(frame.delivery);
 				break;
 			case "landed":
@@ -940,6 +986,62 @@ export class Mesh {
 				// One that answers an earlier status says nothing of what the relay learned since.
 				if (this.#inbound?.pong()) this.#answerClaims();
 				break;
+		}
+	}
+
+	#resetDeferredOffers(): void {
+		this.#deferredOffers = new Map();
+		this.#drainingOffers = false;
+		this.#inboxExiting = false;
+		this.#inboxExitToken++;
+	}
+
+	/** Keep peer offers routed right after a policy/allow decision from bouncing while `/mesh inbox` exits. */
+	#noteInboxExit(): void {
+		const session = mainSession();
+		if (!session || !isLocalAgentSession(session) || !session.hasAdmittedSubmission) return;
+		const mark = ++this.#inboxExitToken;
+		this.#inboxExiting = true;
+		this.#later(
+			within(session.waitForAdmittedSubmissions(), ACCEPT_MS).then(() => {
+				if (this.#inboxExitToken === mark) this.#inboxExiting = false;
+			}),
+		);
+	}
+
+	/** The relay offers before or right after it answers an inbox decision. The command itself is an admitted submission
+	 * (omp 19.8.9 agent-session.ts:4910-4924,11139,11466,12622). Let it leave before the ordinary idle check. */
+	#deferOffer(offer: RelayFrameOf<"offer">): void {
+		if (!this.#inbox) return;
+		const session = mainSession();
+		if (!session || !isLocalAgentSession(session) || !session.hasAdmittedSubmission) {
+			this.#inbound?.offer(offer);
+			return;
+		}
+		this.#deferredOffers.set(offer.delivery, offer);
+		if (this.#drainingOffers) return;
+		this.#drainingOffers = true;
+		this.#later(this.#flushDeferredOffers(session, this.#deferredOffers));
+	}
+
+	async #flushDeferredOffers(session: { waitForAdmittedSubmissions(): Promise<void> }, queue: Map<string, RelayFrameOf<"offer">>): Promise<void> {
+		try {
+			const done = await within(session.waitForAdmittedSubmissions(), ACCEPT_MS);
+			if (this.#deferredOffers !== queue) return;
+			const offers = [...queue.values()];
+			queue.clear();
+			this.#inboxExiting = false;
+			for (const offer of offers) {
+				if (done === LATE) {
+					this.#inbound?.cancelAuthorization(offer.delivery);
+					this.#link?.send({ t: "ack", delivery: offer.delivery, attempt: offer.attempt, state: "released" });
+				} else this.#inbound?.offer(offer);
+			}
+		} finally {
+			if (this.#deferredOffers === queue) {
+				this.#drainingOffers = false;
+				this.#inboxExiting = false;
+			}
 		}
 	}
 
@@ -1313,7 +1415,7 @@ export class Mesh {
 	}
 
 	#activeMail(): string[] {
-		return this.linkState === "up" && this.#vouched ? this.#mailProjects().filter(project => this.#joined.includes(project)) : [];
+		return this.#inbox ? this.#mailProjects().filter(project => this.#joined.includes(project)) : [];
 	}
 
 	peerMailEnabled(): boolean {
@@ -1612,7 +1714,9 @@ export class Mesh {
 		// The relay counts for all of the person's conversations, and lists only the oldest.
 		const listed = new Set([...this.pending(), ...this.waitingAtRelay()].map(one => one.delivery));
 		const shows = listed.size >= waiting ? ". /mesh shows them" : "";
-		const text = waiting > 0 ? `mesh: ${this.waitingLine(waiting)}${shows}` : undefined;
+		const inbox = this.#inbox?.count;
+		const due = waiting > 0 ? `${this.waitingLine(waiting)}${shows}` : "";
+		const text = inbox || due ? `mesh: ${[inbox && `${inbox} in /mesh inbox`, due].filter(Boolean).join(" · ")}` : undefined;
 		if (text === this.#widget || !this.#ctx?.hasUI) return;
 		this.#widget = text;
 		this.#ctx.ui.setWidget(ENTRY, text === undefined ? undefined : [text]);
@@ -1676,6 +1780,7 @@ export class Mesh {
 			this.#replies.set(state.id, to);
 		} else if (owed?.open) {
 			this.#replies.set(state.id, to);
+			if (peer) this.#note({ reply: state.id, to, by: this.#sessionId });
 			this.#followUps.add(to);
 			if (!this.#open(to)) this.#standIns.expect(to, coming);
 		} else {
@@ -1781,6 +1886,7 @@ export class Mesh {
 	#answeredLate(id: string, written: string, result: DeliveryState | { code: ErrorCode; retry_after_ms?: number }): void {
 		if (typeof result !== "object") return this.#tell(storedText(written, this.#nth(id)), id);
 		this.#tell(notSentText(written, refusedText(written, result.code, result.retry_after_ms), this.#nth(id)), id);
+		this.#finishReply(id);
 		this.#written.delete(id);
 		this.#close(id, false);
 	}
@@ -1800,7 +1906,8 @@ export class Mesh {
 			else if (!this.#activeMail().includes(envelope.project)) sending.settle({ code: "forbidden" });
 			else sending.retry = true;
 		}
-		const ids = [...this.#asked.keys()].filter(id => !this.#sending.has(id)).slice(-100);
+		const replies = [...this.#replies].filter(([, to]) => !reachable(this.#real(to), this.#store?.settings.member ?? "")).map(([id]) => id);
+		const ids = [...replies, ...this.#asked.keys()].filter(id => !this.#sending.has(id)).slice(-100);
 		if (ids.length) this.#link?.send({ t: "query", ids });
 	}
 
@@ -1821,7 +1928,8 @@ export class Mesh {
 		for (const [id, { written, firstAt }] of this.#sending) {
 			if (Date.now() - firstAt < RETRY_MS) continue;
 			this.#sending.delete(id);
-			this.#replies.delete(id);
+			// A project reply still needs a query: the relay may have stored it and timed out while we were away.
+			if (reachable(this.#real(written), this.#store?.settings.member ?? "")) this.#replies.delete(id);
 			this.#tell(neverAnsweredText(written, this.#nth(id)), id);
 			this.#written.delete(id);
 			this.notice(`omp-mesh: the relay never answered about the message to ${written}; it may not have been sent.`, "warning");
@@ -1829,10 +1937,19 @@ export class Mesh {
 		}
 	}
 
-	#receipt(id: string, state: DeliveryState, reason?: Reason, why?: WaitWhy): void {
+	/** A project reply can time out while the sender is away, even though it expects no further answer. */
+	#finishReply(id: string): void {
+		const to = this.#replies.get(id);
+		if (!to) return;
+		this.#replies.delete(id);
+		if (!reachable(this.#real(to), this.#store?.settings.member ?? "")) this.#note({ answered: id });
+	}
+
+	#receipt(id: string, state: DeliveryState, reason?: Reason, why?: WaitWhy, timeout?: boolean): void {
 		if (state === "recorded" || state === "answered") {
 			// It was read: that it waits is not to be told any more.
 			this.#retract(id);
+			this.#finishReply(id);
 			this.#written.delete(id);
 			this.#saidToWait.delete(id);
 			if (this.#held.get(id) === "there") this.#held.delete(id);
@@ -1841,7 +1958,8 @@ export class Mesh {
 		}
 		const to = this.#asked.get(id) ?? this.#replies.get(id);
 		if (!to) return;
-		const text = receiptText(to, state, reason, why, this.#nth(id), !reachable(this.#real(to), this.#store?.settings.member ?? ""));
+		const text = receiptText(to, state, reason, why, this.#nth(id), !reachable(this.#real(to), this.#store?.settings.member ?? ""), timeout);
+		if (timeout && state === "expired") this.notice(`omp-mesh: ${to}: ${WAKE_TIMEOUT}`);
 		const cause = `${reason} ${why}`;
 		const said = state === "held" && this.#saidToWait.get(id) === cause;
 		// Before the wait ends, so that the run reads why together with it.
@@ -1854,7 +1972,7 @@ export class Mesh {
 				this.#expect(to);
 			} else if (this.#followUps.has(to) && !this.#open(to)) this.#standIns.expect(to, "later");
 		} else if (text) {
-			this.#replies.delete(id);
+			this.#finishReply(id);
 			this.#written.delete(id);
 			this.#saidToWait.delete(id);
 			this.#close(id, false);
@@ -1900,6 +2018,11 @@ export class Mesh {
 		this.#repliedTo.delete(id);
 		this.#there.delete(id);
 		this.#note({ answered: id });
+		// An incoming message can close the question before its own delivery was confirmed.
+		if (entered && this.#written.has(id) && !reachable(this.#real(to), this.#store?.settings.member ?? "")) {
+			this.#replies.set(id, to);
+			this.#note({ reply: id, to, by: this.#sessionId });
+		}
 		if (this.#open(to)) return;
 		if (entered) this.#standIns.answered(to);
 		else this.#standIns.expect(to, "none");

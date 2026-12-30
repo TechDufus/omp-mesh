@@ -16,7 +16,7 @@ import { versionText } from "./version";
 import { UNVOUCHED } from "./wording";
 
 const HELP =
-	"/mesh shows who is here and what waits. /mesh take lets in what waits. /mesh connect <code> [as <name>] joins a relay; without a code it makes one for another machine of yours. /mesh leave removes this machine's access. /mesh identity shows its public keys. /mesh recover <member> <signing-key> <sealing-key> verifies a replacement after a member loses all known machines.";
+	"/mesh shows who is here and what waits. /mesh inbox previews messages, lets you accept or dismiss them, change settings and revoke allowances. /mesh take lets in what your next prompt would, not inbox messages. /mesh connect <code> [as <name>] joins a relay; without a code it makes one for another machine of yours. /mesh leave removes this machine's access. /mesh identity shows its public keys. /mesh recover <member> <signing-key> <sealing-key> verifies a replacement after a member loses all known machines.";
 
 /** What a message that only the relay still has waits for, by the relay's word for it. */
 const WHY: Record<WaitWhy, string> = {
@@ -39,7 +39,7 @@ export function registerCommands(pi: ExtensionAPI, mesh: Mesh): void {
 	const written = statSync(code, { throwIfNoEntry: false })?.mtimeMs;
 	if (written !== undefined && Date.now() - written >= CODE_MS) rmSync(code, { force: true });
 	pi.registerCommand("mesh", {
-		description: "Teammates' agents: who is here, what waits, connect, leave",
+		description: "Teammates' agents: who is here, inbox, what waits, connect, leave",
 		handler: async (args, ctx) => {
 			// A pasted code can bring line breaks with it, so only the first word is split off.
 			const [, verb, rest] = /^\s*(\S*)\s*([\s\S]*?)\s*$/.exec(args) ?? ["", "", ""];
@@ -47,6 +47,14 @@ export function registerCommands(pi: ExtensionAPI, mesh: Mesh): void {
 				await mesh.ready;
 				if (verb === "") say(ctx, await status(pi, mesh, ctx));
 				else if (verb === "take") await take(mesh, ctx);
+				else if (verb === "inbox" && !rest) {
+					needPerson(ctx, "the inbox is only shown to a person");
+					if (ctx.sessionManager.getSessionId() !== mesh.sessionId) throw new Error("open the inbox from the connected main conversation");
+					if (mesh.linkState !== "up") throw new Error(mesh.linkProblem ?? "open a connected conversation first");
+					if (!mesh.vouched) throw new Error(UNVOUCHED);
+					if (!mesh.inbox) throw new Error("the relay does not support the inbox. Ask whoever runs it to update it");
+					await mesh.inbox.show(ctx);
+				}
 				else if (verb === "identity" && !rest) {
 					const store = mesh.store;
 					if (!store) throw new Error("open a conversation connected to your relay first");
@@ -143,7 +151,7 @@ async function connect(pi: ExtensionAPI, mesh: Mesh, text: string, ctx: Extensio
 		const before = known && member !== undefined && known.settings.member !== member ? `\nIt is joined there as ${known.settings.member} now; going on replaces that.` : "";
 		return ctx.ui.confirm(
 			member === undefined ? `Join ${host}?` : `Join ${host} as ${member}?`,
-			`${whose}${before}\n\nIt covers repositories of:\n${list}\n\nomp connects by itself in listed repositories of owners you accept, and only for projects you have access to. Joining this machine does not give you project access; whoever runs the relay controls that. People on your project see that you are there, your branch and issue.${owners.length ? " On GitHub, GitLab, Bitbucket and Codeberg, reading another repository of an accepted owner does not by itself hide your branch or issue." : ""}\n\nProject access automatically lets members exchange encrypted direct messages in fresh conversations. The first exchange with another member limits that conversation to the shared project. A message can wake an idle agent but grants no tool permissions. This machine trusts the relay for each member's first device and checks that a trusted device of theirs vouches for each additional one.`,
+			`${whose}${before}\n\nIt covers repositories of:\n${list}\n\nomp connects by itself in listed repositories of owners you accept, and only for projects you have access to. Joining this machine does not give you project access; whoever runs the relay controls that. People on your project see that you are there, your branch and issue.${owners.length ? " On GitHub, GitLab, Bitbucket and Codeberg, reading another repository of an accepted owner does not by itself hide your branch or issue." : ""}\n\nProject access lets members exchange encrypted direct messages in fresh conversations. The first exchange with another member limits that conversation to the shared project. A message can wake an idle agent but grants no tool permissions. By default, other people need your permission once per project, shared across verified devices. Your own agents can wake it automatically. Review messages and settings in /mesh inbox. This machine trusts the relay for each member's first device and checks that a trusted device of theirs vouches for each additional one.`,
 		);
 	});
 	if (!joined) return ctx.ui.notify("Not joined.");
@@ -261,6 +269,7 @@ async function take(mesh: Mesh, ctx: ExtensionCommandContext): Promise<void> {
 	if (!mesh.store) throw new Error("this conversation is not connected, so nothing waits for it");
 	const taken = await mesh.take();
 	if (taken > 0) say(ctx, `${taken} message(s) are on their way into this conversation.`);
+	else if (mesh.inbox?.count) say(ctx, "Nothing came in. Inbox messages need your decision in /mesh inbox.");
 	else say(ctx, mesh.waiting ? "Nothing could be let in just now. /mesh shows what waits." : "Nothing waits for this conversation.");
 }
 
@@ -327,7 +336,9 @@ function describe(mesh: Mesh, store: RelayStore): string {
 	if (problem) lines.push(`${problem.charAt(0).toUpperCase()}${problem.slice(1)}${problem.endsWith(".") ? "" : "."}`);
 	if (!mesh.vouched) lines.push(`Not vouched for: ${UNVOUCHED}.`);
 	if (record.held) lines.push(`This conversation ${holdText(record.held)}: others see no branch or issue of it, and nothing of it is counted.`);
-	if (linkState === "up" && mesh.vouched && roster?.joined.length) {
+	if (linkState === "up" && mesh.vouched)
+		lines.push(mesh.inbox ? `/mesh inbox: ${mesh.inbox.count} message(s). Preview, decide, change settings or revoke allowances.` : "The relay needs an update for the inbox and project messages.");
+	if (mesh.inbox && roster?.joined.length) {
 		lines.push(projectMessages(mesh, roster.peerMail));
 		const blocked = mesh.unverifiedMembers();
 		if (blocked.length) lines.push(`Could not verify all machines for ${blocked.join(", ")}. Those machines cannot receive your messages. Check the enrollment with the member. If all known machines were lost, see /mesh help for recovery.`);

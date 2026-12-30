@@ -143,7 +143,10 @@ async function prompt(...fromRelay: Envelope[]): Promise<ClientFrame[]> {
 /** A message that waits for the person while nobody is at work here. */
 const news = (change: Partial<Envelope> = {}) => envelope({ kind: "progress", ...change });
 /** omp is started again, or another one is on this machine: of what was before it knows what is on the disk. */
-const restart = () => void (inbound = new Inbound(host, new Journal(dir)));
+function restart() {
+	inbound = new Inbound(host, new Journal(dir));
+	inbound.policy("automatic", "automatic");
+}
 /** The relay lists these as all that waits. */
 const listed = (...messages: Envelope[]) => inbound.held(messages.length, messages.map(({ id }) => ({ delivery: id, from: FROM, age_s: 1, why: "other" })));
 /** A message sent a while ago. */
@@ -401,12 +404,97 @@ describe("a verified contact from another account", () => {
 
 	beforeEach(() => {
 		opens = 0;
+		inbound.policy("automatic", "automatic");
 		host.peerKey = (member, project) => (member === "bob" && project === "web-app" ? stranger.publicKey : undefined);
 		host.openPeerBody = async ({ body }) => {
 			opens++;
 			return body === sealed ? text : undefined;
 		};
 		host.reservePeerRun = () => true;
+	});
+
+	test("preview and a prompt spend no wake; a manual acceptance is bound to the previewed signature", async () => {
+		inbound.policy("queue", "ask");
+		const message = peer();
+		let reserved = 0;
+		host.reservePeerRun = () => (++reserved, true);
+		expect(await inbound.preview({ ...message, body: "different" })).toBeUndefined();
+		expect(await inbound.preview(message)).toBe(text);
+		expect(acks(await deliver(message))).toEqual(["released"]);
+		expect(await prompt()).toEqual([]);
+		expect([handed, reserved, order, notices]).toEqual([[], 0, [], []]);
+		const manual = { t: "offer" as const, delivery: message.id, attempt: 1, accepted: true, kind: message.kind, sender: message.sender, to: message.to, hops: 0, age_s: 0 };
+		inbound.offer(manual);
+		expect(acks(sent.slice(-1))).toEqual(["released"]);
+		inbound.authorize(message.id);
+		inbound.offer(manual);
+		grant(peer({ id: message.id, hops: 2 }));
+		expect(acks(sent.slice(-1))).toEqual(["refused:untrusted"]);
+		expect(reserved).toBe(0);
+		expect(await inbound.preview(message)).toBe(text);
+		inbound.authorize(message.id);
+		inbound.offer(manual);
+		grant(message);
+		await quiet();
+		expect(handed.map(item => item.id)).toEqual([message.id]);
+		expect(reserved).toBe(1);
+	});
+
+	test("a late local preview is not a wake and stops at the original signed day", async () => {
+		const now = Date.now();
+		setSystemTime(now);
+		const message = peer({ sent_at: now - MAX_RUN_AGE_MS });
+		message.expires_at = now + 24 * HOUR;
+		expect(await inbound.preview(message)).toBe(text);
+		setSystemTime(message.sent_at + 24 * HOUR);
+		expect(await inbound.preview(message)).toBeUndefined();
+		expect([sent, handed, notices, order]).toEqual([[], [], [], []]);
+	});
+
+	test("queue overrides a standing allowance and blocks same-person prompt delivery", async () => {
+		inbound.policy("queue", "queue");
+		const message = peer();
+		const allowed = { t: "offer" as const, delivery: message.id, attempt: 1, allowed: true, kind: message.kind, sender: message.sender, to: message.to, hops: 0, age_s: 0 };
+		inbound.offer(allowed);
+		expect(acks(sent)).toEqual(["released"]);
+		const own = envelope();
+		expect(acks(await deliver(own))).toEqual(["released"]);
+		await prompt(own);
+		expect(handed).toEqual([]);
+		inbound.policy("queue", "ask");
+		inbound.offer(allowed);
+		grant(message);
+		await quiet();
+		expect(handed.map(item => item.id)).toEqual([message.id]);
+	});
+
+	test("a lagging relay wall clock does not falsely expire a fresh peer wake", async () => {
+		const now = Date.now();
+		setSystemTime(now);
+		const message = peer({ sent_at: now });
+		message.accepted_at = now - MAX_RUN_AGE_MS - MINUTE;
+		expect(acks(await deliver(message))).toEqual(["recorded"]);
+		expect(handed.map(item => item.id)).toEqual([message.id]);
+	});
+
+	test("own-device queue redraws cleared waits and never parks stale /mesh take items", async () => {
+		const first = news();
+		expect(acks(await deliver(first))).toEqual(["held:waiting"]);
+		expect(inbound.pending().map(item => item.delivery)).toEqual([first.id]);
+		const before = redrawn;
+		inbound.policy("queue", "ask");
+		expect(redrawn).toBe(before + 1);
+		expect(inbound.pending()).toEqual([]);
+
+		able = false;
+		const second = envelope();
+		expect(await inbound.preview(second)).toBe(second.body);
+		inbound.authorize(second.id);
+		inbound.offer({ t: "offer", delivery: second.id, attempt: 1, accepted: true, kind: second.kind, sender: second.sender, to: second.to, hops: 0, age_s: 0 });
+		grant(second, { may_run: false });
+		await quiet();
+		expect(acks(sent.slice(-1))).toEqual(["held:waiting"]);
+		expect(inbound.pending()).toEqual([]);
 	});
 
 	test.each([SELF, "alice@web-app"])("wakes an idle recipient at %s once with opened informational text", async to => {
