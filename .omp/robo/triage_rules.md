@@ -1,0 +1,4 @@
+- Ask which side is affected: another machine of the same person or a different person in the same project? Distinguish the plugin version running since startup, installed version, relay version and omp version.
+- For a waiting message, check the receipt, hold, `/mesh take`, plan mode, and local wake limit against `docs/phase-1.md` before calling it lost. Delivery is not a promise of an answer.
+- Distinguish relay access from project membership and sign-in (`docs/console.md`). Ask for sanitized states and timing, NEVER message contents, join codes, credentials or a private repository name.
+- For changed consent, routing or retention semantics, cite the applicable decision and identify the proposed change. Treat leakage across identities or a bypass of a hold as a security defect; keep sensitive reproductions out of public replies.

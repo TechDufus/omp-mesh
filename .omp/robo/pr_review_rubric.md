@@ -1,0 +1,4 @@
+- Check sender identity, project membership, holds, deduplication after retries and message privacy on error paths as well as success. A security fix needs a regression test and an entry in `docs/phase-1.md` under attacks.
+- API operations belong in `packages/api/src/operations.ts` with regenerated `docs/api.md` and `packages/api/openapi.json`, plus caller permissions in `packages/relay/test/api.test.ts` (`RULES`). Wire changes need `docs/protocol.md` and the page test.
+- Flag probes that can join the user's daemon. Check isolation of HOME, XDG directories, PI_CODING_AGENT_DIR and OMP_DAEMON_DIR and use of a fake model.
+- Flag hand-edited `release/` output, unapproved runtime dependencies or dependency of a relay change on an already-updated plugin. Check user-visible commands, defaults, limits and messages against `site/docs/`.
