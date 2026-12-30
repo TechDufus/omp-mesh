@@ -592,6 +592,7 @@ export class Hub {
 			);
 			conversation.lostAt = now;
 		});
+		conversation.accepted.clear();
 		conversation.conn = undefined;
 		if (how !== "lost") this.live.delete(conversation.agentId);
 		this.log(`${conversation.address} ${how === "lost" ? "lost its connection" : how === "bye" ? "disconnected" : "ended its conversation"}`);

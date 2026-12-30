@@ -347,6 +347,88 @@ test("a directory without inbox support is not permission to wake the agent", as
 	expect(handed).toEqual([]);
 });
 
+test("accepting queued own mail mid-turn does not wait for the running prompt submission", async () => {
+	const id = Bun.randomUUIDv7();
+	const sent_at = Date.now();
+	const sig = signStatement(peer, ["message", relay.publicKey, id, "message", PEER, SELF, "web", "join this run", "", 0, sent_at]);
+	const own: Envelope = { id, kind: "message", from: PEER, to: SELF, project: "web", body: "join this run", hops: 0, sent_at, sig, sender: { member: "alice", address: PEER, device, project: "web", on_project: true }, accepted_at: sent_at, expires_at: sent_at + MINUTE };
+	stored.set(id, own);
+	say({ t: "inbox", count: 1, items: [], allowances: [], more_allowances: false, own: "queue", others: "ask" });
+	await heardOut();
+
+	const session = AgentRegistry.global().get("Main")!.session!;
+	Object.assign(session, { isStreaming: true, isRunActive: true, hasAdmittedSubmission: true, waitForAdmittedSubmissions: () => new Promise<void>(() => {}) });
+	mesh.runStarted();
+
+	const inboxPromise = mesh.inbox!.show({
+		mode: "rpc",
+		ui: {
+			async select(_title: string, options: string[]) {
+				return options.find(label => label.startsWith("1. ")) ?? "Accept once";
+			},
+			async confirm() { return true; },
+			notify() {},
+		},
+	} as never);
+	await until(() => heard.some(frame => frame.t === "inbox"));
+	const list = heard.findLast(frame => frame.t === "inbox")!;
+	say({ t: "inbox", request: list.request, count: 1, items: [{ delivery: id, from: PEER, project: "web", sent_at, expired: false }], allowances: [], more_allowances: false, own: "queue", others: "ask" });
+	await until(() => heard.some(frame => frame.t === "preview"));
+	const preview = heard.findLast(frame => frame.t === "preview")!;
+	say({ t: "preview", request: preview.request, envelope: own });
+	await until(() => heard.some(frame => frame.t === "decide"));
+	const decide = heard.findLast(frame => frame.t === "decide")!;
+	say({ t: "offer", delivery: id, attempt: 1, accepted: true, kind: "message", sender: own.sender, to: SELF, hops: 0, age_s: 0 });
+	say({ t: "decision", request: decide.request, result: "ok" });
+	await inboxPromise;
+
+	await until(() => heard.some(frame => frame.t === "take" && frame.delivery === id));
+	expect(heard.some(frame => frame.t === "ack" && frame.delivery === id && frame.state === "released")).toBe(false);
+	Object.assign(session, { isStreaming: false, isRunActive: false, hasAdmittedSubmission: false });
+	mesh.runEnded(false);
+	await until(() => handed.some(message => message.id === id));
+	expect(handed.map(message => message.id)).toEqual([id]);
+});
+
+test("switching others to automatic defers immediate peer offers until the inbox command exits", async () => {
+	const bob = await contact();
+	say({ t: "inbox", count: 1, items: [], allowances: [], more_allowances: false, own: "automatic", others: "ask" });
+	say({ t: "mail_directory", project: "web", revision: 1, member: "bob", devices: [bob.binding] });
+	say({ t: "presence", project: "web", peers: [bob.presence] });
+	await until(() => mesh.writeRefusal(bob.address) === undefined);
+	const { id, offer } = await sealedReply(bob, "Automatic now.", SELF);
+
+	const exiting = Promise.withResolvers<void>();
+	const session = AgentRegistry.global().get("Main")!.session!;
+	Object.assign(session, { hasAdmittedSubmission: true, waitForAdmittedSubmissions: () => exiting.promise });
+
+	const answers = ["Settings", "Other people's agents: Ask once", "Automatic"];
+	const inboxPromise = mesh.inbox!.show({
+		mode: "rpc",
+		ui: {
+			async select() { return answers.shift(); },
+			async confirm() { return true; },
+			notify() {},
+		},
+	} as never);
+	await until(() => heard.some(frame => frame.t === "inbox"));
+	const list = heard.findLast(frame => frame.t === "inbox")!;
+	say({ t: "inbox", request: list.request, count: 1, items: [], allowances: [], more_allowances: false, own: "automatic", others: "ask" });
+	await until(() => heard.some(frame => frame.t === "policy"));
+	const policyReq = heard.findLast(frame => frame.t === "policy")!;
+	say({ t: "inbox", count: 0, items: [], allowances: [], more_allowances: false, own: "automatic", others: "automatic" });
+	say({ t: "decision", request: policyReq.request, result: "ok" });
+	offer(1);
+	await inboxPromise;
+	await Bun.sleep(25);
+	expect(heard.some(frame => frame.t === "ack" && frame.delivery === id && frame.state === "released")).toBe(false);
+
+	Object.assign(session, { hasAdmittedSubmission: false });
+	exiting.resolve();
+	await until(() => handed.some(message => message.id === id));
+	expect(handed.map(message => message.id)).toEqual([id]);
+});
+
 test("project mail waits for native ownership to end, while my own machines can still join", async () => {
 	const bob = await contact();
 	say({ t: "mail_directory", project: "web", revision: 1, member: "bob", devices: [bob.binding] });

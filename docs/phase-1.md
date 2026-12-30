@@ -236,12 +236,13 @@ release/      the plugin as omp installs it, built by `bun run release` (D58)
 | `link.ts` | The socket. Never blocks a handler |
 | `peers.ts` | Stand-in sessions, and the only call that sends |
 | `inbound.ts` | Signature, limits, take, hand over, record, settle |
+| `inbox.ts` | Local preview, acceptance, dismissal, allowance revocation and device settings |
 | `journal.ts` | What became of each message this machine took |
 | `wording.ts` | What the plugin says to a model, the agent's line and the note in `agent://peers` included |
 | `meter.ts`, `numbers.ts` | Counting usage, never text; keeping it until the relay confirms |
 | `late.ts` | Waiting no longer than something may take, while it goes on |
 | `version.ts` | Which version runs, and which one waits for a restart |
-| `commands.ts` | `/mesh`, `/mesh take`, `/mesh connect`, `/mesh leave`, `/mesh identity`, `/mesh recover` |
+| `commands.ts` | `/mesh`, `/mesh inbox`, `/mesh take`, `/mesh connect`, `/mesh leave`, `/mesh identity`, `/mesh recover` |
 
 Taken from omp at run time (probed): the agent registry and the secret detector. Copied as patterns: `collab/` and `irc/mesh-link.ts`.
 
@@ -301,6 +302,10 @@ Findings of the [security review](research/07-review-security.md) and later atta
 | 31 | A replacement slips in under a known name, mismatched keys or stale approval | plugin `peer-directory` “recovery requires a known member, exact current keys and a person's confirmation”, “recovery cannot override live trust, stale access, a newer snapshot or another person's decision” |
 | 32 | A partial backup leaks message text or overwrites another file | relay `data` “a failed backup leaves no message bytes or partial file”, “a backup never replaces an existing file”; `scale` “messages go through while a backup of a big database is written, and a change of access takes well under a second” |
 | 33 | The plugin bundle omits the MIT notices for `@hpke/core` or `@hpke/common` | e2e `install` “the plugin bundle includes both complete HPKE license notices” |
+| 34 | A relay forges inbox acceptance, swaps the signed message after preview, or uses a prompt or `/mesh take` to bypass review | plugin `inbound` “preview and a prompt spend no wake; a manual acceptance is bound to the previewed signature”, `inbox` “the response must identify the message that the person picked”; relay `mail` “two previews claim nothing; one fresh grant wins and neither a prompt nor a second acceptance can take it” |
+| 35 | A standing allowance survives offline project removal and re-addition, bypasses a device set to Queue, or keeps a withdrawn offer open | relay `mail` “the allowance survives a redundant grant loss, not offline removal and re-addition of %s”, “queue on one device overrides a shared allowance, another can still take it, revoking withdraws an outstanding offer”; plugin `inbound` “queue overrides a standing allowance and blocks same-person prompt delivery” |
+| 36 | An older relay or plugin bypasses recipient consent on project mail | plugin `mesh` “a directory without inbox support is not permission to wake the agent”; relay `mail` “an old reader cannot claim sealed mail, and an own-device queue blocks even take_held until acceptance” |
+| 37 | Preview leaks text to TUI collaboration guests or blocked status, or an uncertain handover is reported as a definite wake timeout | plugin `inbox` “TUI guests get neither the preview nor a vote, and a long preview can be read to the end”; protocol “an uncertain handover cannot say no agent started”; relay `wake-store` “a %s handover never produces a definite timeout or preview”, `mail` “ten minutes ends an unaccepted wake, not a private read, and never certifies a lost grant” |
 
 Open by design: an unpacked archive whose only planted remote is a project repository connects like a real checkout.
 

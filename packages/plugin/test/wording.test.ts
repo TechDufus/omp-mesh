@@ -84,6 +84,7 @@ describe("the roster", () => {
 			expect(view).toContain("bob@desk.2");
 		}
 		expect(text).toContain("issue 17");
+		expect(text).toContain("By default the recipient must accept your message or allow you on this project in `/mesh inbox`. Do not ask for a bypass.");
 	});
 
 	test("keeps people with the same first name distinct and profiles out of automatic notices", () => {

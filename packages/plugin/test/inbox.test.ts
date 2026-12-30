@@ -94,6 +94,14 @@ test("the UI cannot accept an expired preview or create an allowance for one's o
 	expect(own.sent.some(frame => frame.t === "decide")).toBe(false);
 });
 
+test("a lagging relay wall clock on accepted_at does not mark a fresh preview read only", async () => {
+	const fresh = open();
+	fresh.envelope.accepted_at = Date.now() - 15 * 60_000;
+	await fresh.inbox.show(fresh.screen("first", "Accept once"));
+	expect(fresh.shown).toContain("Accept once");
+	expect(fresh.events).toEqual(["automatic ask", "verified", `authorize ${id}`, "accept"]);
+});
+
 test("a disconnect ends outstanding requests and makes an old selection harmless", async () => {
 	const { inbox, screen, sent } = open();
 	const ctx = screen("first");

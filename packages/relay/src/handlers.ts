@@ -54,9 +54,9 @@ export function handle(hub: Hub, conn: Conn, conversation: Conversation, frame: 
 				const item = deliveryById(db, frame.delivery);
 				if (!item) return;
 				const accepted = conversation.accepted.get(frame.delivery) === frame.attempt;
-				if (accepted) conversation.accepted.delete(frame.delivery);
 				if (!accepted && !automatic(db, item, conversation)) return;
 				const granted = take(db, fx, conversation, frame, now, item);
+				if (!granted && accepted) conversation.accepted.delete(frame.delivery);
 				return granted && { granted, now };
 			});
 			if (!row) hub.send(conn, { t: "gone", delivery: frame.delivery });
@@ -77,7 +77,7 @@ export function handle(hub: Hub, conn: Conn, conversation: Conversation, frame: 
 			return;
 		}
 		case "ack": {
-			if (conversation.accepted.get(frame.delivery) === frame.attempt) conversation.accepted.delete(frame.delivery);
+			if (conversation.accepted.get(frame.delivery) === frame.attempt && frame.state !== "queued") conversation.accepted.delete(frame.delivery);
 			hub.commit((fx, now) => ack(db, fx, conversation, frame, now));
 			const refused = frame.state === "refused" ? deliveryById(db, frame.delivery) : undefined;
 			if (refused?.state === "refused" && refused.device_id === conversation.deviceId) {

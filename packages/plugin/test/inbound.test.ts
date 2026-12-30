@@ -468,6 +468,35 @@ describe("a verified contact from another account", () => {
 		expect(handed.map(item => item.id)).toEqual([message.id]);
 	});
 
+	test("a lagging relay wall clock does not falsely expire a fresh peer wake", async () => {
+		const now = Date.now();
+		setSystemTime(now);
+		const message = peer({ sent_at: now });
+		message.accepted_at = now - MAX_RUN_AGE_MS - MINUTE;
+		expect(acks(await deliver(message))).toEqual(["recorded"]);
+		expect(handed.map(item => item.id)).toEqual([message.id]);
+	});
+
+	test("own-device queue redraws cleared waits and never parks stale /mesh take items", async () => {
+		const first = news();
+		expect(acks(await deliver(first))).toEqual(["held:waiting"]);
+		expect(inbound.pending().map(item => item.delivery)).toEqual([first.id]);
+		const before = redrawn;
+		inbound.policy("queue", "ask");
+		expect(redrawn).toBe(before + 1);
+		expect(inbound.pending()).toEqual([]);
+
+		able = false;
+		const second = envelope();
+		expect(await inbound.preview(second)).toBe(second.body);
+		inbound.authorize(second.id);
+		inbound.offer({ t: "offer", delivery: second.id, attempt: 1, accepted: true, kind: second.kind, sender: second.sender, to: second.to, hops: 0, age_s: 0 });
+		grant(second, { may_run: false });
+		await quiet();
+		expect(acks(sent.slice(-1))).toEqual(["held:waiting"]);
+		expect(inbound.pending()).toEqual([]);
+	});
+
 	test.each([SELF, "alice@web-app"])("wakes an idle recipient at %s once with opened informational text", async to => {
 		const message = peer({ to, hops: MAX_HOPS });
 		expect(acks(await deliver(message))).toEqual(["recorded"]);

@@ -125,7 +125,7 @@ export function handleInbox(hub: Hub, conn: Conn, c: Conversation, frame: Reques
 				for (const other of hub.live.values()) {
 					if (other.deviceId !== c.deviceId) continue;
 					other.policy = { own: frame.own, others: frame.others };
-					withdrawConsent(db, fx, other.agentId, at, row => !automatic(db, row, other) && !other.accepted.has(row.envelope_id));
+					withdrawConsent(db, fx, other.agentId, at, row => !automatic(db, row, other) && other.accepted.get(row.envelope_id) !== row.attempt);
 				}
 			});
 			answer("ok");
@@ -138,7 +138,7 @@ export function handleInbox(hub: Hub, conn: Conn, c: Conversation, frame: Reques
 				if (!db.query("DELETE FROM wake_allowances WHERE recipient = ? AND sender = ? AND project_id = ?").run(c.memberId, member.id, project.id).changes) return false;
 				for (const other of hub.live.values()) {
 					if (other.memberId !== c.memberId || other.policy.others !== "ask") continue;
-					withdrawConsent(db, fx, other.agentId, at, row => row.from_member === member.id && row.project_id === project.id);
+					withdrawConsent(db, fx, other.agentId, at, row => row.from_member === member.id && row.project_id === project.id && other.accepted.get(row.envelope_id) !== row.attempt);
 				}
 				return true;
 			});

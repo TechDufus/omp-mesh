@@ -278,6 +278,7 @@ export class Inbound {
 		if (own === this.#own) return;
 		this.#own = own;
 		if (own !== "queue") return;
+		const had = this.#waiting.size > 0 || this.#parked.size > 0;
 		for (const item of [...this.#waiting.values(), ...this.#ready.values()]) {
 			this.#ack(item.envelope.id, item.attempt, "released");
 		}
@@ -285,6 +286,7 @@ export class Inbound {
 		this.#ready.clear();
 		this.#prompted.clear();
 		this.#parked.clear();
+		if (had) this.#host.waits();
 	}
 
 	/** This path never takes a delivery, writes a journal entry, or calls an agent hook. */
@@ -461,7 +463,7 @@ export class Inbound {
 			return this.#refuse(envelope, attempt, delivery, "it is not a direct message signed by a verified contact on this project");
 		}
 		const grantedAt = Date.now();
-		const since = Math.min(grantedAt - age_s * 1000, sent_at, envelope.accepted_at);
+		const since = Math.min(grantedAt - age_s * 1000, sent_at);
 		if (grantedAt - since >= MAX_RUN_AGE_MS || sent_at - grantedAt >= MAX_RUN_AGE_MS || hops > MAX_HOPS) return this.#ack(delivery, attempt, "refused", "limit");
 		if (!this.#peerIdle()) return this.#ack(delivery, attempt, "released");
 		if (!may_run || !this.#host.reservePeerRun) return this.#ack(delivery, attempt, "held", "limit");
@@ -596,8 +598,8 @@ export class Inbound {
 			const { kind, sender, sent_at, reply_to } = envelope;
 			if (kind === "progress") this.#journal.set(envelope.id, { ...this.#entry(attempt, false), left: { kind, sender, sent_at, reply_to } });
 			else this.#journal.delete(envelope.id);
-			this.#parked.set(envelope.id, { ...item, wait, waited: true });
-		} else this.#waiting.set(envelope.id, { ...item, wait, waited: true });
+			if (this.#own !== "queue") this.#parked.set(envelope.id, { ...item, wait, waited: true });
+		} else if (this.#own !== "queue") this.#waiting.set(envelope.id, { ...item, wait, waited: true });
 		this.#host.waits();
 	}
 

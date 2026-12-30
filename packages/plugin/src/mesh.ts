@@ -209,8 +209,11 @@ export class Mesh {
 	#link: Link | undefined;
 	#inbound: Inbound | undefined;
 	#inbox: Inbox | undefined;
-	/** An explicit offer waiting only for the slash command itself to leave omp's input bracket. */
-	#deferredOffer: RelayFrameOf<"offer"> | undefined;
+	/** Peer offers waiting only for the inbox slash command to leave omp's input bracket. */
+	#deferredOffers = new Map<string, RelayFrameOf<"offer">>();
+	#drainingOffers = false;
+	#inboxExiting = false;
+	#inboxExitToken = 0;
 	#directory: PeerDirectory | undefined;
 	#advertised: string[] = [];
 	#policyBlock: PeerPolicyBlock | undefined;
@@ -458,7 +461,7 @@ export class Mesh {
 	#leave(farewell: "bye" | "retire"): void {
 		this.#inbox?.close();
 		this.#inbox = undefined;
-		this.#deferredOffer = undefined;
+		this.#resetDeferredOffers();
 		this.#inbound?.close();
 		this.#peerBudget?.close();
 		this.#peerBudget = undefined;
@@ -847,7 +850,7 @@ export class Mesh {
 		if (state !== "up") {
 			this.#inbox?.close();
 			this.#inbox = undefined;
-			this.#deferredOffer = undefined;
+			this.#resetDeferredOffers();
 			this.#inbound?.disconnected();
 			this.#directory?.clear();
 			for (const [project, peers] of this.#peers) this.#peers.set(project, peers.filter(peer => peer.member === this.#store?.settings.member));
@@ -876,7 +879,7 @@ export class Mesh {
 				this.#address = frame.address;
 				this.#joined = frame.joined;
 				this.#vouched = frame.vouched;
-				if (!frame.inbox || !frame.vouched || left.length) this.#deferredOffer = undefined;
+				if (!frame.inbox || !frame.vouched || left.length) this.#resetDeferredOffers();
 				if (!frame.inbox || !frame.vouched) {
 					this.#inbox?.close();
 					this.#inbox = undefined;
@@ -943,7 +946,7 @@ export class Mesh {
 			case "inbox":
 			case "preview":
 			case "decision":
-				this.#inbox?.receive(frame);
+				if (this.#inbox?.receive(frame)) this.#noteInboxExit();
 				if (frame.t === "inbox" && frame.request === undefined) this.#showWaiting();
 				break;
 			case "waiting":
@@ -953,22 +956,24 @@ export class Mesh {
 			case "receipt":
 				this.#receipt(frame.id, frame.state, frame.reason, frame.why, frame.timeout);
 				break;
-			case "offer":
-				if (!this.#inbox && frame.sender.member !== this.#store?.settings.member) {
+			case "offer": {
+				const peer = frame.sender.member !== this.#store?.settings.member;
+				if (!this.#inbox && peer) {
 					this.#link?.send({ t: "ack", delivery: frame.delivery, attempt: frame.attempt, state: "refused", reason: "unsupported" });
 					break;
 				}
 				// Foreign offer metadata cannot change which local question is waiting.
-				if (frame.reply_to && frame.sender.member === this.#store?.settings.member) this.#read.delete(frame.reply_to);
-				if (frame.accepted) this.#later(this.#acceptedOffer(frame));
+				if (frame.reply_to && !peer) this.#read.delete(frame.reply_to);
+				if (peer && (frame.accepted || this.#inboxExiting)) this.#deferOffer(frame);
 				else this.#inbound?.offer(frame);
 				this.#showStatus();
 				break;
+			}
 			case "grant":
 				this.#inbound?.grant(frame);
 				break;
 			case "gone":
-				if (this.#deferredOffer?.delivery === frame.delivery) this.#deferredOffer = undefined;
+				this.#deferredOffers.delete(frame.delivery);
 				this.#inbound?.gone(frame.delivery);
 				break;
 			case "landed":
@@ -984,23 +989,60 @@ export class Mesh {
 		}
 	}
 
-	/** The relay offers before it answers the decision. The command itself is an admitted submission
+	#resetDeferredOffers(): void {
+		this.#deferredOffers = new Map();
+		this.#drainingOffers = false;
+		this.#inboxExiting = false;
+		this.#inboxExitToken++;
+	}
+
+	/** Keep peer offers routed right after a policy/allow decision from bouncing while `/mesh inbox` exits. */
+	#noteInboxExit(): void {
+		const session = mainSession();
+		if (!session || !isLocalAgentSession(session) || !session.hasAdmittedSubmission) return;
+		const mark = ++this.#inboxExitToken;
+		this.#inboxExiting = true;
+		this.#later(
+			within(session.waitForAdmittedSubmissions(), ACCEPT_MS).then(() => {
+				if (this.#inboxExitToken === mark) this.#inboxExiting = false;
+			}),
+		);
+	}
+
+	/** The relay offers before or right after it answers an inbox decision. The command itself is an admitted submission
 	 * (omp 19.8.9 agent-session.ts:4910-4924,11139,11466,12622). Let it leave before the ordinary idle check. */
-	async #acceptedOffer(offer: RelayFrameOf<"offer">): Promise<void> {
+	#deferOffer(offer: RelayFrameOf<"offer">): void {
 		if (!this.#inbox) return;
 		const session = mainSession();
-		if (session && isLocalAgentSession(session) && session.hasAdmittedSubmission) {
-			this.#deferredOffer = offer;
+		if (!session || !isLocalAgentSession(session) || !session.hasAdmittedSubmission) {
+			this.#inbound?.offer(offer);
+			return;
+		}
+		this.#deferredOffers.set(offer.delivery, offer);
+		if (this.#drainingOffers) return;
+		this.#drainingOffers = true;
+		this.#later(this.#flushDeferredOffers(session, this.#deferredOffers));
+	}
+
+	async #flushDeferredOffers(session: { waitForAdmittedSubmissions(): Promise<void> }, queue: Map<string, RelayFrameOf<"offer">>): Promise<void> {
+		try {
 			const done = await within(session.waitForAdmittedSubmissions(), ACCEPT_MS);
-			if (this.#deferredOffer !== offer) return;
-			this.#deferredOffer = undefined;
-			if (done === LATE) {
-				this.#inbound?.cancelAuthorization(offer.delivery);
-				this.#link?.send({ t: "ack", delivery: offer.delivery, attempt: offer.attempt, state: "released" });
-				return;
+			if (this.#deferredOffers !== queue) return;
+			const offers = [...queue.values()];
+			queue.clear();
+			this.#inboxExiting = false;
+			for (const offer of offers) {
+				if (done === LATE) {
+					this.#inbound?.cancelAuthorization(offer.delivery);
+					this.#link?.send({ t: "ack", delivery: offer.delivery, attempt: offer.attempt, state: "released" });
+				} else this.#inbound?.offer(offer);
+			}
+		} finally {
+			if (this.#deferredOffers === queue) {
+				this.#drainingOffers = false;
+				this.#inboxExiting = false;
 			}
 		}
-		this.#inbound?.offer(offer);
 	}
 
 	#newCatalog(store: RelayStore, payload: string, sig: string): void {

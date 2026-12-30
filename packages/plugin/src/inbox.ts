@@ -98,11 +98,15 @@ export class Inbox {
 		this.#connection = new AbortController();
 	}
 
-	receive(frame: Reply): void {
+	receive(frame: Reply): boolean {
 		if (frame.t === "inbox" && frame.request === undefined) {
 			this.#summary = { count: frame.count, own: frame.own, others: frame.others };
 			this.#mail.policy(frame.own, frame.others);
-		} else if (this.#pending && frame.request === this.#pending.id) this.#pending.reply.resolve(frame);
+			return false;
+		}
+		if (!this.#pending || frame.request !== this.#pending.id) return false;
+		this.#pending.reply.resolve(frame);
+		return frame.t === "decision" && frame.result === "ok";
 	}
 
 	/** There is only one open dialog, and one round trip per step. A late answer cannot settle the next step. */
@@ -188,7 +192,7 @@ export class Inbox {
 		if (signal.aborted) return;
 		if (text === undefined) throw new Error("this machine could not verify and open the message");
 		const { member } = envelope.sender;
-		const expired = item.expired || (member !== this.#member && Date.now() - Math.min(sent_at, envelope.accepted_at) >= MAX_RUN_AGE_MS);
+		const expired = item.expired || (member !== this.#member && Date.now() - sent_at >= MAX_RUN_AGE_MS);
 		const allow = `Allow ${member} on ${project}`;
 		const heading = `From ${from} on ${project}${expired ? " · wake window expired, read only" : ""}`;
 		const actions = ["Close"];

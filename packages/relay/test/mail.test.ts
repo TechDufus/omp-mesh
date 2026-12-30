@@ -176,6 +176,43 @@ test("queue on one device overrides a shared allowance, another can still take i
 	expect(await decide(other, exact.id, "accept")).toBe("unavailable");
 });
 
+test("revoking an allowance or tightening policy does not cancel an explicitly accepted offer or grant", async () => {
+	const alice = await open(await mesh.device("alice"));
+	const laptop = await mesh.device("bob");
+	const desk = await mesh.device("bob", "desk");
+	const bob = await mesh.open(laptop, { inbox: true, mail: binding(laptop), mail_projects: [project] });
+	const other = await mesh.open(desk, { inbox: true, mail: binding(desk), mail_projects: [project] });
+	const draft = { ...toBob, body: body(laptop, desk) };
+
+	// Create a standing allowance while laptop stays in Queue, so laptop can still Accept once.
+	await policy(bob, "queue");
+	const seed = await alice.say(draft);
+	expect(await decide(bob, seed.id, "allow")).toBe("ok");
+	await bob.ack(seed.id, (await bob.accept(seed.id)).attempt, "recorded");
+
+	// Explicitly accept an offer on laptop, switch laptop to ask, and revoke the standing allowance while the offer is live.
+	const offered = await alice.say({ to: bob.address, project, body: body(laptop) });
+	expect(await decide(bob, offered.id, "accept")).toBe("ok");
+	await policy(bob, "ask");
+	const revokeOffer = crypto.randomUUID();
+	other.write({ t: "revoke", request: revokeOffer, member: "alice", project });
+	expect((await other.next("decision", f => f.request === revokeOffer)).result).toBe("ok");
+	expect(await bob.drain("gone")).toEqual([]);
+	const offerGrant = await bob.accept(offered.id);
+
+	// Re-establish an allowance from desk, then revoke it and tighten laptop to queue while the explicitly accepted grant is settling.
+	const second = await alice.say({ to: other.address, project, body: body(desk) });
+	expect(await decide(other, second.id, "allow")).toBe("ok");
+	await other.ack(second.id, (await other.accept(second.id)).attempt, "recorded");
+	await policy(bob, "queue");
+	const revokeGrant = crypto.randomUUID();
+	other.write({ t: "revoke", request: revokeGrant, member: "alice", project });
+	expect((await other.next("decision", f => f.request === revokeGrant)).result).toBe("ok");
+	expect(await bob.drain("gone")).toEqual([]);
+	await bob.ack(offered.id, offerGrant.attempt, "recorded");
+	expect(await alice.stateOf(offered.id)).toBe("recorded");
+});
+
 test("an old reader cannot claim sealed mail, and an own-device queue blocks even take_held until acceptance", async () => {
 	const alice = await open(await mesh.device("alice"));
 	const laptop = await mesh.device("bob");
