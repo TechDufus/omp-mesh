@@ -234,6 +234,11 @@ const openDelivery = object({ delivery: uuid, attempt });
 const waitWhy = oneOf("rate", "replies", "other");
 const waitingItem = object({ delivery: uuid, from: conversation, age_s: int(0, 1_000_000_000), why: waitWhy });
 const landedItem = object({ delivery: uuid, from: conversation, by: conversation, sent_ago_s: int(0, 1_000_000_000), outcome });
+const inboxItem = object({ delivery: uuid, from: conversation, project: name, sent_at: time, expired: bool });
+const allowance = object({ member, project: name });
+const policy = { own: oneOf("queue", "automatic"), others: oneOf("queue", "automatic", "ask") };
+const action = oneOf("accept", "allow", "dismiss");
+const decisionResult = oneOf("ok", "unavailable", "busy", "expired");
 
 const clientFrames = {
 	hi: object({ proto: int(1, 1000), nonce: key, code: optional(uuid) }),
@@ -249,7 +254,12 @@ const clientFrames = {
 	catalog_get: object({ device: uuid, sig: signature }),
 	/** A device removes itself. Needs no conversation: a short connection, like `catalog_get`. */
 	leave: object({ device: uuid, sig: signature }),
-	hello: object({ device: uuid, instance: uuid, agent_key: key, projects: list(name, 64), opened: bool, sig: signature, mail: optional(mail), mail_projects: optional(list(name, 64)) }),
+	hello: object({ device: uuid, instance: uuid, agent_key: key, projects: list(name, 64), opened: bool, sig: signature, mail: optional(mail), mail_projects: optional(list(name, 64)), inbox: optional(bool) }),
+	inbox: object({ offset: count, request: uuid }),
+	preview: object({ delivery: uuid, request: uuid }),
+	decide: object({ delivery: uuid, action, request: uuid }),
+	revoke: object({ ...allowance.shape, request: uuid }),
+	policy: object({ ...policy, request: uuid }),
 	/** `auto`: written without the person having typed since the message it answers arrived. */
 	send: object({ envelope: signed, auto: optional(bool) }),
 	query: object({ ids: list(uuid, 100) }),
@@ -309,7 +319,11 @@ const relayFrames = {
 	 * presence and no `landed`, and cannot send. A new `welcome` says when that is over.
 	 */
 	/** `usage`: the relay wants numbers, and keeps them this way. Absent: send none. `relay_update`: newer release known to the relay, sent to owners only. */
-	welcome: object({ address: conversation, member, joined: list(name, 64), visiting: list(name, 64), open: list(openDelivery, 256), epoch: uuid, vouched: bool, usage: optional(usageMode), relay_update: optional(version) }),
+	welcome: object({ address: conversation, member, joined: list(name, 64), visiting: list(name, 64), open: list(openDelivery, 256), epoch: uuid, vouched: bool, usage: optional(usageMode), relay_update: optional(version), inbox: optional(bool) }),
+	/** Without a request, only the count and this device's policy; no message or allowance details. */
+	inbox: object({ request: optional(uuid), count, items: list(inboxItem, 50), allowances: list(allowance, 50), more_allowances: bool, ...policy }),
+	preview: object({ request: uuid, envelope }),
+	decision: object({ request: uuid, result: decisionResult }),
 	/** The batch is counted, now or before, or is too old to be: forget it. */
 	usage_ok: object({ instance: uuid, seq: int(1, 1_000_000_000) }),
 	devices: object({ devices: list(device, 64) }),
@@ -322,10 +336,10 @@ const relayFrames = {
 	 * when they change. `items` are the oldest of them.
 	 */
 	waiting: object({ count: int(0, 1_000_000), items: optional(list(waitingItem, MAX_WAITING_ITEMS)) }),
-	/** `why` comes with `held`. */
-	receipt: object({ id: uuid, state: deliveryState, reason: optional(reason), why: optional(waitWhy) }),
-	/** `released`: its person let it in past the count of replies in a row. */
-	offer: object({ delivery: uuid, attempt, kind, sender, to: address, reply_to: optional(uuid), hops: int(0, MOST_HOPS), age_s: int(0, 1_000_000_000), released: optional(bool) }),
+	/** `why` comes with `held`. `timeout` marks a definite expiry before a project wake. */
+	receipt: object({ id: uuid, state: deliveryState, reason: optional(reason), why: optional(waitWhy), timeout: optional(bool) }),
+	/** `released`: past the reply limit. `accepted`: this attempt only. `allowed`: standing allowance in Ask once. */
+	offer: object({ delivery: uuid, attempt, kind, sender, to: address, reply_to: optional(uuid), hops: int(0, MOST_HOPS), age_s: int(0, 1_000_000_000), released: optional(bool), accepted: optional(bool), allowed: optional(bool) }),
 	grant: object({ delivery: uuid, attempt, envelope, age_s: int(0, 1_000_000_000), may_run: bool }),
 	gone: object({ delivery: uuid }),
 	/** What was sent to this person in the last day, and which of their conversations took it: how a stolen key shows. */
@@ -365,8 +379,8 @@ export type UsageMode = NonNullable<RelayFrameOf<"welcome">["usage"]>;
 export const WIRE = {
 	clientFrames,
 	relayFrames,
-	shapes: { signed, envelope, sender, open: openDelivery, device, mail, "mail device": mailDevice, cert, vouch, peer, github, conversation: peerConversation, issue, work: workItem, item: landedItem, "waiting item": waitingItem, catalog, project: catalogProject, tool: toolCount, agent: agentCount, model: modelUsage },
-	values: { kind, "agent state": agentState, "conversation state": peerState, "delivery state": deliveryState, "ack state": ackState, reason, why: waitWhy, outcome, "usage mode": usageMode, "tool kind": toolKind, "agent kind": agentKind, system },
+	shapes: { signed, envelope, sender, open: openDelivery, device, mail, "mail device": mailDevice, cert, vouch, peer, github, conversation: peerConversation, issue, work: workItem, item: landedItem, "waiting item": waitingItem, "inbox item": inboxItem, allowance, catalog, project: catalogProject, tool: toolCount, agent: agentCount, model: modelUsage },
+	values: { kind, "agent state": agentState, "conversation state": peerState, "delivery state": deliveryState, "ack state": ackState, reason, why: waitWhy, outcome, ...policy, action, result: decisionResult, "usage mode": usageMode, "tool kind": toolKind, "agent kind": agentKind, system },
 	errorCodes: errorCode.values,
 };
 
@@ -430,6 +444,8 @@ export function parseClientFrame(data: string): ClientFrame {
 export function parseRelayFrame(data: string): RelayFrame {
 	const frame = parse(relayFrames, data) as RelayFrame;
 	if (frame.t === "mail_directory" && frame.unavailable && frame.devices.length) throw new BadFrame("unavailable");
+	if (frame.t === "inbox" && !frame.request && (frame.items.length || frame.allowances.length)) throw new BadFrame("inbox summary");
+	if (frame.t === "receipt" && frame.timeout && frame.state !== "expired") throw new BadFrame("timeout");
 	return frame;
 }
 

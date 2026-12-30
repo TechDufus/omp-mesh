@@ -57,7 +57,7 @@ Done when, between two machines:
 
 ## 2. Project messages
 
-Claims and changed files stay between one person's own agents (D57). An overlap on the same issue notifies both people without starting a model. Between people the supported path is encrypted direct text (D61). Threads, review runs and an inbox are separate proposals, not prerequisites.
+Claims and changed files stay between one person's own agents (D57). An overlap on the same issue notifies both people without starting a model. Between people the supported path is encrypted direct text (D61) with a recipient inbox in omp (D64). Threads and review runs are separate proposals.
 
 ## Team gate
 
@@ -66,7 +66,8 @@ These are the conditions for rolling out direct project messages. They apply equ
 - **Access.** An admin grants a project directly or through a team. Either is sufficient; listing a project, joining a relay or holding a role is not. Removing one grant changes nothing if another remains. Losing the last grant stops delivery, including pending messages, on open connections too.
 - **Identity.** Accept trust on first use: the authenticated relay introduces each member's first active vouched device. A malicious introduction can impersonate that member. Remember the key per relay and member, verify signed device bindings, and require a chain of same-person endorsements for additional devices. Reject silent replacement and exclude revoked devices.
 - **Delivery.** Check that a sealed `bob@web-app` reaches one eligible conversation, including after reconnect, and `bob@desk.1` never moves to another. No plaintext fallback, cross-account `anyone@`, progress, automatic protocol replies or `reply_to`. Recheck identity, project and grant before handing text to omp. Keep [attack tests](phase-1.md#attacks-and-their-tests) for tampering, replay and revocation.
-- **Local control.** Use fresh, unheld project conversations. A verified message may wake an idle agent without a confirmation; it must not join a busy run, bypass device-local limits, change roles or authorize a tool. The receiving agent may act under its own policy. Treat the text as untrusted, including when deciding what to send back.
+- **Rollout.** Update the relay first, then plugins on both sides. The relay withholds project offers from older plugins; updated plugins refuse project offers from older relays. An old pair still allows automatic wake. Check that own mail remains automatic unless queued on that device.
+- **Local control.** Use fresh, unheld project conversations. Check that another person's message waits by default, preview reaches no model, and only a fresh grant can wake an idle agent. Test acceptance, dismissal, timeout, revocation and removal followed by re-entry. Queue must override a shared allowance. No choice may join a busy run, bypass device-local limits, change roles or authorize a tool. Treat the text as untrusted, including when deciding what to send back.
 - **Isolation.** No dedicated profile or daemon required. Check out-of-project reads, unrelated transcripts and local messages. Provider-hosted tools and background memory must respect project boundaries or be off.
 - **Operations.** Obtain approval for where the work content passes, review the audit page and export, and exercise backup and restore. Review the existing grants: they now authorize project messages.
 - **Release.** Upgrade the relay first. Only then publish the supporting plugin in its own release. Both endpoints need that version and a fresh project conversation. A source change alone updates no installed plugin.

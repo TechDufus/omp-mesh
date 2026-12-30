@@ -354,7 +354,7 @@ export class Link {
 			socket.onclose = event => {
 				if (this.#socket === socket) this.#closed(event.code);
 			};
-			socket.send(JSON.stringify({ t: "hello", device, instance: this.#instance, agent_key: agentKey, projects, opened, sig, mail, mail_projects } satisfies ClientFrame));
+			socket.send(JSON.stringify({ t: "hello", device, instance: this.#instance, agent_key: agentKey, projects, opened, sig, mail, mail_projects, inbox: true } satisfies ClientFrame));
 			this.#dialing = false;
 		} catch (error) {
 			this.#dialing = false;

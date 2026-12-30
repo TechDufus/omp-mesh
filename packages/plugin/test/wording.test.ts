@@ -183,6 +183,8 @@ describe("answers of the relay", () => {
 
 	test("a lost grant can be at either end, and an unconfirmed delivery may already have been read", () => {
 		expect(receiptText("bob@web-app", "refused", "not_member")).toContain("sender or recipient");
+		expect(receiptText("bob@web-app", "expired", undefined, undefined, undefined, true, true)).toContain("Wake window expired before acceptance. No agent was started.");
+		expect(receiptText("bob@web-app", "refused", undefined, undefined, undefined, true)).toContain("dismissed before delivery");
 		const uncertain = receiptText("bob@web-app", "unconfirmed", "not_member");
 		expect(uncertain).toContain("may or may not have been read");
 		expect(uncertain).toContain("stopped trying");

@@ -123,15 +123,19 @@ export function waitsHereText(from: string, asked: string, limited: boolean, nth
 	return `A message from \`${from}\`, which has read your message to ${written(asked, nth)}, has arrived but waits, ${until}. Go on without it.`;
 }
 
+export const WAKE_TIMEOUT = "Wake window expired before acceptance. No agent was started.";
+
 /** What the asking agent is told when a message it sent changes later; undefined when it need not know. */
-export function receiptText(address: string, state: DeliveryState, reason?: Reason, why?: WaitWhy, nth?: number, projectMail = false): string | undefined {
+export function receiptText(address: string, state: DeliveryState, reason?: Reason, why?: WaitWhy, nth?: number, projectMail = false, timeout = false): string | undefined {
 	switch (state) {
 		case "held":
 			return projectMail ? projectHeldText(address, nth) : heldText(address, reason, why, nth);
 		case "expired":
+			if (timeout) return `Your message to ${written(address, nth)}: ${WAKE_TIMEOUT}`;
 			return `Your message to ${written(address, nth)} expired: nobody took it within 24 hours.`;
 		case "refused":
-			// Only what a person drops in the console has no reason. It is no answer of the other agent, so it says who did it.
+			// A human preview is private. Only report that the message did not reach an agent.
+			if (!reason && projectMail) return `Your message to ${written(address, nth)} was dismissed before delivery. Do not resend.`;
 			return reason
 				? `Your message to ${written(address, nth)} was not delivered: ${REASONS[reason]}.`
 				: `Your message to ${written(address, nth)} was dropped by a person before anyone read it. Do not send it again unless your person asks for it; go on without an answer.`;

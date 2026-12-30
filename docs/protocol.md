@@ -79,7 +79,12 @@ A field with `?` may be left out or be `null`.
 | `enroll` | `code`, `secret`, `key`, `name`, `vouch?`, `sig` | `enrolled`, `catalog` |
 | `catalog_get` | `device`, `sig` | `catalog` |
 | `leave` | `device`, `sig` | `left` |
-| `hello` | `device`, `instance`, `agent_key`, `projects`, `opened`, `sig`, `mail?`, `mail_projects?` | `welcome` and what follows it |
+| `hello` | `device`, `instance`, `agent_key`, `projects`, `opened`, `sig`, `mail?`, `mail_projects?`, `inbox?` | `welcome` and what follows it |
+| `inbox` | `offset`, `request` | one [inbox](#inbox) page |
+| `preview` | `delivery`, `request` | `preview` for the person only, or `decision` |
+| `decide` | `delivery`, `action`, `request` | `decision` on this message |
+| `revoke` | `member`, `project`, `request` | `decision` on withdrawing a shared allowance |
+| `policy` | `own`, `others`, `request` | `decision` on replacing both settings of this device |
 | `send` | `envelope`, `auto?` | `accepted` or `error`, both with the envelope's `id`. `auto`: written without the person having typed since the message it answers arrived |
 | `query` | `ids` | a `receipt` for each, up to 100; `unknown` for what you did not send |
 | `take` | `delivery`, `attempt`, `run` | `grant`, or `gone`. `run`: you would start a model run for it; over the limits it is held instead |
@@ -101,15 +106,18 @@ A field with `?` may be left out or be `null`.
 | `enrolled` | `device`, `member`, `name`, `others` | joined; `others` counts your other devices |
 | `left` | none | this device was removed at its own request |
 | `catalog` | `payload`, `sig` | the projects, as JSON in `payload`; sent again when they change |
-| `welcome` | `address`, `member`, `joined`, `visiting`, `open`, `epoch`, `vouched`, `usage?`, `relay_update?` | on connecting, when your projects change, when this device is vouched for, when `usage` changes and (for owners) when the relay learns of a newer release. A new `epoch`: the relay was restored from a backup |
+| `welcome` | `address`, `member`, `joined`, `visiting`, `open`, `epoch`, `vouched`, `usage?`, `relay_update?`, `inbox?` | on connecting, when your projects change, when this device is vouched for, when `usage` changes and (for owners) when the relay learns of a newer release. A new `epoch`: the relay was restored from a backup |
+| `inbox` | `request?`, `count`, `items`, `allowances`, `more_allowances`, `own`, `others` | page on request; otherwise a summary on connecting and on changes |
+| `preview` | `request`, `envelope` | the requested message, not a grant |
+| `decision` | `request`, `result` | answer to a change or an unsuccessful inbox request |
 | `usage_ok` | `instance`, `seq` | the batch is counted, or was before; forget it |
 | `devices` | `devices` | on connecting and when your devices change |
 | `mail_directory` | `project`, `member`, `revision`, `devices`, `unavailable?` | before the corresponding presence and offers; replaces one member's directory on this project |
 | `presence` | `project`, `peers` | who is on a project and there now, at most once a second |
 | `accepted` | `id`, `state` | the message is stored |
 | `error` | `id?`, `code`, `retry_after_ms?`, `proto?` | see [errors](#errors) |
-| `receipt` | `id`, `state`, `reason?`, `why?` | a message you sent changed, or you asked. `why` comes with `held`: see [reasons](#reasons) |
-| `offer` | `delivery`, `attempt`, `kind`, `sender`, `to`, `reply_to?`, `hops`, `age_s`, `released?` | a message you may take within 10 seconds. `released`: its recipient released it in the console. Never skip the sealed mail checks |
+| `receipt` | `id`, `state`, `reason?`, `why?`, `timeout?` | a message you sent changed, or you asked. `why` comes with `held`: see [reasons](#reasons). `timeout` marks a definite pre-wake expiry |
+| `offer` | `delivery`, `attempt`, `kind`, `sender`, `to`, `reply_to?`, `hops`, `age_s`, `released?`, `accepted?`, `allowed?` | a message you may take within 10 seconds. `released`: released in the console. `accepted`: explicitly accepted in the inbox for this attempt. `allowed`: only in `ask` mode when the relay matched a standing allowance for this recipient, sender and project. Never skip the sealed mail checks |
 | `grant` | `delivery`, `attempt`, `envelope`, `age_s`, `may_run` | the message is yours. `may_run` repeats `take.run`, and is false after `take_held` |
 | `gone` | `delivery` | the offer or grant has been withdrawn. Cancel any opening in progress |
 | `waiting` | `count`, `items?` | held messages for this conversation and the oldest 20 of them; sent on connecting and when they change, ages as of then. Current sealed mail is excluded. A legacy sealed rate hold may appear but cannot enter with a prompt |
@@ -123,7 +131,7 @@ A field with `?` may be left out or be `null`.
 | Shape | Fields | Where |
 |---|---|---|
 | `signed` | `id`, `kind`, `from`, `to`, `project`, `body`, `reply_to?`, `hops`, `sent_at`, `sig` | `send.envelope` |
-| `envelope` | `id`, `kind`, `from`, `to`, `project`, `body`, `reply_to?`, `hops`, `sent_at`, `sig`, `sender`, `accepted_at`, `expires_at` | `grant.envelope` |
+| `envelope` | `id`, `kind`, `from`, `to`, `project`, `body`, `reply_to?`, `hops`, `sent_at`, `sig`, `sender`, `accepted_at`, `expires_at` | `grant.envelope`, `preview.envelope` |
 | `sender` | `member`, `address`, `device`, `project`, `on_project` | stamped by the relay; look up `device` in `devices` for your own machines and `mail_directory` for a project peer |
 | `open` | `delivery`, `attempt` | `welcome.open` |
 | `device` | `id`, `name`, `key`, `certs`, `vouch?` | `devices.devices` |
@@ -138,6 +146,8 @@ A field with `?` may be left out or be `null`.
 | `issue` | `repo`, `number` | `issue` |
 | `item` | `delivery`, `from`, `by`, `sent_ago_s`, `outcome` | `landed.items` |
 | `waiting item` | `delivery`, `from`, `age_s`, `why` | `waiting.items`, oldest first |
+| `inbox item` | `delivery`, `from`, `project`, `sent_at`, `expired` | `inbox.items`. `from` is a conversation; `expired` means preview only |
+| `allowance` | `member`, `project` | `inbox.allowances`: whose agents may wake yours on which project |
 | `catalog` | `version`, `projects` | the JSON in `catalog.payload` |
 | `project` | `name`, `remotes` | the catalog's `projects` |
 | `tool` | `kind`, `n` | `usage.tools`: calls of one kind of tool |
@@ -158,6 +168,10 @@ A field with `?` may be left out or be `null`.
 | `conversation state` | `idle`, `busy`, `away` |
 | `delivery state` | `pending`, `offered`, `held`, `granted`, `unsure`, `recorded`, `answered`, `refused`, `expired`, `unconfirmed`, `unknown` |
 | `ack state` | `held`, `recorded`, `answered`, `side_answered`, `released`, `queued`, `refused` |
+| `own` | `queue`, `automatic` |
+| `others` | `queue`, `automatic`, `ask` |
+| `action` | `accept`, `allow`, `dismiss` |
+| `result` | `ok`, `unavailable`, `busy`, `expired` |
 | `reason` | `not_member`, `untrusted`, `own_devices_only`, `held_conversation`, `limit`, `waiting`, `restored`, `revoked`, `unsupported` |
 | `why` | `rate`, `replies`, `other` |
 | `outcome` | `read`, `answered`, `refused`, `unknown` |
@@ -214,6 +228,18 @@ The signed `body` is `hpke2.<recipients>.<payload>`, at most 32 KiB including al
 - Without an answer to `send`, send the same envelope again: an id is stored once.
 - A message must fit one frame both ways. The relay measures the largest `grant` that could carry it, and answers `frame_too_large` when that is over 64 KiB: `delivery` is the id, `attempt` 1000000, `envelope` is yours with a `sender` whose names are 24 characters, `member@device.number` with number 999999999 and an all-zero device id, `accepted_at` and `expires_at` 9007199254740991, `age_s` 1000000000 and `may_run` `false`. JSON writes a line break or a quote in two bytes and most other control characters in six. A `send` that is itself over 64 KiB closes the connection with 1009 instead.
 
+### Inbox
+
+Set `hello.inbox: true` without changing the signed statement. Only use inbox frames on a vouched connection with `welcome.inbox: true` in reply. A relay must not offer another person's mail to a client without this support; a client must not take such mail from an older relay. Mail between your own machines still works with older clients unless the receiving device requires review.
+
+The relay keeps two settings per device. `own` defaults to `automatic` for your own agents. `others` defaults to `ask`: review each message unless you have allowed that sender on that project. `automatic` needs no review. `queue` requires review even with an allowance. Neither a prompt, `take_held` nor a console release counts as acceptance. When `own` is `queue`, `take_held` brings in nothing.
+
+- Use a fresh UUID `request` for each operation and match the reply by it. A summary has no `request`, empty lists, the message `count` and current settings. Ask for details with `offset` starting at zero, increasing by 50. Both lists start at that offset, at most 50 each. Use `count` for messages and `more_allowances` for allowances.
+- Keep inbox data out of model context. `preview` neither reserves the message nor spends a wake, sends a receipt or starts a turn. Verify the signed envelope and its routing as for delivery, and open sealed text locally for the person only. Another eligible device can still take the message.
+- `accept` asks for a fresh `offer` with `accepted: true` in this conversation only. `allow` does the same for another person's message and also allows that member on this project across your verified devices set to `ask`. `dismiss` declines the message. `ok` confirms the change, not delivery. `busy` means nothing changed; try again. `expired` means the wake window closed; `unavailable` means the operation is no longer available.
+- `revoke` withdraws the allowance across devices. Losing either person's last route into the project also ends it, even on devices offline at the time. A surviving team grant counts. Restoring access revives neither permission nor mail.
+- Acceptance applies to one attempt, not retries. Follow the normal `take` and `grant` exchange; recheck both people's access, device eligibility, exact address, age and limits. No inbox action extends the wake window. For project mail count from the earlier of signed `sent_at` and relay `accepted_at`. At ten minutes an ungranted message expires for delivery. It remains available for personal preview only until 24 hours from that same start, on an originally addressed device while access lasts.
+
 ### Receiving
 
 - Receiving is `offer`, `take`, `grant`, `ack`; every step repeats `delivery` and `attempt`. Check the signature, the sender's device key, the address and the project yourself, since a relay can lie.
@@ -244,13 +270,15 @@ A `receipt` follows when a message becomes `held`, `unsure`, `recorded`, `answer
 
 For sealed mail `unsure` means the connection was lost after a grant. Wait for recovery on that device. If the signer or the device holding the grant is removed, or either person loses project access, an outstanding grant (including `unsure`) ends `unconfirmed`. Before a grant the same loss of access gives `refused`; losing just one recipient device still permits another originally addressed device for `member@project`. Neither `unconfirmed` nor a missing acknowledgement proves the text was unread. Do not retry an ambiguous handover.
 
+Only `expired` with `timeout: true` reports “Wake window expired before acceptance. No agent was started.” Never set it for an uncertain handover. This ends delivery; later previews are not reported to the sender.
+
 A new `welcome.epoch` means the relay was restored from a backup. What was open in the backup is `unconfirmed` (`restored`) and will not be delivered; what was sent after the backup is `unknown` and no receipt comes for it. Ask with `query` about every message you still follow. Check with the recipient before repeating a request under a new id. Never reset device pins on an epoch change.
 
 In the console, the person a message waits for can release it, and either side can drop one nobody has taken: a released one is offered again, a dropped one is `refused` without a `reason`. A release is the person's who gave it: an `anyone@` question that moves on to another does not carry it.
 
 ### What a prompt brings in
 
-Sealed project mail held for a run limit retries through fresh offers, not `take_held`. The relay checks again after a minute. With room it offers again; if still rate-limited it checks again a minute later. A message that fails the age or hop check ends `refused` with `limit`. Neither a prompt nor a console release can waive the recipient's limits. The conversation fallback rules below apply only to your own machines.
+Sealed project mail held for a run limit retries through fresh offers, not `take_held`. The relay checks again after a minute. With room and permission it offers again; if still rate-limited it checks again a minute later. The [wake window](#inbox) still applies. Neither a prompt nor a console release can waive the recipient's limits. The conversation fallback rules below apply only to your own machines with `own` set to `automatic`.
 
 Between one person's own machines, what a client held with `limit`, for one its person set there, is offered again a minute later, oldest first, for as long as that client turns it down. Everything else waits for `take_held`, or expires 24 hours after it was sent.
 

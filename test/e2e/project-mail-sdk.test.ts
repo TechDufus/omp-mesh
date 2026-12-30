@@ -1,7 +1,7 @@
 /** SDK input bypasses the RPC and interactive input hooks, even in an omp driven over RPC. */
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { until } from "../harness/omp";
-import { command, connected, lists, peerMessages, WEB_APP, World, write } from "./world";
+import { command, connected, inbox, lists, peerMessages, WEB_APP, World, write } from "./world";
 
 let world: World;
 beforeAll(async () => { world = await World.create({ here: true }); });
@@ -37,6 +37,7 @@ test("an SDK prompt during a project wake keeps the input and leaves the dispute
 	await command(bob, `/mesh connect ${await relay.invite("bob")} as home`);
 	const home = await connected(bob);
 	await lists(alice, home);
+	await inbox(bob, "Settings", "Other people's agents: Ask once", "Automatic");
 
 	const mark = bob.frames.length;
 	expect((await write(alice, home, "DISPUTED-MAIL")).isError).toBe(false);

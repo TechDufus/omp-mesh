@@ -59,7 +59,10 @@ async function open(one: Mesh, id: string, where: () => string, parentSession?: 
 }
 
 const say = (frame: RelayFrame) => void socket.send(JSON.stringify(frame));
-const welcome = (vouched = true) => say({ t: "welcome", address: SELF, member: "alice", joined: ["web"], visiting: [], open: [], epoch: Bun.randomUUIDv7(), vouched });
+function welcome(vouched = true) {
+	say({ t: "welcome", inbox: true, address: SELF, member: "alice", joined: ["web"], visiting: [], open: [], epoch: Bun.randomUUIDv7(), vouched });
+	if (vouched) say({ t: "inbox", count: 0, items: [], allowances: [], more_allowances: false, own: "automatic", others: "automatic" });
+}
 const sends = (): SendEnvelope[] => heard.flatMap(frame => (frame.t === "send" ? [frame.envelope] : []));
 
 /** Polls, since what is awaited comes over a real socket, which no fake clock moves. */
@@ -331,6 +334,19 @@ async function sealedReply(bob: { mail: SealedMail; address: string; signing: Ke
 	return { id, body, offer: (attempt: number) => say({ t: "offer", delivery: id, attempt, kind: "message", sender, to, hops: 1, age_s: 0 }) };
 }
 
+test("a directory without inbox support is not permission to wake the agent", async () => {
+	const bob = await contact();
+	say({ t: "welcome", address: SELF, member: "alice", joined: ["web"], visiting: [], open: [], epoch: Bun.randomUUIDv7(), vouched: true });
+	say({ t: "mail_directory", project: "web", revision: 1, member: "bob", devices: [bob.binding] });
+	say({ t: "presence", project: "web", peers: [bob.presence] });
+	const { id, offer } = await sealedReply(bob, "Check the migration.", SELF);
+	offer(1);
+	await heardOut();
+	expect(heard.find(frame => frame.t === "ack" && frame.delivery === id)).toMatchObject({ state: "refused", reason: "unsupported" });
+	expect(heard.some(frame => frame.t === "take" && frame.delivery === id)).toBe(false);
+	expect(handed).toEqual([]);
+});
+
 test("project mail waits for native ownership to end, while my own machines can still join", async () => {
 	const bob = await contact();
 	say({ t: "mail_directory", project: "web", revision: 1, member: "bob", devices: [bob.binding] });
@@ -527,7 +543,7 @@ test("the first exchange chooses one of two matching projects for this conversat
 	const bob = await contact();
 	const carol = await contact("carol");
 	const both = () => {
-		say({ t: "welcome", address: SELF, member: "alice", joined: ["web", "docs"], visiting: [], open: [], epoch: Bun.randomUUIDv7(), vouched: true });
+		say({ t: "welcome", inbox: true, address: SELF, member: "alice", joined: ["web", "docs"], visiting: [], open: [], epoch: Bun.randomUUIDv7(), vouched: true });
 		for (const [project, person] of [["web", bob], ["docs", carol]] as const) {
 			say({ t: "mail_directory", project, revision: 1, member: person.presence.member, devices: [person.binding] });
 			say({ t: "presence", project, peers: [person.presence] });

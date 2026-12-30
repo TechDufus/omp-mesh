@@ -85,11 +85,16 @@ export function syncMail(hub: Hub, only?: Conversation): void {
 	}
 }
 
-/** The same check on first offer, every retry and take. No other conversation can inherit an exact address. */
-export function receivesMail(row: Candidate, c: Conversation): boolean {
-	if (row.mail_to === null) return row.from_member === c.memberId || c.legacy;
-	if (!c.mail || !c.vouched || c.private || c.state !== "idle" || !row.project || !c.mail.projects.includes(row.project)) return false;
+/** A preview needs the addressed, verified device and project, but does not need an idle agent. */
+export function addressedMail(row: Candidate, c: Conversation): boolean {
+	if (!row.mail_to || !c.inbox || !c.mail || !c.vouched || c.private || !row.project || !c.mail.projects.includes(row.project)) return false;
 	if (row.to_member !== c.memberId || (row.want_agent && row.want_agent !== c.agentId) || !row.mail_to.includes(`"${c.deviceId}"`)) return false;
 	const sender = c.mail.directory.get(row.project)?.get(row.from_member);
 	return !!sender?.devices.some(d => d.id === row.from_device);
+}
+
+/** The same check on first offer, every retry and take. No other conversation can inherit an exact address. */
+export function receivesMail(row: Candidate, c: Conversation): boolean {
+	if (row.mail_to === null) return row.from_member === c.memberId || c.legacy;
+	return c.state === "idle" && addressedMail(row, c);
 }

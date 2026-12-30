@@ -486,4 +486,25 @@ ALTER TABLE identities ADD COLUMN display_name TEXT;
 -- Automatic daily check for newer omp-mesh releases (on by default; turned off in Settings or with --no-update-check).
 ALTER TABLE settings ADD COLUMN check_updates INTEGER NOT NULL DEFAULT 1;
 `,
+	`
+ALTER TABLE devices ADD COLUMN inbox_own TEXT NOT NULL DEFAULT 'automatic' CHECK(inbox_own IN ('automatic','queue'));
+ALTER TABLE devices ADD COLUMN inbox_others TEXT NOT NULL DEFAULT 'ask' CHECK(inbox_others IN ('ask','queue','automatic'));
+CREATE TABLE wake_allowances(
+	recipient TEXT NOT NULL REFERENCES members,
+	sender TEXT NOT NULL REFERENCES members,
+	project_id TEXT NOT NULL REFERENCES projects ON DELETE CASCADE,
+	PRIMARY KEY(recipient, sender, project_id),
+	CHECK(recipient <> sender)
+) STRICT, WITHOUT ROWID;
+
+-- An expired wake may still be read by its person. Never infer this from an unsettled grant.
+ALTER TABLE deliveries ADD COLUMN wake_timeout INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX deliveries_inbox ON deliveries(to_member, expires_at) WHERE wake_timeout = 1;
+
+-- Existing sealed messages used relay admission alone for the one-day lifetime.
+UPDATE envelopes SET expires_at = expires_at - (accepted_at - sent_at)
+	WHERE sent_at < accepted_at AND id IN (SELECT envelope_id FROM deliveries WHERE mail_to IS NOT NULL);
+UPDATE deliveries SET expires_at = (SELECT expires_at FROM envelopes WHERE id = envelope_id)
+	WHERE mail_to IS NOT NULL;
+`,
 ];

@@ -2,7 +2,7 @@
 
 What leaves your machines, who sees it, how long it stays, and what can go wrong.
 
-The relay can read messages between **your own machines**. [Messages between different people](./concepts.md#messages-between-different-people) are encrypted end to end on supporting versions. You still trust the relay to introduce each person the first time and enforce project access. A message can wake an idle agent without asking. It gives no tool permissions, but the receiving agent can act with the permissions it already has.
+The relay can read messages between **your own machines**. [Messages between different people](./concepts.md#messages-between-different-people) are encrypted end to end on supporting versions. You still trust the relay to introduce each person the first time and enforce project access and your [inbox choices](./commands.md#mesh-inbox). By default you decide whether to let another person wake an idle agent. It gives no tool permissions, but the receiving agent can act with the permissions it already has.
 
 ## What your other machines see of a conversation
 

@@ -393,8 +393,8 @@ describe("joining through /mesh connect", () => {
 		expect(await command(`connect ${fromRelay()}`, elsewhere())).toBe("Not joined.");
 		expect(asked).toEqual([`Join ${host()} as mallory?`]);
 		expect(details).toContain("This machine will then count as mallory's, so say No if the code came from somebody else, or if mallory is not you.");
-		expect(details).toContain("automatically lets members exchange encrypted direct messages");
-		expect(details).toContain("wake an idle agent but grants no tool permissions");
+		expect(details).toContain("Project access lets members exchange encrypted direct messages");
+		expect(details).toContain("other people need your permission once per project");
 		expect(details).not.toContain("It is joined there as");
 	});
 

@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { type Relay, startRelay } from "../../packages/relay/src/server";
 import { textOf } from "../harness/fake-provider";
-import { leftovers, type Omp, type StartOptions, startOmp, unanswered, until, witnesses } from "../harness/omp";
+import { type Frame, leftovers, type Omp, type StartOptions, startOmp, unanswered, until, witnesses } from "../harness/omp";
 import { ago, type Seen, seenBy, short, timeline } from "../harness/report";
 import { SshHost } from "../harness/ssh";
 
@@ -230,6 +230,27 @@ export async function pair(world: World, project: string, laptopOptions: StartOp
 
 /** Runs a slash command, answers its dialogs with `yes`, and returns what it told the person. */
 export async function command(omp: Omp, text: string, yes = true): Promise<string> {
+	const frames = await runCommand(omp, text, yes);
+	return frames.filter(frame => frame.type === "extension_ui_request" && frame.method === "notify").map(frame => String(frame.message)).join("\n");
+}
+
+/** Choose by visible label (prefix for dynamic rows), returning the last menu, including its preview. */
+export async function inbox(omp: Omp, ...choices: string[]): Promise<Frame> {
+	let step = 0;
+	let menu: Frame | undefined;
+	const frames = await runCommand(omp, "/mesh inbox", true, frame => {
+		menu = frame;
+		const choice = choices[step++];
+		const options = frame.options as string[];
+		const value = choice && options.find(label => label.startsWith(choice));
+		if (!value) throw new Error(`Expected ${choice} in ${JSON.stringify(frame)}`);
+		return value;
+	});
+	if (!menu || step !== choices.length) throw new Error(`Incomplete inbox interaction: ${JSON.stringify(frames)}`);
+	return menu;
+}
+
+async function runCommand(omp: Omp, text: string, yes: boolean, select?: (frame: Frame) => string): Promise<Frame[]> {
 	const mark = omp.frames.length;
 	const id = `cmd-${crypto.randomUUID()}`;
 	let at = mark;
@@ -241,14 +262,14 @@ export async function command(omp: Omp, text: string, yes = true): Promise<strin
 			for (; at < omp.frames.length; at++) {
 				const frame = omp.frames[at];
 				if (frame.type === "extension_ui_request" && frame.method === "confirm") omp.send({ type: "extension_ui_response", id: frame.id, confirmed: yes });
+				if (select && frame.type === "extension_ui_request" && frame.method === "select") omp.send({ type: "extension_ui_response", id: frame.id, value: select(frame) });
 				if (frame.type === "prompt_result" && frame.id === id) return at;
 			}
 			return undefined;
 		},
 		15_000,
 	);
-	const notices = omp.frames.slice(mark, end).filter(frame => frame.type === "extension_ui_request" && frame.method === "notify");
-	return notices.map(frame => String(frame.message)).join("\n");
+	return omp.frames.slice(mark, end);
 }
 
 /** Waits until `/mesh` reports a connection and returns the conversation's address. */

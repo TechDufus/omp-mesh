@@ -1,5 +1,6 @@
 import { CLOSE, CODE_TTL_MS, type ClientFrame, type ClientFrameOf, type ErrorCode, newNonce, PROTO, type RelayFrameOf, sameText, sha256, signStatement, verifyStatement } from "@omp-mesh/protocol";
 import type { Conn, Conversation, Hub } from "./hub";
+import { devicePolicy } from "./inbox";
 import type { SourceLimiter } from "./limiter";
 import { changedMail, syncMail } from "./mail";
 import { dropAgent, landed, receiptOf, sendsToTell } from "./store/deliveries";
@@ -244,8 +245,11 @@ function hello(hub: Hub, conn: Conn, frame: ClientFrameOf<"hello">): void {
 		address: `${member}@${agent.handle}`,
 		instance: frame.instance,
 		declared: [...new Set(frame.projects)],
+		inbox: frame.inbox === true,
+		policy: devicePolicy(db, device.id),
+		accepted: new Map(),
 		mail: mail && { projects: frame.mail_projects ?? [], directory: new Map() },
-		legacy: !mail && !bound,
+		legacy: !mail && !bound && !frame.inbox,
 		state: same?.state ?? "idle",
 		branch: same?.branch,
 		issue: same?.issue,

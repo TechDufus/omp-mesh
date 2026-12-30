@@ -1,14 +1,14 @@
 /** The installed extension's ordinary enrollment and write path, with separate member and machine state. */
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import { textOf } from "../harness/fake-provider";
 import { until } from "../harness/omp";
-import { command, connected, heard, lists, peerMessages, reading, WEB_APP, World, write } from "./world";
+import { command, connected, heard, inbox, lists, peerMessages, reading, WEB_APP, World, write } from "./world";
 
 let world: World;
-beforeAll(async () => { world = await World.create({ here: true }); });
-afterAll(() => world?.close());
+beforeEach(async () => { world = await World.create({ here: true }); });
+afterEach(() => world?.close());
 
-test("a team grant alone enables sealed individual mail, including a vouched second machine, until the last grant is removed", async () => {
+async function team() {
 	const relay = await world.relay();
 	await relay.admin("project", "add", "web-app", WEB_APP);
 	await relay.admin("member", "add", "alice", "--project", "web-app");
@@ -23,9 +23,88 @@ test("a team grant alone enables sealed individual mail, including a vouched sec
 	const alice = await join("desk", await relay.invite("alice"));
 	const bob = await join("home", await relay.invite("bob"));
 	await lists(alice.omp, bob.address);
+	const portable = async () => {
+		const code = /ompm1:\S+/.exec(await command(bob.omp, "/mesh connect"))?.[0];
+		if (!code) throw new Error("the first machine could not enroll another");
+		const laptop = await join("portable", code);
+		await lists(alice.omp, laptop.address);
+		await lists(laptop.omp, bob.address);
+		return laptop;
+	};
+	return { relay, alice, bob, portable };
+}
+
+test("project mail waits for a person; allowances travel across devices but queue settings do not", async () => {
+	const { relay, alice, bob, portable } = await team();
+	const laptop = await portable();
+	await lists(bob.omp, laptop.address);
+	const mark = bob.omp.frames.length;
+	const before = bob.omp.requests.length;
+	const laptopBefore = laptop.omp.requests.length;
+	expect((await write(alice.omp, "bob@web-app", "SIDEQ PRIVATE-QUESTION")).isError).toBe(false);
+	const row = `1. ${alice.address} on web-app`;
+	const preview = await inbox(bob.omp, row, "Close");
+	expect(preview.title).toContain("PRIVATE-QUESTION");
+	expect(bob.omp.requests).toHaveLength(before);
+	expect(laptop.omp.requests).toHaveLength(laptopBefore);
+	expect(bob.omp.frames.slice(mark).filter(f => f.type === "extension_ui_request" && f.method === "select")).toHaveLength(2);
+	expect(bob.omp.frames.slice(mark).some(f => f.type === "irc_message" || (f.type === "extension_ui_request" && f.method === "confirm"))).toBe(false);
+	await bob.omp.turn([], "ordinary prompt\n").done();
+	expect(heard(bob.omp)).not.toContain("PRIVATE-QUESTION");
+	expect(relay.mail()).toHaveLength(1);
+	expect(relay.mail()[0]).toContain("message  pending");
+	await inbox(laptop.omp, row, "Accept once");
+	await until("the accepting device to read the question", () => peerMessages(laptop.omp, "PRIVATE-QUESTION") === 1 || undefined);
+	await until("the scripted answer to reach Alice's inbox", () => relay.mail().at(-1)?.includes(`${alice.address}  message  pending`) || undefined);
+	expect(heard(alice.omp)).not.toContain("SIDE-ANSWER");
+	expect((await inbox(alice.omp, `1. ${laptop.address}`, "Dismiss")).title).toContain("SIDE-ANSWER");
+
+	expect((await write(alice.omp, bob.address, "SECOND-QUESTION")).isError).toBe(false);
+	expect((await inbox(bob.omp, row, "Allow alice on web-app")).title).toContain("SECOND-QUESTION");
+	await until("the allowed question", () => peerMessages(bob.omp, "SECOND-QUESTION") === 1 || undefined);
+	const automatic = laptop.omp.frames.length;
+	expect((await write(alice.omp, laptop.address, "SHARED-ALLOWANCE")).isError).toBe(false);
+	await laptop.omp.frame("automatic delivery on the other device", automatic, f => f.type === "agent_end");
+	expect(peerMessages(laptop.omp, "SHARED-ALLOWANCE")).toBe(1);
+	await inbox(laptop.omp, "Settings", "Other people's agents: Ask once", "Queue every message");
+	expect((await write(alice.omp, laptop.address, "QUEUED-HERE")).isError).toBe(false);
+	expect((await inbox(laptop.omp, row, "Dismiss")).title).toContain("QUEUED-HERE");
+	expect((await write(alice.omp, bob.address, "STILL-ALLOWED")).isError).toBe(false);
+	await until("the first device still to allow Alice", () => peerMessages(bob.omp, "STILL-ALLOWED") === 1 || undefined);
+
+	await inbox(laptop.omp, "Settings", "My own agents: Automatic", "Queue every message");
+	expect((await write(bob.omp, laptop.address, "OWN-QUEUED")).isError).toBe(false);
+	const own = `1. ${bob.address}`;
+	expect((await inbox(laptop.omp, own, "Close")).title).toContain("OWN-QUEUED");
+	await laptop.omp.turn([], "another ordinary prompt\n").done();
+	expect(heard(laptop.omp)).not.toMatch(/OWN-QUEUED|QUEUED-HERE/);
+	const accepted = laptop.omp.frames.length;
+	await inbox(laptop.omp, own, "Accept once");
+	await laptop.omp.frame("the explicitly accepted own message", accepted, f => f.type === "agent_end");
+	expect(peerMessages(laptop.omp, "OWN-QUEUED")).toBe(1);
+	await inbox(laptop.omp, "Revoke alice on web-app");
+	expect((await write(alice.omp, bob.address, "AFTER-REVOKE")).isError).toBe(false);
+	expect((await inbox(bob.omp, row, "Close")).title).toContain("AFTER-REVOKE");
+	relay.ahead += 11 * 60_000;
+	relay.tick();
+	await until("a definite timeout receipt", async () => {
+		await alice.omp.turn([], "status?\n").done();
+		return heard(alice.omp).includes("Wake window expired before acceptance. No agent was started.") || undefined;
+	});
+	const expired = await inbox(bob.omp, row, "Close");
+	expect(expired.title).toContain("AFTER-REVOKE");
+	expect(expired.options).toEqual(["Close"]);
+	expect(heard(bob.omp)).not.toMatch(/PRIVATE-QUESTION|AFTER-REVOKE/);
+	expect(heard(alice.omp)).not.toContain("SIDE-ANSWER");
+}, 120_000);
+
+test("a team grant and recipient allowance enable sealed individual mail, including a vouched second machine, until the last grant is removed", async () => {
+	const { relay, alice, bob, portable } = await team();
+	await inbox(alice.omp, "Settings", "Other people's agents: Ask once", "Automatic");
 	const start = bob.omp.frames.length;
 	const first = await write(alice.omp, "bob@web-app", "SIDEQ migration ready? FIRST-MARK");
 	expect(first.isError).toBe(false);
+	await inbox(bob.omp, `1. ${alice.address}`, "Allow alice on web-app");
 	await until("a direct reply from the other account", () => peerMessages(alice.omp, "SIDE-ANSWER") === 1 || undefined);
 	expect(peerMessages(bob.omp, "FIRST-MARK")).toBe(1);
 	const firstMail = textOf(bob.omp.findMessage("FIRST-MARK")?.message.content);
@@ -39,11 +118,7 @@ test("a team grant alone enables sealed individual mail, including a vouched sec
 	expect(bob.omp.frames.slice(start).some(f => f.type === "extension_ui_request" && f.method === "confirm")).toBe(false);
 	expect(relay.mail().join("\n")).not.toMatch(/FIRST-MARK|SIDE-ANSWER/);
 
-	const code = /ompm1:\S+/.exec(await command(bob.omp, "/mesh connect"))?.[0];
-	if (!code) throw new Error("the first machine could not enroll another");
-	const laptop = await join("portable", code);
-	await lists(alice.omp, laptop.address);
-	await lists(laptop.omp, bob.address);
+	const laptop = await portable();
 	const roster = await laptop.omp.tool("read", { path: "agent://peers" });
 	expect(roster.text).toContain(alice.address);
 	expect(roster.text).toContain(bob.address);
