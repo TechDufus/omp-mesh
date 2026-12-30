@@ -1,0 +1,2 @@
+- CI checks types (`bun run check`), packages (`bun test packages`), website build and tests, generated release consistency and end-to-end behavior on the pinned compiled omp. A skipped Chromium test is not a pass.
+- A plugin release belongs in its own PR after the relay supports it. The owner generates `release/` with `bun run release <version>`; NEVER patch the bundle, publish, or roll out the relay from a review.
