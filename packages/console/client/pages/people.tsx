@@ -106,7 +106,12 @@ export function PeoplePage({ me }: { me: Me }) {
 			<Read from={people}>
 				{({ items }) => {
 					const gone = items.filter(person => person.state === "removed").length;
-					const shown = items.filter(person => (removed || person.state !== "removed") && person.name.includes(find.trim().toLowerCase()));
+					const needle = find.trim().toLowerCase().replace(/^@/, "");
+					const shown = items.filter(
+						person =>
+							(removed || person.state !== "removed") &&
+							(!needle || person.name.toLowerCase().includes(needle) || (person.github?.login.toLowerCase().includes(needle) ?? false)),
+					);
 					if (items.length === 0) {
 						return (
 							<Empty title="Nobody yet" action={add}>

@@ -164,7 +164,7 @@ Joined as alice on desk. This conversation is connected; from now on omp connect
 
 It also tells you that the relay records numbers about your work, such as runs and tokens, and never text.
 
-The status line of omp now reads `mesh web-app · 0 agents here`, and `/mesh` shows:
+The status line of omp now reads `mesh web-app · online`, and `/mesh` shows:
 
 ```text
 mesh.example.org:7440: connected as alice@desk.1
@@ -240,8 +240,8 @@ To see what became of the messages, type `/mesh` on `laptop`:
 
 ```text
 The last messages to you, and what became of them:
-  from alice@desk.1: read by alice@laptop.1 (here), 0 min ago
-  from alice@laptop.1: read by alice@desk.1, 0 min ago
+  from alice@desk.1: read by alice@laptop.1 (here), just now
+  from alice@laptop.1: read by alice@desk.1, just now
 ```
 
 That is the whole loop. You can also write to `agent://me@web-app`, and the relay picks one of your other conversations on that project.

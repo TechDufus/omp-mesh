@@ -128,7 +128,14 @@ interface PeerTarget {
 	devices: readonly MailDevice[];
 }
 /** The status line's word for a connection that is not there, where `reconnecting` would mislead. */
-const NOT_UP: Partial<Record<LinkState, string>> = { replaced: "open elsewhere", revoked: "removed", suspended: "suspended" };
+const NOT_UP: Partial<Record<LinkState, string>> = {
+	connecting: "connecting",
+	replaced: "open elsewhere",
+	revoked: "removed",
+	suspended: "suspended",
+	version: "update needed",
+	untrusted: "cert error",
+};
 /** The person's own name in an address, as the agent may write it: `me@web-app`, `me@laptop.1`. */
 const OWN = "me@";
 /** An address inside the arguments of a tool call: a path, a command or code. */
@@ -612,7 +619,7 @@ export class Mesh {
 		const env = currentEnv();
 		await catchUp(stores, checkout, env, (title, message) => this.#confirm(title, message), this.#askedRelays);
 		const relays = stores.map(store => store.scope());
-		const input = { cwd, relays, publicRepos: this.publicRepos, env };
+		const input = { cwd, checkout, relays, publicRepos: this.publicRepos, env };
 		const approved = (relay: string, root: string) => stores.some(store => store.settings.key === relay && store.settings.checkouts[root] === true);
 		let decision = await decide({ ...input, approved });
 		if (decision.relay === null && decision.ask && turn === this.#turn) {
@@ -770,7 +777,13 @@ export class Mesh {
 		this.#projects = this.#listed(store);
 		const { settings } = store;
 		const journal = new Journal(store.dir);
-		journal.sweep();
+		// Sweep stale 30-day journal files off the startup critical path so `mesh.ready` resolves immediately.
+		const sweepTimer = setTimeout(() => {
+			try {
+				journal.sweep();
+			} catch {}
+		}, 0);
+		sweepTimer.unref?.();
 		const key = agentKey(settings.key, this.#sessionId);
 		let mail: ClientFrameOf<"hello">["mail"];
 		try {
@@ -1232,11 +1245,13 @@ export class Mesh {
 		this.#syncPeers();
 	}
 
-	#publishStatus(): void {
+	#lastStatus: string | undefined;
+
+	#publishStatus(force = true): void {
 		this.#heed();
 		// A pause ends a model loop, not the run (omp 19.8.9 agent-session.ts:7496-7523,7718-7737).
 		const session = mainSession();
-		const state = session?.runStartedAt !== undefined || (!this.#runOver && session?.isStreaming) ? "busy" : "idle";
+		const state: "idle" | "busy" = session?.runStartedAt !== undefined || (!this.#runOver && session?.isStreaming) ? "busy" : "idle";
 		const typed_ago_s = this.#typedAt === undefined ? undefined : Math.max(0, Math.floor((Date.now() - this.#typedAt) / 1000));
 		const branch = this.#checkout?.branch;
 		const repo = this.#checkout?.repos.find(one => Object.hasOwn(this.#store?.scope().repos ?? {}, one));
@@ -1246,8 +1261,15 @@ export class Mesh {
 		const work: { branch?: string; issue?: Issue } = elsewhere ? { issue: elsewhere } : here ? { branch, issue: issueOf(branch, repo) } : {};
 		this.#doing.forget(root => !existsSync(root));
 		const doing = this.work();
-		// A branch is free text an agent can choose, so a held conversation publishes neither it nor its issue.
-		if (this.#link?.send({ t: "status", state, typed_ago_s, ...(this.#record.held ? { private: true } : work), ...(doing.length > 0 ? { work: doing } : {}) })) this.#inbound?.statusSent();
+		const frame = { t: "status" as const, state, typed_ago_s, ...(this.#record.held ? { private: true } : work), ...(doing.length > 0 ? { work: doing } : {}) };
+		// Skip duplicate status chatter on rapid `message_end` events while preserving forced heartbeats and barriers.
+		const key = JSON.stringify({ state, ...(this.#record.held ? { private: true } : work), doing });
+		if (force || key !== this.#lastStatus) {
+			if (this.#link?.send(frame)) {
+				this.#lastStatus = key;
+				this.#inbound?.statusSent();
+			}
+		}
 		if (work.issue?.repo !== this.#issue?.repo || work.issue?.number !== this.#issue?.number) {
 			this.#sameIssue.clear();
 			this.#issueSince = Date.now();
@@ -1618,17 +1640,22 @@ export class Mesh {
 		this.#ctx.ui.setWidget(ENTRY, text === undefined ? undefined : [text]);
 	}
 
+	checkoutRepos(): readonly string[] {
+		return this.#checkout?.repos ?? [];
+	}
+
 	#showStatus(roster?: Roster): void {
 		this.#showWaiting();
 		if (!this.#ctx?.hasUI) return;
 		if (!this.#store) return this.#ctx.ui.setStatus(ENTRY, undefined);
 		const conversations = (roster ?? this.roster())?.joined.flatMap(({ peers }) => peers.flatMap(peer => peer.conversations.filter(one => one.state !== "away").map(one => one.address))) ?? [];
 		const there = new Set(conversations).size;
-		const up = `${there} agent${there === 1 ? "" : "s"} here`;
+		const up = there === 0 ? "online" : `${there} agent${there === 1 ? "" : "s"} here`;
 		const state = this.linkState === "up" ? (this.#vouched ? up : "not vouched for, see /mesh") : ((this.linkState && NOT_UP[this.linkState]) ?? "reconnecting");
 		const project = this.#joined[0] ?? this.#projects[0] ?? "";
 		const extra = [...(this.#record.held ? ["branch hidden"] : []), ...(this.waiting ? [`${this.waiting} waiting`] : []), ...(this.#update ? [`/restart for ${this.#update}`] : [])];
-		this.#ctx.ui.setStatus(ENTRY, `mesh ${project} · ${[state, ...extra].join(" · ")}`);
+		const head = project ? `mesh ${project}` : "mesh";
+		this.#ctx.ui.setStatus(ENTRY, `${head} · ${[state, ...extra].join(" · ")}`);
 	}
 
 	/** The way out for everything an agent writes to a teammate. Throws the words the agent reads. */
@@ -2118,7 +2145,7 @@ export class Mesh {
 
 	/** Something happened that may have shown, or dropped, a message omp had accepted. */
 	async changed(): Promise<void> {
-		this.#publishStatus();
+		this.#publishStatus(false);
 		await this.#inbound?.settle();
 		// What a prompt asked for and came too late for it still joins the run it started.
 		if (mainSession()?.isStreaming) await this.#inbound?.handWaiting();

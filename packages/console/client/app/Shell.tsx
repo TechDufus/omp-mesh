@@ -1,8 +1,8 @@
 // Adapted from omp-stats' and omp-cloud's shells (MIT; see ../kit/LICENSE): a fixed glass bar, a sidebar on the page's
 // ground and one inset panel with the content; on narrow screens the sidebar is a drawer.
 import type { Me } from "@omp-mesh/api";
-import { ArrowRightLeft, ChartColumn, FolderGit2, HeartPulse, House, KeyRound, LayoutGrid, LogOut, type LucideIcon, Menu, Monitor, MonitorSmartphone, Moon, ScrollText, Settings, Sun, TriangleAlert, User, Users, X } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { ArrowRightLeft, ChartColumn, FolderGit2, HeartPulse, House, KeyRound, LayoutGrid, LogOut, type LucideIcon, Menu, Monitor, MonitorSmartphone, Moon, ScrollText, Search, Settings, Sun, TriangleAlert, User, Users, X } from "lucide-react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Dialog } from "../kit/Dialog";
 import { Segmented } from "../kit/Segmented";
 import { Banner, Failed } from "../kit/states";
@@ -10,9 +10,9 @@ import { type ThemePreference, useThemePreference } from "../kit/theme";
 import { ago } from "./format";
 import { outcomeText } from "./github";
 import { Mark } from "./Mark";
-import type { PageId } from "./route";
+import { navigate, type PageId } from "./route";
 import { useShortcuts, useShortcutsSetting } from "./shortcuts";
-import { cameBack, changed, choosePeriod, type Days, dismissNotice, goWithout, PERIODS, signOut, useStore } from "./store";
+import { cameBack, changed, choosePeriod, type Days, dismissNotice, goWithout, PERIODS, signOut, useLiveStream, useReadAt, useStore } from "./store";
 
 interface NavItem {
 	page: PageId;
@@ -90,19 +90,135 @@ function ThemeButton() {
 /** Whether the relay answers, and how long ago it last did. Pressing it reads everything again. */
 function LiveChip() {
 	const offline = useStore("offline");
-	const readAt = useStore("readAt");
+	const readAt = useReadAt();
+	const streaming = useLiveStream();
 	const [, tick] = useState(0);
 	useEffect(() => {
-		const timer = setInterval(() => tick(count => count + 1), 15_000);
+		const timer = setInterval(() => {
+			if (!document.hidden) tick(count => count + 1);
+		}, 15_000);
 		return () => clearInterval(timer);
 	}, []);
 	return (
-		<button type="button" className="live-chip" onClick={changed} title="Read everything again">
-			{offline ? <TriangleAlert size={13} className="tone-warn" aria-hidden /> : <span className="dot" aria-hidden="true" />}
+		<button
+			type="button"
+			className="live-chip"
+			onClick={changed}
+			title={offline ? "Relay offline — click to retry" : streaming ? "Live updates connected — click to refresh now" : "Click to refresh now"}
+		>
+			{offline ? <TriangleAlert size={13} className="tone-warn" aria-hidden /> : <span className={streaming ? "dot dot-stream" : "dot"} aria-hidden="true" />}
 			<span className="live-chip-word">{offline ? "Not answering" : "Live"}</span>
 			{!offline && readAt !== undefined && <span className="live-chip-age">{ago(readAt)}</span>}
 			<span className="sr-only">{offline ? "The relay is not answering." : ""} Read everything again</span>
 		</button>
+	);
+}
+
+interface PaletteAction {
+	id: string;
+	label: string;
+	group: string;
+	hint?: string;
+	icon: LucideIcon;
+	run: () => void;
+}
+
+function CommandPalette({ nav, period, onClose }: { nav: Nav; period: boolean; onClose: () => void }) {
+	const [query, setQuery] = useState("");
+	const [selected, setSelected] = useState(0);
+	const [theme, setTheme] = useThemePreference();
+	const actions = useMemo<PaletteAction[]>(() => {
+		const pages = nav.flatMap(group =>
+			group.items.map(item => ({
+				id: `page:${item.page}`,
+				label: item.label,
+				group: group.label,
+				hint: `G ${item.key.toUpperCase()}`,
+				icon: item.icon,
+				run: () => navigate(`#/${item.page}`),
+			})),
+		);
+		const periods = period
+			? PERIODS.map((d, i) => ({
+					id: `period:${d}`,
+					label: `Show last ${d} days`,
+					group: "Period",
+					hint: String(i + 1),
+					icon: ChartColumn,
+					run: () => choosePeriod(d),
+				}))
+			: [];
+		const nextTheme = THEMES[theme].next;
+		return [
+			...pages,
+			...periods,
+			{ id: "refresh", label: "Refresh current page", group: "Actions", icon: HeartPulse, run: () => changed() },
+			{ id: "theme", label: `Switch theme to ${nextTheme}`, group: "Actions", icon: THEMES[nextTheme].icon, run: () => setTheme(nextTheme) },
+		];
+	}, [nav, period, theme, setTheme]);
+
+	const needle = query.trim().toLowerCase();
+	const shown = useMemo(
+		() => (needle ? actions.filter(a => a.label.toLowerCase().includes(needle) || a.group.toLowerCase().includes(needle)) : actions),
+		[actions, needle],
+	);
+	useEffect(() => setSelected(0), [needle]);
+
+	const pick = (action: PaletteAction | undefined) => {
+		if (!action) return;
+		onClose();
+		action.run();
+	};
+
+	return (
+		<Dialog className="palette-dialog" title="Quick jump" onClose={onClose}>
+			<div className="dialog-body palette-body">
+				<div className="palette-search">
+					<Search size={15} aria-hidden />
+					<input
+						type="search"
+						className="input"
+						placeholder="Jump to a page or action…"
+						value={query}
+						data-autofocus
+						onChange={event => setQuery(event.target.value)}
+						onKeyDown={event => {
+							if (event.key === "ArrowDown") {
+								event.preventDefault();
+								setSelected(i => (shown.length ? (i + 1) % shown.length : 0));
+							} else if (event.key === "ArrowUp") {
+								event.preventDefault();
+								setSelected(i => (shown.length ? (i - 1 + shown.length) % shown.length : 0));
+							} else if (event.key === "Enter") {
+								event.preventDefault();
+								pick(shown[selected]);
+							}
+						}}
+					/>
+				</div>
+				<ul className="palette-list" role="listbox" aria-label="Matching pages and actions">
+					{shown.length === 0 ? (
+						<li className="palette-empty muted">No match for “{query.trim()}”.</li>
+					) : (
+						shown.map((action, index) => (
+							<li key={action.id} role="option" aria-selected={index === selected}>
+								<button
+									type="button"
+									className={index === selected ? "palette-item palette-item-active" : "palette-item"}
+									onMouseEnter={() => setSelected(index)}
+									onClick={() => pick(action)}
+								>
+									<action.icon size={15} aria-hidden />
+									<span className="palette-label">{action.label}</span>
+									<span className="palette-group">{action.group}</span>
+									{action.hint && <kbd>{action.hint}</kbd>}
+								</button>
+							</li>
+						))
+					)}
+				</ul>
+			</div>
+		</Dialog>
 	);
 }
 
@@ -167,13 +283,16 @@ interface ShellProps {
 
 export function Shell({ me, page, path, period, children }: ShellProps) {
 	const [menu, setMenu] = useState(false);
+	const [palette, setPalette] = useState(false);
 	const [scrolled, setScrolled] = useState(false);
 	const offline = useStore("offline");
 	const visit = useStore("visit");
 	const days = useStore("days");
 	const main = useRef<HTMLElement>(null);
 	const shown = useRef(path);
-	useShortcuts(me.rights === "member" ? MEMBER_KEYS : ADMIN_KEYS, period);
+	const nav = me.rights === "member" ? MEMBER_NAV : ADMIN_NAV;
+	const openPalette = useCallback(() => setPalette(true), []);
+	const chord = useShortcuts(me.rights === "member" ? MEMBER_KEYS : ADMIN_KEYS, period, openPalette);
 
 	useEffect(() => {
 		const onScroll = () => setScrolled(window.scrollY > 4);
@@ -190,7 +309,7 @@ export function Shell({ me, page, path, period, children }: ShellProps) {
 	}, [path]);
 
 	return (
-		<div className="app">
+		<div className="app" data-chord={chord || undefined}>
 			<div className="ambient" aria-hidden="true" />
 			<a
 				className="skip"
@@ -214,6 +333,11 @@ export function Shell({ me, page, path, period, children }: ShellProps) {
 					<span className="brand-title">mesh</span>
 				</div>
 				<div className="topbar-spacer" />
+				<button type="button" className="btn btn-ghost btn-small palette-trigger" onClick={openPalette} title="Quick jump (⌘K / Ctrl+K)" aria-label="Quick jump">
+					<Search size={13} aria-hidden />
+					<span className="palette-trigger-text">Jump</span>
+					<kbd>⌘K</kbd>
+				</button>
 				<LiveChip />
 				{period && <Segmented label="Period" options={PERIOD_OPTIONS} value={String(days)} onChange={value => choosePeriod(Number(value) as Days)} />}
 				<ThemeButton />
@@ -223,6 +347,12 @@ export function Shell({ me, page, path, period, children }: ShellProps) {
 				<Dialog className="drawer" title="Menu" onClose={() => setMenu(false)}>
 					<Sidebar me={me} page={page} onPick={() => setMenu(false)} />
 				</Dialog>
+			)}
+			{palette && <CommandPalette nav={nav} period={period} onClose={() => setPalette(false)} />}
+			{chord && (
+				<div className="chord-pill" role="status" aria-live="polite">
+					<kbd>G</kbd> then press a highlighted letter…
+				</div>
 			)}
 			<main className="shell-panel" id="main" ref={main} tabIndex={-1}>
 				<div className="shell-content">
@@ -269,15 +399,16 @@ export function Shell({ me, page, path, period, children }: ShellProps) {
 
 function Toast() {
 	const notice = useStore("notice");
+	const [paused, setPaused] = useState(false);
 	useEffect(() => {
-		if (!notice) return;
+		if (!notice || paused) return;
 		const timer = setTimeout(dismissNotice, 8000);
 		return () => clearTimeout(timer);
-	}, [notice]);
+	}, [notice, paused]);
 	return (
 		<div className="toast-host" role="status">
 			{notice && (
-				<div className="toast" key={notice.id}>
+				<div className="toast" key={notice.id} onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)}>
 					<span>{notice.text}</span>
 					<button type="button" className="btn btn-ghost btn-icon" onClick={dismissNotice} aria-label="Dismiss">
 						<X size={14} aria-hidden />

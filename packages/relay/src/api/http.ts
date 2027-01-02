@@ -178,7 +178,15 @@ function registrationCard({ action, manifest, name, who, organization }: Registr
 }
 
 export function createWeb({ env, tls, log }: WebOptions): (request: Request, source: string) => Promise<Response> {
-	const files = consoleFiles();
+	const rawFiles = consoleFiles();
+	// Pre-compress console assets once at startup for zero-CPU gzip transfer and ETag revalidation.
+	const files = new Map<string, { raw: BodyInit; gzip?: Uint8Array<ArrayBuffer>; type: string; immutable: boolean; etag: string }>();
+	for (const [path, file] of rawFiles) {
+		const bytes = typeof file.body === "string" ? Buffer.from(file.body) : Buffer.from(file.body);
+		const gzip = bytes.byteLength >= 1024 ? new Uint8Array(Bun.gzipSync(bytes, { level: 6 })) : undefined;
+		const etag = `"${sha256(bytes.toString("base64")).slice(0, 16)}"`;
+		files.set(path, { raw: file.body, gzip, type: file.type, immutable: file.immutable, etag });
+	}
 	const { hub, github } = env;
 	const db = hub.store.db;
 	const failures = new SourceLimiter();
@@ -205,7 +213,8 @@ export function createWeb({ env, tls, log }: WebOptions): (request: Request, sou
 		if (origin === publicOrigin) return true;
 		const host = request.headers.get("host");
 		if (publicSecure || host === null || request.headers.has("x-forwarded-for")) return false;
-		return isLoopback(new URL(`http://${host}`).hostname) && origin === `${tls ? "https" : "http"}://${host}`;
+		const parsed = URL.parse(`http://${host}`);
+		return parsed !== null && isLoopback(parsed.hostname) && origin === `${tls ? "https" : "http"}://${host}`;
 	};
 
 	/** Came over the public https address: by its `Host`, or through a proxy, whatever it made of the `Host`. */
@@ -384,6 +393,73 @@ export function createWeb({ env, tls, log }: WebOptions): (request: Request, sou
 		}
 	};
 
+	/**
+	 * Lightweight server-sent events for signed-in console sessions. Emits only coarse topic names
+	 * (`presence`, `deliveries`, `directory`, `machines`) with zero message text, names, or counts.
+	 */
+	const events = (request: Request, address: string): Response => {
+		const headers = new Headers(always);
+		headers.set("cache-control", "no-store");
+		const session = sessionIn(request);
+		if (!session) {
+			if (!strangers.take(address, hub.store.now())) return new Response("too many requests; wait a minute\n", { status: 429, headers });
+			return new Response("unauthorized\n", { status: 401, headers });
+		}
+		if (hub.stopped) return new Response("stopping\n", { status: 503, headers });
+		headers.set("content-type", "text/event-stream; charset=utf-8");
+		headers.set("x-accel-buffering", "no");
+		const encoder = new TextEncoder();
+		let cleanup: (() => void) | undefined;
+		const stream = new ReadableStream<Uint8Array>({
+			start(controller) {
+				let closed = false;
+				const pending = new Set<string>();
+				let flushTimer: Timer | undefined;
+				const push = (chunk: string) => {
+					if (closed) return;
+					try {
+						controller.enqueue(encoder.encode(chunk));
+					} catch {
+						close();
+					}
+				};
+				const flush = () => {
+					flushTimer = undefined;
+					if (pending.size === 0) return;
+					const topics = [...pending].join(",");
+					pending.clear();
+					push(`data: ${topics}\n\n`);
+				};
+				const onEvent = (topic: string) => {
+					pending.add(topic);
+					flushTimer ??= setTimeout(flush, 150);
+				};
+				const keepalive = setInterval(() => {
+					if (hub.stopped) close();
+					else push(": keepalive\n\n");
+				}, 25_000);
+				const close = () => {
+					if (closed) return;
+					closed = true;
+					clearInterval(keepalive);
+					if (flushTimer) clearTimeout(flushTimer);
+					hub.events.delete(onEvent);
+					try {
+						controller.close();
+					} catch {}
+				};
+				cleanup = close;
+				hub.events.add(onEvent);
+				request.signal.addEventListener("abort", close, { once: true });
+				push(": connected\n\n");
+			},
+			cancel() {
+				cleanup?.();
+			},
+		});
+		return new Response(stream, { headers });
+	};
+
 	return async (request, source) => {
 		const url = new URL(request.url);
 		// A browser at a loopback name is not at the https public address; keys name themselves.
@@ -391,12 +467,26 @@ export function createWeb({ env, tls, log }: WebOptions): (request: Request, sou
 			return new Response(`open the console at ${publicOrigin}\n`, { status: 421, headers: always });
 		}
 		if (url.pathname.startsWith(`${API_BASE}/`)) return api(request, url, source);
+		if (request.method === "GET" && url.pathname === "/events") return events(request, source);
 		if (request.method === "GET" && Object.hasOwn(GITHUB_PAGES, url.pathname)) return visit(request, url, source);
 		if (!admit(request, source)) return new Response("too many requests; wait a minute\n", { status: 429, headers: always });
 		const file = request.method === "GET" || request.method === "HEAD" ? files.get(url.pathname) : undefined;
 		if (!file) return new Response("not found\n", { status: 404, headers: always });
-		return new Response(file.body, {
-			headers: { ...always, "content-type": file.type, "cache-control": file.immutable ? "public, max-age=31536000, immutable" : "no-cache" },
+		const cacheControl = file.immutable ? "public, max-age=31536000, immutable" : "no-cache";
+		if (request.headers.get("if-none-match") === file.etag) {
+			return new Response(null, { status: 304, headers: { ...always, etag: file.etag, "cache-control": cacheControl } });
+		}
+		const acceptsGzip = file.gzip !== undefined && /\bgzip\b/i.test(request.headers.get("accept-encoding") ?? "");
+		const body = request.method === "HEAD" ? null : acceptsGzip ? file.gzip : file.raw;
+		return new Response(body, {
+			headers: {
+				...always,
+				"content-type": file.type,
+				"cache-control": cacheControl,
+				etag: file.etag,
+				vary: "Accept-Encoding",
+				...(acceptsGzip ? { "content-encoding": "gzip" } : {}),
+			},
 		});
 	};
 }

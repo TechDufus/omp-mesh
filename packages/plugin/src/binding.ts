@@ -3,6 +3,7 @@ import path from "node:path";
 import { getActiveProfile } from "@oh-my-pi/pi-utils";
 import { MINUTE, PUBLIC_HOSTS, ownerOf, parseRepo } from "@omp-mesh/protocol";
 import type { RelayStore } from "./config";
+import { within } from "./late";
 import { refreshCatalog } from "./link";
 import type { PublicRepos } from "./public";
 import { type Checkout, checkoutOf } from "./repos";
@@ -76,7 +77,7 @@ export async function catchUp(stores: RelayStore[], checkout: Checkout | undefin
 				return refreshCatalog(store);
 			});
 		// An unreachable relay keeps the list it had.
-		if (asked.length > 0) await Promise.race([Promise.allSettled(asked), Bun.sleep(REFRESH_MS)]);
+		if (asked.length > 0) await within(Promise.allSettled(asked), REFRESH_MS);
 	}
 	for (const store of here) {
 		const owners = store.newOwners().filter(owner => checkout.repos.some(repo => ownerOf(repo) === owner && store.lists(repo)));
@@ -150,12 +151,13 @@ export function inheritedRecord(input: { sessionId: string; parentSession?: stri
 
 export async function decide(input: {
 	cwd: string;
+	checkout?: Checkout;
 	relays: RelayScope[];
 	publicRepos: PublicRepos;
 	approved: (relay: string, root: string) => boolean;
 	env: Env;
 }): Promise<Decision> {
-	const checkout = await checkoutOf(input.cwd);
+	const checkout = "checkout" in input ? input.checkout : await checkoutOf(input.cwd);
 	if (!checkout) return { relay: null };
 	const matches: { scope: RelayScope; projects: string[]; repos: Set<string> }[] = [];
 	for (const scope of input.relays) {
@@ -179,10 +181,14 @@ export async function decide(input: {
 	else if (checkout.unclear) why = "its git configuration has a remote or url rewrite that cannot be judged";
 	else if (matches.length > 1) why = `its remotes belong to several relays: ${matches.map(match => match.scope.label).join(", ")}`;
 	else {
-		for (const repo of checkout.repos) {
-			if (matches[0].repos.has(repo) || (await input.publicRepos.isPublic(repo))) continue;
-			why = `${checkout.pushRepos.includes(repo) ? `it pushes to ${repo}, which` : repo} is neither a repository of ${matches[0].scope.label} nor verified public`;
-			break;
+		const unlisted = checkout.repos.filter(repo => !matches[0].repos.has(repo));
+		if (unlisted.length > 0) {
+			const results = await Promise.all(unlisted.map(repo => input.publicRepos.isPublic(repo)));
+			const idx = results.findIndex(ok => !ok);
+			if (idx >= 0) {
+				const repo = unlisted[idx];
+				why = `${checkout.pushRepos.includes(repo) ? `it pushes to ${repo}, which` : repo} is neither a repository of ${matches[0].scope.label} nor verified public`;
+			}
 		}
 	}
 	const approved = why === undefined ? matches : matches.filter(match => input.approved(match.scope.key, checkout.root));

@@ -1,9 +1,9 @@
-import { readdir } from "node:fs/promises";
+import { readdirSync } from "node:fs";
 import path from "node:path";
 import { PUBLIC_HOSTS, ownerOf, parseRepo, repoOf } from "@omp-mesh/protocol";
 import { sessionIdOfFile } from "./binding";
 import type { PublicRepos } from "./public";
-import { type Checkout, checkoutOf, expandHome, homeDir, looksBare, realish, statOf } from "./repos";
+import { type Checkout, checkoutOf, expandHome, homeDir, looksBare, realishSync, statOf, statOfSync } from "./repos";
 import type { HoldReason } from "./sessions";
 import { inSpans, inertTextSpans, type Span } from "./shell-text";
 
@@ -105,7 +105,8 @@ async function checkoutReason(checkout: Checkout, scope: HoldScope): Promise<Hol
 async function transcriptReason(file: string, scope: HoldScope): Promise<HoldReason | undefined> {
 	for (let at = file; at !== path.dirname(at); at = path.dirname(at)) {
 		const candidate = at.endsWith(".jsonl") ? at : `${at}.jsonl`;
-		const id = (await statOf(candidate))?.isFile() ? sessionIdOfFile(candidate) : undefined;
+		if (!statOfSync(candidate)?.isFile()) continue;
+		const id = sessionIdOfFile(candidate);
 		// A subagent's lies in the directory of its conversation, which is the one that is known.
 		const reason = id === undefined ? undefined : await scope.heldBy(id);
 		if (reason) return reason;
@@ -114,31 +115,58 @@ async function transcriptReason(file: string, scope: HoldScope): Promise<HoldRea
 }
 
 async function pathReason(absolute: string, scope: HoldScope, search: Search): Promise<HoldReason | undefined> {
-	const file = await realish(absolute);
-	const checkout = await checkoutOf(file);
-	const reason = (await transcriptReason(file, scope)) ?? (checkout && (await checkoutReason(checkout, scope)));
-	if (reason || search.depth === 0 || !(await statOf(file))?.isDirectory()) return reason;
+	const file = realishSync(absolute);
+	const info = search.depth === 0 ? undefined : statOfSync(file);
+	const [transcript, checkout] = await Promise.all([transcriptReason(file, scope), checkoutOf(file, file)]);
+	const reason = transcript ?? (checkout && (await checkoutReason(checkout, scope)));
+	if (reason || search.depth === 0 || !info?.isDirectory()) return reason;
 	return below(file, scope, search);
 }
+
+/** Directories scanned per event-loop slice so `below` saturates kernel VFS speed without blocking heartbeats/UI. */
+const BELOW_SLICE = 64;
 
 /** Repositories somewhere under a directory that is searched, the nearest first; what lies past the limit is not looked at. */
 async function below(base: string, scope: HoldScope, search: Search): Promise<HoldReason | undefined> {
 	const queue = [{ dir: base, depth: 0 }];
-	for (let at = 0; at < queue.length && at < WALK_LIMIT; at++) {
-		const { dir, depth } = queue[at];
-		const entries = await readdir(dir, { withFileTypes: true }).catch(() => undefined);
-		if (!entries) continue;
-		const names = entries.map(entry => entry.name);
-		if (dir !== base && (names.includes(".git") || looksBare(names))) {
-			const checkout = await checkoutOf(dir);
-			const reason = checkout && (await checkoutReason(checkout, scope));
-			if (reason) return reason;
+	for (let at = 0; at < queue.length && at < WALK_LIMIT; ) {
+		const sliceEnd = Math.min(queue.length, WALK_LIMIT, at + BELOW_SLICE);
+		for (; at < sliceEnd; at++) {
+			const { dir, depth } = queue[at];
+			let entries;
+			try {
+				entries = readdirSync(dir, { withFileTypes: true });
+			} catch {
+				continue;
+			}
+			if (dir !== base) {
+				let hasGit = false;
+				let bareFlags = 0;
+				for (let j = 0; j < entries.length; j++) {
+					const n = entries[j].name;
+					if (n === ".git") {
+						hasGit = true;
+						break;
+					}
+					if (n === "HEAD") bareFlags |= 1;
+					else if (n === "objects") bareFlags |= 2;
+					else if (n === "refs") bareFlags |= 4;
+					else if (n === "config") bareFlags |= 8;
+				}
+				if (hasGit || bareFlags === 15) {
+					const checkout = await checkoutOf(dir, dir);
+					const reason = checkout && (await checkoutReason(checkout, scope));
+					if (reason) return reason;
+				}
+			}
+			if (depth >= search.depth) continue;
+			for (let j = 0; j < entries.length; j++) {
+				const entry = entries[j];
+				if (!entry.isDirectory() || entry.name === ".git" || (!search.modules && entry.name === "node_modules")) continue;
+				queue.push({ dir: path.join(dir, entry.name), depth: depth + 1 });
+			}
 		}
-		if (depth >= search.depth) continue;
-		for (const entry of entries) {
-			if (!entry.isDirectory() || entry.name === ".git" || (!search.modules && entry.name === "node_modules")) continue;
-			queue.push({ dir: path.join(dir, entry.name), depth: depth + 1 });
-		}
+		if (at < queue.length && at < WALK_LIMIT) await new Promise<void>(resolve => setImmediate(resolve));
 	}
 	return undefined;
 }
@@ -171,8 +199,9 @@ async function namedPath(entry: string, cwd: string): Promise<string> {
 /** The entries of a `;`, `,` or space separated list; an existing path is never split. */
 async function splitList(text: string, cwd: string): Promise<string[]> {
 	const exists = async (part: string) => (await statOf(resolveFrom(cwd, part.replace(SELECTOR, "")))) !== undefined;
+	if (await exists(text)) return [text.trim()].filter(Boolean);
 	const entries: string[] = [];
-	for (const piece of (await exists(text)) ? [text] : text.split(";")) {
+	for (const piece of text.split(";")) {
 		const entry = piece.trim();
 		if (entry === "") continue;
 		if (await exists(entry)) {
@@ -535,7 +564,10 @@ export async function mentionReason(text: string, scope: HoldScope): Promise<Hol
 		const url = asUrl(mention);
 		let reason: HoldReason | undefined;
 		if (url !== undefined && /:\/\//.test(mention)) reason = await urlReason(url, scope);
-		else if (await statOf(await namedPath(mention, scope.cwd))) reason = await pathReason(await namedPath(mention, scope.cwd), scope, LISTING);
+		else {
+			const resolved = await namedPath(mention, scope.cwd);
+			if (await statOf(resolved)) reason = await pathReason(resolved, scope, LISTING);
+		}
 		if (reason) return reason;
 	}
 	return undefined;

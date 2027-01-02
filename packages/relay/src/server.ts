@@ -112,7 +112,7 @@ function relayKey(dir: string): KeyPair {
 export async function claimSocket(path: string): Promise<void> {
 	if (Buffer.byteLength(path) > MAX_SOCKET_PATH) throw new Error(`${path} is too long for a Unix socket; choose a shorter --dir`);
 	if (!existsSync(path)) return;
-	const alive = await fetch("http://relay/ping", { unix: path }).then(
+	const alive = await fetch("http://relay/ping", { unix: path, signal: AbortSignal.timeout(5_000) }).then(
 		() => true,
 		() => false,
 	);
@@ -162,6 +162,10 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
 	const receive = (conn: Conn, data: string) => {
 		try {
 			const frame = parseClientFrame(data);
+			if (hub.stopped) {
+				if (conn.conversation) hub.send(conn, { t: "error", code: "unavailable", ...badSend(data) });
+				return;
+			}
 			if (conn.stage === "live" && conn.conversation) handle(hub, conn, conn.conversation, frame);
 			else handshake(hub, limiter, conn, frame);
 		} catch (error) {
@@ -204,7 +208,7 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
 			maxRequestBodySize: MAX_REQUEST_BYTES,
 			fetch(request, server) {
 				const { pathname } = new URL(request.url);
-				if (pathname === "/healthz") return new Response("ok\n");
+				if (pathname === "/healthz") return hub.stopped ? new Response("stopping\n", { status: 503 }) : new Response("ok\n");
 				if (proxyHost !== undefined) {
 					const problem = proxyProblem(request.headers, proxyHost);
 					if (problem !== undefined) {
@@ -215,7 +219,10 @@ export async function startRelay(options: RelayOptions): Promise<Relay> {
 				// The proxy appends the address it saw, so only the last entry is its own word.
 				const forwarded = behindProxy ? request.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim() : undefined;
 				const source = forwarded || server.requestIP(request)?.address || "unknown";
-				if (pathname !== "/v1/connect") return web(request, source);
+				if (pathname !== "/v1/connect") {
+					if (pathname === "/events") server.timeout(request, 0);
+					return web(request, source);
+				}
 				if (waitingInAll >= WAITING_IN_ALL || (waiting.get(source) ?? 0) >= WAITING_PER_SOURCE) return new Response("too many connections; try again\n", { status: 429 });
 				if (server.upgrade(request, { data: { source } })) return undefined;
 				return new Response("a WebSocket upgrade is required\n", { status: 426 });

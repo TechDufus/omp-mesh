@@ -153,8 +153,9 @@ export const records: Handlers<"deliveries.list" | "me.deliveries" | "me.release
 		const me = signedIn(ctx).member.id;
 		// Whoever sent it must not push it past what holds it for somebody else.
 		if (mine(ctx, delivery, me).to_member !== me) throw new ApiError("forbidden", "only the person it is for may release it");
-		ctx.hub.commit((_fx, now) => {
+		ctx.hub.commit((fx, now) => {
 			if (!release(ctx.db, delivery, now)) throw new ApiError("conflict", "it does not wait to be released");
+			fx.waiting = true;
 			record(ctx, delivery, me);
 		});
 		ctx.hub.route();

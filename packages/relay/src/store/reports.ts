@@ -180,14 +180,39 @@ function series(db: Database, scope: Scope, range: Range): { days: Map<number, D
 	return { days, totals, worked, tools };
 }
 
-/** What `metric_ids` stands for: the id it has now, absent once it is gone, and its name. */
-function named(db: Database, id: number): { ref?: string; name: string } {
-	const row = db.query<{ kind: string; ref: string; name: string }, [number]>("SELECT kind, ref, name FROM metric_ids WHERE id = ?").get(id);
-	if (!row) return { name: "" };
-	const table = row.kind === "person" ? "members" : row.kind === "project" ? "projects" : row.kind === "device" ? "devices" : undefined;
-	if (!table) return { ref: row.ref, name: row.name };
-	const now = db.query<{ name: string }, [string]>(`SELECT name FROM ${table} WHERE id = ?`).get(row.ref);
-	return now ? { ref: row.ref, name: now.name } : { name: row.name };
+/** Batch lookup for what `metric_ids` stand for: current id (absent once gone) and current name. */
+function namedBatch(db: Database, ids: Iterable<number>): Map<number, { ref?: string; name: string }> {
+	const wanted = [...new Set(ids)].filter(id => id !== 0);
+	const out = new Map<number, { ref?: string; name: string }>();
+	if (wanted.length === 0) return out;
+	const rows = db
+		.query<{ id: number; kind: string; ref: string; name: string }, [string]>("SELECT id, kind, ref, name FROM metric_ids WHERE id IN (SELECT value FROM json_each(?))")
+		.all(JSON.stringify(wanted));
+	const byKind: Record<string, { id: number; ref: string; name: string }[]> = {};
+	for (const row of rows) {
+		if (row.kind === "person" || row.kind === "project" || row.kind === "device") (byKind[row.kind] ??= []).push(row);
+		else out.set(row.id, { ref: row.ref, name: row.name });
+	}
+	const tables = [
+		["person", "members"],
+		["project", "projects"],
+		["device", "devices"],
+	] as const;
+	for (const [kind, table] of tables) {
+		const group = byKind[kind];
+		if (!group) continue;
+		const live = new Map(
+			db
+				.query<{ id: string; name: string }, [string]>(`SELECT id, name FROM ${table} WHERE id IN (SELECT value FROM json_each(?))`)
+				.all(JSON.stringify(group.map(r => r.ref)))
+				.map(r => [r.id, r.name]),
+		);
+		for (const row of group) {
+			const current = live.get(row.ref);
+			out.set(row.id, current !== undefined ? { ref: row.ref, name: current } : { name: row.name });
+		}
+	}
+	return out;
 }
 
 function byProject(db: Database, query: DetailQuery): Detail["projects"] {
@@ -202,19 +227,19 @@ function byProject(db: Database, query: DetailQuery): Detail["projects"] {
 	};
 	collect("activity_days", ACTIVITY_SUMS, addActivity);
 	collect("usage_days", USAGE_SUMS, addUsage);
-	return [...found].map(([id, numbers]) => ({ ...named(db, id), ...numbers })).sort((a, b) => b.open_s - a.open_s || a.name.localeCompare(b.name));
+	const names = namedBatch(db, found.keys());
+	return [...found].map(([id, numbers]) => ({ ...(names.get(id) ?? { name: "" }), ...numbers })).sort((a, b) => b.open_s - a.open_s || a.name.localeCompare(b.name));
 }
 
 /** What each model was used for, over the range and on each of its `dates`, both from one pass so that they agree. */
 function models(db: Database, query: DetailQuery, dates: ReadonlySet<string>): Pick<Detail, "models" | "model_days"> {
 	const usage = select("usage_days", query.scope, query.current, true);
 	const cells = all(db, `${usage.head}SELECT a.day AS day, a.model AS model, a.caused AS caused, ${USAGE_SUMS} ${usage.from} GROUP BY a.day, a.model, a.caused`, usage.params);
-	const names = new Map<number, string>();
+	const names = namedBatch(db, cells.map(c => c.model));
 	const whole = new Map<string, Detail["models"][number]>();
 	const daily = new Map<string, Detail["model_days"][number]>();
 	for (const cell of cells) {
-		let model = names.get(cell.model);
-		if (model === undefined) names.set(cell.model, (model = named(db, cell.model).name));
+		const model = names.get(cell.model)?.name ?? "";
 		const key = `${cell.model} ${cell.caused}`;
 		let row = whole.get(key);
 		if (!row) {
@@ -275,8 +300,9 @@ function exchanged(db: Database, person: number, range: Range): Detail["exchange
 		if (row.sender === person) entry.to_them += row.n;
 		else entry.from_them += row.n;
 	}
+	const names = namedBatch(db, others.keys());
 	return [...others]
-		.map(([id, counts]) => ({ ...(id === 0 ? { name: "someone whose numbers were deleted" } : named(db, id)), ...counts }))
+		.map(([id, counts]) => ({ ...(id === 0 ? { name: "someone whose numbers were deleted" } : (names.get(id) ?? { name: "" })), ...counts }))
 		.sort((a, b) => b.to_them + b.from_them - a.to_them - a.from_them || a.name.localeCompare(b.name));
 }
 
@@ -358,7 +384,8 @@ function grouped(db: Database, query: Periods, by: "who" | "project"): Row[] {
 		const entry = at(row.key);
 		addUsage(row.current ? entry.totals : entry.before, row);
 	}
-	return [...found.values()].map(row => ({ ...row, ...named(db, row.key) }));
+	const names = namedBatch(db, found.keys());
+	return [...found.values()].map(row => ({ ...row, ...(names.get(row.key) ?? { name: "" }) }));
 }
 
 function table(db: Database, query: TableQuery): Row[] {

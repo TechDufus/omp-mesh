@@ -88,8 +88,9 @@ function open(dir: string, relay: string, ownMember: string): TrustStore {
 	const db = new Database(path);
 	try {
 		chmodSync(path, 0o600);
-		db.run("PRAGMA busy_timeout = 100");
-		db.run("PRAGMA synchronous = FULL");
+		db.run("PRAGMA busy_timeout = 2000");
+		db.run("PRAGMA journal_mode = WAL");
+		db.run("PRAGMA synchronous = NORMAL");
 		db.run(`CREATE TABLE IF NOT EXISTS peers (
 			relay TEXT NOT NULL, member TEXT NOT NULL, revision INTEGER NOT NULL, complete INTEGER NOT NULL, pins TEXT NOT NULL, PRIMARY KEY(relay, member))`);
 		if (previous.size) {
@@ -192,7 +193,10 @@ export class PeerDirectory {
 			verified = frame.devices.filter(device => isSealingKey(device.encryption_key) && signedBinding(this.#relay, member, device));
 			snapshot = this.#store.update(frame, verified);
 			if (!snapshot) return;
-		} catch {
+		} catch (error) {
+			// On transient lock contention, keep any existing valid snapshot rather than silently un-verifying a peer.
+			const code = typeof error === "object" && error !== null ? Reflect.get(error, "code") : undefined;
+			if (code === "SQLITE_BUSY" && this.#active.get(project)?.has(member)) return;
 			// An unreadable pin or a failed commit must never grant an in-memory exception.
 			snapshot = { version: 0, devices: [] };
 		}

@@ -1,6 +1,6 @@
 // The pieces every page is made of: heading, section, dialogs that ask before they act, and fields.
 import { ApiError, type Check as Checker, type Reason } from "@omp-mesh/api";
-import { ChevronLeft, Copy, User, Users } from "lucide-react";
+import { Check as CheckIcon, ChevronLeft, Copy, User, Users } from "lucide-react";
 import { type ReactNode, type SubmitEvent, useEffect, useId, useRef, useState } from "react";
 import { Boundary } from "../kit/Boundary";
 import { Dialog } from "../kit/Dialog";
@@ -196,11 +196,13 @@ export function FormDialog({ title, submit, danger, ready = true, onClose, onSub
 		setBusy(true);
 		setError(undefined);
 		setMoved(undefined);
+		const beforeHash = window.location.hash;
 		onSubmit().then(
 			async done => {
 				if (done !== null && typeof done !== "object") {
-					// What is behind the dialog may move when it is read again, away from under a quick press.
-					await shown();
+					// Skip refetching the old page if the submit handler already navigated to a new route.
+					if (window.location.hash === beforeHash) await shown();
+					else changed();
 					if (done) notify(done);
 					if (alive.current) onClose();
 					return;
@@ -276,11 +278,13 @@ interface ConfirmProps {
 export function Confirm({ title, confirm, effects, onClose, onConfirm, ready = true, of, renew, gives, children }: ConfirmProps) {
 	const [lines, setLines] = useState<readonly string[]>();
 	const [error, setError] = useState<string>();
+	const [attempt, setAttempt] = useState(0);
 	const work = useRef(effects);
 	work.current = effects;
 	useEffect(() => {
+		setError(undefined);
 		work.current().then(setLines, (cause: unknown) => setError(explain(cause)));
-	}, [of]);
+	}, [of, attempt]);
 	const submit = async () => {
 		const now = await work.current();
 		if (now.join("\n") === lines?.join("\n")) return onConfirm();
@@ -289,7 +293,7 @@ export function Confirm({ title, confirm, effects, onClose, onConfirm, ready = t
 	};
 	return (
 		<FormDialog title={title} submit={confirm} danger={!gives} ready={ready && lines !== undefined} onClose={onClose} onSubmit={submit} renew={renew}>
-			{error && <Failed message={`Could not work out what this would change. ${error}`} />}
+			{error && <Failed message={`Could not work out what this would change. ${error}`} retry={() => setAttempt(n => n + 1)} />}
 			{!lines && !error && <Loading rows={2} />}
 			{lines && (
 				<ul className="effects">
@@ -379,6 +383,11 @@ export function Check({ label, hint, checked, onChange, disabled }: { label: str
 /** Something shown only here and only now, with a button that copies it. */
 export function Secret({ value, label }: { value: string; label: string }) {
 	const [copied, setCopied] = useState<"yes" | "no">();
+	useEffect(() => {
+		if (copied !== "yes") return;
+		const timer = setTimeout(() => setCopied(undefined), 2400);
+		return () => clearTimeout(timer);
+	}, [copied]);
 	return (
 		<div className="field">
 			<span className="field-label">{label}</span>
@@ -395,7 +404,7 @@ export function Secret({ value, label }: { value: string; label: string }) {
 						)
 					}
 				>
-					<Copy size={14} aria-hidden /> Copy
+					{copied === "yes" ? <CheckIcon size={14} className="tone-good" aria-hidden /> : <Copy size={14} aria-hidden />} {copied === "yes" ? "Copied" : "Copy"}
 				</button>
 			</div>
 			<span className="field-hint" role="status">

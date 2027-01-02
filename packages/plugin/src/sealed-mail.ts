@@ -35,7 +35,7 @@ export function signedBinding(relay: string, member: string, { id, name, key, en
 		verifyStatement(key, ["mail-device", relay, member, id, name, key, encryption_key], sig);
 }
 
-async function readKey(file: string): Promise<Buffer<ArrayBuffer> | undefined> {
+async function readKey(file: string): Promise<{ bytes: Buffer<ArrayBuffer>; stamp: string } | undefined> {
 	const handle = await openFile(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(error => {
 		if (error instanceof Error && "code" in error && error.code === "ENOENT") return;
 		throw error;
@@ -44,7 +44,7 @@ async function readKey(file: string): Promise<Buffer<ArrayBuffer> | undefined> {
 	try {
 		const stat = await handle.stat();
 		if (!stat.isFile() || (stat.mode & 0o777) !== 0o600) throw new Error("Peer mail key is not a private file");
-		return await handle.readFile();
+		return { bytes: await handle.readFile(), stamp: `${stat.ino}:${stat.size}:${stat.mtimeMs}` };
 	} finally {
 		await handle.close();
 	}
@@ -82,24 +82,46 @@ function publicFromPrivate(pkcs8: Buffer<ArrayBuffer>): Promise<CryptoKey> {
 export class SealedMail {
 	readonly #file: string;
 	readonly #relayKey: string;
+	#cachedKey: { stamp: string; pair: { privateKey: CryptoKey; publicKey: CryptoKey }; serializedPublic?: string } | undefined;
 
 	constructor(relayDir: string, relayKey: string) {
 		this.#file = join(relayDir, "peer-mail.key");
 		this.#relayKey = relayKey;
 	}
 
+	async #loadKeyPair(): Promise<{ privateKey: CryptoKey; publicKey: CryptoKey } | undefined> {
+		const loaded = await readKey(this.#file);
+		if (!loaded) {
+			this.#cachedKey = undefined;
+			return undefined;
+		}
+		if (this.#cachedKey?.stamp === loaded.stamp) return this.#cachedKey.pair;
+		const [privateKey, publicKey] = await Promise.all([
+			crypto.subtle.importKey("pkcs8", loaded.bytes, algorithm, false, ["deriveBits"]),
+			publicFromPrivate(loaded.bytes),
+		]);
+		const pair = { privateKey, publicKey };
+		this.#cachedKey = { stamp: loaded.stamp, pair };
+		return pair;
+	}
+
 	/** Only publishing our binding may initialize peer mail; receiving a message never creates a key. */
 	async publicKey(): Promise<string> {
-		let pkcs8 = await readKey(this.#file);
-		if (!pkcs8) {
+		let loaded = await readKey(this.#file);
+		if (!loaded) {
 			const { privateKey, publicKey } = await kem.generateKeyPair();
 			if (await publishKey(this.#file, await crypto.subtle.exportKey("pkcs8", privateKey))) {
 				return Buffer.from(await kem.serializePublicKey(publicKey)).toString("base64url");
 			}
-			pkcs8 = await readKey(this.#file);
-			if (!pkcs8) throw new Error("Peer mail key disappeared during setup");
+			loaded = await readKey(this.#file);
+			if (!loaded) throw new Error("Peer mail key disappeared during setup");
 		}
-		return Buffer.from(await kem.serializePublicKey(await publicFromPrivate(pkcs8))).toString("base64url");
+		if (this.#cachedKey?.stamp === loaded.stamp && this.#cachedKey.serializedPublic) return this.#cachedKey.serializedPublic;
+		const pair = await this.#loadKeyPair();
+		if (!pair) throw new Error("Peer mail key disappeared during setup");
+		const serialized = Buffer.from(await kem.serializePublicKey(pair.publicKey)).toString("base64url");
+		if (this.#cachedKey) this.#cachedKey.serializedPublic = serialized;
+		return serialized;
 	}
 
 	#aad({ id, from, to, project }: Scope): Uint8Array<ArrayBuffer> {
@@ -172,13 +194,8 @@ export class SealedMail {
 		const ct = decode(ciphertext);
 		if (!ct || ct.length < 16) return;
 		try {
-			const pkcs8 = await readKey(this.#file);
-			if (!pkcs8) return;
-			const [privateKey, publicKey] = await Promise.all([
-				crypto.subtle.importKey("pkcs8", pkcs8, algorithm, false, ["deriveBits"]),
-				publicFromPrivate(pkcs8),
-			]);
-			const recipientKey = { privateKey, publicKey };
+			const recipientKey = await this.#loadKeyPair();
+			if (!recipientKey) return;
 			return decoder.decode(await suite.open({ enc, recipientKey, info }, ct, this.#aad(scope)));
 		} catch {
 			return undefined;

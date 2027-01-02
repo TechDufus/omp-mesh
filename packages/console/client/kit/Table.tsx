@@ -1,7 +1,9 @@
 // MIT License. Copyright (c) 2025-2026 Can Bölük, 2026 Stencil Labs, Inc. Vendored from @oh-my-pi/omp-stats; see LICENSE.
 // Changed for omp-mesh: headers sort by button, no click-only rows (the first cell holds a link), rows stack on narrow screens.
-import { ArrowDown, ArrowUp } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
+import { type ReactNode, useMemo, useState } from "react";
+
+const COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
 export interface Column<T> {
 	key: string;
@@ -31,15 +33,18 @@ export interface TableProps<T> {
 
 export function Table<T>({ label, columns, rows, rowKey, initialSort, initialDown = false, figures }: TableProps<T>) {
 	const [sort, setSort] = useState<{ key: string; down: boolean } | null>(initialSort ? { key: initialSort, down: initialDown } : null);
-	const by = sort && columns.find(column => column.key === sort.key)?.sort;
-	const sorted = by
-		? rows.toSorted((a, b) => {
-				const left = by(a);
-				const right = by(b);
-				const order = typeof left === "number" && typeof right === "number" ? left - right : String(left).localeCompare(String(right));
-				return sort.down ? -order : order;
-			})
-		: rows;
+	const sortColumn = sort ? columns.find(column => column.key === sort.key) : undefined;
+	const by = sortColumn?.sort;
+	const sortDown = sort?.down ?? false;
+	const sorted = useMemo(() => {
+		if (!by) return rows;
+		return rows.toSorted((a, b) => {
+			const left = by(a);
+			const right = by(b);
+			const order = typeof left === "number" && typeof right === "number" ? left - right : COLLATOR.compare(String(left), String(right));
+			return sortDown ? -order : order;
+		});
+	}, [rows, by, sortDown]);
 
 	return (
 		<div className="table-wrap">
@@ -53,9 +58,24 @@ export function Table<T>({ label, columns, rows, rowKey, initialSort, initialDow
 									{column.quiet ? (
 										<span className="sr-only">{column.header}</span>
 									) : column.sort ? (
-										<button type="button" onClick={() => setSort({ key: column.key, down: active && !sort.down })}>
+										<button
+											type="button"
+											onClick={() =>
+												setSort(prev =>
+													prev?.key === column.key ? { key: column.key, down: !prev.down } : { key: column.key, down: column.end === true },
+												)
+											}
+										>
 											{column.header}
-											{active && (sort.down ? <ArrowDown size={11} aria-hidden /> : <ArrowUp size={11} aria-hidden />)}
+											{active ? (
+												sort.down ? (
+													<ArrowDown size={11} aria-hidden />
+												) : (
+													<ArrowUp size={11} aria-hidden />
+												)
+											) : (
+												<ArrowUpDown size={10} className="sort-idle" aria-hidden />
+											)}
 										</button>
 									) : (
 										column.header

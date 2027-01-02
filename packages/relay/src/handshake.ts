@@ -143,6 +143,7 @@ function enroll(hub: Hub, limiter: SourceLimiter, conn: Conn, frame: ClientFrame
 		});
 		hub.log(`${member.name}'s ${device.name} joined`);
 		hub.pushDevices(code.member_id);
+		hub.emitEvent("machines");
 	}
 	const others = activeDevices(db, code.member_id).filter(other => other.id !== device.id).length;
 	hub.send(conn, { t: "enrolled", device: device.id, member: member.name, name: device.name, others });
@@ -268,7 +269,7 @@ function hello(hub: Hub, conn: Conn, frame: ClientFrameOf<"hello">): void {
 		counted: previous?.counted === true || agent.counted === 1,
 	};
 	const before = previous ? hub.joined(previous) : [];
-	hub.live.set(agent.id, conversation);
+	hub.addLive(conversation);
 	const replaced = previous?.conn;
 	if (replaced) {
 		// Its closing is not this conversation going away.
@@ -292,5 +293,6 @@ function hello(hub: Hub, conn: Conn, frame: ClientFrameOf<"hello">): void {
 	hub.syncWaiting();
 	hub.log(`${conversation.address} connected`);
 	hub.markPresence([...before, ...hub.joined(conversation)]);
+	hub.emitEvent("presence");
 	hub.route();
 }

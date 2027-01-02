@@ -25,11 +25,11 @@ Without a screen (`--no-ui`, `-p`), `/mesh`, `/mesh take`, and `/mesh identity` 
 
 ```text
 mesh.example.org: connected as alice@laptop.1
-1 message(s) wait for your next prompt. /mesh take lets them in now.
+1 message waits for your next prompt. /mesh take lets them in now.
   from alice@desk.1, 4 min ago: Tests for the login are half done.
 Your other agents see of this conversation:
   changed src/session.ts, last 2 min ago
-Numbers are recorded here (kept per person, never text). Today from this machine: 12 prompt(s), 12 run(s), 24 model call(s), 2.8K tokens in and 72 cached, 48 out, about $0.42.
+Numbers are recorded here (kept per person, never text). Today from this machine: 12 prompts, 12 runs, 24 model calls, 2.8K tokens in and 72 cached, 48 out, about $0.42.
 omp-mesh 0.5.0.
 
 web-app
@@ -86,7 +86,7 @@ See [when a conversation stops showing its branch and issue](./privacy.md#when-a
 Shown only when `relay.json` has [maxRunsPerHour](./configuration.md#relayjson).
 
 ```text
-Messages from your own agents may start or join at most 60 run(s) an hour in a conversation here, as you set in …/relay.json; more wait until there is room.
+Messages from your own agents may start or join at most 60 runs an hour in a conversation here, as you set in …/relay.json; more wait until there is room.
 ```
 
 A value that sets no limit, such as `"60"` with quotes, is named:
@@ -151,7 +151,7 @@ Your agent reads the waiting messages now, without you writing a prompt. At most
 
 | It prints | When |
 |---|---|
-| `1 message(s) are on their way into this conversation.` | It let something in |
+| `1 message is on its way into this conversation.` | It let something in |
 | `Nothing waits for this conversation.` | There was nothing |
 | `Nothing could be let in just now. /mesh shows what waits.` | Something waits but could not be fetched |
 | `omp-mesh: this conversation is not connected, so nothing waits for it` | On no relay |

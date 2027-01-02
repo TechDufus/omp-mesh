@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { PUBLIC_HOSTS, parseRepo } from "@omp-mesh/protocol";
 import { writePrivate } from "./sessions";
 
@@ -21,6 +21,8 @@ export class PublicRepos {
 	readonly #fetch: typeof fetch;
 	readonly #now: () => number;
 	readonly #asking = new Map<string, Promise<boolean | undefined>>();
+	#cacheStamp: string | undefined;
+	#cache = new Map<string, Verdict>();
 
 	constructor(options: { file: string; fetch?: typeof fetch; now?: () => number }) {
 		this.#file = options.file;
@@ -50,24 +52,40 @@ export class PublicRepos {
 	}
 
 	#cached(): Map<string, Verdict> {
-		const verdicts = new Map<string, Verdict>();
 		try {
+			const info = statSync(this.#file, { bigint: true });
+			const stamp = `${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
+			if (stamp === this.#cacheStamp) return this.#cache;
+			const verdicts = new Map<string, Verdict>();
 			const data: unknown = JSON.parse(readFileSync(this.#file, "utf8"));
-			if (typeof data !== "object" || data === null) return verdicts;
-			for (const [repo, value] of Object.entries(data)) {
-				if (typeof value !== "object" || value === null || !("public" in value) || !("at" in value)) continue;
-				if ((typeof value.public === "boolean" || value.public === null) && typeof value.at === "number") verdicts.set(repo, { public: value.public, at: value.at });
+			if (typeof data === "object" && data !== null) {
+				for (const [repo, value] of Object.entries(data)) {
+					if (typeof value !== "object" || value === null || !("public" in value) || !("at" in value)) continue;
+					if ((typeof value.public === "boolean" || value.public === null) && typeof value.at === "number") verdicts.set(repo, { public: value.public, at: value.at });
+				}
 			}
-		} catch {}
-		return verdicts;
+			this.#cache = verdicts;
+			this.#cacheStamp = stamp;
+			return verdicts;
+		} catch {
+			this.#cacheStamp = undefined;
+			return new Map();
+		}
 	}
 
 	async #ask(repo: string): Promise<boolean | undefined> {
 		const answer = await this.#serves(repo);
 		try {
-			const verdicts = this.#cached();
+			const verdicts = new Map(this.#cached());
 			verdicts.set(repo, { public: answer ?? null, at: this.#now() });
 			writePrivate(this.#file, `${JSON.stringify(Object.fromEntries(verdicts))}\n`);
+			this.#cache = verdicts;
+			try {
+				const info = statSync(this.#file, { bigint: true });
+				this.#cacheStamp = `${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
+			} catch {
+				this.#cacheStamp = undefined;
+			}
 		} catch {}
 		return answer;
 	}

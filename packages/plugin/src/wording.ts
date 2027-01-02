@@ -80,7 +80,7 @@ function written(address: string, nth: number | undefined): string {
 
 /** What the person reads of the messages that wait here; `limited` of them go in by themselves, too. */
 export function waitingText(count: number, limited: number): string {
-	const some = `${count} message(s) wait for`;
+	const some = `${count} ${count === 1 ? "message waits" : "messages wait"} for`;
 	if (limited === 0) return `${some} your next prompt`;
 	return limited < count ? `${some} your next prompt, ${limited} of them also for room in the limit you set` : `${some} room in the limit you set, or your next prompt`;
 }

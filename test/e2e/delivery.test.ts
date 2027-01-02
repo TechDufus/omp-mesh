@@ -203,7 +203,7 @@ describe("delivery", () => {
 	test("over a limit the person set there a message waits, its sender is told, and it goes in by itself where there is room", async () => {
 		const { relay, desktop, laptop: before } = await pair(world, "rate");
 		const { omp: laptop, address } = await limited(world, "laptop", before, "rate", 2);
-		expect(await command(laptop, "/mesh")).toContain("at most 2 run(s) an hour");
+		expect(await command(laptop, "/mesh")).toContain("at most 2 runs an hour");
 		await lists(desktop, address);
 		for (let n = 1; n <= 2; n++) await write(desktop, address, `JUST-NEWS number ${n}`);
 		await until("the limit is reached", () => (heard(laptop).includes("number 2") ? true : undefined));

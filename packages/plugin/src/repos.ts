@@ -1,5 +1,4 @@
-import type { Stats } from "node:fs";
-import { readdir, readFile, readlink, realpath, stat } from "node:fs/promises";
+import { readdirSync, readFileSync, readlinkSync, realpathSync, type Stats, statSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -73,6 +72,33 @@ interface Remotes {
 const CONFIG_LIMIT = 1 << 20;
 /** git's own limit on includes within includes. */
 const INCLUDE_DEPTH = 10;
+const HEADER_RE = /\[([A-Za-z0-9.-]+)(?:[ \t]+"((?:\\.|[^"\\\n])*)")?\]/y;
+const KEY_RE = /([A-Za-z][A-Za-z0-9-]*)[ \t]*/y;
+
+const isSpace = (code: number): boolean => code === 32 || code === 9 || code === 10 || code === 13 || code === 12 || code === 11;
+
+function fileStampSync(file: string): string {
+	try {
+		const info = statSync(file, { throwIfNoEntry: false, bigint: true });
+		return info ? `${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}` : "-";
+	} catch {
+		return "-";
+	}
+}
+
+interface CachedCheckout {
+	envKey: string;
+	stamps: [string, string][];
+	checkout: Checkout;
+}
+
+const CHECKOUT_CACHE_MAX = 128;
+const checkoutCache = new Map<string, CachedCheckout>();
+
+function gitEnvKey(): string {
+	const env = process.env;
+	return `${env.GIT_CONFIG_NOSYSTEM ?? ""}\0${env.GIT_CONFIG_SYSTEM ?? ""}\0${env.GIT_CONFIG_GLOBAL ?? ""}\0${env.XDG_CONFIG_HOME ?? ""}\0${homeDir()}\0${env.GIT_CONFIG_COUNT ?? ""}`;
+}
 
 export const homeDir = (): string => process.env.HOME || homedir();
 
@@ -85,90 +111,103 @@ export function isInside(file: string, dir: string): boolean {
 	return file === dir || file.startsWith(dir.endsWith(path.sep) ? dir : dir + path.sep);
 }
 
-export async function statOf(file: string): Promise<Stats | undefined> {
+export function statOfSync(file: string): Stats | undefined {
 	try {
-		return await stat(file);
+		return statSync(file, { throwIfNoEntry: false });
 	} catch {
 		return undefined;
 	}
 }
 
+export async function statOf(file: string): Promise<Stats | undefined> {
+	return statOfSync(file);
+}
+
 /** The absolute path with every symlink that exists resolved, also a dangling one; missing parts are kept. */
-export async function realish(file: string, depth = 0): Promise<string> {
+export function realishSync(file: string, depth = 0): string {
 	const absolute = path.resolve(file);
 	try {
-		return await realpath(absolute);
+		return realpathSync(absolute);
 	} catch {
 		const parent = path.dirname(absolute);
 		if (parent === absolute || depth > 40) return absolute;
 		try {
-			const target = await readlink(absolute);
-			return await realish(path.resolve(parent, target), depth + 1);
+			const target = readlinkSync(absolute);
+			return realishSync(path.resolve(parent, target), depth + 1);
 		} catch {
-			return path.join(await realish(parent, depth + 1), path.basename(absolute));
+			return path.join(realishSync(parent, depth + 1), path.basename(absolute));
 		}
 	}
 }
 
-async function textOf(file: string): Promise<string | undefined | null> {
+export async function realish(file: string, depth = 0): Promise<string> {
+	return realishSync(file, depth);
+}
+
+function textOfSync(file: string): string | undefined | null {
 	try {
-		const info = await stat(file);
+		const info = statSync(file, { throwIfNoEntry: false });
+		if (!info) return undefined;
 		if (!info.isFile() || info.size > CONFIG_LIMIT) return null;
-		return await readFile(file, "utf8");
+		return readFileSync(file, "utf8");
 	} catch (error) {
 		const code = error instanceof Error && "code" in error ? error.code : undefined;
 		return code === "ENOENT" || code === "ENOTDIR" ? undefined : null;
 	}
 }
 
+async function textOf(file: string): Promise<string | undefined | null> {
+	return textOfSync(file);
+}
+
 /** git's configuration syntax; `ok` is false where git would refuse the file. */
 function parseConfig(text: string): { entries: ConfigEntry[]; ok: boolean } {
 	const entries: ConfigEntry[] = [];
-	const source = text.replace(/\r\n/g, "\n").replace(/^\uFEFF/, "");
+	const source = text.includes("\r") || text.charCodeAt(0) === 0xfeff ? text.replace(/\r\n/g, "\n").replace(/^\uFEFF/, "") : text;
+	const len = source.length;
 	let at = 0;
 	let section = "";
 	let sub = "";
 	const fail = { entries, ok: false };
 	const toLineEnd = () => {
-		while (at < source.length && source[at] !== "\n") at++;
+		while (at < len && source.charCodeAt(at) !== 10) at++;
 	};
-	while (at < source.length) {
-		const char = source[at];
-		if (/\s/.test(char)) at++;
-		else if (char === "#" || char === ";") toLineEnd();
-		else if (char === "[") {
-			const header = /\[([A-Za-z0-9.-]+)(?:[ \t]+"((?:\\.|[^"\\\n])*)")?\]/y;
-			header.lastIndex = at;
-			const match = header.exec(source);
+	while (at < len) {
+		const code = source.charCodeAt(at);
+		if (isSpace(code)) at++;
+		else if (code === 35 || code === 59) toLineEnd();
+		else if (code === 91) {
+			HEADER_RE.lastIndex = at;
+			const match = HEADER_RE.exec(source);
 			if (!match) return fail;
 			const [name, ...rest] = match[1].toLowerCase().split(".");
 			section = name;
 			sub = match[2] === undefined ? rest.join(".") : match[2].replace(/\\(.)/g, "$1");
-			at = header.lastIndex;
+			at = HEADER_RE.lastIndex;
 		} else {
-			const name = /([A-Za-z][A-Za-z0-9-]*)[ \t]*/y;
-			name.lastIndex = at;
-			const match = name.exec(source);
+			KEY_RE.lastIndex = at;
+			const match = KEY_RE.exec(source);
 			if (!match || section === "") return fail;
-			at = name.lastIndex;
+			at = KEY_RE.lastIndex;
 			let value = "true";
-			if (source[at] === "=") {
+			if (source.charCodeAt(at) === 61) {
 				at++;
 				value = "";
 				let quoted = false;
 				let kept = 0;
-				while (at < source.length && source[at] !== "\n") {
+				while (at < len && source.charCodeAt(at) !== 10) {
 					let next = source[at++];
-					if (next === '"') {
+					const nextCode = next.charCodeAt(0);
+					if (nextCode === 34) {
 						quoted = !quoted;
 						kept = value.length;
 						continue;
 					}
-					if (!quoted && (next === "#" || next === ";")) {
+					if (!quoted && (nextCode === 35 || nextCode === 59)) {
 						toLineEnd();
 						break;
 					}
-					if (next === "\\") {
+					if (nextCode === 92) {
 						const escaped = source[at++];
 						if (escaped === "\n") continue;
 						if (escaped === "n") next = "\n";
@@ -180,7 +219,7 @@ function parseConfig(text: string): { entries: ConfigEntry[]; ok: boolean } {
 						kept = value.length;
 						continue;
 					}
-					if (!quoted && /\s/.test(next)) {
+					if (!quoted && isSpace(nextCode)) {
 						if (value !== "") value += next;
 						continue;
 					}
@@ -189,7 +228,7 @@ function parseConfig(text: string): { entries: ConfigEntry[]; ok: boolean } {
 				}
 				if (quoted) return fail;
 				value = value.slice(0, kept);
-			} else if (source[at] !== undefined && source[at] !== "\n" && source[at] !== "#" && source[at] !== ";") return fail;
+			} else if (at < len && source.charCodeAt(at) !== 10 && source.charCodeAt(at) !== 35 && source.charCodeAt(at) !== 59) return fail;
 			entries.push({ section, sub, key: match[1].toLowerCase(), value });
 		}
 	}
@@ -343,12 +382,16 @@ async function repositoryAt(address: string): Promise<Repository | undefined> {
 	const base = address.replace(/(?<=.)\/+$/, "");
 	for (const suffix of ["/.git", "", ".git/.git", ".git"]) {
 		const at = base + suffix;
-		const info = await statOf(at);
+		const info = statOfSync(at);
 		if (!info) continue;
-		const gitDir = info.isFile() ? await gitLink(at) : await realish(at);
-		if (gitDir === undefined || !(await statOf(path.join(gitDir, "HEAD")))) continue;
+		const gitDir = info.isFile() ? await gitLink(at) : realishSync(at);
+		if (gitDir === undefined || !statOfSync(path.join(gitDir, "HEAD"))) continue;
 		const commonDir = await commonDirOf(gitDir);
-		if (!looksBare(await readdir(commonDir).catch(() => []))) continue;
+		let names: string[] = [];
+		try {
+			names = readdirSync(commonDir);
+		} catch {}
+		if (!looksBare(names)) continue;
 		return { root: path.basename(at) === ".git" ? path.dirname(at) : gitDir, gitDir, commonDir };
 	}
 	return undefined;
@@ -368,12 +411,54 @@ interface Spelled {
  * What the configuration git would read says a repository belongs to. Another repository on this machine that is a remote of it, as
  * ovnfs adds for each of its checkouts, or that it borrows objects from, is judged by that one's remotes; `visited` ends the cycles.
  */
-async function remotesOf({ root, gitDir, commonDir }: Repository, visited = new Set([commonDir])): Promise<Remotes> {
-	const head = await textOf(path.join(gitDir, "HEAD"));
+async function remotesOf({ root, gitDir, commonDir }: Repository, visited = new Set([commonDir]), knownHead?: string, deps?: Set<string>): Promise<Remotes> {
+	const userFiles = userConfigFiles();
+	const repoFiles = [path.join(commonDir, "config"), path.join(gitDir, "config.worktree")];
+	const headFile = path.join(gitDir, "HEAD");
+	const remotesDir = path.join(commonDir, "remotes");
+	const branchesDir = path.join(commonDir, "branches");
+	const alternatesFile = path.join(commonDir, "objects/info/alternates");
+	if (deps) {
+		deps.add(headFile);
+		for (const f of userFiles) deps.add(f);
+		for (const f of repoFiles) deps.add(f);
+		deps.add(remotesDir);
+		deps.add(branchesDir);
+		deps.add(alternatesFile);
+	}
+	const head = knownHead !== undefined ? knownHead : textOfSync(headFile);
+	const userTexts = userFiles.map(textOfSync);
+	const repoTexts = repoFiles.map(textOfSync);
+	const hasLegacy = (dir: string): boolean => {
+		if (!statOfSync(dir)?.isDirectory()) return false;
+		try {
+			return readdirSync(dir).length > 0;
+		} catch {
+			return false;
+		}
+	};
+	const alternates = await alternatesOf(commonDir);
 	const reading: Reading = { settings: [], complete: true, gitDir, branch: typeof head === "string" ? /^ref: refs\/heads\/(.+)$/.exec(head.trim())?.[1] : undefined };
-	for (const file of userConfigFiles()) await readConfig(reading, file, false);
+	const feed = async (file: string, text: string | undefined | null, own: boolean) => {
+		if (text === undefined) return;
+		if (text === null) {
+			reading.complete = false;
+			return;
+		}
+		const { entries, ok } = parseConfig(text);
+		if (!ok) reading.complete = false;
+		const seen = new Set<string>();
+		for (const entry of entries) {
+			if (deps && entry.key === "path" && (entry.section === "includeif" || (entry.section === "include" && entry.sub === ""))) {
+				const target = includePath(file, entry.value);
+				if (target !== undefined) deps.add(target);
+			}
+			await take(reading, entry, file, own, true, seen, 0);
+		}
+	};
+	for (let i = 0; i < userFiles.length; i++) await feed(userFiles[i], userTexts[i], false);
 	await readEnvConfig(reading);
-	for (const file of [path.join(commonDir, "config"), path.join(gitDir, "config.worktree")]) await readConfig(reading, file, true);
+	for (let i = 0; i < repoFiles.length; i++) await feed(repoFiles[i], repoTexts[i], true);
 
 	const names = new Set<string>();
 	const spelled: Spelled[] = [];
@@ -420,16 +505,12 @@ async function remotesOf({ root, gitDir, commonDir }: Repository, visited = new 
 		for (const target of rewritten(address, pushInsteadOf, false)) addresses.push({ address: target, push: true, own });
 	}
 	// The pre-config way to define a remote.
-	for (const legacy of ["remotes", "branches"]) {
-		try {
-			if ((await readdir(path.join(commonDir, legacy))).length > 0) doubt(false);
-		} catch {}
-	}
+	if (hasLegacy(remotesDir) || hasLegacy(branchesDir)) doubt(false);
 	const follow = async (target: Repository | undefined, push: boolean) => {
 		if (!target) return doubt(push);
 		if (visited.has(target.commonDir)) return;
 		visited.add(target.commonDir);
-		const theirs = await remotesOf(target, visited);
+		const theirs = await remotesOf(target, visited, undefined, deps);
 		// A repository that names nobody does not say what this one belongs to.
 		if (theirs.unclear || theirs.addresses === 0) doubt(push, !theirs.anyones);
 		for (const [name, pushOnly] of theirs.repos) found(name, push || pushOnly);
@@ -445,28 +526,56 @@ async function remotesOf({ root, gitDir, commonDir }: Repository, visited = new 
 			continue;
 		}
 		const local = localPath(address, root);
+		if (local !== undefined && deps) deps.add(local);
 		await follow(local === undefined ? undefined : await repositoryAt(local), push);
 	}
-	for (const borrowed of await alternatesOf(commonDir)) {
+	for (const borrowed of alternates) {
 		if (borrowed === null) doubt(false);
-		// Nothing can be read from a directory that is not there.
-		else if (await statOf(borrowed)) await follow(await repositoryAt(path.dirname(await realish(borrowed))), false);
+		else {
+			deps?.add(borrowed);
+			// Nothing can be read from a directory that is not there.
+			if (statOfSync(borrowed)) await follow(await repositoryAt(path.dirname(realishSync(borrowed))), false);
+		}
 	}
 	return { repos, addresses: addresses.length, named, unclear, anyones };
 }
 
 async function checkoutAt(root: string, gitDir: string): Promise<Checkout> {
-	const commonDir = await commonDirOf(gitDir);
-	const head = await textOf(path.join(gitDir, "HEAD"));
+	const cacheKey = `${root}\0${gitDir}`;
+	const envKey = gitEnvKey();
+	const canCache = !process.env.GIT_CONFIG_COUNT;
+	if (canCache) {
+		const cached = checkoutCache.get(cacheKey);
+		if (cached && cached.envKey === envKey) {
+			let same = true;
+			for (let i = 0; i < cached.stamps.length; i++) {
+				if (fileStampSync(cached.stamps[i][0]) !== cached.stamps[i][1]) {
+					same = false;
+					break;
+				}
+			}
+			if (same) return cached.checkout;
+		}
+	}
+	const headFile = path.join(gitDir, "HEAD");
+	const commonFile = path.join(gitDir, "commondir");
+	const [commonDir, head] = await Promise.all([commonDirOf(gitDir), textOf(headFile)]);
 	if (typeof head !== "string") return { root, gitDir, commonDir, repos: [], pushRepos: [], unclear: "config", anyones: true };
-	const remotes = await remotesOf({ root, gitDir, commonDir });
+	const deps = canCache ? new Set<string>([headFile, commonFile]) : undefined;
+	const remotes = await remotesOf({ root, gitDir, commonDir }, new Set([commonDir]), head, deps);
 	const { repos, anyones } = remotes;
 	// A directory on this machine, or a remote from the person's own settings, adds to what a checkout is but is never all of it: a
 	// private repository that pulls from a project's clone would otherwise pass for the project.
 	const unclear = !remotes.named && repos.size > 0 ? "config" : remotes.unclear;
 	const pushRepos = [...repos].filter(([, pushOnly]) => pushOnly).map(([repo]) => repo);
 	const branch = /^ref: refs\/heads\/(.+)$/.exec(head.trim())?.[1];
-	return { root, gitDir, commonDir, repos: [...repos.keys()], pushRepos, unclear, anyones, ...(branch !== undefined && isBranch(branch) ? { branch } : {}) };
+	const checkout: Checkout = { root, gitDir, commonDir, repos: [...repos.keys()], pushRepos, unclear, anyones, ...(branch !== undefined && isBranch(branch) ? { branch } : {}) };
+	if (deps && deps.size > 0 && !checkout.unclear) {
+		const files = [...deps];
+		if (checkoutCache.size >= CHECKOUT_CACHE_MAX) checkoutCache.clear();
+		checkoutCache.set(cacheKey, { envKey, stamps: files.map(file => [file, fileStampSync(file)]), checkout });
+	}
+	return checkout;
 }
 
 /** Whether a directory with these entries is itself a repository, as a bare one is. */
@@ -475,22 +584,30 @@ export function looksBare(names: readonly string[]): boolean {
 }
 
 /** The nearest enclosing checkout of a file or directory, which need not exist. */
-export async function checkoutOf(target: string): Promise<Checkout | undefined> {
-	let dir = await realish(target);
+export async function checkoutOf(target: string, resolved?: string): Promise<Checkout | undefined> {
+	let dir = resolved ?? realishSync(target);
+	// If `target` is an existing regular file, jump straight to its parent directory.
+	const firstInfo = statOfSync(dir);
+	if (firstInfo && !firstInfo.isDirectory()) dir = path.dirname(dir);
+	let checkedFirst = firstInfo?.isDirectory() === true;
 	for (;;) {
-		const info = await statOf(dir);
-		if (info?.isDirectory()) {
+		const isDir = checkedFirst || statOfSync(dir)?.isDirectory() === true;
+		checkedFirst = false;
+		if (isDir) {
 			const dotGit = path.join(dir, ".git");
-			const entry = await statOf(dotGit);
+			const entry = statOfSync(dotGit);
 			if (entry?.isDirectory()) {
-				if (await statOf(path.join(dotGit, "HEAD"))) return checkoutAt(dir, await realish(dotGit));
+				if (statOfSync(path.join(dotGit, "HEAD"))) return checkoutAt(dir, realishSync(dotGit));
 			} else if (entry?.isFile()) {
 				const link = await gitLink(dotGit);
 				// An empty one leads to no repository that could be anybody's: tools put it where git is to stop looking further up.
 				if (link === undefined) return { root: dir, gitDir: dotGit, commonDir: dotGit, repos: [], pushRepos: [], unclear: "config", anyones: entry.size > 0 };
 				return checkoutAt(dir, link);
-			} else if (path.basename(dir) !== ".git" && (await statOf(path.join(dir, "HEAD")))) {
-				const names = await readdir(dir).catch(() => []);
+			} else if (path.basename(dir) !== ".git" && statOfSync(path.join(dir, "HEAD"))) {
+				let names: string[] = [];
+				try {
+					names = readdirSync(dir);
+				} catch {}
 				if (looksBare(names)) return checkoutAt(dir, dir);
 			}
 		}

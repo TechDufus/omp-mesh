@@ -2,6 +2,7 @@ import type { Me } from "@omp-mesh/api";
 import { MonitorSmartphone } from "lucide-react";
 import { useState } from "react";
 import { Dialog } from "../kit/Dialog";
+import { Segmented } from "../kit/Segmented";
 import { Empty, Failed } from "../kit/states";
 import { type Column, Table } from "../kit/Table";
 import { type Access } from "../app/effects";
@@ -46,23 +47,34 @@ function Recorded() {
 	);
 }
 
-/** What is still under way to and from your agents, to release or drop. */
+const MY_DELIVERY_STATES = [
+	{ value: "open", label: "Under way" },
+	{ value: "failed", label: "Failed" },
+	{ value: "all", label: "All recent" },
+] as const;
+
+/** Messages to and from your agents, newest first, never the text. */
 function MyMessages({ me }: { me: Me }) {
+	const [view, setView] = useState<"open" | "failed" | "all">("open");
 	const messages = usePaged(
-		"me:messages",
-		(before?: string) => api("me.deliveries", { state: "open", limit: 100, ...(before !== undefined ? { before } : {}) }),
+		`me:messages:${view}`,
+		(before?: string) => api("me.deliveries", { ...(view === "all" ? {} : { state: view }), limit: 100, ...(before !== undefined ? { before } : {}) }),
 		delivery => delivery.id,
 		5000,
 	);
 	return (
-		<Section title="My messages under way" note="Newest first, never the text">
+		<Section
+			title={view === "open" ? "My messages under way" : view === "failed" ? "Failed messages" : "Recent messages"}
+			note="Newest first, never the text"
+			actions={<Segmented label="Message filter" options={MY_DELIVERY_STATES} value={view} onChange={v => setView(v as "open" | "failed" | "all")} />}
+		>
 			<Read from={messages} rows={2}>
 				{({ items, next }) =>
 					items.length === 0 ? (
-						<Empty title="Nothing of yours is under way" />
+						<Empty title={view === "open" ? "Nothing of yours is under way" : view === "failed" ? "No failed messages" : "No recent messages"} />
 					) : (
 						<>
-							<Deliveries me={me} label="My messages under way" rows={items} />
+							<Deliveries me={me} label={view === "open" ? "My messages under way" : "My messages"} rows={items} />
 							{messages.problem && <Failed message={messages.problem} />}
 							{next !== undefined && (
 								<div className="actions">
@@ -148,8 +160,7 @@ export function MePage({ me }: { me: Me }) {
 									</>
 								)}
 							</Section>
-							<MyMessages me={me} />
-							<Section title="My projects" count={access.length} note="This list checks the relay periodically for changes to your project access.">
+							<Section title="My projects" count={access.length}>
 								{access.length === 0 ? (
 									<Empty title="You are on no project">Ask an admin to add you, or to add you to a team that has one.</Empty>
 								) : (
@@ -159,14 +170,15 @@ export function MePage({ me }: { me: Me }) {
 									</>
 								)}
 							</Section>
-							<MyGithub me={me} />
-							<MyPasskeys me={me} />
-							<MySessions />
-							<Recorded />
 						</>
 					);
 				}}
 			</Read>
+			<MyMessages me={me} />
+			<MyGithub me={me} />
+			<MyPasskeys me={me} />
+			<MySessions />
+			<Recorded />
 			{code && (
 				<Dialog title="Your join code" onClose={() => setCode(undefined)}>
 					<div className="dialog-body">

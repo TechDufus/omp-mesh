@@ -1,5 +1,5 @@
 import type { Me, Settings } from "@omp-mesh/api";
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Failed } from "../kit/states";
 import { counted, type Facts } from "../app/effects";
 import { useOpened } from "../app/opened";
@@ -145,6 +145,8 @@ const MODES = [
 	},
 ] as const;
 
+const TIMEZONES = Intl.supportedValuesOf("timeZone");
+
 function Form({ settings, owner }: { settings: Settings; owner: boolean }) {
 	const [busy, setBusy] = useState(false);
 	const [problem, setProblem] = useState<string>();
@@ -152,6 +154,9 @@ function Form({ settings, owner }: { settings: Settings; owner: boolean }) {
 	const [opening, setOpening] = useState(false);
 	const [zone, setZone] = useState(settings.time_zone);
 	const zones = useId();
+	useEffect(() => {
+		setZone(settings.time_zone);
+	}, [settings.time_zone]);
 
 	const save = (change: { new_projects_hidden?: boolean; time_zone?: string; check_updates?: boolean }) => {
 		setBusy(true);
@@ -191,7 +196,7 @@ function Form({ settings, owner }: { settings: Settings; owner: boolean }) {
 							<input type="radio" name="metrics" checked={settings.metrics === mode.value} onChange={() => setAsking(mode.value)} />
 							<span>
 								{mode.label}
-								<span>{mode.about}</span>
+								<span className="check-hint">{mode.about}</span>
 							</span>
 						</label>
 					))}
@@ -212,7 +217,7 @@ function Form({ settings, owner }: { settings: Settings; owner: boolean }) {
 						<label htmlFor={`${zones}-input`}>Days are counted in</label>
 						<input id={`${zones}-input`} className="input" list={zones} value={zone} disabled={!owner} autoComplete="off" spellCheck={false} onChange={event => setZone(event.target.value)} />
 						<datalist id={zones}>
-							{Intl.supportedValuesOf("timeZone").map(name => (
+							{TIMEZONES.map(name => (
 								<option key={name} value={name} />
 							))}
 						</datalist>

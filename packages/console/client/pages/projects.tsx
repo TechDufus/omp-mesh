@@ -1,7 +1,7 @@
 import { name as groupName, type Project } from "@omp-mesh/api";
 import { Plus } from "lucide-react";
 import { useState } from "react";
-import { Empty, Status } from "../kit/states";
+import { Empty } from "../kit/states";
 import { type Column, Table } from "../kit/Table";
 import { listed } from "../app/effects";
 import { useLoad } from "../app/query";
@@ -43,6 +43,7 @@ export function ProjectsPage() {
 		10_000,
 	);
 	const [archived, setArchived] = useState(false);
+	const [find, setFind] = useState("");
 	const [creating, setCreating] = useState(false);
 	const create = (
 		<button type="button" className="btn btn-primary" onClick={() => setCreating(true)}>
@@ -55,15 +56,29 @@ export function ProjectsPage() {
 			<Read from={projects}>
 				{({ items }) => {
 					const gone = items.filter(project => project.archived).length;
-					const shown = items.filter(project => archived || !project.archived);
+					const needle = find.trim().toLowerCase();
+					const shown = items.filter(
+						project =>
+							(archived || !project.archived) &&
+							(!needle || project.name.toLowerCase().includes(needle) || project.repositories.some(repo => repo.toLowerCase().includes(needle))),
+					);
 					return (
-						<Section title="All projects" count={shown.length} actions={gone > 0 && <Check label={`Show archived (${gone})`} checked={archived} onChange={setArchived} />}>
+						<Section
+							title="All projects"
+							count={shown.length}
+							actions={
+								<>
+									{gone > 0 && <Check label={`Show archived (${gone})`} checked={archived} onChange={setArchived} />}
+									{items.length > 0 && <Field inline label="Find project or repo" type="search" value={find} onChange={setFind} />}
+								</>
+							}
+						>
 							{items.length === 0 ? (
 								<Empty title="No projects yet" action={create}>
 									Start with one project and its repository, then add the people who work there.
 								</Empty>
 							) : shown.length === 0 ? (
-								<Empty title="Every project is archived" />
+								<Empty title={needle ? "No project matches" : "Every project is archived"}>{needle ? `Nothing matches “${find.trim()}”.` : undefined}</Empty>
 							) : (
 								<Table label="Projects" columns={COLUMNS} rows={shown} rowKey={project => project.id} initialSort="name" />
 							)}

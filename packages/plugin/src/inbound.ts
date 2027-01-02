@@ -16,6 +16,7 @@
  */
 import { type ClientFrame, type ClientFrameOf, type Envelope, HOUR, MAX_HELD_BYTES, MAX_HOPS, MAX_RUN_AGE_MS, MESSAGE_TTL_MS, parseAddress, type Peer, type Reason, type RelayFrameOf, verifyStatement, type WaitingItem } from "@omp-mesh/protocol";
 import type { Journal, JournalEntry, Origin } from "./journal";
+import { within } from "./late";
 import { framed, LATE_MS } from "./wording";
 
 type Offer = RelayFrameOf<"offer">;
@@ -634,7 +635,7 @@ export class Inbound {
 			// The heartbeat of a status sent from here on follows all that was fetched.
 			this.#host.publishStatus();
 			this.#fetching = this.#statuses;
-			await Promise.race([this.answered(), Bun.sleep(waitMs)]);
+			await within(this.answered(), waitMs);
 		} else this.#host.publishStatus();
 		return this.handWaiting();
 	}

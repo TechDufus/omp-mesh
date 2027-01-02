@@ -18,7 +18,11 @@ export interface ClientOptions {
 	person?: () => string | undefined;
 }
 
-export type Call = <K extends OperationId>(id: K, input: Input<K>) => Promise<Output<K>>;
+export interface CallOptions {
+	signal?: AbortSignal;
+}
+
+export type Call = <K extends OperationId>(id: K, input: Input<K>, options?: CallOptions) => Promise<Output<K>>;
 
 /** Where a `GET` or `DELETE` operation is, query included: what a download link points at, such as a CSV table. */
 export function hrefOf<K extends OperationId>(id: K, input: Input<K>): string {
@@ -41,7 +45,7 @@ function fill(op: Operation<Shape, unknown>, input: object): { path: string; res
 }
 
 export function createClient({ base = "", fetch: send = globalThis.fetch, headers = {}, person }: ClientOptions = {}): Call {
-	return async <K extends OperationId>(id: K, input: Input<K>): Promise<Output<K>> => {
+	return async <K extends OperationId>(id: K, input: Input<K>, options?: CallOptions): Promise<Output<K>> => {
 		const op: Operation<Shape, unknown> = operations[id];
 		const filled = fill(op, input);
 		const { rest } = filled;
@@ -66,7 +70,7 @@ export function createClient({ base = "", fetch: send = globalThis.fetch, header
 			body = JSON.stringify(Object.fromEntries(rest));
 			request["content-type"] = "application/json";
 		}
-		const response = await send(`${base}${API_BASE}${path}`, { method: op.method, headers: request, body, credentials: "same-origin" });
+		const response = await send(`${base}${API_BASE}${path}`, { method: op.method, headers: request, body, credentials: "same-origin", signal: options?.signal });
 		if (!response.ok) {
 			const problem = (await response.json().catch(() => ({}))) as Partial<Problem>;
 			throw new ApiError(problem.code ?? "internal", problem.detail ?? `the relay answered ${response.status}`, response.status);

@@ -32,10 +32,10 @@ function int(min: number, max: number): Check<number> {
 }
 
 function oneOf<const T extends string>(...allowed: T[]): OneOf<T> {
+	const set = new Set<unknown>(allowed);
 	const check = (value: unknown): T => {
-		const found = allowed.find(item => item === value);
-		if (found === undefined) throw new BadFrame(`one of ${allowed.join(", ")}`);
-		return found;
+		if (!set.has(value)) throw new BadFrame(`one of ${allowed.join(", ")}`);
+		return value as T;
 	};
 	return Object.assign(check, { values: allowed });
 }
@@ -47,16 +47,27 @@ function optional<T>(check: Check<T>): Check<T | undefined> {
 function list<T>(check: Check<T>, max: number): Check<T[]> {
 	return value => {
 		if (!Array.isArray(value) || value.length > max) throw new BadFrame("list");
-		return value.map(check);
+		const len = value.length;
+		const out = new Array<T>(len);
+		for (let i = 0; i < len; i++) out[i] = check(value[i]);
+		return out;
 	};
 }
 
 function object<S extends Shape>(shape: S): ObjectCheck<S> {
-	const fields = Object.entries(shape);
+	const keys = Object.keys(shape);
+	const checks = keys.map(key => shape[key]);
+	const len = keys.length;
 	const check = (value: unknown): Checked<S> => {
 		if (typeof value !== "object" || value === null || Array.isArray(value)) throw new BadFrame("object");
+		const src = value as Record<string, unknown>;
+		const out: Record<string, unknown> = {};
+		for (let i = 0; i < len; i++) {
+			const k = keys[i];
+			out[k] = checks[i](src[k]);
+		}
 		// The mapped type is what the loop builds, which the compiler cannot follow.
-		return Object.fromEntries(fields.map(([key, check]) => [key, check(Reflect.get(value, key))])) as Checked<S>;
+		return out as Checked<S>;
 	};
 	return Object.assign(check, { shape });
 }
@@ -82,7 +93,7 @@ const owner = text("owner", value => parseRepo(`${value}/x`) === `${value}/x`);
 const key = text("key", value => /^[A-Za-z0-9_-]{43}$/.test(value));
 const signature = text("signature", value => /^[A-Za-z0-9_-]{86}$/.test(value));
 /** Half of a surrogate pair is stored as another character, and the signature would no longer match. */
-const body = text("body", value => value.length > 0 && value.isWellFormed() && Buffer.byteLength(value) <= MAX_BODY_BYTES);
+const body = text("body", value => value.length > 0 && value.isWellFormed() && (value.length * 3 <= MAX_BODY_BYTES || Buffer.byteLength(value) <= MAX_BODY_BYTES));
 const time = int(0, Number.MAX_SAFE_INTEGER);
 const attempt = int(1, 1_000_000);
 
@@ -377,16 +388,18 @@ export const WIRE = {
 export const CLOSE = { done: 1000, oversize: 1009, failed: 1011, restart: 1012, bad: 4000, unauthorized: 4001, revoked: 4003, slow: 4008, replaced: 4009, version: 4010, suspended: 4011 } as const;
 
 function parse(frames: Record<string, Check<object>>, data: string): { t: string } {
-	if (Buffer.byteLength(data) > MAX_FRAME_BYTES) throw new BadFrame("size");
+	if (data.length * 3 > MAX_FRAME_BYTES && Buffer.byteLength(data) > MAX_FRAME_BYTES) throw new BadFrame("size");
 	let value: unknown;
 	try {
 		value = JSON.parse(data);
 	} catch {
 		throw new BadFrame("json");
 	}
-	const t = typeof value === "object" && value !== null ? Reflect.get(value, "t") : undefined;
+	const t = typeof value === "object" && value !== null ? (value as Record<string, unknown>).t : undefined;
 	if (typeof t !== "string" || !Object.hasOwn(frames, t)) throw new BadFrame("unknown frame");
-	return { t, ...frames[t](value) };
+	const out = frames[t](value) as Record<string, unknown>;
+	out.t = t;
+	return out as { t: string };
 }
 
 /** The longest sender stamp the relay can add: `member@device.n` with the longest names and number. */

@@ -15,8 +15,30 @@ import { SealedMail } from "./sealed-mail";
 import { versionText } from "./version";
 import { UNVOUCHED } from "./wording";
 
-const HELP =
-	"/mesh shows who is here and what waits. /mesh take lets in what waits. /mesh connect <code> [as <name>] joins a relay; without a code it makes one for another machine of yours. /mesh leave removes this machine's access. /mesh identity shows its public keys. /mesh recover <member> <signing-key> <sealing-key> verifies a replacement after a member loses all known machines.";
+const HELP = [
+	"omp-mesh commands:",
+	"  /mesh                 Show who is here, what waits, and recent deliveries",
+	"  /mesh take            Let waiting messages into this conversation now",
+	"  /mesh connect <code> [as <name>]  Join a relay with a one-time code",
+	"  /mesh invite          Generate a one-time join code for another machine (alias: /mesh connect)",
+	"  /mesh identity        Show this machine's public signing and sealing keys",
+	"  /mesh recover <member> <signing-key> <sealing-key>  Verify a replacement after a member loses all machines",
+	"  /mesh leave           Remove this machine's access to the relay",
+].join("\n");
+
+const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? "" : "s"}`;
+
+function formatAgeSeconds(seconds: number): string {
+	if (seconds < 60) return "just now";
+	if (seconds < 3600) return `${Math.floor(seconds / 60)} min ago`;
+	return `${Math.floor(seconds / 3600)} h ago`;
+}
+
+function formatAgeMinutes(minutes: number): string {
+	if (minutes < 1) return "just now";
+	if (minutes < 60) return `${minutes} min ago`;
+	return `${Math.floor(minutes / 60)} h ago`;
+}
 
 /** What a message that only the relay still has waits for, by the relay's word for it. */
 const WHY: Record<WaitWhy, string> = {
@@ -45,7 +67,7 @@ export function registerCommands(pi: ExtensionAPI, mesh: Mesh): void {
 			const [, verb, rest] = /^\s*(\S*)\s*([\s\S]*?)\s*$/.exec(args) ?? ["", "", ""];
 			try {
 				await mesh.ready;
-				if (verb === "") say(ctx, await status(pi, mesh, ctx));
+				if (verb === "" || verb === "status") say(ctx, await status(pi, mesh, ctx));
 				else if (verb === "take") await take(mesh, ctx);
 				else if (verb === "identity" && !rest) {
 					const store = mesh.store;
@@ -54,6 +76,10 @@ export function registerCommands(pi: ExtensionAPI, mesh: Mesh): void {
 					say(ctx, `${store.settings.member}'s public keys for ${store.label}:\n  Signing: ${store.deviceKey.publicKey}\n  Sealing: ${encryptionKey}`);
 				}
 				else if (verb === "recover") await recover(mesh, rest, ctx);
+				else if ((verb === "invite" || verb === "code") && !rest) {
+					if (!mesh.store) throw new Error("open a connected conversation first to make a join code for another machine");
+					await makeCode(mesh, ctx);
+				}
 				else if (verb === "connect" && rest) await connect(pi, mesh, rest, ctx);
 				else if (verb === "connect" && mesh.store) await makeCode(mesh, ctx);
 				else if (verb === "connect") await askAgain(pi, mesh, ctx);
@@ -159,7 +185,7 @@ async function connect(pi: ExtensionAPI, mesh: Mesh, text: string, ctx: Extensio
 	// The old device counted among the person's others, unless the relay had removed it before.
 	const others = known && (await replace(known, code.url, ctx)) ? joined.others - 1 : joined.others;
 	// With no vouching code, only the person's having no other machine lets this one in.
-	if (!code.vouch && others > 0) ctx.ui.notify(`omp-mesh: ${UNVOUCHED}. The relay has ${others} other machine(s) of yours.`, "warning");
+	if (!code.vouch && others > 0) ctx.ui.notify(`omp-mesh: ${UNVOUCHED}. The relay has ${plural(others, "other machine")} of yours.`, "warning");
 }
 
 /** Removes what this machine was on the relay before it joined again. False when the relay had already done that. */
@@ -253,14 +279,14 @@ async function status(pi: ExtensionAPI, mesh: Mesh, ctx: ExtensionCommandContext
 			if (mesh.store) return describe(mesh, mesh.store);
 		}
 	}
-	return `omp-mesh: this conversation is not connected. ${whyNot(stores, checkout, currentEnv(), mesh.record.relay)}\n${versionText()} ${HELP}`;
+	return `omp-mesh: this conversation is not connected. ${whyNot(stores, checkout, currentEnv(), mesh.record.relay)}\n${versionText()}\n\n${HELP}`;
 }
 
 /** `/mesh take`: what waits comes in now, without a prompt. */
 async function take(mesh: Mesh, ctx: ExtensionCommandContext): Promise<void> {
 	if (!mesh.store) throw new Error("this conversation is not connected, so nothing waits for it");
 	const taken = await mesh.take();
-	if (taken > 0) say(ctx, `${taken} message(s) are on their way into this conversation.`);
+	if (taken > 0) say(ctx, `${taken} ${taken === 1 ? "message is" : "messages are"} on ${taken === 1 ? "its" : "their"} way into this conversation.`);
 	else say(ctx, mesh.waiting ? "Nothing could be let in just now. /mesh shows what waits." : "Nothing waits for this conversation.");
 }
 
@@ -279,7 +305,7 @@ function waitingLines(mesh: Mesh): string[] {
 	if (count === 0) return [];
 	return [
 		`${mesh.waitingLine(count)}. /mesh take lets them in now.`,
-		...listed.map(({ from, age_s, rest }) => `  from ${from}, ${age_s < 3600 ? `${Math.floor(age_s / 60)} min` : `${Math.floor(age_s / 3600)} h`} ago${rest}`),
+		...listed.map(({ from, age_s, rest }) => `  from ${from}, ${formatAgeSeconds(age_s)}${rest}`),
 		...(more ? [`  and ${more} more at the relay`] : []),
 	];
 }
@@ -290,7 +316,7 @@ function workLine(mesh: Mesh, item: WorkItem): string {
 	const { repo } = mesh.known({ repo: item.repo, paths: [] });
 	const files = paths.slice(0, 10).map(file => (file === "." ? "the whole repository" : file));
 	const what = [...(issue === undefined ? [] : [`#${issue}`]), ...(files.length > 0 ? [files.join(", ") + (paths.length > files.length ? ` and ${paths.length - files.length} more` : "")] : [])];
-	return `${claimed ? "claimed" : "changed"} ${what.join(": ")}${repo ? ` in ${repo}` : ""}, ${claimed ? "" : "last "}${since_s < 3600 ? `${Math.floor(since_s / 60)} min` : `${Math.floor(since_s / 3600)} h`} ago`;
+	return `${claimed ? "claimed" : "changed"} ${what.join(": ")}${repo ? ` in ${repo}` : ""}, ${claimed ? "" : "last "}${formatAgeSeconds(since_s)}`;
 }
 
 function projectMessages(mesh: Mesh, addresses?: readonly string[]): string {
@@ -322,6 +348,10 @@ function describe(mesh: Mesh, store: RelayStore): string {
 		? `relay connected as ${identity}; no project access for this conversation`
 		: `${STATES[linkState]} as ${identity}`;
 	const lines = [`${store.label}: ${headline}`];
+	if (linkState === "up" && mesh.vouched && roster?.joined.length === 0) {
+		const remotes = mesh.checkoutRepos();
+		if (remotes.length > 0) lines.push(`Detected checkout remotes: ${remotes.join(", ")}.`);
+	}
 	// The link words a problem to go on within a sentence; here it stands as its own.
 	const problem = mesh.linkProblem;
 	if (problem) lines.push(`${problem.charAt(0).toUpperCase()}${problem.slice(1)}${problem.endsWith(".") ? "" : "."}`);
@@ -333,7 +363,7 @@ function describe(mesh: Mesh, store: RelayStore): string {
 		if (blocked.length) lines.push(`Could not verify all machines for ${blocked.join(", ")}. Those machines cannot receive your messages. Check the enrollment with the member. If all known machines were lost, see /mesh help for recovery.`);
 	}
 	const file = path.join(store.dir, "relay.json");
-	if (store.maxRunsPerHour !== undefined) lines.push(`Messages from your own agents may start or join at most ${store.maxRunsPerHour} run(s) an hour in a conversation here, as you set in ${file}; more wait until there is room.`);
+	if (store.maxRunsPerHour !== undefined) lines.push(`Messages from your own agents may start or join at most ${plural(store.maxRunsPerHour, "run")} an hour in a conversation here, as you set in ${file}; more wait until there is room.`);
 	if (store.ignoredLimit !== undefined) lines.push(`There is no limit on runs from your own agents here: maxRunsPerHour is ${store.ignoredLimit} in ${file}, and only a whole number from 1, without quotes, sets one.`);
 	lines.push(...waitingLines(mesh));
 	const own = mesh.work();
@@ -357,7 +387,7 @@ function describe(mesh: Mesh, store: RelayStore): string {
 	if (landed.length) {
 		lines.push("", "The last messages to you, and what became of them:");
 		for (const { from, by, minutesAgo, outcome } of landed)
-			lines.push(`  from ${from}: ${OUTCOMES[outcome]} ${by}${by === mesh.address ? " (here)" : ""}, ${minutesAgo < 60 ? `${minutesAgo} min` : `${Math.floor(minutesAgo / 60)} h`} ago`);
+			lines.push(`  from ${from}: ${OUTCOMES[outcome]} ${by}${by === mesh.address ? " (here)" : ""}, ${formatAgeMinutes(minutesAgo)}`);
 		lines.push("A machine you do not know? Have whoever runs the relay remove it.");
 	}
 	return lines.join("\n");

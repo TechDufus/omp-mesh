@@ -17,8 +17,9 @@ export class PeerWakeBudget {
 			const path = join(relayDir, "peer-wakes.sqlite");
 			const db = (opened = new Database(path));
 			chmodSync(path, 0o600);
-			db.run("PRAGMA busy_timeout = 100");
-			db.run("PRAGMA synchronous = FULL");
+			db.run("PRAGMA busy_timeout = 2000");
+			db.run("PRAGMA journal_mode = WAL");
+			db.run("PRAGMA synchronous = NORMAL");
 			db.transaction(() => {
 				db.run("CREATE TABLE IF NOT EXISTS clock (id INTEGER PRIMARY KEY CHECK (id = 1), at INTEGER NOT NULL)");
 				db.run("INSERT OR IGNORE INTO clock VALUES (1, 0)");

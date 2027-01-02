@@ -26,7 +26,7 @@ import {
 import type { Conn, Conversation, Hub } from "./hub";
 import { issueText } from "./hub";
 import { changedMail, syncMail } from "./mail";
-import { ack, deliveryById, envelopeOf, openLoad, receiptOf, take, takeHeld, withdrawOffers } from "./store/deliveries";
+import { ack, deliveryById, type DeliveryRow, envelopeOf, openLoad, receiptOf, take, takeHeld, withdrawOffers } from "./store/deliveries";
 import { audit, createCode, deviceByKey, isOnProject, memberByName, projectByName, remotesOf, settleVouched, shareProject, splitProjects } from "./store/directory";
 
 export function handle(hub: Hub, conn: Conn, conversation: Conversation, frame: ClientFrame): void {
@@ -112,7 +112,17 @@ interface Reply {
 	side: boolean;
 }
 
-type Accepted = { error: ErrorCode } | { state: DeliveryState; stored: false } | { state: DeliveryState; stored: true; to: string | null; project: string; reply?: Reply };
+type Accepted =
+	| { error: ErrorCode }
+	| { state: DeliveryState; stored: false }
+	| {
+			state: DeliveryState;
+			stored: true;
+			to: string | null;
+			project: string;
+			reply?: Reply;
+			offered?: { holder: Conversation; row: DeliveryRow; attempt: number; at: number };
+	  };
 
 /** Counts a send the relay turned down, unless its conversation is held and so reports nothing. */
 function turnedDown(hub: Hub, conversation: Conversation, envelope: SendEnvelope, code: ErrorCode): void {
@@ -162,7 +172,14 @@ function send(hub: Hub, conn: Conn, conversation: Conversation, envelope: SendEn
 	if (!signed) return fail("unauthorized");
 	if (Math.abs(envelope.sent_at - now) > CLOCK_SKEW_MS) return fail("clock");
 
-	const result = hub.store.tx(at => accept(hub, conversation, envelope, at));
+	const result = hub.store.tx(at => {
+		const accepted = accept(hub, conversation, envelope, at);
+		if ("error" in accepted || !accepted.stored) return accepted;
+		const row = deliveryById(hub.store.db, envelope.id);
+		const picked = row && hub.offerSingleInTx(row, at);
+		if (picked && row) return { ...accepted, state: "offered" as const, offered: { holder: picked.holder, row, attempt: picked.attempt, at } };
+		return accepted;
+	});
 	if ("error" in result) return fail(result.error);
 	if (!result.stored) return hub.send(conn, { t: "accepted", id: envelope.id, state: result.state });
 	// Only between different people, and nothing of a held conversation.
@@ -171,10 +188,9 @@ function send(hub: Hub, conn: Conn, conversation: Conversation, envelope: SendEn
 		const { reply } = result;
 		if (reply) hub.meter.replied(reply.sender, conversation.memberId, reply.project, reply.took_ms, auto || reply.side);
 	}
-	const row = deliveryById(hub.store.db, envelope.id);
-	const offers = row && hub.offerPending([row]);
-	hub.send(conn, { t: "accepted", id: envelope.id, state: deliveryById(hub.store.db, envelope.id)?.state ?? "pending" });
-	offers?.();
+	hub.send(conn, { t: "accepted", id: envelope.id, state: result.state });
+	if (result.offered) hub.sendOffer(result.offered.holder, result.offered.row, result.offered.attempt, result.offered.at);
+	hub.emitEvent("deliveries");
 }
 
 interface Target {
@@ -318,7 +334,10 @@ function accept(hub: Hub, conversation: Conversation, envelope: SendEnvelope, no
 		now,
 		expires,
 	);
-	db.query("INSERT INTO deliveries(envelope_id, from_member, from_agent, bytes, to_member, anyone, project_id, want_agent, state, expires_at, mail_to) VALUES(?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)").run(
+	const isSealed = Boolean(target.recipients || (!target.anyone && target.toMember !== null && target.toMember !== conversation.memberId && envelope.body.startsWith(PEER_MAIL_PREFIX)));
+	db.query(
+		"INSERT INTO deliveries(envelope_id, from_member, from_agent, bytes, to_member, anyone, project_id, want_agent, state, expires_at, mail_to, sealed) VALUES(?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)",
+	).run(
 		envelope.id,
 		conversation.memberId,
 		conversation.agentId,
@@ -329,6 +348,7 @@ function accept(hub: Hub, conversation: Conversation, envelope: SendEnvelope, no
 		target.wantAgent,
 		expires,
 		target.recipients ? JSON.stringify(target.recipients) : null,
+		isSealed ? 1 : 0,
 	);
 	// A reply closes the question it answers; a progress note does not.
 	let reply: Reply | undefined;
@@ -357,14 +377,13 @@ const WORK_AGE_MS = 5 * MINUTE;
 function status(hub: Hub, conversation: Conversation, frame: ClientFrameOf<"status">): void {
 	const db = hub.store.db;
 	const now = hub.store.now();
-	const listed = new Set(
-		frame.issue || frame.work?.length
-			? conversation.declared.flatMap(name => {
-					const project = projectByName(db, name);
-					return project ? remotesOf(db, project.id) : [];
-				})
-			: [],
-	);
+	const listed = new Set<string>();
+	if (frame.issue || frame.work?.length) {
+		for (const name of conversation.declared) {
+			const info = hub.projectInfo(name);
+			if (info) for (const repo of info.remotes) listed.add(repo);
+		}
+	}
 	const issue = frame.issue && listed.has(frame.issue.repo) ? frame.issue : undefined;
 	const work = (frame.work ?? []).filter(({ repo }) => listed.has(repo)).map(({ since_s, ...item }) => ({ ...item, since: now - since_s * 1000 }));
 	const named = (items: Conversation["work"]) => JSON.stringify(items.map(({ since: _since, ...item }) => item));
@@ -385,8 +404,8 @@ function status(hub: Hub, conversation: Conversation, frame: ClientFrameOf<"stat
 	if (frame.typed_ago_s !== undefined) conversation.typedAt = now - frame.typed_ago_s * 1000;
 	conversation.activeAt = now;
 	conversation.private = frame.private === true;
-	if (changed) hub.markPresence(hub.joined(conversation));
-	else if (worked) hub.markPresence(hub.joined(conversation), conversation.memberId);
+	if (changed) hub.markPresence(conversation.joined);
+	else if (worked) hub.markPresence(conversation.joined, conversation.memberId);
 	if (conversation.mail && conversation.vouched && wasReady !== (conversation.state === "idle" && !conversation.private)) {
 		if (wasReady) hub.commit((fx, at) => withdrawOffers(db, fx, conversation, hub.declaredIds(conversation), at));
 		hub.route();

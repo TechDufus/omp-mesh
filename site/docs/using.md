@@ -45,7 +45,7 @@ No status line means that this conversation is on no relay. `/mesh` says why.
 A line above the input box says so:
 
 ```text
-mesh: 1 message(s) wait for your next prompt. /mesh shows them
+mesh: 1 message waits for your next prompt. /mesh shows them
 ```
 
 Type your next prompt, or `/mesh take` to let them in without one.
@@ -67,7 +67,7 @@ A message that arrives shows as omp's card for an incoming message. omp takes th
 
 ```text
 mesh.example.org: connected as alice@laptop.1
-1 message(s) wait for your next prompt. /mesh take lets them in now.
+1 message waits for your next prompt. /mesh take lets them in now.
   from alice@desk.1, 4 min ago: Tests for the login are half done.
 Your other agents see of this conversation:
   changed src/session.ts, last 2 min ago

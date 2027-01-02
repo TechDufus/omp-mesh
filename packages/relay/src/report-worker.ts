@@ -17,7 +17,11 @@ let db: Database | undefined;
 self.onmessage = (event: MessageEvent<ReportJob>) => {
 	const { id, database, query } = event.data;
 	try {
-		const open = (db ??= new Database(database, { readonly: true }));
+		if (!db) {
+			db = new Database(database, { readonly: true });
+			db.run("PRAGMA busy_timeout = 5000");
+		}
+		const open = db;
 		// One transaction, so that every part of the answer is of the same moment.
 		const result = open.transaction(() => runReport(open, query))();
 		self.postMessage({ id, ok: true, result } satisfies ReportReply);

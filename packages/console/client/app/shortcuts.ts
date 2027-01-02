@@ -1,6 +1,6 @@
 // Adapted from omp-cloud's and omp-stats' shell shortcuts (MIT; see ../kit/LICENSE): `g` then a letter jumps to a
-// page, `1` `2` `3` choose the period. Single keys may be switched off (WCAG 2.1.4), and the browser remembers that.
-import { useEffect, useSyncExternalStore } from "react";
+// page, `1` `2` `3` choose the period, `/` focuses search, `Cmd/Ctrl+K` opens quick jump. Single keys may be switched off (WCAG 2.1.4).
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { navigate, type PageId } from "./route";
 import { choosePeriod, PERIODS } from "./store";
 
@@ -8,7 +8,15 @@ const KEY = "omp-mesh-shortcuts";
 /** How long after `g` the letter still counts. */
 const CHORD_MS = 1200;
 
-let enabled = localStorage.getItem(KEY) !== "off";
+function readEnabled(): boolean {
+	try {
+		return localStorage.getItem(KEY) !== "off";
+	} catch {
+		return true;
+	}
+}
+
+let enabled = readEnabled();
 const listeners = new Set<() => void>();
 
 function subscribe(listener: () => void): () => void {
@@ -21,8 +29,10 @@ export function useShortcutsSetting(): [boolean, (on: boolean) => void] {
 		useSyncExternalStore(subscribe, () => enabled),
 		on => {
 			enabled = on;
-			if (on) localStorage.removeItem(KEY);
-			else localStorage.setItem(KEY, "off");
+			try {
+				if (on) localStorage.removeItem(KEY);
+				else localStorage.setItem(KEY, "off");
+			} catch {}
 			for (const listener of listeners) listener();
 		},
 	];
@@ -37,17 +47,31 @@ function taken(event: KeyboardEvent): boolean {
 	return document.querySelector("dialog[open]") !== null;
 }
 
-/** `pages`: the letter of each page the reader may open. `period`: whether the page shows numbers over a period. */
-export function useShortcuts(pages: ReadonlyMap<string, PageId>, period: boolean): void {
+/** `pages`: the letter of each page the reader may open. `period`: whether the page shows numbers over a period. Returns whether `g` chord is awaiting its second key. */
+export function useShortcuts(pages: ReadonlyMap<string, PageId>, period: boolean, onPalette?: () => void): boolean {
 	const [on] = useShortcutsSetting();
+	const [chord, setChord] = useState(false);
 	useEffect(() => {
-		if (!on) return;
 		let pending = 0;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const clearChord = () => {
+			pending = 0;
+			clearTimeout(timer);
+			timer = undefined;
+			setChord(false);
+		};
 		const onKey = (event: KeyboardEvent) => {
-			if (taken(event)) return;
+			if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "k" && onPalette) {
+				if (document.querySelector("dialog[open]") !== null) return;
+				event.preventDefault();
+				clearChord();
+				onPalette();
+				return;
+			}
+			if (!on || taken(event)) return;
 			const key = event.key.toLowerCase();
 			if (pending && Date.now() - pending < CHORD_MS) {
-				pending = 0;
+				clearChord();
 				const page = pages.get(key);
 				if (page) {
 					event.preventDefault();
@@ -57,6 +81,18 @@ export function useShortcuts(pages: ReadonlyMap<string, PageId>, period: boolean
 			}
 			if (key === "g") {
 				pending = Date.now();
+				setChord(true);
+				clearTimeout(timer);
+				timer = setTimeout(clearChord, CHORD_MS);
+				return;
+			}
+			if (key === "/") {
+				const search = document.querySelector<HTMLInputElement>('main input[type="search"]');
+				if (search) {
+					event.preventDefault();
+					search.focus();
+					search.select();
+				}
 				return;
 			}
 			const days = period ? PERIODS[Number(key) - 1] : undefined;
@@ -66,6 +102,10 @@ export function useShortcuts(pages: ReadonlyMap<string, PageId>, period: boolean
 			}
 		};
 		window.addEventListener("keydown", onKey);
-		return () => window.removeEventListener("keydown", onKey);
-	}, [on, pages, period]);
+		return () => {
+			clearTimeout(timer);
+			window.removeEventListener("keydown", onKey);
+		};
+	}, [on, pages, period, onPalette]);
+	return chord;
 }

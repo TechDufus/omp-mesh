@@ -245,7 +245,6 @@ export function OverviewPage({ me }: { me: Me }) {
 									</ul>
 								)}
 							</Section>
-							<Glance />
 							<Section title="Connected now" count={online.size}>
 								{online.size === 0 ? (
 									<Empty title="Nobody is connected">A person appears here while omp is open in a repository of one of their projects.</Empty>
@@ -257,6 +256,7 @@ export function OverviewPage({ me }: { me: Me }) {
 					);
 				}}
 			</Read>
+			<Glance />
 		</div>
 	);
 }

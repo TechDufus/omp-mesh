@@ -41,6 +41,7 @@ import {
 	mailHeads,
 	offer,
 	openOffers,
+	pruneEnvelopes,
 	receiptOf,
 	landed,
 	refuseMember,
@@ -48,6 +49,7 @@ import {
 	freeLimited,
 	revokeDeliveries,
 	sweep,
+	tickProbe,
 	unsettled,
 	comesWithPrompt,
 	heldMessages,
@@ -171,15 +173,22 @@ export class Hub {
 	readonly quiet: QuietLog;
 	/** Conversations by agent id. */
 	readonly live = new Map<string, Conversation>();
+	/** Secondary index: live conversations grouped by member id. */
+	readonly liveByMember = new Map<string, Set<Conversation>>();
 	/** Times of each member's sends in the last minute, over all their conversations. */
 	readonly memberSends = new Map<string, number[]>();
 	readonly conns = new Set<Conn>();
 	readonly meter: Meter;
 	readonly reports: ReportThread;
+	/** Lightweight live-update subscribers (for console SSE push). Never carries message text. */
+	readonly events = new Set<(topic: string) => void>();
 	stopped = false;
 	/** Requests turned away since the start because the proxy in front does not say what it must; shown under Health. */
 	proxyRefused: { refused: number; at: number; problem: string } | undefined;
 	#startedAt = 0;
+	#lastRetention = Number.NEGATIVE_INFINITY;
+	#projectByName = new Map<string, { id: string; remotes: string[] }>();
+	#projectNameById = new Map<string, string>();
 	#database: string;
 	#revokedPath: string;
 	#revoked = new Set<string>();
@@ -258,6 +267,61 @@ export class Hub {
 			// Their connections are on the way back.
 			db.query("UPDATE agents SET online = 0, offline_at = ?, last_seen_at = ? WHERE online = 1").run(now + RELAY_WARMUP_MS, now);
 		});
+	}
+
+	addLive(conversation: Conversation): void {
+		const previous = this.live.get(conversation.agentId);
+		if (previous) {
+			const prevSet = this.liveByMember.get(previous.memberId);
+			prevSet?.delete(previous);
+			if (prevSet?.size === 0) this.liveByMember.delete(previous.memberId);
+		}
+		this.live.set(conversation.agentId, conversation);
+		let set = this.liveByMember.get(conversation.memberId);
+		if (!set) this.liveByMember.set(conversation.memberId, (set = new Set()));
+		set.add(conversation);
+	}
+
+	removeLive(agentId: string): void {
+		const conversation = this.live.get(agentId);
+		if (!conversation) return;
+		this.live.delete(agentId);
+		const set = this.liveByMember.get(conversation.memberId);
+		set?.delete(conversation);
+		if (set?.size === 0) this.liveByMember.delete(conversation.memberId);
+	}
+
+	emitEvent(topic: string): void {
+		for (const fn of this.events) fn(topic);
+	}
+
+	invalidateProjects(): void {
+		this.#projectByName.clear();
+		this.#projectNameById.clear();
+	}
+
+	projectInfo(name: string): { id: string; remotes: string[] } | undefined {
+		const cached = this.#projectByName.get(name);
+		if (cached !== undefined) return cached;
+		const project = projectByName(this.store.db, name);
+		if (!project) return undefined;
+		const info = { id: project.id, remotes: remotesOf(this.store.db, project.id) };
+		this.#projectByName.set(name, info);
+		this.#projectNameById.set(project.id, name);
+		return info;
+	}
+
+	projectNameOf(id: string): string {
+		const cached = this.#projectNameById.get(id);
+		if (cached !== undefined) return cached;
+		const row = this.store.db.query<{ name: string }, [string]>("SELECT name FROM projects WHERE id = ?").get(id);
+		if (!row) return "";
+		this.#projectNameById.set(id, row.name);
+		return row.name;
+	}
+
+	recordMailRevision(revision: number): void {
+		if (revision > (this.#mailRevision ?? 0)) this.#writeTaken(revision);
 	}
 
 	isRevokedKey(key: string): boolean {
@@ -427,9 +491,12 @@ export class Hub {
 			this.#apply(change, fx, now);
 			return { result, change };
 		});
+		this.invalidateProjects();
+		fx.waiting = true;
 		for (const member of change.out) this.#turnOut(member);
 		this.flush(fx);
 		this.refresh(change.members, change.projects, change.everybody);
+		this.emitEvent("directory");
 		return result;
 	}
 
@@ -461,8 +528,9 @@ export class Hub {
 
 	/** A person who is out is out at once; their machines retry and are let back in when the reason goes. */
 	#turnOut(memberId: string): void {
-		for (const conversation of [...this.live.values()]) {
-			if (conversation.memberId !== memberId) continue;
+		const mine = this.liveByMember.get(memberId);
+		if (!mine) return;
+		for (const conversation of [...mine]) {
 			const conn = conversation.conn;
 			if (conn) {
 				// Its closing must not count as a connection lost, which would keep its place.
@@ -493,24 +561,27 @@ export class Hub {
 			if (row) this.sendTo(row.from_agent, receiptOf(row));
 		}
 		for (const memberId of fx.landed) {
-			const frame: RelayFrame = { t: "landed", items: landed(this.store.db, memberId, this.store.now()) };
-			for (const conversation of this.live.values()) if (conversation.memberId === memberId && conversation.conn && conversation.vouched) this.send(conversation.conn, frame);
+			const mine = this.liveByMember.get(memberId);
+			if (!mine || mine.size === 0) continue;
+			const raw = JSON.stringify({ t: "landed", items: landed(this.store.db, memberId, this.store.now()) } satisfies RelayFrame);
+			for (const conversation of mine) if (conversation.conn && conversation.vouched) this.sendRaw(conversation.conn, raw);
 		}
 		for (const id of fx.waits) {
 			const row = deliveryById(this.store.db, id);
 			if (row) this.log(`a message from ${row.from_address} to ${row.to_text} waits (${whyWaits(row)}): ${id}`);
 		}
-		this.syncWaiting();
+		if (fx.waiting) this.syncWaiting();
+		if (fx.receipts.size > 0 || fx.landed.size > 0 || fx.waits.length > 0 || fx.waiting) this.emitEvent("deliveries");
 	}
 
 	/** The ids of the projects a conversation declares, as far as they exist. */
 	declaredIds(conversation: Conversation): Set<string> {
-		return new Set(
-			conversation.declared.flatMap(name => {
-				const project = projectByName(this.store.db, name);
-				return project ? [project.id] : [];
-			}),
-		);
+		const ids = new Set<string>();
+		for (const name of conversation.declared) {
+			const info = this.projectInfo(name);
+			if (info) ids.add(info.id);
+		}
+		return ids;
 	}
 
 	/** Tells every conversation in which a prompt would bring in other held messages than it was last told. */
@@ -540,12 +611,17 @@ export class Hub {
 		}
 	}
 
+	sendRaw(conn: Conn, raw: string): void {
+		if (conn.closed) return;
+		// Zero means Bun dropped it: the reader is too slow to keep.
+		if (conn.ws.send(raw) === 0) this.close(conn, CLOSE.slow);
+	}
+
 	send(conn: Conn, frame: RelayFrame): void {
 		if (conn.closed) return;
 		// Record a new high before any reader can remember it, not once per recipient or project.
-		if (frame.t === "mail_directory" && frame.revision > (this.#mailRevision ?? 0)) this.#writeTaken(frame.revision);
-		// Zero means Bun dropped it: the reader is too slow to keep.
-		if (conn.ws.send(JSON.stringify(frame)) === 0) this.close(conn, CLOSE.slow);
+		if (frame.t === "mail_directory") this.recordMailRevision(frame.revision);
+		this.sendRaw(conn, JSON.stringify(frame));
 	}
 
 	sendTo(agentId: string, frame: RelayFrame): void {
@@ -574,6 +650,7 @@ export class Hub {
 		const joined = this.joined(conversation);
 		this.commit((fx, now) => {
 			dropAgent(db, fx, conversation.agentId, now);
+			if (how !== "lost") fx.waiting = true;
 			db.query("UPDATE agents SET online = 0, offline_at = ?, retired_at = ?, last_seen_at = ? WHERE id = ?").run(
 				how === "lost" ? now + GRACE_MS : now,
 				how === "retire" ? now : null,
@@ -583,8 +660,9 @@ export class Hub {
 			conversation.lostAt = now;
 		});
 		conversation.conn = undefined;
-		if (how !== "lost") this.live.delete(conversation.agentId);
+		if (how !== "lost") this.removeLive(conversation.agentId);
 		this.log(`${conversation.address} ${how === "lost" ? "lost its connection" : how === "bye" ? "disconnected" : "ended its conversation"}`);
+		this.emitEvent("presence");
 		// During access changes, refresh directories before sending any new presence or offers.
 		if (refreshing) return;
 		// A lost connection is shown as `away` until its grace period is over.
@@ -639,11 +717,13 @@ export class Hub {
 	}
 
 	pushDevices(memberId: string, except?: Conn): void {
-		let frame: RelayFrameOf<"devices"> | undefined;
-		for (const conversation of this.live.values()) {
-			if (conversation.memberId !== memberId || !conversation.conn || conversation.conn === except) continue;
-			frame ??= this.devicesFrame(memberId);
-			this.send(conversation.conn, frame);
+		const mine = this.liveByMember.get(memberId);
+		if (!mine) return;
+		let raw: string | undefined;
+		for (const conversation of mine) {
+			if (!conversation.conn || conversation.conn === except) continue;
+			raw ??= JSON.stringify(this.devicesFrame(memberId));
+			this.sendRaw(conversation.conn, raw);
 		}
 	}
 
@@ -653,19 +733,23 @@ export class Hub {
 	 */
 	admit(memberId: string): void {
 		const db = this.store.db;
+		const mine = this.liveByMember.get(memberId);
 		const admitted: Conversation[] = [];
-		for (const conversation of this.live.values()) {
-			if (conversation.vouched || conversation.memberId !== memberId || deviceById(db, conversation.deviceId)?.vouched !== 1) continue;
-			conversation.vouched = true;
-			admitted.push(conversation);
+		if (mine) {
+			for (const conversation of mine) {
+				if (conversation.vouched || deviceById(db, conversation.deviceId)?.vouched !== 1) continue;
+				conversation.vouched = true;
+				admitted.push(conversation);
+			}
 		}
 		for (const conversation of admitted) if (conversation.conn) this.send(conversation.conn, this.welcomeFrame(conversation));
 		syncMail(this);
 		if (admitted.length === 0) return;
+		const landedRaw = JSON.stringify({ t: "landed", items: landed(db, memberId, this.store.now()) } satisfies RelayFrame);
 		for (const conversation of admitted) {
 			if (!conversation.conn) continue;
 			this.sendPresenceTo(conversation);
-			this.send(conversation.conn, { t: "landed", items: landed(db, memberId, this.store.now()) });
+			this.sendRaw(conversation.conn, landedRaw);
 		}
 		this.syncWaiting();
 		this.markPresence(admitted.flatMap(conversation => this.joined(conversation)));
@@ -687,7 +771,7 @@ export class Hub {
 			}
 		});
 		// A change everyone sees reaches every conversation: what they have in common is made once.
-		const catalogs = new Map<string, RelayFrameOf<"catalog">>();
+		const catalogs = new Map<string, string>();
 		const updated: Conversation[] = [];
 		for (const conversation of this.live.values()) {
 			const { conn, memberId } = conversation;
@@ -698,9 +782,9 @@ export class Hub {
 			conversation.catalog = payload;
 			const { joined, visiting } = splitProjects(this.store.db, memberId, conversation.declared);
 			if (JSON.stringify([joined, visiting]) !== conversation.welcomed) this.send(conn, this.welcomeFrame(conversation));
-			let catalog = catalogs.get(payload);
-			if (!catalog) catalogs.set(payload, (catalog = this.catalogFrame(payload)));
-			this.send(conn, catalog);
+			let catalogRaw = catalogs.get(payload);
+			if (!catalogRaw) catalogs.set(payload, (catalogRaw = JSON.stringify(this.catalogFrame(payload))));
+			this.sendRaw(conn, catalogRaw);
 			// Who is there changes only with somebody's access; what else changed of a project is marked below.
 			if (theirs && conversation.vouched) updated.push(conversation);
 		}
@@ -708,8 +792,8 @@ export class Hub {
 		const presence = this.#presenceFrames();
 		for (const conversation of updated) {
 			for (const project of conversation.joined) {
-				const frame = presence(project, conversation.memberId);
-				if (frame && conversation.conn) this.send(conversation.conn, frame);
+				const raw = presence(project, conversation.memberId)?.raw;
+				if (raw && conversation.conn) this.sendRaw(conversation.conn, raw);
 			}
 		}
 		this.markPresence(projects);
@@ -717,30 +801,32 @@ export class Hub {
 	}
 
 	/** Each list is made once, for everybody. Only a person whose conversations are at work gets one of their own, with that. */
-	#presenceFrames(): (project: string, memberId: string) => RelayFrameOf<"presence"> | undefined {
-		const lists = new Map<string, { frame: RelayFrameOf<"presence">; bytes: number } | undefined>();
-		const own = new Map<string, RelayFrameOf<"presence">>();
-		const working = Map.groupBy([...this.live.values()].filter(c => c.work.length > 0), c => c.memberId);
+	#presenceFrames(): (project: string, memberId: string) => { raw: string; members: readonly string[] } | undefined {
+		const lists = new Map<string, { frame: RelayFrameOf<"presence">; raw: string; bytes: number; members: string[] } | undefined>();
+		const own = new Map<string, string>();
+		const working = new Map<string, Conversation[]>();
+		for (const c of this.live.values()) {
+			if (c.work.length === 0) continue;
+			let list = working.get(c.memberId);
+			if (!list) working.set(c.memberId, (list = []));
+			list.push(c);
+		}
 		return (project, memberId) => {
-			if (!lists.has(project)) {
-				const frame = this.#presenceFrame(project);
-				lists.set(project, frame && { frame, bytes: Buffer.byteLength(JSON.stringify(frame)) });
-			}
+			if (!lists.has(project)) lists.set(project, this.#presenceFrame(project));
 			const list = lists.get(project);
+			if (!list) return undefined;
 			const at = working.get(memberId);
-			if (!list || !at) return list?.frame;
+			if (!at) return { raw: list.raw, members: list.members };
 			const key = `${memberId} ${project}`;
-			let frame = own.get(key);
-			if (!frame) own.set(key, (frame = this.#withWork(list.frame, list.bytes, at)));
-			return frame;
+			let raw = own.get(key);
+			if (!raw) own.set(key, (raw = JSON.stringify(this.#withWork(list.frame, list.bytes, at))));
+			return { raw, members: list.members };
 		};
 	}
 
 	/** The list as this person's own conversations get it: with what each of them works on, as far as a frame holds it. */
 	#withWork(list: RelayFrameOf<"presence">, bytes: number, working: readonly Conversation[]): RelayFrameOf<"presence"> {
-		const db = this.store.db;
-		const project = projectByName(db, list.project);
-		const remotes = project ? remotesOf(db, project.id) : [];
+		const remotes = this.projectInfo(list.project)?.remotes ?? [];
 		const now = this.store.now();
 		const ago = (time: number) => Math.max(0, Math.floor((now - time) / 1000));
 		let left = MAX_FRAME_BYTES - bytes;
@@ -758,51 +844,65 @@ export class Hub {
 		return { ...list, peers };
 	}
 
-	#presenceFrame(name: string): RelayFrameOf<"presence"> | undefined {
-		const db = this.store.db;
-		const project = projectByName(db, name);
-		if (!project) return undefined;
-		const remotes = remotesOf(db, project.id);
-		const peers: RelayFrameOf<"presence">["peers"] = db
+	#presenceFrame(name: string): { frame: RelayFrameOf<"presence">; raw: string; bytes: number; members: string[] } | undefined {
+		const info = this.projectInfo(name);
+		if (!info) return undefined;
+		const remotes = info.remotes;
+		const now = this.store.now();
+		const rows = this.store.db
 			.query<{ id: string; name: string; login: string | null; display_name: string | null }, [string, string]>(
 				`SELECT m.id, m.name, i.login, i.display_name FROM access a JOIN members m ON m.id = a.member_id
 				 LEFT JOIN identities i ON i.member_id = m.id AND i.server = ?
 				 WHERE a.project_id = ? ORDER BY m.name LIMIT 256`,
 			)
-			.all(this.githubUrl, project.id)
-			.map(member => {
-				const conversations: RelayFrameOf<"presence">["peers"][number]["conversations"] = [];
-				for (const c of this.live.values()) {
-					if (c.memberId !== member.id || !c.vouched || !c.declared.includes(name) || conversations.length === 64) continue;
+			.all(this.githubUrl, info.id);
+		const members = rows.map(r => r.id);
+		const peers: RelayFrameOf<"presence">["peers"] = rows.map(member => {
+			const conversations: RelayFrameOf<"presence">["peers"][number]["conversations"] = [];
+			const mine = this.liveByMember.get(member.id);
+			if (mine) {
+				for (const c of mine) {
+					if (!c.vouched || !c.declared.includes(name) || conversations.length === 64) continue;
 					conversations.push({
 						address: c.address,
 						state: c.conn ? c.state : "away",
 						mail: (c.conn && !c.private && c.mail?.projects.includes(name)) || undefined,
 						branch: c.branch,
 						issue: c.issue && remotes.includes(c.issue.repo) ? c.issue : undefined,
-						typed_ago_s: c.typedAt === undefined ? undefined : Math.max(0, Math.floor((this.store.now() - c.typedAt) / 1000)),
+						typed_ago_s: c.typedAt === undefined ? undefined : Math.max(0, Math.floor((now - c.typedAt) / 1000)),
 					});
 				}
-				const github = member.login && isGithubLogin(member.login) ? { login: member.login, name: member.display_name ?? undefined } : undefined;
-				return { member: member.name, github, conversations };
-			});
+			}
+			const github = member.login && isGithubLogin(member.login) ? { login: member.login, name: member.display_name ?? undefined } : undefined;
+			return { member: member.name, github, conversations };
+		});
 		const frame: RelayFrameOf<"presence"> = { t: "presence", project: name, peers };
-		if (Buffer.byteLength(JSON.stringify(frame)) <= MAX_FRAME_BYTES) return frame;
+		let raw = JSON.stringify(frame);
+		let bytes = Buffer.byteLength(raw);
+		if (bytes <= MAX_FRAME_BYTES) return { frame, raw, bytes, members };
 		// A display hint must never displace a route or a conversation.
 		for (const peer of peers) peer.github = undefined;
-		if (Buffer.byteLength(JSON.stringify(frame)) > MAX_FRAME_BYTES) {
+		raw = JSON.stringify(frame);
+		bytes = Buffer.byteLength(raw);
+		if (bytes > MAX_FRAME_BYTES) {
 			for (const peer of peers) for (const c of peer.conversations) c.branch = c.issue = undefined;
-			while (Buffer.byteLength(JSON.stringify(frame)) > MAX_FRAME_BYTES) peers.pop();
+			raw = JSON.stringify(frame);
+			bytes = Buffer.byteLength(raw);
+			while (bytes > MAX_FRAME_BYTES) {
+				peers.pop();
+				raw = JSON.stringify(frame);
+				bytes = Buffer.byteLength(raw);
+			}
 		}
-		return frame;
+		return { frame, raw, bytes, members };
 	}
 
 	sendPresenceTo(conversation: Conversation): void {
 		if (!conversation.conn || !conversation.vouched) return;
 		const presence = this.#presenceFrames();
 		for (const project of this.joined(conversation)) {
-			const frame = presence(project, conversation.memberId);
-			if (frame) this.send(conversation.conn, frame);
+			const raw = presence(project, conversation.memberId)?.raw;
+			if (raw) this.sendRaw(conversation.conn, raw);
 		}
 	}
 
@@ -822,18 +922,45 @@ export class Hub {
 		if (this.#dirty.size === 0) return;
 		const now = this.store.now();
 		const presence = this.#presenceFrames();
+		let pushed = false;
 		for (const [project, to] of this.#dirty) {
 			if (now - (this.#presenceSent.get(project) ?? -PRESENCE_INTERVAL_MS) < PRESENCE_INTERVAL_MS) continue;
 			this.#dirty.delete(project);
 			this.#presenceSent.set(project, now);
-			const id = projectByName(this.store.db, project)?.id;
-			if (id === undefined) continue;
-			const listeners = [...this.live.values()].filter(c => c.conn && c.vouched && (to === "all" || to.has(c.memberId)) && c.declared.includes(project) && isOnProject(this.store.db, c.memberId, id));
-			for (const listener of listeners) {
-				const frame = presence(project, listener.memberId);
-				if (frame && listener.conn) this.send(listener.conn, frame);
+			const info = this.projectInfo(project);
+			if (!info) continue;
+			// When sending to everyone, iterate members already authorized by `access` (no N+1 isOnProject queries).
+			if (to === "all") {
+				const base = this.#presenceFrame(project);
+				if (!base) continue;
+				const byMember = new Map<string, string>();
+				for (const memberId of base.members) {
+					const mine = this.liveByMember.get(memberId);
+					if (!mine) continue;
+					for (const listener of mine) {
+						if (!listener.conn || !listener.vouched || !listener.declared.includes(project)) continue;
+						let raw = byMember.get(memberId);
+						if (!raw) {
+							raw = presence(project, memberId)?.raw ?? base.raw;
+							byMember.set(memberId, raw);
+						}
+						this.sendRaw(listener.conn, raw);
+					}
+				}
+				pushed = true;
+			} else {
+				for (const memberId of to) {
+					const mine = this.liveByMember.get(memberId);
+					if (!mine || !isOnProject(this.store.db, memberId, info.id)) continue;
+					const raw = presence(project, memberId)?.raw;
+					if (!raw) continue;
+					for (const listener of mine) {
+						if (listener.conn && listener.vouched && listener.declared.includes(project)) this.sendRaw(listener.conn, raw);
+					}
+				}
 			}
 		}
+		if (pushed) this.emitEvent("presence");
 	}
 
 	#agent(id: string): AgentRow | undefined {
@@ -907,16 +1034,36 @@ export class Hub {
 	}
 
 	/**
+	 * Picks the best live conversation for a single newly-accepted delivery inside the SAME transaction as `accept()`.
+	 * Eliminates a second `synchronous = FULL` write transaction and redundant `deliveryById` / `projects` scans on the hot path.
+	 */
+	offerSingleInTx(row: DeliveryRow, now: number): { holder: Conversation; attempt: number } | undefined {
+		const db = this.store.db;
+		if (row.mail_to !== null) {
+			if (!mailHeads(db, row.from_member, now).has(row.envelope_id)) return undefined;
+		}
+		const reach = this.#reach(row, row.project, now);
+		if (reach.length === 0) return undefined;
+		const offers = openOffers(db);
+		const pool = this.#pool(row, reach, offers, now);
+		if (pool.length === 0) return undefined;
+		const holder = this.#best(row, pool, now);
+		if (!holder) return undefined;
+		const attempt = offer(db, row.envelope_id, holder, now);
+		return attempt === undefined ? undefined : { holder, attempt };
+	}
+
+	/**
 	 * Offers what can be offered, in one transaction; the returned call sends the offers, so an `accepted` can go
 	 * first. Who a destination means is looked up once, which keeps a long queue cheap.
 	 */
 	offerPending(rows: readonly Candidate[]): () => void {
+		if (rows.length === 0) return () => {};
 		const db = this.store.db;
 		const now = this.store.now();
 		const offers = openOffers(db);
 		const heads = new Map<string, Set<string>>();
 		const reached = new Map<string, Conversation[]>();
-		const projects = new Map(db.query<{ id: string; name: string }, []>("SELECT id, name FROM projects").all().map(p => [p.id, p.name]));
 		const chosen: { row: DeliveryRow; holder: Conversation }[] = [];
 		for (const c of rows) {
 			// A fresh send passes only its own row here. It must not overtake mail already at the relay.
@@ -927,7 +1074,7 @@ export class Hub {
 			}
 			const key = `${c.to_member}|${c.project_id}|${c.want_agent}|${c.from_agent}|${c.anyone}`;
 			let reach = reached.get(key);
-			if (!reach) reached.set(key, (reach = this.#reach(c, projects.get(c.project_id) ?? "", now)));
+			if (!reach) reached.set(key, (reach = this.#reach(c, this.projectNameOf(c.project_id), now)));
 			const pool = this.#pool(c, reach, offers, now);
 			if (pool.length === 0) continue;
 			const row = deliveryById(db, c.envelope_id);
@@ -941,33 +1088,44 @@ export class Hub {
 		return () => {
 			for (const { row, holder, at, attempt } of made) {
 				if (attempt === undefined) continue;
-				this.sendTo(holder.agentId, {
-					t: "offer",
-					released: row.released === 1 || undefined,
-					delivery: row.envelope_id,
-					attempt,
-					kind: row.kind,
-					sender: {
-						member: memberName(db, row.from_member),
-						address: row.from_address,
-						device: row.from_device,
-						project: row.from_project,
-						on_project: row.on_project === 1,
-					},
-					to: row.to_text,
-					reply_to: row.reply_to ?? undefined,
-					hops: row.hops,
-					age_s: Math.floor((at - row.accepted_at) / 1000),
-				});
+				this.sendOffer(holder, row, attempt, at);
 			}
 		};
 	}
 
+	sendOffer(holder: Conversation, row: DeliveryRow, attempt: number, at: number): void {
+		this.sendTo(holder.agentId, {
+			t: "offer",
+			released: row.released === 1 || undefined,
+			delivery: row.envelope_id,
+			attempt,
+			kind: row.kind,
+			sender: {
+				member: memberName(this.store.db, row.from_member),
+				address: row.from_address,
+				device: row.from_device,
+				project: row.from_project,
+				on_project: row.on_project === 1,
+			},
+			to: row.to_text,
+			reply_to: row.reply_to ?? undefined,
+			hops: row.hops,
+			age_s: Math.floor((at - row.accepted_at) / 1000),
+		});
+	}
+
 	route(): void {
 		if (this.stopped) return;
-		const members = new Set<string>();
-		for (const c of this.live.values()) if (c.conn && !c.conn.closed) members.add(c.memberId);
-		if (members.size > 0) this.offerPending(candidates(this.store.db, [...members], this.store.now()))();
+		const members: string[] = [];
+		for (const [memberId, set] of this.liveByMember) {
+			for (const c of set) {
+				if (c.conn && !c.conn.closed) {
+					members.push(memberId);
+					break;
+				}
+			}
+		}
+		if (members.length > 0) this.offerPending(candidates(this.store.db, members, this.store.now()))();
 	}
 
 	/**
@@ -1002,7 +1160,7 @@ export class Hub {
 		const because = why === "code_reused" ? "its join code was used a second time" : why === "left" ? "it left" : actor === "cli" ? "by command" : `by ${labelOf(db, actor)}`;
 		this.log(`removed ${memberName(db, device.member_id)}'s ${removed.map(d => d.name).join(", ")}: ${because}`);
 		for (const conversation of gone) {
-			this.live.delete(conversation.agentId);
+			this.removeLive(conversation.agentId);
 			const conn = conversation.conn;
 			if (!conn) continue;
 			// Already retired; the socket closing must not count as a connection lost.
@@ -1015,6 +1173,7 @@ export class Hub {
 		this.admit(device.member_id);
 		this.markPresence(joined);
 		this.route();
+		this.emitEvent("machines");
 		// A database that does not behave as this relay made it must not be reported as having done it.
 		const still = removed.filter(each => deviceById(db, each.id)?.revoked_at === null);
 		if (still.length > 0) {
@@ -1025,23 +1184,35 @@ export class Hub {
 
 	tick(): void {
 		if (this.stopped) return;
-		this.commit((fx, now) => {
-			sweep(this.store.db, fx, now);
-			freeLimited(this.store.db, fx, now);
-			if (eraseText(this.store.db, now)) this.#erased = true;
-		});
+		const db = this.store.db;
 		const now = this.store.now();
+		const retentionDue = now - this.#lastRetention >= 10 * MINUTE;
+		const probe = tickProbe(db, now);
+		if (probe.work || retentionDue) {
+			this.commit((fx, at) => {
+				sweep(db, fx, at);
+				freeLimited(db, fx, at);
+				if (eraseText(db, at)) this.#erased = true;
+				if (retentionDue) {
+					pruneEnvelopes(db, at);
+					this.#lastRetention = at;
+				}
+			});
+		}
 		if (this.#erased && now - this.#checkpointed >= MINUTE) {
 			this.#checkpointed = now;
 			this.#erased = !this.store.checkpoint();
 		}
-		for (const conversation of this.live.values()) {
+		let graceExpired = false;
+		for (const conversation of [...this.live.values()]) {
 			if (conversation.conn || now - conversation.lostAt < GRACE_MS) continue;
 			const joined = this.joined(conversation);
-			this.live.delete(conversation.agentId);
+			this.removeLive(conversation.agentId);
 			for (const project of joined) this.#dirty.set(project, "all");
+			graceExpired = true;
 		}
-		this.route();
+		if (graceExpired) this.syncWaiting();
+		if (this.live.size > 0 && (probe.pending || probe.work || graceExpired)) this.route();
 		this.flushPresence();
 		this.quiet.flush(now);
 		this.meter.flush();

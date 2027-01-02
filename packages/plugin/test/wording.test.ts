@@ -213,10 +213,11 @@ describe("what holds a message", () => {
 	});
 
 	test("is told to the person as what each of them waits for", () => {
-		expect([waitingText(3, 0), waitingText(3, 1), waitingText(3, 3)]).toEqual([
-			"3 message(s) wait for your next prompt",
-			"3 message(s) wait for your next prompt, 1 of them also for room in the limit you set",
-			"3 message(s) wait for room in the limit you set, or your next prompt",
+		expect([waitingText(1, 0), waitingText(3, 0), waitingText(3, 1), waitingText(3, 3)]).toEqual([
+			"1 message waits for your next prompt",
+			"3 messages wait for your next prompt",
+			"3 messages wait for your next prompt, 1 of them also for room in the limit you set",
+			"3 messages wait for room in the limit you set, or your next prompt",
 		]);
 	});
 

@@ -512,6 +512,7 @@ main:focus {
  * What is below a part that is still loading is shown once that part is there, or it would move away under the pointer.
  * Not so a dialog, which is in front of the page.
  */
+/* Anti-layout-shift guard: keep sections below an upper loading card hidden until it resolves so controls never jump under the pointer. */
 .page > :is(.skeleton, :has(> .card-body > .skeleton)) ~ :not(dialog) {
 	visibility: hidden;
 }
@@ -1675,11 +1676,21 @@ dialog {
 	background: var(--card);
 	color: var(--ink-1);
 	box-shadow: var(--shadow-3);
-	overflow: auto;
+	overflow: hidden;
 }
 
 dialog[open] {
+	display: flex;
+	flex-direction: column;
 	animation: rise var(--dur-3) var(--ease-out);
+}
+
+dialog > form,
+dialog > .dialog-box {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+	flex: 1;
 }
 
 dialog::backdrop {
@@ -1696,7 +1707,8 @@ html:has(dialog:modal) {
 	align-items: flex-start;
 	justify-content: space-between;
 	gap: 12px;
-	padding: 14px 12px 0 20px;
+	padding: 14px 12px 10px 20px;
+	flex-shrink: 0;
 }
 
 .dialog-head h2 {
@@ -1711,7 +1723,10 @@ html:has(dialog:modal) {
 	display: flex;
 	flex-direction: column;
 	gap: 14px;
-	padding: 14px 20px 18px;
+	padding: 6px 20px 18px;
+	overflow: auto;
+	flex: 1;
+	min-height: 0;
 }
 
 .dialog-foot {
@@ -1721,6 +1736,7 @@ html:has(dialog:modal) {
 	gap: 8px;
 	padding: 12px 20px;
 	border-top: 1px solid var(--line-1);
+	flex-shrink: 0;
 }
 
 .secret {
@@ -1828,7 +1844,150 @@ dialog.drawer .dialog-box {
 
 /* Covers what was on screen for a session that has ended. */
 dialog.blocking::backdrop {
-	background: var(--page);
+	background: var(--bg);
+}
+
+/* Sortable column affordance, live SSE dot, g-chord highlight, and command palette. */
+.table th button .sort-idle {
+	opacity: 0.32;
+	transition: opacity var(--dur-1) var(--ease-out);
+}
+.table th button:hover .sort-idle,
+.table th button:focus-visible .sort-idle {
+	opacity: 0.85;
+}
+
+.dot-stream {
+	box-shadow: 0 0 0 3px color-mix(in srgb, var(--good) 24%, transparent);
+}
+
+.chart-tooltip {
+	max-height: 214px;
+	overflow: auto;
+}
+
+.app[data-chord="true"] .nav-row kbd {
+	opacity: 1;
+	border-color: var(--accent);
+	color: var(--accent);
+}
+
+.chord-pill {
+	position: fixed;
+	bottom: 20px;
+	left: 20px;
+	z-index: 60;
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	padding: 8px 14px;
+	border-radius: 999px;
+	border: 1px solid var(--line-2);
+	background: var(--card);
+	color: var(--ink-1);
+	font-size: 12.5px;
+	box-shadow: var(--shadow-2);
+	animation: rise var(--dur-2) var(--ease-out);
+}
+
+.palette-trigger {
+	gap: 6px;
+	color: var(--ink-2);
+}
+.palette-trigger kbd {
+	font-family: var(--font-mono);
+	font-size: 11px;
+	padding: 1px 5px;
+	border-radius: 4px;
+	border: 1px solid var(--line-2);
+	background: var(--raised);
+	color: var(--ink-3);
+}
+@media (max-width: 640px) {
+	.palette-trigger-text,
+	.palette-trigger kbd {
+		display: none;
+	}
+}
+
+dialog.palette-dialog {
+	width: min(500px, calc(100vw - 24px));
+	margin-top: min(14vh, 110px);
+	margin-bottom: auto;
+}
+
+.palette-body {
+	gap: 10px;
+	padding-bottom: 14px;
+}
+
+.palette-search {
+	position: relative;
+	display: flex;
+	align-items: center;
+}
+.palette-search svg {
+	position: absolute;
+	left: 10px;
+	color: var(--ink-3);
+	pointer-events: none;
+}
+.palette-search .input {
+	width: 100%;
+	padding-left: 32px;
+}
+
+.palette-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	max-height: 320px;
+	overflow: auto;
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+
+.palette-empty {
+	padding: 14px 10px;
+	text-align: center;
+	font-size: 13px;
+}
+
+.palette-item {
+	width: 100%;
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding: 8px 10px;
+	border: 0;
+	border-radius: var(--r-control);
+	background: transparent;
+	color: var(--ink-1);
+	font: inherit;
+	font-size: 13.5px;
+	text-align: left;
+	cursor: pointer;
+}
+.palette-item:hover,
+.palette-item-active {
+	background: var(--raised);
+}
+.palette-label {
+	flex: 1;
+	min-width: 0;
+}
+.palette-group {
+	font-size: 11.5px;
+	color: var(--ink-3);
+}
+.palette-item kbd {
+	font-family: var(--font-mono);
+	font-size: 11px;
+	padding: 1px 5px;
+	border-radius: 4px;
+	border: 1px solid var(--line-2);
+	color: var(--ink-3);
 }
 
 .foreign {

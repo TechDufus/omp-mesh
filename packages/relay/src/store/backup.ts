@@ -76,16 +76,20 @@ export function parseRevoked(text: string, path: string): Revoked {
 export const revokedText = (revoked: Revoked): string => JSON.stringify(revoked);
 
 export function writeRevoked(path: string, revoked: Revoked): void {
-	writeFileSync(`${path}.tmp`, revokedText(revoked), { mode: 0o600 });
+	writeFileSync(`${path}.tmp`, revokedText(revoked), { mode: 0o600, flush: true });
 	renameSync(`${path}.tmp`, path);
 }
 
+let cachedDefinitions: { type: string; name: string; sql: string }[] | undefined;
+
 /** Use only our own definitions. Install triggers after the rows, lest they change versions as we copy. */
 function definitions() {
+	if (cachedDefinitions !== undefined) return cachedDefinitions;
 	const db = new Database(":memory:");
 	try {
 		for (const migration of MIGRATIONS) db.run(migration);
-		return db.query<{ type: string; name: string; sql: string }, []>("SELECT type, name, sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY type <> 'table'").all();
+		cachedDefinitions = db.query<{ type: string; name: string; sql: string }, []>("SELECT type, name, sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY type <> 'table'").all();
+		return cachedDefinitions;
 	} finally {
 		db.close();
 	}

@@ -1,5 +1,5 @@
 /** What this machine knows about each relay it joined. One folder per relay, named by the relay's key. */
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Catalog, exportKey, importKey, type KeyPair, type MeshDevice, ownerOf, parseCatalog, sameText, signStatement, type UsageMode, verifyStatement, vouchMac } from "@omp-mesh/protocol";
 import type { RelayScope } from "./binding";
@@ -46,6 +46,9 @@ export class RelayStore {
 	readonly #key: KeyPair;
 	#settings: RelaySettings;
 	#catalog: Catalog;
+	#settingsStamp: string | undefined;
+	#label: string | undefined;
+	#scope: RelayScope | undefined;
 
 	private constructor(dir: string, settings: RelaySettings, key: KeyPair, catalog: Catalog) {
 		this.#dir = dir;
@@ -119,7 +122,7 @@ export class RelayStore {
 	}
 	/** What the relay is called in front of a person; with the port, which may be all that tells two relays apart. */
 	get label(): string {
-		return new URL(this.#settings.url).host;
+		return (this.#label ??= new URL(this.#settings.url).host);
 	}
 
 	/** Whether the relay's list names this repository, whatever the person said about its owner. */
@@ -140,6 +143,19 @@ export class RelayStore {
 		return changed;
 	}
 
+	/** Re-reads settings written by another omp without touching the file on disk. */
+	reload(): void {
+		const file = join(this.#dir, "relay.json");
+		// Throws when another omp left the relay meanwhile: there is nothing to read any more.
+		const info = statSync(file, { bigint: true });
+		const stamp = `${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
+		if (stamp === this.#settingsStamp) return;
+		this.#settings = JSON.parse(readFileSync(file, "utf8"));
+		this.#settingsStamp = stamp;
+		this.#label = undefined;
+		this.#scope = undefined;
+	}
+
 	/** Changes settings on top of what another omp may have written since. */
 	update(change: Partial<RelaySettings> | ((now: RelaySettings) => Partial<RelaySettings>)): void {
 		const file = join(this.#dir, "relay.json");
@@ -147,6 +163,14 @@ export class RelayStore {
 		this.#settings = JSON.parse(readFileSync(file, "utf8"));
 		this.#settings = { ...this.#settings, ...(typeof change === "function" ? change(this.#settings) : change) };
 		writePrivate(file, JSON.stringify(this.#settings, null, "\t"));
+		try {
+			const info = statSync(file, { bigint: true });
+			this.#settingsStamp = `${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
+		} catch {
+			this.#settingsStamp = undefined;
+		}
+		this.#label = undefined;
+		this.#scope = undefined;
 	}
 
 	/** Takes a list of projects from the relay; false when the relay did not sign it, or signed something else. */
@@ -157,19 +181,21 @@ export class RelayStore {
 		} catch {
 			return false;
 		}
+		this.#scope = undefined;
 		writePrivate(join(this.#dir, "catalog.json"), JSON.stringify({ payload, sig }));
 		return true;
 	}
 
 	/** Owners the relay lists repositories of that the person was not asked about, here or in another omp. */
 	newOwners(): string[] {
-		this.update({});
+		this.reload();
 		const { owners, declined = [] } = this.#settings;
 		const named = new Set(this.#catalog.projects.flatMap(project => project.remotes.map(ownerOf)));
 		return [...named].filter(owner => !owners.includes(owner) && !declined.includes(owner)).sort();
 	}
 
 	scope(): RelayScope {
+		if (this.#scope !== undefined) return this.#scope;
 		const repos: Record<string, string[]> = {};
 		for (const project of this.#catalog.projects) {
 			for (const repo of project.remotes) {
@@ -178,7 +204,7 @@ export class RelayStore {
 			}
 		}
 		const { key, owners, profile, daemonDir } = this.#settings;
-		return { key, label: this.label, owners, repos, ...(profile ? { profile } : {}), ...(daemonDir ? { daemonDir } : {}) };
+		return (this.#scope = { key, label: this.label, owners, repos, ...(profile ? { profile } : {}), ...(daemonDir ? { daemonDir } : {}) });
 	}
 
 	/**

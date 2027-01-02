@@ -1,7 +1,7 @@
 // MIT License. Copyright (c) 2025-2026 Can Bölük, 2026 Stencil Labs, Inc. Vendored from @oh-my-pi/omp-stats; see LICENSE.
 // Changed for omp-mesh: stacked bars per day, as amounts or as shares. The picture is hidden from screen readers;
 // whoever cannot see or hover it opens the same numbers as a table.
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { percent } from "./Share";
 
 export interface Series {
@@ -38,51 +38,69 @@ const SHARE_TICKS = [0, 0.25, 0.5, 0.75, 1];
 
 export function Chart({ ticks, titles, series, label, format, formatAxis, missing, share }: ChartProps) {
 	const box = useRef<HTMLDivElement>(null);
+	const plotRect = useRef<{ left: number; width: number } | null>(null);
 	const [width, setWidth] = useState(0);
 	const [hover, setHover] = useState<number>();
 	const [table, setTable] = useState(false);
-	const [off, setOff] = useState<ReadonlySet<string>>(new Set());
+	const [off, setOff] = useState<ReadonlySet<string>>(() => new Set());
+	const seriesSignature = series.map(each => each.key).join("\0");
+
+	useEffect(() => {
+		setOff(prev => (prev.size === 0 ? prev : new Set()));
+		setHover(undefined);
+	}, [seriesSignature]);
 
 	useLayoutEffect(() => {
 		const element = box.current;
 		if (!element) return;
 		setWidth(element.clientWidth);
-		const observer = new ResizeObserver(entries => setWidth(Math.round(entries[0]?.contentRect.width ?? 0)));
+		const observer = new ResizeObserver(entries => {
+			plotRect.current = null;
+			setWidth(Math.round(entries[0]?.contentRect.width ?? 0));
+		});
 		observer.observe(element);
 		return () => observer.disconnect();
 	}, []);
 
-	const shown = series.filter(each => !off.has(each.key));
-	const slots = ticks.length;
-	// What each day adds up to, over every series: what a share is a share of.
-	const wholes = ticks.map((_, i) => {
-		let sum: number | null = null;
-		for (const each of series) {
-			const value = each.values[i];
-			if (value !== null && value !== undefined) sum = (sum ?? 0) + value;
-		}
-		return sum;
-	});
-	const drawn = shown.map(each => ({
-		...each,
-		values: each.values.map((value, i) => {
-			if (value === null || !share) return value;
-			const whole = wholes[i] ?? 0;
-			return whole > 0 ? value / whole : null;
-		}),
-	}));
-	const stacks = ticks.map((_, i) => {
-		let sum: number | null = null;
-		for (const each of drawn) {
-			const value = each.values[i];
-			if (value !== null && value !== undefined) sum = (sum ?? 0) + value;
-		}
-		return sum;
-	});
-	const scale = share ? { max: 1, ticks: SHARE_TICKS } : niceScale(Math.max(0, ...stacks.map(sum => sum ?? 0)));
-	const amountOf = share ? (value: number) => percent(value, 1) : format;
-	const axis = scale.ticks.map(share ? amountOf : formatAxis);
-	const padLeft = Math.max(26, Math.max(...axis.map(text => text.length)) * 6.6 + 10);
+	const computed = useMemo(() => {
+		const shown = series.filter(each => !off.has(each.key));
+		const slots = ticks.length;
+		// What each day adds up to, over every series: what a share is a share of.
+		const wholes = ticks.map((_, i) => {
+			let sum: number | null = null;
+			for (const each of series) {
+				const value = each.values[i];
+				if (value !== null && value !== undefined) sum = (sum ?? 0) + value;
+			}
+			return sum;
+		});
+		const drawn = shown.map(each => ({
+			...each,
+			values: each.values.map((value, i) => {
+				if (value === null || !share) return value;
+				const whole = wholes[i] ?? 0;
+				return whole > 0 ? value / whole : null;
+			}),
+		}));
+		const stacks = ticks.map((_, i) => {
+			let sum: number | null = null;
+			for (const each of drawn) {
+				const value = each.values[i];
+				if (value !== null && value !== undefined) sum = (sum ?? 0) + value;
+			}
+			return sum;
+		});
+		const scale = share ? { max: 1, ticks: SHARE_TICKS } : niceScale(Math.max(0, ...stacks.map(sum => sum ?? 0)));
+		const amountOf = share ? (value: number) => percent(value, 1) : format;
+		const axis = scale.ticks.map(share ? amountOf : formatAxis);
+		const padLeft = Math.max(26, Math.max(...axis.map(text => text.length)) * 6.6 + 10);
+		const none = wholes.every(value => value === null);
+		const total = share ? 0 : wholes.reduce<number>((sum, value) => sum + (value ?? 0), 0);
+		const seriesTotals = new Map(series.map(each => [each.key, each.values.reduce<number>((sum, value) => sum + (value ?? 0), 0)]));
+		return { shown, slots, wholes, drawn, stacks, scale, amountOf, axis, padLeft, none, total, seriesTotals };
+	}, [ticks, series, off, share, format, formatAxis]);
+
+	const { shown, slots, wholes, drawn, stacks, scale, amountOf, axis, padLeft, none, total, seriesTotals } = computed;
 	const plotWidth = Math.max(0, width - padLeft - 4);
 	const plotHeight = HEIGHT - PAD_TOP - PAD_BOTTOM;
 	const slot = slots > 0 ? plotWidth / slots : 0;
@@ -92,9 +110,7 @@ export function Chart({ ticks, titles, series, label, format, formatAxis, missin
 	const y = (value: number) => PAD_TOP + plotHeight - (value / scale.max) * plotHeight;
 
 	const read = (value: number | null | undefined) => (value === null || value === undefined ? missing : amountOf(value));
-	const none = wholes.every(value => value === null);
 	const many = series.length > 1;
-	const total = share ? 0 : wholes.reduce<number>((sum, value) => sum + (value ?? 0), 0);
 	const name = `${label} per day`;
 
 	return (
@@ -151,12 +167,20 @@ export function Chart({ ticks, titles, series, label, format, formatAxis, missin
 							width={plotWidth}
 							height={plotHeight}
 							fill="transparent"
-							onPointerMove={event => {
+							onPointerEnter={event => {
 								const bounds = event.currentTarget.getBoundingClientRect();
-								const i = Math.floor((event.clientX - bounds.left) / (bounds.width / slots));
-								setHover(i >= 0 && i < slots ? i : undefined);
+								plotRect.current = { left: bounds.left, width: bounds.width };
 							}}
-							onPointerLeave={() => setHover(undefined)}
+							onPointerMove={event => {
+								const bounds = plotRect.current ?? event.currentTarget.getBoundingClientRect();
+								plotRect.current = { left: bounds.left, width: bounds.width };
+								const i = Math.floor((event.clientX - bounds.left) / (bounds.width / slots));
+								setHover(prev => (i >= 0 && i < slots ? (prev === i ? prev : i) : undefined));
+							}}
+							onPointerLeave={() => {
+								plotRect.current = null;
+								setHover(undefined);
+							}}
 						/>
 					</svg>
 				)}
@@ -207,10 +231,7 @@ export function Chart({ ticks, titles, series, label, format, formatAxis, missin
 									{each.label}
 									{!share && (
 										<span className="legend-value">
-											{percent(
-												each.values.reduce<number>((sum, value) => sum + (value ?? 0), 0),
-												total,
-											)}
+											{percent(seriesTotals.get(each.key) ?? 0, total)}
 										</span>
 									)}
 								</button>

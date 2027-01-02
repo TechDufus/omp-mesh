@@ -115,6 +115,8 @@ export class Effects {
 	readonly waits: string[] = [];
 	/** What happened that the numbers count, noted once. */
 	readonly counted: Counted[] = [];
+	/** True when what waits at the relay may have changed for some conversation. */
+	waiting = false;
 }
 
 export type Counted =
@@ -163,8 +165,8 @@ const OWN_AT = `CASE WHEN d.anyone = 0 AND d.to_member = d.from_member
 	AND EXISTS(SELECT 1 FROM devices o WHERE o.member_id = d.from_member AND o.id <> e.from_device AND o.revoked_at IS NULL)
 	AND NOT EXISTS(SELECT 1 FROM agents a WHERE a.id = d.want_agent AND a.device_id = e.from_device) THEN e.accepted_at END AS own_at`;
 
-/** Only cross-account direct mail uses the older prefix as a seal. Match admission's case-sensitive startsWith. */
-const SEALED = `(d.mail_to IS NOT NULL OR (d.anyone = 0 AND d.to_member <> d.from_member AND e.body GLOB '${PEER_MAIL_PREFIX}*'))`;
+/** Persisted on insert (and backfilled by migration), so routing, sweeps and listing never read overflow pages of `envelopes.body`. */
+const SEALED = "d.sealed = 1";
 /** The same test schedules retries and names the rule in receipts, waiting lists, logs and the console. */
 export const RATE_HOLD = `CASE WHEN d.reason = 'limit' AND d.side_answered = 0 AND (d.to_member = d.from_member OR ${SEALED}) THEN 1 ELSE 0 END`;
 
@@ -192,12 +194,12 @@ function rows(db: Database, where: string, ...params: (string | number)[]): Deli
 /** Pending, unexpired deliveries that one of these members, or anyone, might get now; oldest first. */
 export function candidates(db: Database, members: readonly string[], now: number): Candidate[] {
 	return db
-		.query<Candidate, (string | number)[]>(
+		.query<Candidate, [number, string]>(
 			`SELECT d.envelope_id, d.mail_to, d.from_member, d.from_agent, d.to_member, d.anyone, d.project_id, d.want_agent, d.deadline, d.passed_agent, e.from_device, e.project,
 			 ${OWN_AT} FROM deliveries d LEFT JOIN envelopes e ON (d.to_member = d.from_member OR d.mail_to IS NOT NULL) AND e.id = d.envelope_id
-			 WHERE d.state = 'pending' AND d.expires_at > ? AND (d.to_member IS NULL OR d.to_member IN (${members.map(() => "?").join(",")})) ORDER BY d.rowid`,
+			 WHERE d.state = 'pending' AND d.expires_at > ? AND (d.to_member IS NULL OR d.to_member IN (SELECT value FROM json_each(?))) ORDER BY d.rowid`,
 		)
-		.all(now, ...members);
+		.all(now, JSON.stringify(members));
 }
 
 /**
@@ -314,13 +316,13 @@ export type Held = Place &
 /** The messages that wait at the relay for one of these members, oldest first. */
 export function heldMessages(db: Database, members: readonly string[], now: number): Held[] {
 	return db
-		.query<Held, (string | number)[]>(
+		.query<Held, [string, number]>(
 			`SELECT d.envelope_id, d.to_member, d.from_member, d.from_agent, e.from_device, e.from_address, e.accepted_at, e.hops, ${RATE_HOLD} AS rate, d.released,
 			 d.project_id, d.want_agent, ${OWN_AT}
 			 FROM deliveries d JOIN envelopes e ON e.id = d.envelope_id
-			 WHERE d.state = 'held' AND d.mail_to IS NULL AND d.to_member IN (${members.map(() => "?").join(",")}) AND d.expires_at > ? ORDER BY e.accepted_at, e.rowid`,
+			 WHERE d.state = 'held' AND d.mail_to IS NULL AND d.to_member IN (SELECT value FROM json_each(?)) AND d.expires_at > ? ORDER BY e.accepted_at, e.rowid`,
 		)
-		.all(...members, now);
+		.all(JSON.stringify(members), now);
 }
 
 /** Granted messages this device still has to settle. */
@@ -333,6 +335,7 @@ export function unsettled(db: Database, deviceId: string): { delivery: string; a
  * or not the text ever entered a conversation.
  */
 function end(db: Database, fx: Effects, id: string, state: DeliveryState, reason: Reason | null): void {
+	const prev = db.query<{ state: DeliveryState }, [string]>("SELECT state FROM deliveries WHERE envelope_id = ?").get(id)?.state;
 	const row = db
 		.query<Parties & { state: DeliveryState }, [DeliveryState, Reason | null, string]>(
 			`UPDATE deliveries SET state = CASE WHEN side_answered AND ?1 IN ('expired','unconfirmed') THEN 'answered' ELSE ?1 END,
@@ -340,6 +343,7 @@ function end(db: Database, fx: Effects, id: string, state: DeliveryState, reason
 		)
 		.get(state, reason, id);
 	if (!row) return;
+	if (prev === "held") fx.waiting = true;
 	if (TOLD[row.state]) fx.receipts.add(id);
 	if (row.state === "refused") fx.counted.push({ what: "refused", member: row.from_member, project: row.project_id });
 	else if (row.state === "expired") expired(fx, row);
@@ -356,6 +360,7 @@ function back(db: Database, fx: Effects, row: DeliveryRow, now: number, to: { he
 	// Without its text, after a restore, there is nothing left to hand on.
 	const state: DeliveryState =
 		row.expires_at <= now ? (row.side_answered ? "answered" : "expired") : row.erased ? (row.side_answered ? "answered" : "unconfirmed") : held ? "held" : "pending";
+	if (row.state === "held" || state === "held") fx.waiting = true;
 	// A question for anyone that is free again has nobody chosen, and what one person released is not released for the next.
 	db.query(
 		`UPDATE deliveries SET state = ?1, reason = ?2, agent_id = NULL, device_id = NULL, instance = NULL, deadline = ?3, passed_agent = ?4,
@@ -419,10 +424,10 @@ export function offer(db: Database, id: string, holder: Holder, now: number): nu
 /** How many more model runs for this person, caused by this other person, stay within the rates. Their own agents' do not count. */
 function room(db: Database, to: string, from: string, now: number): number {
 	const total = db
-		.query<{ n: number }, [string, number]>("SELECT count(*) AS n FROM deliveries d JOIN envelopes e ON e.id = d.envelope_id WHERE d.to_member = ? AND e.from_member <> d.to_member AND d.run_at > ?")
+		.query<{ n: number }, [string, number]>("SELECT count(*) AS n FROM deliveries WHERE to_member = ? AND from_member <> to_member AND run_at > ?")
 		.get(to, now - RUNS_TOTAL_WINDOW_MS);
 	const sender = db
-		.query<{ n: number }, [string, string, number]>("SELECT count(*) AS n FROM deliveries d JOIN envelopes e ON e.id = d.envelope_id WHERE d.to_member = ? AND e.from_member = ? AND d.run_at > ?")
+		.query<{ n: number }, [string, string, number]>("SELECT count(*) AS n FROM deliveries WHERE to_member = ? AND from_member = ? AND run_at > ?")
 		.get(to, from, now - RUNS_PER_SENDER_WINDOW_MS);
 	return Math.min(RUNS_TOTAL - (total?.n ?? 0), RUNS_PER_SENDER - (sender?.n ?? 0));
 }
@@ -486,7 +491,10 @@ export function takeHeld(db: Database, fx: Effects, holder: Conversation, projec
 		).run(holder.agentId, holder.deviceId, holder.instance, row.expires_at + SETTLE_MS, row.envelope_id);
 		granted.push({ ...row, state: "granted", attempt: row.attempt + 1 });
 	}
-	if (granted.length > 0) fx.landed.add(holder.memberId);
+	if (granted.length > 0) {
+		fx.landed.add(holder.memberId);
+		fx.waiting = true;
+	}
 	return granted;
 }
 
@@ -494,13 +502,13 @@ export function takeHeld(db: Database, fx: Effects, holder: Conversation, projec
 export function landed(db: Database, memberId: string, now: number): RelayFrameOf<"landed">["items"] {
 	const member = memberName(db, memberId);
 	return db
-		.query<{ delivery: string; from: string; handle: string; accepted_at: number; state: DeliveryState; side_answered: number }, [string, number]>(
+		.query<{ delivery: string; from: string; handle: string; accepted_at: number; state: DeliveryState; side_answered: number }, [string, number, number]>(
 			`SELECT d.envelope_id AS delivery, e.from_address AS "from", a.handle, e.accepted_at, d.state, d.side_answered FROM deliveries d
 			 JOIN envelopes e ON e.id = d.envelope_id JOIN agents a ON a.id = d.agent_id
-			 WHERE d.to_member = ? AND e.accepted_at > ? AND d.state IN ('granted','unsure','recorded','answered','refused','unconfirmed')
-			 ORDER BY e.accepted_at DESC, e.rowid DESC LIMIT 20`,
+			 WHERE d.to_member = ? AND d.expires_at > ? AND e.accepted_at > ? AND d.state IN ('granted','unsure','recorded','answered','refused','unconfirmed')
+			 ORDER BY d.expires_at DESC, d.rowid DESC LIMIT 20`,
 		)
-		.all(memberId, now - DAY)
+		.all(memberId, now, now - DAY)
 		.map(row => ({
 			delivery: row.delivery,
 			from: row.from,
@@ -689,6 +697,29 @@ export function eraseText(db: Database, now: number): boolean {
 	return db.query("UPDATE envelopes SET body = '', sig = '', fingerprint = '' WHERE expires_at <= ? AND body <> ''").run(now).changes > 0;
 }
 
+/** Single-query read-only probe for `tick()`: whether sweep/retry/erase work or pending deliveries exist at `now`. */
+export function tickProbe(db: Database, now: number): { work: boolean; pending: boolean } {
+	const row = db
+		.query<{ work: number; pending: number }, [number]>(
+			`SELECT
+				(EXISTS(SELECT 1 FROM deliveries WHERE state IN ('pending','offered','held','granted','unsure') AND expires_at <= ?1)
+				 OR EXISTS(SELECT 1 FROM deliveries WHERE state IN ('offered','granted','held') AND deadline IS NOT NULL AND deadline <= ?1)
+				 OR EXISTS(SELECT 1 FROM deliveries WHERE state = 'held' AND reason = 'limit' AND side_answered = 0 AND deadline IS NULL AND expires_at > ?1)
+				 OR EXISTS(SELECT 1 FROM envelopes WHERE expires_at <= ?1 AND body <> '')) AS work,
+				EXISTS(SELECT 1 FROM deliveries WHERE state = 'pending' AND expires_at > ?1) AS pending`,
+		)
+		.get(now);
+	return { work: row?.work === 1, pending: row?.pending === 1 };
+}
+
+/** Deletes envelopes past the 30-day retention window whose deliveries are finished. */
+export function pruneEnvelopes(db: Database, now: number): void {
+	db.query(
+		`DELETE FROM envelopes WHERE accepted_at <= ? AND EXISTS(SELECT 1 FROM deliveries d WHERE d.envelope_id = envelopes.id
+		 AND d.state IN ('recorded','answered','refused','expired','unconfirmed'))`,
+	).run(now - RETENTION_MS);
+}
+
 export function sweep(db: Database, fx: Effects, now: number): void {
 	for (const row of rows(db, `${OPEN} AND (d.expires_at <= ?1 OR (d.state IN ('offered','granted') AND d.deadline <= ?1))`, now)) {
 		switch (row.state) {
@@ -709,8 +740,4 @@ export function sweep(db: Database, fx: Effects, now: number): void {
 				break;
 		}
 	}
-	db.query(
-		`DELETE FROM envelopes WHERE accepted_at <= ? AND EXISTS(SELECT 1 FROM deliveries d WHERE d.envelope_id = envelopes.id
-		 AND d.state IN ('recorded','answered','refused','expired','unconfirmed'))`,
-	).run(now - RETENTION_MS);
 }

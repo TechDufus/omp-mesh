@@ -59,13 +59,158 @@ interface State {
 const WITHOUT_KEY = "omp-mesh-without-passkey";
 const thisSignIn = (me: Me) => `${me.id}:${me.signed_in_at}`;
 
-const kept = Number(localStorage.getItem(DAYS_KEY));
-let state: State = { revision: 0, offline: false, readAt: undefined, days: PERIODS.find(days => days === kept) ?? 30, session: { status: "loading" }, notice: null, visit: undefined, stale: false, without: sessionStorage.getItem(WITHOUT_KEY) ?? undefined };
+function readLocal(key: string): string | null {
+	try {
+		return localStorage.getItem(key);
+	} catch {
+		return null;
+	}
+}
+function writeLocal(key: string, value: string): void {
+	try {
+		localStorage.setItem(key, value);
+	} catch {}
+}
+function readSession(key: string): string | null {
+	try {
+		return sessionStorage.getItem(key);
+	} catch {
+		return null;
+	}
+}
+function writeSession(key: string, value: string | null): void {
+	try {
+		if (value === null) sessionStorage.removeItem(key);
+		else sessionStorage.setItem(key, value);
+	} catch {}
+}
+
+/** Separate external stores for high-frequency live signals so background polls never re-render the whole tree. */
+let lastReadAt: number | undefined;
+const readAtListeners = new Set<() => void>();
+function markReadAt(): void {
+	lastReadAt = Date.now();
+	for (const fn of readAtListeners) fn();
+}
+export function useReadAt(): number | undefined {
+	return useSyncExternalStore(
+		fn => {
+			readAtListeners.add(fn);
+			return () => readAtListeners.delete(fn);
+		},
+		() => lastReadAt,
+	);
+}
+
+let liveRev = 0;
+let liveConnected = false;
+const liveListeners = new Set<() => void>();
+function emitLive(): void {
+	for (const fn of liveListeners) fn();
+}
+export function useLiveRevision(): number {
+	return useSyncExternalStore(
+		fn => {
+			liveListeners.add(fn);
+			return () => liveListeners.delete(fn);
+		},
+		() => liveRev,
+	);
+}
+export function useLiveStream(): boolean {
+	return useSyncExternalStore(
+		fn => {
+			liveListeners.add(fn);
+			return () => liveListeners.delete(fn);
+		},
+		() => liveConnected,
+	);
+}
+
+const cacheClearers = new Set<() => void>();
+export function onClearCache(fn: () => void): () => void {
+	cacheClearers.add(fn);
+	return () => cacheClearers.delete(fn);
+}
+function clearCaches(): void {
+	for (const fn of cacheClearers) fn();
+}
+
+let eventSource: EventSource | undefined;
+let livePushTimer: ReturnType<typeof setTimeout> | undefined;
+
+function stopLiveStream(): void {
+	if (livePushTimer) {
+		clearTimeout(livePushTimer);
+		livePushTimer = undefined;
+	}
+	if (eventSource) {
+		eventSource.close();
+		eventSource = undefined;
+	}
+	if (liveConnected) {
+		liveConnected = false;
+		emitLive();
+	}
+}
+function syncLiveStream(): void {
+	if (typeof EventSource === "undefined" || typeof document === "undefined") return;
+	const active = state.session.status === "in" && !state.session.ended && !document.hidden;
+	if (!active) return stopLiveStream();
+	if (eventSource) return;
+	try {
+		const es = new EventSource("/events");
+		eventSource = es;
+		es.onopen = () => {
+			if (eventSource !== es) return;
+			if (!liveConnected) {
+				liveConnected = true;
+				emitLive();
+			}
+		};
+		es.onmessage = () => {
+			if (eventSource !== es) return;
+			if (!livePushTimer) {
+				livePushTimer = setTimeout(() => {
+					livePushTimer = undefined;
+					if (state.session.status !== "in" || state.session.ended) return;
+					liveRev++;
+					markReadAt();
+					emitLive();
+				}, 250);
+			}
+		};
+		es.onerror = () => {
+			if (eventSource !== es) return;
+			if (liveConnected) {
+				liveConnected = false;
+				emitLive();
+			}
+			if (es.readyState === EventSource.CLOSED) {
+				eventSource = undefined;
+			}
+		};
+	} catch {}
+}
+if (typeof document !== "undefined") {
+	document.addEventListener("visibilitychange", () => {
+		if (document.hidden) stopLiveStream();
+		else syncLiveStream();
+	});
+}
+if (typeof window !== "undefined") {
+	window.addEventListener("pagehide", stopLiveStream);
+	window.addEventListener("beforeunload", stopLiveStream);
+}
+
+const kept = Number(readLocal(DAYS_KEY));
+let state: State = { revision: 0, offline: false, readAt: undefined, days: PERIODS.find(days => days === kept) ?? 30, session: { status: "loading" }, notice: null, visit: undefined, stale: false, without: readSession(WITHOUT_KEY) ?? undefined };
 const listeners = new Set<() => void>();
 
 function set(patch: Partial<State>): void {
 	state = { ...state, ...patch };
 	for (const listener of listeners) listener();
+	if ("session" in patch) syncLiveStream();
 }
 
 function subscribe(listener: () => void): () => void {
@@ -79,7 +224,7 @@ export function useStore<K extends keyof State>(key: K): State[K] {
 
 /** Chooses the period; an address that names one is changed with it, so that it stays true. */
 export function choosePeriod(days: Days): void {
-	localStorage.setItem(DAYS_KEY, String(days));
+	writeLocal(DAYS_KEY, String(days));
 	set({ days });
 	const hash = window.location.hash;
 	if (/[?&]days=\d+/.test(hash)) window.location.hash = hash.replace(/days=\d+/, `days=${days}`);
@@ -116,8 +261,7 @@ export function asksForPasskey(me: Me, without: string | undefined): boolean {
 /** Goes on with a member's rights, or, with `false`, asks for the passkey again. */
 export function goWithout(me: Me, go: boolean): void {
 	const without = go ? thisSignIn(me) : undefined;
-	if (without) sessionStorage.setItem(WITHOUT_KEY, without);
-	else sessionStorage.removeItem(WITHOUT_KEY);
+	writeSession(WITHOUT_KEY, without ?? null);
 	set({ without });
 }
 
@@ -125,6 +269,7 @@ export function goWithout(me: Me, go: boolean): void {
 export const tabs = new BroadcastChannel("omp-mesh");
 
 export function signedOut(why?: string): void {
+	clearCaches();
 	if (state.session.status !== "in") return set({ session: { status: "out", why }, stale: false });
 	tabs.postMessage("out");
 	// Nothing said to or about whoever was here is left for whoever comes next.
@@ -139,6 +284,7 @@ export function met(me: Me): void {
 	if (session.me.id === me.id) return held(me) ? undefined : set({ session: { status: "in", me }, stale: state.stale && me.signed_in_at === session.me.signed_in_at });
 	const why = `${me.name} is signed in here now.`;
 	if (typing()) return set({ session: { status: "in", me: session.me, ended: { why, other: me } }, stale: false });
+	clearCaches();
 	set({ visit: undefined });
 	signedIn(me);
 	notify(why);
@@ -146,6 +292,7 @@ export function met(me: Me): void {
 
 /** Ends this session. */
 export function signOut(): void {
+	stopLiveStream();
 	api("session.close", {}).then(
 		() => {
 			// What an earlier visit to GitHub said belongs to whoever was here.
@@ -216,8 +363,9 @@ export function dismissNotice(): void {
 	set({ notice: null });
 }
 
-/** Something changed on the relay: read again. */
+/** Something changed on the relay: clear cached reads and read again. */
 export function changed(): void {
+	clearCaches();
 	set({ revision: state.revision + 1 });
 }
 
@@ -295,7 +443,8 @@ export async function api<K extends OperationId>(id: K, input: Input<K>): Promis
 		if (REPLACES_SESSION.includes(id)) replacing = request.catch(() => {});
 		const output = await request;
 		if (ANSWERS_ME.includes(id) && !isMe(output)) throw new Error("the answer does not say who is signed in");
-		set({ offline: false, readAt: Date.now() });
+		if (state.offline) set({ offline: false });
+		markReadAt();
 		return output;
 	} catch (error) {
 		if (!(error instanceof ApiError) || AWAY.includes(error.status)) {

@@ -108,6 +108,8 @@ export class Store {
 	}
 
 	close(): void {
+		const now = this.now();
+		this.db.query("UPDATE meta SET clock = ? WHERE clock < ?").run(now, now);
 		this.db.run("PRAGMA wal_checkpoint(TRUNCATE)");
 		this.db.close();
 	}

@@ -14,6 +14,7 @@ export interface LocalSession {
 }
 
 let ownStart: string | undefined;
+let bootId: string | undefined;
 
 /** The same for the life of a process and different for a later one with its pid; undefined when there is no such process. */
 export function processStart(pid: number): string | undefined {
@@ -30,8 +31,9 @@ function startOf(pid: number): string | undefined {
 			// The process name, in parentheses, may itself hold spaces and parentheses.
 			const fields = text.slice(text.lastIndexOf(")") + 2).split(" ");
 			if (fields[0] === "Z" || fields[0] === "X") return undefined;
-			// Ticks since boot, so the boot is part of the value.
-			return `${readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim()}:${fields[19]}`;
+			// Ticks since boot, so the boot is part of the value; boot_id is constant until reboot.
+			bootId ??= readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+			return `${bootId}:${fields[19]}`;
 		}
 		const result = Bun.spawnSync(["/bin/ps", "-o", "stat=", "-o", "lstart=", "-p", String(pid)], { env: { LC_ALL: "C", TZ: "UTC" }, stderr: "ignore" });
 		const [state, ...started] = result.stdout.toString().trim().split(/\s+/);

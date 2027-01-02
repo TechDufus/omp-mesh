@@ -90,6 +90,8 @@ export class Tally {
 	readonly #instance = crypto.randomUUID();
 	#seq = 1;
 	#open: { dir: string; stored: Stored } | undefined;
+	#openDirty = false;
+	#openWrittenAt = 0;
 	#today: { dir: string; totals: Totals } | undefined;
 	#started: string | undefined;
 
@@ -102,7 +104,8 @@ export class Tally {
 			const full = delta.call !== undefined && batch.models.length >= MAX_MODELS;
 			if (open.dir !== dir || full || Math.floor(first / HOUR_MS) !== Math.floor(now / HOUR_MS) || batch.projects.join() !== projects.join()) this.freeze();
 		}
-		if (!this.#open) {
+		const created = !this.#open;
+		if (created) {
 			mkdirSync(dir, { recursive: true, mode: 0o700 });
 			this.#started ??= processStart(process.pid) ?? "";
 			const batch: Batch = {
@@ -126,7 +129,7 @@ export class Tally {
 			};
 			this.#open = { dir, stored: { pid: process.pid, started: this.#started, first: now, batch } };
 		}
-		const { batch } = this.#open.stored;
+		const { batch } = this.#open!.stored;
 		for (const sum of SUMS) batch[sum] += delta[sum] ?? 0;
 		if (delta.tool) {
 			const found = batch.tools.find(one => one.kind === delta.tool);
@@ -151,7 +154,15 @@ export class Tally {
 				found.unpriced += call.unpriced;
 			} else batch.models.push({ ...call, calls: 1 });
 		}
-		write(join(dir, `${this.#instance}.open`), this.#open.stored);
+		// Write immediately on batch creation, prompts/runs/model calls, or at least once per second during tool bursts.
+		const important = created || delta.prompts !== undefined || delta.runs !== undefined || call !== undefined;
+		if (important || now - this.#openWrittenAt >= 1000) {
+			write(join(dir, `${this.#instance}.open`), this.#open!.stored);
+			this.#openDirty = false;
+			this.#openWrittenAt = now;
+		} else {
+			this.#openDirty = true;
+		}
 		if (!delta.prompts && !delta.runs && !call) return;
 		const day = dayOf(now);
 		if (this.#today?.dir !== dir || this.#today.totals.day !== day) this.#today = { dir, totals: noTotals(day) };
@@ -173,7 +184,18 @@ export class Tally {
 	freeze(olderThan = 0, now = Date.now()): void {
 		const open = this.#open;
 		// Without an age to wait for, also one that the clock, set back meanwhile, puts in the future.
-		if (!open || (olderThan > 0 && now - open.stored.first < olderThan)) return;
+		if (!open || (olderThan > 0 && now - open.stored.first < olderThan)) {
+			if (open && this.#openDirty) {
+				write(join(open.dir, `${this.#instance}.open`), open.stored);
+				this.#openDirty = false;
+				this.#openWrittenAt = now;
+			}
+			return;
+		}
+		if (this.#openDirty) {
+			write(join(open.dir, `${this.#instance}.open`), open.stored);
+			this.#openDirty = false;
+		}
 		this.#open = undefined;
 		const seq = this.#seq++;
 		try {
@@ -211,12 +233,14 @@ export function numbersNotice(label: string, mode: UsageMode): string {
 
 const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 
+const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? "" : "s"}`;
+
 /** What `/mesh` says of the numbers. */
 export function numbersLine(mode: UsageMode, totals: Totals, held: boolean): string {
 	const { prompts, runs, calls, input, output, cached, cost_microusd, unpriced } = totals;
-	const price = `about $${(cost_microusd / 1e6).toFixed(2)}${unpriced ? `, ${unpriced} call(s) without a price` : ""}`;
+	const price = `about $${(cost_microusd / 1e6).toFixed(2)}${unpriced ? `, ${plural(unpriced, "call")} without a price` : ""}`;
 	const kept = mode === "people" ? "kept per person" : "kept only as sums of groups";
-	return `Numbers are recorded here (${kept}, never text)${held ? ", none while this conversation is held" : ""}. Today from this machine: ${prompts} prompt(s), ${runs} run(s), ${calls} model call(s), ${compact.format(input)} tokens in and ${compact.format(cached)} cached, ${compact.format(output)} out, ${price}.`;
+	return `Numbers are recorded here (${kept}, never text)${held ? ", none while this conversation is held" : ""}. Today from this machine: ${plural(prompts, "prompt")}, ${plural(runs, "run")}, ${plural(calls, "model call")}, ${compact.format(input)} tokens in and ${compact.format(cached)} cached, ${compact.format(output)} out, ${price}.`;
 }
 
 const FROZEN = /^([0-9a-f-]{36})\.(\d+)\.json$/;

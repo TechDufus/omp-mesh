@@ -486,4 +486,23 @@ ALTER TABLE identities ADD COLUMN display_name TEXT;
 -- Automatic daily check for newer omp-mesh releases (on by default; turned off in Settings or with --no-update-check).
 ALTER TABLE settings ADD COLUMN check_updates INTEGER NOT NULL DEFAULT 1;
 `,
+	`
+-- Persisted sealed flag so routing, sweeps and listing never read overflow pages of envelopes.body, plus hot-path indexes.
+ALTER TABLE deliveries ADD COLUMN sealed INTEGER NOT NULL DEFAULT 0;
+UPDATE deliveries SET sealed = 1 WHERE mail_to IS NOT NULL OR (
+	anyone = 0 AND to_member <> from_member AND EXISTS(SELECT 1 FROM envelopes e WHERE e.id = deliveries.envelope_id AND e.body GLOB 'hpke1.*')
+);
+CREATE INDEX deliveries_device_open ON deliveries(device_id, expires_at) WHERE state IN ('granted','unsure');
+CREATE INDEX deliveries_agent_open ON deliveries(agent_id) WHERE state IN ('offered','granted');
+CREATE INDEX deliveries_deadline_open ON deliveries(deadline) WHERE state IN ('offered','granted','held');
+CREATE INDEX deliveries_expires_open ON deliveries(expires_at) WHERE state IN ('pending','offered','held','granted','unsure');
+CREATE INDEX deliveries_project_open ON deliveries(project_id) WHERE state IN ('pending','offered','held','granted','unsure');
+CREATE INDEX deliveries_to_member_landed ON deliveries(to_member, expires_at DESC) WHERE state IN ('granted','unsure','recorded','answered','refused','unconfirmed');
+CREATE INDEX devices_member ON devices(member_id);
+CREATE INDEX sessions_member ON sessions(member_id);
+CREATE INDEX enroll_codes_member ON enroll_codes(member_id);
+CREATE INDEX audit_at ON audit(at);
+CREATE INDEX audit_person ON audit(person, id);
+CREATE INDEX exchange_days_recipient ON exchange_days(recipient, day);
+`,
 ];

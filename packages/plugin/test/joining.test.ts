@@ -349,7 +349,7 @@ describe("/mesh on a conversation of a relay", () => {
 			mesh.store?.update({ maxRunsPerHour: set as number });
 			expect(mesh.store?.maxRunsPerHour).toBe(limit);
 			const said = await command("", ctx);
-			if (limit) expect(said).toContain(`at most ${limit} run(s) an hour in a conversation here, as you set in ${path.join(mesh.store?.dir ?? "", "relay.json")}`);
+			if (limit) expect(said).toContain(`at most ${limit} run${limit === 1 ? "" : "s"} an hour in a conversation here, as you set in ${path.join(mesh.store?.dir ?? "", "relay.json")}`);
 			else expect(said).toContain(`no limit on runs from your own agents here: maxRunsPerHour is ${JSON.stringify(set)} in `);
 		}
 	});
@@ -365,7 +365,7 @@ describe("/mesh on a conversation of a relay", () => {
 		Object.defineProperty(mesh, "waiting", { get: () => 4 });
 		expect(await command("", ctx)).toContain(
 			[
-				"4 message(s) wait for your next prompt, 2 of them also for room in the limit you set. /mesh take lets them in now.",
+				"4 messages wait for your next prompt, 2 of them also for room in the limit you set. /mesh take lets them in now.",
 				"  from alice@web-app.3, 2 h ago (waits for room in the limit you set), still at the relay",
 				"  from alice@web-app.2, 1 min ago (waits for room in the limit you set): ready?",
 				"  and 2 more at the relay",
@@ -384,7 +384,7 @@ describe("joining through /mesh connect", () => {
 		const text = await command(`connect ${fromRelay()}`, elsewhere());
 		expect(text).toContain("none of your other machines has vouched for this one yet, so it gets no messages and cannot send.");
 		expect(text).toContain("Run /mesh connect on a machine that is already in and paste that code here, or have the old machines removed");
-		expect(text).toContain("The relay has 1 other machine(s) of yours.");
+		expect(text).toContain("The relay has 1 other machine of yours.");
 	});
 
 	test("asks with the name of the person the code joins, and warns against a code from somebody else", async () => {

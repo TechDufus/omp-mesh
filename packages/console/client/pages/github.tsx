@@ -42,7 +42,7 @@ function Who({ who, organization, onWho, onOrganization }: { who: WayIn; organiz
 						<input type="radio" name="who" checked={who === way} onChange={() => onWho(way)} />
 						<span>
 							{WHO[way].label}
-							<span>{WHO[way].about}</span>
+							<span className="check-hint">{WHO[way].about}</span>
 						</span>
 					</label>
 				))}

@@ -57,14 +57,36 @@ export function signStatement(key: KeyPair, statement: Statement): string {
 	return sign(null, bytes(statement), key.privateKey).toString("base64url");
 }
 
-export function verifyStatement(publicKey: string, statement: Statement, signature: string): boolean {
+const KEY_CACHE_MAX = 2048;
+const keyCache = new Map<string, KeyObject>();
+
+function publicKeyObject(publicKey: string): KeyObject | undefined {
+	const cached = keyCache.get(publicKey);
+	if (cached !== undefined) return cached;
 	const raw = Buffer.from(publicKey, "base64url");
-	const sig = Buffer.from(signature, "base64url");
-	if (raw.length !== 32 || sig.length !== 64) return false;
+	if (raw.length !== 32) return undefined;
 	try {
-		return verify(null, bytes(statement), createPublicKey({ key: Buffer.concat([SPKI, raw]), type: "spki", format: "der" }), sig);
+		const der = Buffer.allocUnsafe(SPKI.length + 32);
+		SPKI.copy(der, 0);
+		raw.copy(der, SPKI.length);
+		const key = createPublicKey({ key: der, type: "spki", format: "der" });
+		if (keyCache.size >= KEY_CACHE_MAX) keyCache.clear();
+		keyCache.set(publicKey, key);
+		return key;
 	} catch {
 		// Not a point on the curve.
+		return undefined;
+	}
+}
+
+export function verifyStatement(publicKey: string, statement: Statement, signature: string): boolean {
+	const key = publicKeyObject(publicKey);
+	if (key === undefined) return false;
+	const sig = Buffer.from(signature, "base64url");
+	if (sig.length !== 64) return false;
+	try {
+		return verify(null, bytes(statement), key, sig);
+	} catch {
 		return false;
 	}
 }

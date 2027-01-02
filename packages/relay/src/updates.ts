@@ -106,8 +106,8 @@ export class UpdateChecker {
 
 	/** Called periodically by the relay's sweep timer; fires at most once every 24h when enabled. */
 	tick(): void {
-		if (this.#closed || !this.#auto || this.#forcedOff || !this.settingEnabled()) return;
-		if (this.#inFlight || this.#now() < this.#nextAutoAt) return;
+		if (this.#closed || !this.#auto || this.#forcedOff || this.#inFlight || this.#now() < this.#nextAutoAt) return;
+		if (!this.settingEnabled()) return;
 		this.#nextAutoAt = this.#now() + CHECK_EVERY_MS;
 		void this.#run();
 	}

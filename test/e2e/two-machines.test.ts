@@ -111,7 +111,7 @@ describe("messages", () => {
 		expect(JSON.stringify(await laptop.rpc("get_messages"))).not.toContain("the login bug is fixed");
 		// The person sees that something waits, and its text only once it enters.
 		const asks = (method: string) => JSON.stringify(laptop.frames.filter(frame => frame.type === "extension_ui_request" && frame.method === method));
-		await until("the line above the composer", () => (asks("setWidget").includes("wait for your next prompt") ? true : undefined));
+		await until("the line above the composer", () => (asks("setWidget").includes("waits for your next prompt") ? true : undefined));
 		expect(asks("notify")).not.toContain("the login bug is fixed");
 		const told = desktop.requests.length;
 		await desktop.turn([], "anything back?\n").done();
@@ -415,7 +415,7 @@ describe("leaving a relay", () => {
 		const two = await world.omp("desktop", dir);
 		await connected(two);
 		await write(two, `${oneAddress}?progress`, "JUST-NEWS about the attic");
-		await until("it waits", async () => ((await command(one, "/mesh")).includes("wait for your next prompt") ? true : undefined));
+		await until("it waits", async () => ((await command(one, "/mesh")).includes("waits for your next prompt") ? true : undefined));
 		await one.turn([], "go on\n").done();
 		const foreign = await world.checkout("desktop", "left-client", "git@github.com:other/client.git");
 		await one.tool("read", { path: join(foreign, "README.md") });

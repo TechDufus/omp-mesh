@@ -56,6 +56,9 @@ export class Meter {
 	readonly tally = new Tally();
 	/** `model_usage` entries looked at, by id and time, which a fork or a resume keeps. */
 	readonly #entries = new Set<string>();
+	/** Last entry list length & tail identity scanned, turning O(N²) session scans into O(1). */
+	#scannedLen = 0;
+	#scannedTail: string | undefined;
 	/** Sessions of subagents, so that one revived is not one more. */
 	readonly #subagents = new Set<string>();
 	/** From a run's start until it ends with nothing to follow. */
@@ -88,19 +91,32 @@ export class Meter {
 	/** Counts the calls omp journaled in this agent's session since it was last looked at. */
 	scan(ctx: ExtensionContext): void {
 		this.#safely(() => {
-			for (const entry of ctx.sessionManager.getEntries()) {
+			const entries = ctx.sessionManager.getEntries();
+			const len = entries.length;
+			const tail = len > 0 ? `${entries[len - 1].id}:${entries[len - 1].timestamp}` : undefined;
+			if (len === this.#scannedLen && tail === this.#scannedTail) return;
+			// Scan only appended entries when the prefix is intact; fall back to full scan after rewind/branch change.
+			const prev = this.#scannedLen > 0 && this.#scannedLen <= len ? `${entries[this.#scannedLen - 1].id}:${entries[this.#scannedLen - 1].timestamp}` : undefined;
+			const start = prev === this.#scannedTail ? this.#scannedLen : 0;
+			for (let i = start; i < len; i++) {
+				const entry = entries[i];
 				if (entry.type !== "model_usage") continue;
 				const key = `${entry.id} ${entry.timestamp}`;
 				if (this.#entries.has(key)) continue;
 				this.#entries.add(key);
 				if (entry.purpose !== DISCARDED_PURPOSE) this.#call(ctx, entry.provider, entry.model, entry.usage);
 			}
+			this.#scannedLen = len;
+			this.#scannedTail = tail;
 		});
 	}
 
 	/** What a session holds as it opens was counted, or not, by whoever ran it then. */
 	baseline(ctx: ExtensionContext): void {
-		for (const entry of ctx.sessionManager.getEntries()) if (entry.type === "model_usage") this.#entries.add(`${entry.id} ${entry.timestamp}`);
+		const entries = ctx.sessionManager.getEntries();
+		for (const entry of entries) if (entry.type === "model_usage") this.#entries.add(`${entry.id} ${entry.timestamp}`);
+		this.#scannedLen = entries.length;
+		this.#scannedTail = entries.length > 0 ? `${entries[entries.length - 1].id}:${entries[entries.length - 1].timestamp}` : undefined;
 	}
 
 	#call(ctx: ExtensionContext, provider: string, id: string, usage: Usage): void {
@@ -195,6 +211,8 @@ export class Meter {
 	reset(): void {
 		this.#since = undefined;
 		this.#ms = 0;
+		this.#scannedLen = 0;
+		this.#scannedTail = undefined;
 		this.#open = this.#caused = this.#wakes = this.#joined = false;
 	}
 

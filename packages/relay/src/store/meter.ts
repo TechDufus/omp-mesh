@@ -150,6 +150,7 @@ export class Meter {
 	/** The day the daily clean-up last ran, and the day up to which nothing waits to become months. */
 	#cleaned = 0;
 	#rolled = 0;
+	#folding = false;
 
 	constructor(store: Store) {
 		this.#store = store;
@@ -163,6 +164,7 @@ export class Meter {
 		this.#mode = row.metrics;
 		this.#calendar = new Calendar(row.time_zone ?? "UTC");
 		this.#cleaned = this.#rolled = 0;
+		this.#folding = this.#store.db.query<{ folding: number | null }, []>("SELECT folding FROM meta").get()?.folding != null;
 	}
 
 	get mode(): UsageMode {
@@ -445,15 +447,21 @@ export class Meter {
 		if (!span) return;
 		const today = this.day();
 		if (span.last >= today) this.#foldDays(today, span.last);
-		if (span.first < today) this.#store.db.query("UPDATE meta SET folding = ?, folding_to = ?").run(span.first, today - 1);
-		else this.#forgetPeople();
+		if (span.first < today) {
+			this.#store.db.query("UPDATE meta SET folding = ?, folding_to = ?").run(span.first, today - 1);
+			this.#folding = true;
+		} else this.#forgetPeople();
 	}
 
 	/** One day of what {@link foldEveryone} left; false when nothing waits. */
 	#foldOneDay(): boolean {
+		if (!this.#folding) return false;
 		const db = this.#store.db;
 		const waiting = db.query<{ folding: number | null; folding_to: number }, []>("SELECT folding, folding_to FROM meta").get();
-		if (waiting?.folding == null) return false;
+		if (waiting?.folding == null) {
+			this.#folding = false;
+			return false;
+		}
 		let day: number | undefined;
 		for (const table of Object.values(TABLES)) {
 			const next = db.query<{ day: number | null }, [number, number]>(`SELECT min(day) AS day FROM ${table.name} WHERE day >= ? AND day <= ?`).get(waiting.folding, waiting.folding_to)?.day;
@@ -463,7 +471,10 @@ export class Meter {
 			if (day !== undefined) this.#foldDays(day, day);
 			const next = day === undefined || day >= waiting.folding_to ? null : day + 1;
 			db.query("UPDATE meta SET folding = ?").run(next);
-			if (next === null) this.#forgetPeople();
+			if (next === null) {
+				this.#folding = false;
+				this.#forgetPeople();
+			}
 		});
 		return true;
 	}

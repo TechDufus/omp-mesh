@@ -1,5 +1,5 @@
 // A list read page by page, newest first. Older pages are read once; only the newest is read again.
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLoad } from "./query";
 import { explain } from "./store";
 
@@ -14,6 +14,13 @@ export function usePaged<T, C>(key: string, read: (before?: C) => Promise<Page<T
 	const [earlier, setEarlier] = useState<Page<T, C> & { key: string }>();
 	const [busy, setBusy] = useState(false);
 	const [problem, setProblem] = useState<string>();
+	const activeKey = useRef(key);
+	activeKey.current = key;
+
+	useEffect(() => {
+		setBusy(false);
+		setProblem(undefined);
+	}, [key]);
 
 	let data = newest.data;
 	if (data && earlier?.key === key) {
@@ -26,15 +33,18 @@ export function usePaged<T, C>(key: string, read: (before?: C) => Promise<Page<T
 
 	const older = () => {
 		if (busy || data?.next === undefined) return;
+		const forKey = key;
 		const have = data.items;
 		setBusy(true);
 		setProblem(undefined);
 		read(data.next).then(
 			page => {
-				setEarlier({ key, items: [...have, ...page.items], next: page.next });
+				if (activeKey.current !== forKey) return;
+				setEarlier({ key: forKey, items: [...have, ...page.items], next: page.next });
 				setBusy(false);
 			},
 			(cause: unknown) => {
+				if (activeKey.current !== forKey) return;
 				setProblem(explain(cause));
 				setBusy(false);
 			},

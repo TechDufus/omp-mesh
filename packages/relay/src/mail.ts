@@ -46,7 +46,7 @@ export function syncMail(hub: Hub, only?: Conversation): void {
 	const db = hub.store.db;
 	type Peer = { id: string; name: string; revision: number };
 	const members = new Map<string, Map<string, Peer>>();
-	const snapshots = new Map<string, RelayFrameOf<"mail_directory">>();
+	const snapshots = new Map<string, { frame: RelayFrameOf<"mail_directory">; raw: string }>();
 	for (const c of only ? [only] : hub.live.values()) {
 		if (!c.conn || !c.mail || !c.vouched) continue;
 		const seen = c.mail.directory;
@@ -67,10 +67,15 @@ export function syncMail(hub: Hub, only?: Conversation): void {
 			for (const peer of peers.values()) {
 				if (peer.id === c.memberId || sent.get(peer.id)?.revision === peer.revision) continue;
 				const key = `${project} ${peer.id}`;
-				let frame = snapshots.get(key);
-				if (!frame) snapshots.set(key, (frame = directory(project, peer.name, peer.revision, devices(db, peer.id))));
-				hub.send(c.conn, frame);
-				sent.set(peer.id, frame);
+				let entry = snapshots.get(key);
+				if (!entry) {
+					const frame = directory(project, peer.name, peer.revision, devices(db, peer.id));
+					hub.recordMailRevision(frame.revision);
+					entry = { frame, raw: JSON.stringify(frame) };
+					snapshots.set(key, entry);
+				}
+				hub.sendRaw(c.conn, entry.raw);
+				sent.set(peer.id, entry.frame);
 			}
 		}
 		for (const [project, sent] of seen) {
